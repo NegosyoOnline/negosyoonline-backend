@@ -39,7 +39,7 @@ Write down, at once, the time we learned of it. Both clocks start from that time
 
 ## 3. First hour: contain it
 
-Do the steps that fit. Changing Railway variables on staging or production needs Coach Ed's approval each time (`CLAUDE.md`). In an emergency, ask him first and do the step the moment he says yes. Never put a secret value in chat, a ticket or a commit.
+Do the steps that fit. Changing environment variables in the Bunny dashboard on staging or production needs Coach Ed's approval each time (`CLAUDE.md`). In an emergency, ask him first and do the step the moment he says yes. Never put a secret value in chat, a ticket or a commit.
 
 | If | Step | Source |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Do the steps that fit. Changing Railway variables on staging or production needs
 | Incoming texts or the SMS inbox are involved | Turn the incoming switches off; withdraw inbox access. | `docs/runbooks/sms-gateway.md`, "Incoming texts: the three switches" (`sms_device incoming off`, `sms_inbox_access revoke`) |
 | A staff identity may be misused | Disable it. This ends that person's sessions and keeps the row. Use `reset` to end sessions and clear a pause. | `docs/runbooks/admin-two-step.md` (`manage.py admin_identity disable`, `reset`) |
 | The staff app's calls are in doubt | Delete `HQ_STAFF_ORIGIN` and redeploy; the HQ pages keep working. | `docs/runbooks/admin-two-step.md`, "The staff routes" |
-| A secret or key may be exposed (an environment variable) | Replace the value in Railway and redeploy. Name the variable to Coach Ed; never write the value. | `docs/runbooks/incident.md`, "Rotating each secret". |
+| A secret or key may be exposed (an environment variable) | Replace the value in the Bunny app's environment and restart the container. Name the variable to Coach Ed; never write the value. | `docs/runbooks/incident.md`, "Rotating each secret". |
 | A feature is the source | Switch off its flag (for example `MEMBERS_ENABLED`). Read the feature's runbook first: some flags are not turned off again without Coach Ed's ruling because disposal and export depend on them. | `docs/runbooks/retention.md`, `docs/runbooks/members.md` |
 | A bad release is the source | Redeploy the previous build. | `docs/runbooks/admin-two-step.md`, "Release order"; `docs/runbooks/migrations.md` |
 | One Subscriber account or one Santé member session is the source | An operator command to end all sessions of a Subscriber or a member: not built. A member's contact change or recovery revokes that member's sessions (`docs/runbooks/members.md`). | not built |
