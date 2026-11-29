@@ -18,21 +18,21 @@ It is not a secret. It exists so the code can be deployed before the tables are 
 
 Set on the production Bunny Magic Containers app on 2026-11-28 by the Manager, on Coach Ed's go ("H billing switch-on go", Sat 2026-11-28 ~11:03 HKT; rulings log H-BILLING-SWITCH-ON-GO), the same set on `api`, `worker` and `beat`. `BILLING_ENABLED` was already `1` there before. The issuer and receiving-account check in production HQ Finance was confirmed by Coach Ed ("S2 Done", 2026-11-28; rulings log S2-DONE).
 
-| Name | Production | Staging |
-|---|---|---|
-| `BILLING_ENABLED` | `1` | set (since 2026-11-11) |
-| `BILLING_BANK_TRANSFER_ENABLED` | `1` | not stated here |
-| `BILLING_ANNUAL_ENABLED` | `1` | not stated here |
-| `BILLING_LAUNCH_PROMO_ENABLED` | `1` | not stated here |
-| `BILLING_INVOICE_REGISTER_ENABLED` | `1` | `1` on `api` and `worker` (read 2026-11-16) |
-| `BILLING_STATEMENTS_ENABLED` | `1` | `1` on `api` and `worker` (read 2026-11-16) |
-| `BILLING_LIVE_DOCUMENTS` | `1` | `1` on `api` and `worker` (read 2026-11-16) |
-| `OWNER_NOTICES_ENABLED` | `1` | not stated here |
-| `BILLING_STAFF_ALERT_EMAIL` | set (a shared mailbox address, name only here) | set on `worker` |
-| `BILLING_USAGE_ENABLED`, `BILLING_ORDER_OVERAGE_ENABLED`, `BILLING_ORDER_OVERAGE_FROM` | unset | not stated here |
-| `LEDGER_ENABLED`, `LEDGER_POST_BILLING_ENABLED`, `LEDGER_LIVE_BOOKS` | unset | unknown here |
-| `BILLING_REFERRALS_ENABLED`, `VIDEO_METER_ENABLED`, `MEDIA_VIDEO_BUNNY_ENABLED` | unset | unset |
-| `BUNNY_STATS_API_KEY` | unset | unset |
+| Name | Production |
+|---|---|
+| `BILLING_ENABLED` | `1` |
+| `BILLING_BANK_TRANSFER_ENABLED` | `1` |
+| `BILLING_ANNUAL_ENABLED` | `1` |
+| `BILLING_LAUNCH_PROMO_ENABLED` | `1` |
+| `BILLING_INVOICE_REGISTER_ENABLED` | `1` |
+| `BILLING_STATEMENTS_ENABLED` | `1` |
+| `BILLING_LIVE_DOCUMENTS` | `1` |
+| `OWNER_NOTICES_ENABLED` | `1` |
+| `BILLING_STAFF_ALERT_EMAIL` | set (a shared mailbox address, name only here) |
+| `BILLING_USAGE_ENABLED`, `BILLING_ORDER_OVERAGE_ENABLED`, `BILLING_ORDER_OVERAGE_FROM` | unset |
+| `LEDGER_ENABLED`, `LEDGER_POST_BILLING_ENABLED`, `LEDGER_LIVE_BOOKS` | unset |
+| `BILLING_REFERRALS_ENABLED`, `VIDEO_METER_ENABLED`, `MEDIA_VIDEO_BUNNY_ENABLED` | unset |
+| `BUNNY_STATS_API_KEY` | unset |
 
 Turning any of the unset ones on in production is its own approval from Coach Ed. Do not unset `BILLING_ANNUAL_ENABLED` once an annual has been sold, and do not unset `BILLING_INVOICE_REGISTER_ENABLED` after a confirmation. Never delete billing rows on production.
 
