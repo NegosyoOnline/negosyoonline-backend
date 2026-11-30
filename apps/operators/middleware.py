@@ -4,7 +4,7 @@ from django.core.exceptions import DisallowedHost
 from django.http.request import split_domain_port
 
 from apps.common.middleware import API_PREFIX
-from apps.operators import checks, hq_views, staff_views
+from apps.operators import checks, hq_session, hq_views, staff_views
 
 HQ_URLCONF = "apps.operators.hq_urls"
 
@@ -54,7 +54,7 @@ class HqUserMiddleware:
 
     def __call__(self, request):
         if getattr(request, "urlconf", None) == HQ_URLCONF:
-            session = hq_views.load_session(request)
+            session = hq_session.load_session(request)
             request.hq_session = session
-            request.user = session.identity.user if hq_views.is_verified(session) else AnonymousUser()
+            request.user = session.identity.user if hq_session.is_verified(session) else AnonymousUser()
         return self.get_response(request)

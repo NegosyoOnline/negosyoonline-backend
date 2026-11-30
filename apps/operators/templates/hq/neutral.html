@@ -1,7 +1,25 @@
-{% extends "hq/base.html" %}
-{% block title %}{{ title }}{% endblock %}
-{% block main %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light">
+<title>{{ title }} | NegosyoOnline admin</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px 48px;background:#F6F8F6;color:#14201B;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:anywhere}
+.card{max-width:420px;margin:0 auto;padding:24px;background:#FFFFFF;border:1px solid #D9E0DB;border-radius:12px}
+h1{font-size:1.5rem;line-height:1.25;margin:0}
+@media (min-width:820px){body{padding-top:64px}}
+</style>
+</head>
+<body>
+<main>
 <div class="card">
 <h1>{{ message }}</h1>
 </div>
-{% endblock %}
+</main>
+</body>
+</html>

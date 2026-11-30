@@ -16,6 +16,10 @@ class BoundaryTests(SimpleTestCase):
     def test_the_django_admin_is_not_installed(self):
         self.assertFalse(apps.is_installed("django.contrib.admin"))
 
+    def test_no_hq_page_template_is_left_but_the_neutral_one(self):
+        found = sorted(path.name for path in (APP / "templates" / "hq").rglob("*") if path.is_file())
+        self.assertEqual(found, ["neutral.html"])
+
     def test_only_the_command_and_the_shared_check_touch_enrolment(self):
         for path in APP.rglob("*.py"):
             if "tests" in path.parts or "migrations" in path.parts or path.name == "models.py":
