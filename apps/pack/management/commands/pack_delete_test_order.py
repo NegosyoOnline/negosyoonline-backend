@@ -3,17 +3,26 @@
     manage.py pack_delete_test_order --site SITE --order SMP00001 [--order SMP00002 ...]   (dry run)
     manage.py pack_delete_test_order --site SITE --order SMP00001 --apply
     ... --actor USERNAME     (optional: the staff user, recorded on the audit entry)
+    ... --production-confirm DELETE-TEST-ORDERS      (production only, see below)
 
 SITE is the site's public id; each ORDER is a Pack order's order number or public id. Unlike
-`pack_remove_test_member` (which only blanks), this removes the rows. STAGING AND LOCAL ONLY: it
-refuses, writing nothing, unless DEBUG is on or APP_ENVIRONMENT is "staging", and it
-refuses when APP_ENVIRONMENT is "production" whatever DEBUG says.
+`pack_remove_test_member` (which only blanks), this removes the rows. It runs on local (DEBUG on)
+and on APP_ENVIRONMENT "staging". On APP_ENVIRONMENT "production" it refuses, writing nothing,
+unless ALL of these hold (owner ruling PROD-TEST-ORDERS-A): `--production-confirm
+DELETE-TEST-ORDERS` is given with exactly that word; every named order's buyer name contains
+"test" (any case); and the orders are named, never bulk. A Santé registration holds no person's
+name (only date of birth and usernames), so the buyer name is the one name checked. If any order
+fails, all are refused and the error names the order numbers, never the name text. Each production
+apply needs Coach Ed's go after the dry-run counts. Everywhere else `--production-confirm` is
+rejected, so the word can never be passed by habit. Every other command that uses
+`environment_allows()` still refuses on production.
 
 It refuses all of the orders, writing nothing, when the site is not found, any named order is not
 found, or any is on another site. No bulk mode, no "all". Without --apply it runs the whole
 deletion inside a transaction, prints the counts per table and rolls back. With --apply it
-commits, in one transaction, with one `pack_test_order_deleted` audit entry (ids and counts
-only; audit entries are never deleted).
+commits, in one transaction, with one `pack_test_order_deleted` audit entry (ids, counts and the
+environment; audit entries are never deleted). The dry run is the default everywhere, production
+included. Each member prints "will be deleted" (dry run), "is deleted" (apply) or "is kept".
 
 Deletion order is PROTECT-safe. For the named orders: proof decisions, proof submissions, order
 events, agreement acceptances, enrollment authorizations, Sante registration events, registered
@@ -34,6 +43,7 @@ are gone, so it refuses with "No such order".
 import json
 import logging
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Q
@@ -54,6 +64,14 @@ from apps.sites.models import Site
 logger = logging.getLogger(__name__)
 
 
+PRODUCTION_WORD = "DELETE-TEST-ORDERS"
+
+
+def _environment():
+    """The APP_ENVIRONMENT value, lower-cased; "local" when empty."""
+    return (getattr(settings, "APP_ENVIRONMENT", "") or "").strip().lower() or "local"
+
+
 def _delete_files(files):
     """Each proof file from the private store, after the commit. Never logs a key."""
     for pk, key in files:
@@ -64,7 +82,11 @@ def _delete_files(files):
 
 
 class Command(BaseCommand):
-    help = "Delete named TEST Pack orders of one site, staging and local only. Dry run unless --apply."
+    help = (
+        "Delete named TEST Pack orders of one site. Dry run unless --apply. Staging and local; on "
+        "production only with --production-confirm DELETE-TEST-ORDERS and \"test\" in every buyer "
+        "name (--production-confirm is rejected anywhere else)."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--site", required=True, help="the site's public id (site_...)")
@@ -74,9 +96,22 @@ class Command(BaseCommand):
         )
         parser.add_argument("--apply", action="store_true", help="write; without it, a dry run")
         parser.add_argument("--actor", default="", help="the staff user, for the audit record")
+        parser.add_argument(
+            "--production-confirm", default="", dest="production_confirm",
+            help=f"production only: the exact word {PRODUCTION_WORD}. Rejected on any other environment.",
+        )
 
-    def handle(self, *args, site, orders, apply, actor="", **options):
-        if not environment_allows():
+    def handle(self, *args, site, orders, apply, actor="", production_confirm="", **options):
+        production = _environment() == "production"
+        if production_confirm and not production:
+            raise CommandError("--production-confirm is for production only. Nothing was written.")
+        if production:
+            if production_confirm != PRODUCTION_WORD:
+                raise CommandError(
+                    "This command runs on staging and local only, and on production only with "
+                    f"--production-confirm {PRODUCTION_WORD}. Nothing was written."
+                )
+        elif not environment_allows():
             raise CommandError("This command runs on staging and local only. Nothing was written.")
         operator = _shared.staff_user(actor) if actor else None
         with transaction.atomic():
@@ -84,6 +119,8 @@ class Command(BaseCommand):
             if found_site is None:
                 raise CommandError("No such site. Nothing was written.")
             found = self._resolve(found_site, orders)
+            if production:
+                self._require_test_names(found)
             counts, kept, deleted_members, files = self._delete(found_site, found)
             if apply:
                 audit.record(
@@ -94,6 +131,7 @@ class Command(BaseCommand):
                         "members_deleted": deleted_members,
                         "members_kept": kept,
                         "counts": counts,
+                        "environment": _environment(),
                     },
                 )
                 transaction.on_commit(lambda: _delete_files(files))
@@ -101,9 +139,20 @@ class Command(BaseCommand):
                 transaction.set_rollback(True)
         mode = "Applied" if apply else "Dry run (nothing written)"
         self.stdout.write(f"{mode}: site {found_site.public_id}, orders {', '.join(o.public_id for o in found)}")
+        for public_id in deleted_members:
+            self.stdout.write(f"Member {public_id} {'is deleted' if apply else 'will be deleted'}.")
         for public_id in kept:
             self.stdout.write(f"Member {public_id} is kept: something else still uses it.")
         self.stdout.write(json.dumps(counts, indent=2, sort_keys=True))
+
+    def _require_test_names(self, orders):
+        """Production: every order's buyer name contains "test", or all are refused. The error names
+        the order numbers only, never the name. (A registration holds no name, so this is the rule.)"""
+        failing = sorted(o.order_number for o in orders if "test" not in (o.buyer_name or "").lower())
+        if failing:
+            raise CommandError(
+                f"Order(s) {', '.join(failing)} do not have \"test\" in the buyer name. Nothing was written."
+            )
 
     def _resolve(self, site, references):
         """The named orders, each on this site, or a refusal of all of them."""
