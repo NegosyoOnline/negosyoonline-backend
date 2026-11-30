@@ -24,7 +24,7 @@ from apps.billing import staff_subscribers as subscribers_staff
 from apps.inbox import bulk_staff, contacts_staff
 from apps.inbox import staff as inbox_staff
 from apps.common.errors import error_body
-from apps.operators import audit, background, hq_auth, hq_views, two_step
+from apps.operators import audit, background, hq_auth, hq_session, two_step
 from apps.invoices import staff as invoices_staff
 from apps.lifecycle import staff as lifecycle_staff
 from apps.notifications import staff as notifications_staff
@@ -65,17 +65,17 @@ def _text(request, key):
 
 def _already_signed_in(request):
     """The 409 for a session that passed both steps, else None."""
-    if hq_views.is_verified(hq_views.load_session(request)):
+    if hq_session.is_verified(hq_session.load_session(request)):
         return _error(409, "already_signed_in", "You are already signed in.")
     return None
 
 
 def _gate(request):
     """(session, None) for a session that passed both steps, else (None, the 401 to send)."""
-    session = hq_views.load_session(request)
+    session = hq_session.load_session(request)
     if session is None:
         return None, _error(401, "unauthenticated", "Sign in to continue.")
-    if not hq_views.is_verified(session):
+    if not hq_session.is_verified(session):
         return None, _error(
             401, "second_step_required", "Enter your authenticator code to continue."
         )
@@ -127,8 +127,8 @@ def sign_in(request):
         except Exception:
             logger.exception("hq sign-in code could not be handed over")
     response = _no_content()
-    value = signing.dumps({"email": email, "nonce": nonce}, salt=hq_views.PRE_SALT)
-    hq_views._set_cookie(response, hq_views._cookie_names()[1], value, hq_views.PRE_SECONDS)
+    value = signing.dumps({"email": email, "nonce": nonce}, salt=hq_session.PRE_SALT)
+    hq_session._set_cookie(response, hq_session._cookie_names()[1], value, hq_session.PRE_SECONDS)
     return response
 
 
@@ -136,7 +136,7 @@ def code(request):
     refusal = _already_signed_in(request)
     if refusal:
         return refusal
-    pre = hq_views._pre(request)
+    pre = hq_session._pre(request)
     typed = "".join(_text(request, "code").split())
     token = None
     if pre is not None and len(typed) == 6 and typed.isdigit():
@@ -144,17 +144,17 @@ def code(request):
     if token is None:
         # One answer for a wrong code, a used one, a stale one and a browser that never asked.
         return _error(400, "invalid_code", "That code did not work.")
-    session_name, pre_name = hq_views._cookie_names()
-    response = hq_views._drop_cookies(_no_content(), pre_name)
-    hq_views._set_cookie(response, session_name, token, hq_auth.SESSION_HOURS * 3600)
+    session_name, pre_name = hq_session._cookie_names()
+    response = hq_session._drop_cookies(_no_content(), pre_name)
+    hq_session._set_cookie(response, session_name, token, hq_auth.SESSION_HOURS * 3600)
     return response
 
 
 def verify(request):
-    session = hq_views.load_session(request)
+    session = hq_session.load_session(request)
     if session is None:
         return _error(401, "unauthenticated", "Sign in to continue.")
-    if hq_views.is_verified(session):
+    if hq_session.is_verified(session):
         return _error(409, "already_signed_in", "You are already signed in.")
     result = two_step.verify_second_step(
         session.identity_id, _text(request, "code"), surface=two_step.SURFACE_HQ
@@ -163,21 +163,21 @@ def verify(request):
         paused = _error(
             403, "sign_in_paused", "Too many wrong codes. Sign-in is paused for 15 minutes."
         )
-        return hq_views._drop_cookies(paused, *hq_views._cookie_names())
+        return hq_session._drop_cookies(paused, *hq_session._cookie_names())
     if not result.ok:
         return _error(400, "invalid_code", "That code did not work.")
     token = hq_auth.mark_verified(session, result.credential_version)
     response = _no_content()
     remaining = int((session.expires_at - timezone.now()).total_seconds())
-    hq_views._set_cookie(response, hq_views._cookie_names()[0], token, max(remaining, 0))
+    hq_session._set_cookie(response, hq_session._cookie_names()[0], token, max(remaining, 0))
     return response
 
 
 def sign_out(request):
-    session = hq_views.load_session(request)
+    session = hq_session.load_session(request)
     if session is not None:
         hq_auth.sign_out(session)
-    return hq_views._drop_cookies(_no_content(), *hq_views._cookie_names())
+    return hq_session._drop_cookies(_no_content(), *hq_session._cookie_names())
 
 
 ROUTES = {

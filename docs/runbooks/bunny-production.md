@@ -1,6 +1,6 @@
 # Bunny production release (CI/CD)
 
-Task z8uq9mhbep. Authority: Coach Ed, 2026-11-21 (ClickUp z8uq9med6x, comment 1100430000604811): production plan P5 (a `v*` tag, then his GitHub approval, then deploy of the tested image digests) and P5b (his release approval also approves that release's migrations). The workflow and this runbook are built; **nothing is created or run yet**: no production Bunny app, no GitHub environment, no tag, no `production` branch push. Those follow the plan's dated steps, on the Manager's go. Staging is documented in `bunny-staging.md` and is unchanged by this.
+Task z8uq9mhbep. Authority: Coach Ed, 2026-11-21 (ClickUp z8uq9med6x, comment 1100430000604811): production plan P5 (a `v*` tag, then his GitHub approval, then deploy of the tested image digests) and P5b (his release approval also approves that release's migrations). The workflow and this runbook are built, and production now runs on Bunny: release tags `v1.0.4`, `v1.0.5` and `v1.0.6` exist (the `v1.0.*` tags run `v1.0.0` to `v1.0.6`), and the latest production release is run 46119502067 (`Bunny production release`, success, ref `production`, head `43bdb06`). Staging is documented in `bunny-staging.md` and is unchanged by this.
 
 ## Release flow
 
@@ -40,7 +40,7 @@ GitHub environment **`bunny-production`** (Settings > Environments):
 | variable | `BUNNY_PRODUCTION_URL` | optional here; API base URL verified. Default `https://api.negosyoonline.com` |
 | variable | `BUNNY_HQ_URL` | optional; HQ API base URL, also verified (`https://hq-api.negosyoonline.com`) |
 
-**Repository variable `BUNNY_PRODUCTION_URL`** (Settings > Secrets and variables > Actions > Variables) is also needed for two reads that happen **before** the approval, when environment variables are not available: the migration list in the `staged` job (it defaults to `https://api.negosyoonline.com` if unset) and the drift check (it does **not** default: unset means "production not configured", so it skips and stays green). Set it to the same value once production exists.
+**Repository variable `BUNNY_PRODUCTION_URL`** (Settings > Secrets and variables > Actions > Variables) is also needed for two reads that happen **before** the approval, when environment variables are not available: the migration list in the `staged` job (it defaults to `https://api.negosyoonline.com` if unset) and the drift check (it does **not** default: unset means "production not configured", so it skips and stays green). Set it to the same value.
 
 Other prerequisites: the production Bunny app holds a registry credential that can pull the private `<repo>-staging` package (production runs the images staging built); the `production` branch exists (created by the first tag promotion); the `bunny-staging` environment is untouched. The `workflow_run` trigger reads the workflow file from the default branch, so `bunny-production.yml` must be on `main` before the first tag.
 

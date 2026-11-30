@@ -4,11 +4,11 @@ from django.urls import path, re_path
 from apps.operators import hq_views
 
 urlpatterns = [
-    path("", hq_views.home),
-    path("sign-in/", hq_views.sign_in),
-    path("code/", hq_views.code),
-    path("verify/", hq_views.verify),
-    path("sign-out/", hq_views.sign_out),
+    # The old hq pages are gone: bookmarks land on the staff app's sign-in.
+    path("", hq_views.to_staff_app),
+    path("sign-in/", hq_views.to_staff_app),
+    path("code/", hq_views.to_staff_app),
+    path("verify/", hq_views.to_staff_app),
     # Matched here rather than left to handler404, so that DEBUG shows the same page.
     re_path(r"^.*$", hq_views.not_found),
 ]

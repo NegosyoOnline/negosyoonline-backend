@@ -41,15 +41,17 @@ For an environment that ran the earlier build, where the Django admin had its ow
 
 ## The staff routes
 
-The staff app's pages call `/staff/v1/` on the hq host. Those routes check the same codes with the same limits as the hq pages and set the same cookie. They answer one origin only, `HQ_STAFF_ORIGIN`.
+The staff app's pages call `/staff/v1/` on the hq host. They are the only sign-in: Django renders no sign-in, code, verify or console page any more. The routes check both codes with the limits below and set the hq cookies. They answer one origin only, `HQ_STAFF_ORIGIN`.
 
-To stop every staff call at once, for example if the staff app's deploy is in doubt: delete `HQ_STAFF_ORIGIN` and redeploy. The hq pages keep working. To also end every live session of a person, run `admin_identity reset` for them.
+On the hq host, `GET` on `/`, `/sign-in/`, `/code/` and `/verify/` (old bookmarks, and the release check `deploy/bunny/ci/verify-hq.sh` and the uptime monitor) answers 303 to `<HQ_STAFF_ORIGIN>/sign-in/`. With `HQ_STAFF_ORIGIN` empty or refused, `/`, `/code/` and `/verify/` answer 303 to the relative `/sign-in/`, and `/sign-in/` answers the neutral 404, so hq has no page of its own to show and nothing loops. Any other method on those four paths, and every other path, answers the neutral 404 and sets no cookie. `Cache-Control: no-store` and `X-Robots-Tag: noindex` are on every answer.
+
+To stop every staff call at once, for example if the staff app's deploy is in doubt: delete `HQ_STAFF_ORIGIN` and redeploy. The staff routes then do not exist, so nobody can sign in until it is set again. To also end every live session of a person, run `admin_identity reset` for them.
 
 Setting or deleting `HQ_STAFF_ORIGIN` on staging or production needs Coach Ed's approval each time.
 
 On production it also waits for the NPC wording amendment: from the day it is set, Vercel serves the page where both admin codes are typed, and the NPC drafts describe one Django sign-in surface. Staging is not affected.
 
-The audit record does not say which way a sign-in came in. A sign-in through the staff app's page and one through the hq pages are both written with the surface `hq`.
+The audit record does not say which way a sign-in came in. Every sign-in is written with the surface `hq`. Older rows may carry the surface `django_admin`.
 
 ## Commands
 
@@ -105,8 +107,8 @@ There is no password to fall back on. The ways in are:
 - `admin-secrets-key-empty:` the key is empty, invalid, or not the key the secrets were stored with. Logged at most once an hour. No second step can succeed until it is fixed.
 - `admin-identity-change:` an identity was added, enrolled, reset or disabled.
 - `hq-host-refused:` `HQ_HOST` is malformed or clashes with another host. hq stays off until it is fixed.
-- `hq-staff-origin-refused:` `HQ_STAFF_ORIGIN` is malformed, clashes with another address, or is not beside `HQ_HOST`. The staff routes stay off until it is fixed; the hq pages are not affected.
+- `hq-staff-origin-refused:` `HQ_STAFF_ORIGIN` is malformed, clashes with another address, or is not beside `HQ_HOST`. The staff routes stay off until it is fixed, and the old paths redirect to the relative `/sign-in/`.
 
 Five wrong codes pause that admin's sign-in for 15 minutes, end their live sessions and send them an email. The pause ends by itself; `reset` also clears it.
 
-Sign-ins, wrong codes, pauses and sign-outs are written to `OperatorAuditEntry`. "Sign out" on the hq pages is the hq sign-out and is recorded the same way.
+Sign-ins, wrong codes, pauses and sign-outs are written to `OperatorAuditEntry`. Sign-out from the staff app is recorded the same way.
