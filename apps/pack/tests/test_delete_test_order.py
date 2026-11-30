@@ -334,6 +334,110 @@ class DeleteTestOrderTests(TestCase):
         self.assertEqual(snapshot(), before)
         self.assertEqual(OperatorAuditEntry.objects.filter(action="pack_test_order_deleted").count(), 0)
 
+    # -- production, by exception (PROD-TEST-ORDERS-A) ---------------------------------------
+
+    PROD = dict(APP_ENVIRONMENT="production", DEBUG=False)
+    WORD = ["--production-confirm", "DELETE-TEST-ORDERS"]
+
+    def mark_test(self, *orders):
+        for order in orders:
+            PackOrder.objects.filter(pk=order.pk).update(buyer_name="Juan TEST Buyer")
+
+    def audits(self):
+        return OperatorAuditEntry.objects.filter(action="pack_test_order_deleted")
+
+    def run_apply_flags(self, *flags):
+        with self.captureOnCommitCallbacks(execute=True):
+            return run(self.site, self.order, flags=["--apply", *flags])
+
+    def test_production_without_the_flag_is_refused(self):
+        self.mark_test(self.order)
+        before = snapshot()
+        with override_settings(**self.PROD):
+            with self.assertRaisesMessage(CommandError, "staging and local only"):
+                run(self.site, self.order, flags=["--apply"])
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(self.audits().count(), 0)
+
+    def test_production_with_a_wrong_flag_word_is_refused(self):
+        self.mark_test(self.order)
+        before = snapshot()
+        with override_settings(**self.PROD):
+            for word in ("delete-test-orders", "DELETE", "yes", " "):
+                with self.assertRaisesMessage(CommandError, "DELETE-TEST-ORDERS"):
+                    run(self.site, self.order, flags=["--apply", "--production-confirm", word])
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(self.audits().count(), 0)
+
+    def test_production_refuses_all_when_one_buyer_name_lacks_test(self):
+        self.mark_test(self.order)  # self.keep is a real-looking order
+        before = snapshot()
+        with override_settings(**self.PROD):
+            with self.assertRaises(CommandError) as ctx:
+                run(self.site, self.order, self.keep, flags=["--apply", *self.WORD])
+        message = str(ctx.exception)
+        self.assertIn(self.keep.order_number, message)
+        self.assertNotIn(self.order.order_number, message)
+        self.assertNotIn(self.keep.buyer_name, message)
+        self.assertNotIn("Maria", message)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(self.audits().count(), 0)
+
+    def test_production_name_check_ignores_case(self):
+        PackOrder.objects.filter(pk=self.order.pk).update(buyer_name="juan tEsT")
+        with override_settings(**self.PROD):
+            run(self.site, self.order, flags=self.WORD)
+
+    def test_production_dry_run_with_the_flag_writes_nothing(self):
+        self.mark_test(self.order)
+        before = snapshot()
+        with override_settings(**self.PROD):
+            out = run(self.site, self.order, flags=self.WORD)
+        self.assertIn("Dry run", out)
+        self.assertIn('"pack_orders": 1', out)
+        self.assertIn(f"Member {self.member.public_id} will be deleted.", out)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(self.audits().count(), 0)
+        self.assertTrue(private_files.store().get(self.proof.file_key))
+
+    def test_production_apply_with_the_flag_deletes_and_audits_the_environment(self):
+        self.mark_test(self.order)
+        with override_settings(**self.PROD):
+            out = self.run_apply_flags(*self.WORD)
+        self.assertIn(f"Member {self.member.public_id} is deleted.", out)
+        self.assertFalse(PackOrder.objects.filter(pk=self.order.pk).exists())
+        self.assertFalse(Member.objects.filter(pk=self.member.pk).exists())
+        self.assertTrue(PackOrder.objects.filter(pk=self.keep.pk).exists())
+        entry = self.audits().get()
+        self.assertEqual(entry.detail["environment"], "production")
+
+    def test_the_audit_records_staging_and_local_environments(self):
+        self.run_apply()
+        self.assertEqual(self.audits().get().detail["environment"], "staging")
+        with override_settings(APP_ENVIRONMENT="", DEBUG=True):
+            with self.captureOnCommitCallbacks(execute=True):
+                run(self.site, self.keep, flags=["--apply"])
+        self.assertEqual(sorted(e.detail["environment"] for e in self.audits()), ["local", "staging"])
+
+    def test_member_lines_for_kept_and_deleted_members(self):
+        make_shop_order(self.site, member=self.member)
+        out = run(self.site, self.order)
+        self.assertIn(f"Member {self.member.public_id} is kept: something else still uses it.", out)
+        self.assertNotIn("will be deleted", out)
+        out = self.run_apply_flags()
+        self.assertIn(f"Member {self.member.public_id} is kept: something else still uses it.", out)
+        out = run(self.site, self.keep)
+        self.assertIn(f"Member {self.keep.member.public_id} will be deleted.", out)
+
+    def test_the_production_flag_is_rejected_off_production(self):
+        before = snapshot()
+        for name, debug in (("staging", False), ("", True), ("staging", True)):
+            with override_settings(APP_ENVIRONMENT=name, DEBUG=debug):
+                with self.assertRaisesMessage(CommandError, "production only"):
+                    run(self.site, self.order, flags=["--apply", *self.WORD])
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(self.audits().count(), 0)
+
     def test_local_debug_and_staging_are_allowed(self):
         with override_settings(APP_ENVIRONMENT="", DEBUG=True):
             self.assertTrue(command.environment_allows())
