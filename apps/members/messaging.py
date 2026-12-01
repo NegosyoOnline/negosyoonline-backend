@@ -65,6 +65,7 @@ SMS_BODIES = {
     "onboarding": "{name}: your mobile confirmation code is {code}. It expires in 10 minutes. "
                   "Do not share it.",
     "cod_confirmation": "{name}: your order confirmation code is {code}. It expires in 10 minutes. Do not share it.",
+    "claim": "{name}: your distributor code is {code}. It expires in 10 minutes. Never share this code with anyone.",
     "withdrawal": "{name}: your withdrawal confirmation code is {code}. It expires in 10 minutes. Never share it.",
     "payout_destination": "{name}: use code {code} to confirm your payout account. It expires in 10 minutes. "
                           "Never share it.",

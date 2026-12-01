@@ -1,0 +1,257 @@
+"""The distributor claim: username + mobile, a text code, then finish (ClickUp z8uq9mn1qg, BE-1)."""
+from unittest import mock
+
+from django.core.cache import cache
+from django.test import override_settings
+
+from apps.members import hooks, signin
+from apps.members.models import DistributorInvite, Member, MemberOtpChallenge
+from apps.members.tests.base import BINDING, NOT_FOUND, OTHER_BINDING, OTHER_HOST, MembersTestCase
+
+MOBILE = "+639170000001"
+TYPED = "09170000001"
+EMAIL = "dist@example.test"
+
+
+@override_settings(DISTRIBUTOR_CLAIM_ENABLED=True)
+class ClaimCase(MembersTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.sent = []
+        hooks._sms_transport.clear()
+        hooks.register_sms_transport(available=lambda: True, deliver_code=self._deliver, precheck=None)
+        self.addCleanup(hooks._sms_transport.clear)
+        self.invite = DistributorInvite.objects.create(
+            site=self.site, username="TWC_Dist1", mobile=MOBILE, full_name="Dina Distributor", email="Dina@Example.test".lower())
+
+    def _deliver(self, challenge, code, category):
+        self.sent.append((challenge.target, code))
+        return "queued"
+
+    def claim(self, path, **fields):
+        fields.setdefault("binding", BINDING)
+        return self.post("claim/" + path, **fields)
+
+    def ask(self, username="twc_dist1", mobile=TYPED, **extra):
+        return self.claim("request/", username=username, mobile=mobile, **extra)
+
+    def to_ticket(self):
+        self.assertEqual(self.ask().status_code, 200)
+        self.assertEqual(len(self.sent), 1)
+        response = self.claim("verify/", code=self.sent[-1][1])
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def finish(self, ticket, name="Dina D", email=EMAIL, **extra):
+        return self.claim("finish/", ticket=ticket, full_name=name, email=email, **extra)
+
+
+class FlowTests(ClaimCase):
+    def test_exact_match_then_code_then_finish_creates_a_distributor_and_signs_in(self):
+        response = self.ask()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["step"], "code")
+        self.assertEqual(self.sent[0][0], MOBILE)
+        verified = self.claim("verify/", code=self.sent[0][1])
+        self.assertEqual(verified.status_code, 200)
+        body = verified.json()
+        self.assertEqual((body["full_name"], body["email"]), ("Dina Distributor", "dina@example.test"))
+        done = self.finish(body["ticket"])
+        self.assertEqual(done.status_code, 200, done.content)
+        out = done.json()
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        self.assertEqual((member.membership_type, member.source, member.mobile_state, member.email_state),
+                         ("distributor", "distributor_claim", "verified", "pending"))
+        self.assertEqual(out["member"]["membership_type"], "distributor")
+        self.assertEqual(out["member"]["id"], member.public_id)
+        self.invite.refresh_from_db()
+        self.assertEqual(self.invite.claimed_member, member)
+        self.assertIsNotNone(self.invite.claimed_at)
+        me = self.post("me/", token=out["token"])
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["member"]["membership_type"], "distributor")
+
+    def test_username_is_matched_case_insensitively_and_the_mobile_in_any_typed_form(self):
+        self.assertEqual(self.ask(username=" TWC_DIST1 ", mobile="+63 917 000 0001").status_code, 200)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_wrong_username_wrong_mobile_unknown_and_claimed_answer_alike_and_send_nothing(self):
+        DistributorInvite.objects.create(site=self.site, username="claimed1", mobile="+639170000002",
+                                                 claimed_at=self.invite.created_at)
+        answers = []
+        for n, (user, mobile) in enumerate([
+            ("wrong_name", TYPED), ("twc_dist1", "09170000009"), ("nobody", "09170000008"),
+            ("claimed1", "09170000002"),
+        ]):
+            cache.clear()
+            r = self.ask(username=user, mobile=mobile, binding=f"binding-for-case-{n}-0123456789")
+            answers.append((r.status_code, r.json()))
+        self.assertEqual(len(set(map(str, answers))), 1)
+        self.assertEqual(answers[0][0], 200)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(MemberOtpChallenge.objects.filter(purpose="claim").count(), 4)  # a decoy each
+        self.assertEqual(MemberOtpChallenge.objects.filter(purpose="claim", member__isnull=False).count(), 0)
+
+    def test_a_decoy_challenge_can_never_be_verified(self):
+        self.ask(username="wrong")
+        for guess in ("000000", "123456"):
+            self.assertEqual(self.claim("verify/", code=guess).status_code, 400)
+
+    def test_a_wrong_username_stays_a_decoy_on_resend(self):
+        self.ask(username="wrong")
+        self.age_challenges()
+        self.assertEqual(self.claim("resend/").status_code, 200)
+        self.assertEqual(self.sent, [])
+
+    def test_resend_sends_the_same_code_again_after_the_wait(self):
+        self.ask()
+        self.assertEqual(self.claim("resend/").status_code, 429)  # inside the 60 seconds
+        self.age_challenges()
+        self.assertEqual(self.claim("resend/").status_code, 200)
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.sent[0], self.sent[1])
+
+    def test_send_limits_and_the_resend_wait_hold(self):
+        self.ask()
+        self.assertEqual(self.ask().status_code, 429)
+        for _ in range(2):
+            self.age_challenges()
+            self.assertEqual(self.ask().status_code, 200)
+        self.age_challenges()
+        self.assertEqual(self.ask().status_code, 429)  # 3 per 10 minutes
+
+    def test_a_wrong_code_is_refused_and_five_burn_it(self):
+        self.ask()
+        for _ in range(4):
+            self.assertEqual(self.claim("verify/", code="000000").json()["error"]["code"], "wrong_code")
+        self.assertEqual(self.claim("verify/", code="000000").json()["error"]["code"], "code_burned")
+
+    def test_the_ticket_is_tied_to_the_binding(self):
+        ticket = self.to_ticket()["ticket"]
+        refused = self.finish(ticket, binding=OTHER_BINDING)
+        self.assertEqual(refused.json()["error"]["code"], "code_expired")
+        self.assertFalse(Member.objects.filter(mobile=MOBILE).exists())
+        self.assertEqual(self.finish("garbage").json()["error"]["code"], "code_expired")
+
+    def test_a_claimed_invite_cannot_be_claimed_again(self):
+        ticket = self.to_ticket()["ticket"]
+        self.assertEqual(self.finish(ticket).status_code, 200)
+        again = self.finish(ticket)
+        self.assertEqual(again.status_code, 422)
+        self.assertEqual(again.json()["error"]["code"], "claim_refused")
+        cache.clear()
+        self.sent.clear()
+        self.ask(binding="a-fresh-binding-0123456789")
+        self.assertEqual(self.sent, [])
+        self.assertEqual(Member.objects.filter(site=self.site, mobile=MOBILE).count(), 1)
+
+    def test_an_existing_member_of_this_site_with_that_mobile_is_switched(self):
+        member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        MOBILE_ = member.mobile
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(mobile=MOBILE_)
+        self.sent.clear()
+        self.assertEqual(self.ask().status_code, 200)
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        done = self.finish(ticket, email="whatever@example.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        member.refresh_from_db()
+        self.assertEqual((member.membership_type, member.email, member.full_name, member.mobile_state),
+                         ("distributor", "old@buyer.test", "Old Name", "verified"))
+        self.assertEqual(Member.objects.filter(site=self.site, mobile=member.mobile).count(), 1)
+        self.assertEqual(Member.objects.filter(site=self.site).count(), 2)  # the setUp member plus this one: no new row
+
+    def test_the_email_taken_on_this_site_or_a_mobile_live_elsewhere_is_refused_alike(self):
+        self.new_member(email=EMAIL, mobile="09175550000")
+        ticket = self.to_ticket()["ticket"]
+        taken = self.finish(ticket)
+        self.assertEqual((taken.status_code, taken.json()["error"]["code"]), (422, "claim_refused"))
+        self.assertNotIn("fields", taken.json()["error"])
+        # the mobile held by a member of another live site
+        self.new_member(self.other_site, email="ben@buyer.test", mobile=TYPED, name="Ben")
+        taken_phone = self.finish(ticket, email="free@example.test")
+        self.assertEqual(taken_phone.json(), taken.json())
+        self.assertFalse(Member.objects.filter(site=self.site, mobile=MOBILE).exists())
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.claimed_at)
+
+    def test_finish_validates_the_name_and_email(self):
+        ticket = self.to_ticket()["ticket"]
+        self.assertEqual(self.finish(ticket, name="").status_code, 400)
+        self.assertEqual(self.finish(ticket, email="not-an-email").status_code, 400)
+        self.assertEqual(self.finish(ticket).status_code, 200)
+
+    def test_sms_ceiling_answers_try_again_shortly(self):
+        def paused(site, mobile):
+            from apps.common.errors import ApiError
+            raise ApiError("sms_paused", "Please try again shortly.", status=503)
+
+        hooks._sms_transport["precheck"] = paused
+        for user in ("twc_dist1", "nobody"):
+            r = self.ask(username=user, binding=f"binding-{user}-0123456789ab")
+            self.assertEqual((r.status_code, r.json()["error"]["code"]), (503, "sms_paused"))
+        self.assertEqual(MemberOtpChallenge.objects.filter(purpose="claim").count(), 0)
+
+    def test_the_answer_is_padded_like_sign_in(self):
+        with mock.patch.object(signin, "pad") as pad:
+            self.ask()
+        pad.assert_called_once()
+
+
+class IsolationAndSwitchTests(ClaimCase):
+    def test_a_row_on_site_a_cannot_be_claimed_on_site_b(self):
+        self.assertEqual(self.ask(host=OTHER_HOST).status_code, 200)
+        self.assertEqual(self.sent, [])
+        # Even with site A's own challenge's code, site B's host never verifies it
+        self.ask()
+        code = self.sent[-1][1]
+        self.assertEqual(self.claim("verify/", code=code, host=OTHER_HOST).status_code, 400)
+        ticket = self.claim("verify/", code=code).json()["ticket"]
+        self.assertEqual(self.finish(ticket, host=OTHER_HOST).status_code, 400)
+        self.assertEqual(Member.objects.filter(site=self.other_site).count(), 0)
+
+    def test_switch_off_answers_404_on_every_route(self):
+        with override_settings(DISTRIBUTOR_CLAIM_ENABLED=False):
+            for path, fields in (("request/", {"username": "a", "mobile": TYPED}), ("resend/", {}),
+                                 ("verify/", {"code": "123456"}), ("finish/", {"ticket": "x"})):
+                response = self.claim(path, **fields)
+                self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), path)
+        self.assertEqual(MemberOtpChallenge.objects.count(), 0)
+
+    def test_members_off_also_404s(self):
+        with override_settings(MEMBERS_ENABLED=False):
+            self.assertEqual(self.ask().status_code, 404)
+
+    def test_unauthenticated_call_is_refused(self):
+        self.assertEqual(self.post("claim/request/", secret=None, username="a", mobile=TYPED,
+                                   binding=BINDING).status_code, 401)
+
+
+class CapabilityTests(ClaimCase):
+    def me(self, member):
+        from apps.members import sessions
+        _, raw = sessions.create_session(member.site, member)
+        return self.post("me/", token=raw).json()["member"]
+
+    def test_a_distributor_has_sms_marketing_only_while_the_switch_is_on(self):
+        member = self.new_member(email="d@example.test", mobile="09175551111")
+        Member.objects.filter(pk=member.pk).update(membership_type="distributor")
+        member.refresh_from_db()
+        with override_settings(DISTRIBUTOR_SMS_ENABLED=False):
+            self.assertEqual(self.me(member)["capabilities"], {"sms_marketing": False})
+        with override_settings(DISTRIBUTOR_SMS_ENABLED=True):
+            out = self.me(member)
+            self.assertEqual((out["membership_type"], out["capabilities"]), ("distributor", {"sms_marketing": True}))
+
+    def test_a_member_type_never_has_sms_marketing(self):
+        with override_settings(DISTRIBUTOR_SMS_ENABLED=True):
+            out = self.me(self.member)
+        self.assertEqual((out["membership_type"], out["capabilities"]), ("member", {"sms_marketing": False}))
+
+    def test_is_distributor_helper(self):
+        from apps.members.types import is_distributor
+        self.assertFalse(is_distributor(self.member))
+        self.assertFalse(is_distributor(None))
+        Member.objects.filter(pk=self.member.pk).update(membership_type="distributor")
+        self.member.refresh_from_db()
+        self.assertTrue(is_distributor(self.member))
