@@ -19,6 +19,7 @@ from apps.catalog.models import CatalogProduct
 from apps.catalog.tests.base import FakeMedia, designate, image_file, make_product
 from apps.invoices import services as invoice_services
 from apps.invoices.tests.test_scans import MemoryScanStore
+from apps.education.models import ProductArticle
 from apps.members import recovery
 from apps.members.models import Member, MemberNotice
 from apps.inbox.models import Contact, ContactGroup
@@ -56,6 +57,7 @@ MISSING_CHILD = {
     "product_id": "prod_00000000000000000000",
     "member_id": "mem_00000000000000000000",
     "notice_id": "ntc_00000000000000000000",
+    "article_id": "part_00000000000000000000",
     "course_id": "crs_00000000000000000000",
     "module_id": "mdl_00000000000000000000",
     "lesson_id": "lsn_00000000000000000000",
@@ -96,6 +98,14 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/member-notices/{notice_id}/image/"): 200,
     ("DELETE", "/sites/{site_id}/member-notices/{notice_id}/image/"): 200,
     ("DELETE", "/sites/{site_id}/member-notices/{notice_id}/"): 200,
+    # product articles (the Subscriber's product education for their members)
+    ("GET", "/sites/{site_id}/product-articles/"): 200,
+    ("POST", "/sites/{site_id}/product-articles/"): 201,
+    ("PATCH", "/sites/{site_id}/product-articles/{article_id}/"): 200,
+    ("POST", "/sites/{site_id}/product-articles/{article_id}/cover/"): 200,
+    ("DELETE", "/sites/{site_id}/product-articles/{article_id}/cover/"): 200,
+    ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"): 201,
+    ("DELETE", "/sites/{site_id}/product-articles/{article_id}/"): 200,
     # training (the Subscriber's courses, modules, lessons and live trainings for their members)
     ("GET", "/sites/{site_id}/training/courses/"): 200,
     ("POST", "/sites/{site_id}/training/courses/"): 201,
@@ -301,6 +311,7 @@ APP_PREFIXES = [
     ("/sites/{site_id}/inquiries/", "inquiries"),
     ("/sites/{site_id}/shop/", "shop_owner"),
     ("/sites/{site_id}/member-notices/", "member_notices"),
+    ("/sites/{site_id}/product-articles/", "education"),
     ("/sites/{site_id}/training/", "training"),
     ("/sites/{site_id}/media/", "media"),
     ("/sites/{site_id}/domain/", "domains"),
@@ -515,6 +526,7 @@ class TwoOwnersTestCase(SitesApiTestCase):
             "product_id": self.product.public_id,
             "member_id": order.member.public_id if not shop else MISSING_CHILD["member_id"],
             "notice_id": MemberNotice.objects.create(site=site, kind="promo", title="Fixture").public_id,
+            "article_id": self.make_article(site),
             **self.make_training(site),
             **self.make_media(site),
             **self.make_store_contacts(site),
@@ -526,6 +538,9 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 Subscription.objects.get(site=site), timezone.now(), content=JPEG
             ).public_id
         return ids
+
+    def make_article(self, site):
+        return ProductArticle.objects.create(site=site, product=self.product, title="Fixture").public_id
 
     def own_ids(self, template):
         """Children of Ana's site for the placeholders this route has. An order is made anew each
@@ -556,6 +571,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             ids["account_id"] = make_payment_account(self.site).public_id
         if "{notice_id}" in template:  # made anew: the delete uses it up
             ids["notice_id"] = MemberNotice.objects.create(site=self.site, kind="promo", title="Fixture").public_id
+        if "{article_id}" in template:  # made anew: the delete uses it up
+            ids["article_id"] = self.make_article(self.site)
         if "/training/" in template:  # made anew: the deletes use them up
             ids.update(self.make_training(self.site))
         if "/contacts/" in template:  # made anew: the deletes use them up
@@ -649,6 +666,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             site_pid = path.split("/sites/")[1].split("/")[0]
             ids = list(MediaAsset.objects.filter(site__public_id=site_pid).order_by("order", "pk").values_list("public_id", flat=True))
             return self.send("post", path, {"ids": ids}, client=client)
+        if "/product-articles/" in path and path.endswith(("/cover/", "/images/")) and method == "POST":
+            return client.post(path, data={"file": image_file()}, secure=True, HTTP_ORIGIN=ORIGIN)
         if "/member-notices/" in path and path.endswith("/image/") and method == "POST":
             return client.post(path, data={"file": image_file()}, secure=True, HTTP_ORIGIN=ORIGIN)
         if "/recovery/" in path and method == "POST":
@@ -714,6 +733,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
             self.creates += 1
             return {"code": f"FX-NEW-{self.creates}", "name": "Fixture New", "srp_centavos": 9999,
                     "earnings_rate": "0.3500"}
+        if "/product-articles/" in template:
+            if method == "POST":
+                return {"product_id": self.product.public_id, "title": "Fixture article"}
+            return {"title": "Changed"} if method == "PATCH" else None
         if "/member-notices/" in template:
             if method == "POST":
                 return {"kind": "announcement", "title": "Fixture notice"}
