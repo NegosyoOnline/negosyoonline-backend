@@ -90,7 +90,6 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/members/distributors/"): 200,
     ("POST", "/sites/{site_id}/members/distributors/"): 201,
     ("POST", "/sites/{site_id}/members/distributors/import/"): 200,
-    ("PATCH", "/sites/{site_id}/members/distributors/{invite_id}/rank/"): 200,
     ("GET", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/"): 200,

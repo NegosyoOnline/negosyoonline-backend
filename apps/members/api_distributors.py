@@ -2,7 +2,6 @@
 
     GET .../members/distributors/?state=all|claimed|unclaimed&q=&page=
         -> {counts: {invited, claimed, unclaimed}, ranks: [{code, label}], distributors: [row], page, has_more}
-    PATCH .../members/distributors/{invite_id}/rank/  body {rank: code|null}  -> the updated row (OWN-1b, z8uq9mn6nz)
 
 POST .../members/distributors/  body {username, mobile, first_name, last_name, type, rank, sponsor_username, diamond_username}
         -> 201 the row (400 invalid_request with field errors; OWN-1 fix round)
@@ -16,7 +15,7 @@ mobile_masked, membership_type, claimed_at, member_id, rank, rank_label} (member
 unclaimed). Rows are in username order (case-insensitive), 20 a page. `q` matches the username or the
 name, case-insensitively. Same gates as the other owner members routes (member_site): the site is
 found first (404 for a missing, foreign or non-Santé site), then the Billing-only rule (403); 404
-while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ranks`, ladder order) or null, `rank_label` its label or null; rank has no commission or payout meaning. The PATCH is the only edit: BE-3's set_distributor_rank (site-scoped, audited; 404 for another site's or an unknown invite, 400 for an unknown code). No export, never a full mobile. Cache-Control: no-store.
+while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ranks`, ladder order) or null, `rank_label` its label or null; rank has no commission or payout meaning. `rank` here is the imported starting rank and is read-only: the rank is changed on the contact (services.set_distributor_rank is kept for that). No export, never a full mobile. Cache-Control: no-store.
 """
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
@@ -40,10 +39,6 @@ def _counts(site):
         invited=Count("pk"), claimed=Count("pk", filter=Q(claimed_at__isnull=False)))
     return {"invited": total["invited"], "claimed": total["claimed"],
             "unclaimed": total["invited"] - total["claimed"]}
-
-
-class RankIn(Schema):
-    rank: str | None = None
 
 
 class AddIn(Schema):
@@ -131,14 +126,3 @@ def distributor_add(request, site_id: str, payload: AddIn):
 @router.post("/sites/{site_id}/members/distributors/import/")
 def distributor_import(request, site_id: str, payload: ImportIn):
     return _no_store(services.import_distributors(request.member_site, payload.text, None), 200)
-
-
-@router.patch("/sites/{site_id}/members/distributors/{invite_id}/rank/")
-def distributor_rank(request, site_id: str, invite_id: str, payload: RankIn):
-    # actor None: the audit's operator column holds staff users, and the site owner is an Account, so the row
-    # is written as the system's; it still names the site, the invite and the old and new codes.
-    invite = services.set_distributor_rank(request.member_site, invite_id, payload.rank, None)
-    invite = DistributorInvite.objects.select_related("claimed_member", "site").get(pk=invite.pk)
-    response = JsonResponse(_row(invite))
-    response["Cache-Control"] = "no-store"
-    return response
