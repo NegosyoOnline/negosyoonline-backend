@@ -129,7 +129,7 @@ class RoutingTests(RoutingCase):
 
     def test_a_code_sent_after_the_store_text_is_ignored(self):
         self.text_to(self.ana, at=timezone.now() - timedelta(hours=1))
-        for purpose in ("mobile_verify", "member_signin_code", "member_mobile_verify"):
+        for purpose in ("mobile_verify", "member_signin_code", "member_mobile_verify", "member_claim_code"):
             services.send_sms(to=SENDER, purpose=purpose, text=CODE_TEXT)
         self.receive()
         self.assertEqual(self.where(), (1, 1, 0, 0))
