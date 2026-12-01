@@ -6,6 +6,9 @@
     GET    .../{id}/                    -> the row and the full `mobile`; writes the audit entry `store_contact_opened`
     POST   .../                         {first_name, last_name?, mobile, groups?}  -> 201 the row
     PATCH  .../{id}/                    the same fields, all optional  -> the row
+    PATCH  .../{id}/rank/               {rank: code|null}  -> {invite_id, rank, rank_label, ranks}; 404 for a contact that is
+                                        no Santé distributor of the site (z8uq9mn888). GET .../{id}/ also carries `sante_rank`
+                                        (that block, or null)
     DELETE .../{id}/                    -> 204
     GET    .../groups/                  -> [{id, name, count}]
     POST   .../groups/                  {name}  -> 201
@@ -25,10 +28,12 @@ from ninja import Router, Schema
 from pydantic import ConfigDict
 
 from apps.common.errors import ApiError
+from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
-from apps.inbox import contacts
+from apps.inbox import contact_rank, contacts
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.api_owner import inquiries_site
+from apps.members import services as member_services
 
 
 def contacts_site(request):
@@ -66,6 +71,11 @@ class GroupIn(Schema):
 class AutoFillIn(Schema):
     model_config = ConfigDict(extra="forbid")
     auto_fill: str
+
+
+class RankIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    rank: str | None = None
 
 
 class UploadIn(Schema):
@@ -158,10 +168,12 @@ def add(request, site_id: str, payload: ContactIn):
 
 @router.get("/sites/{site_id}/contacts/{contact_id}/")
 def open_one(request, site_id: str, contact_id: str):
-    row = contacts.open_contact(_scope(request), contact_id)
+    scope = _scope(request)
+    row = contacts.open_contact(scope, contact_id)
     if row is None:
         raise _not_found()
-    return {**row, "mobile_masked": mask_mobile(row["mobile"])}
+    return {**row, "mobile_masked": mask_mobile(row["mobile"]),
+            "sante_rank": contact_rank.sante_rank(scope, row["mobile"])}
 
 
 @router.patch("/sites/{site_id}/contacts/{contact_id}/")
@@ -179,6 +191,18 @@ def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
     if row is None:
         raise _not_found()
     return _list_row(row)
+
+
+@router.patch("/sites/{site_id}/contacts/{contact_id}/rank/")
+def set_rank(request, site_id: str, contact_id: str, payload: RankIn):
+    """Change the Santé rank of the distributor this contact is (z8uq9mn888). Reuses set_distributor_rank."""
+    scope = _scope(request)
+    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+    invite = contact_rank.invite_for(scope.site, contact.mobile) if contact else None
+    if invite is None:
+        raise _not_found()
+    invite = member_services.set_distributor_rank(scope.site, invite.public_id, payload.rank, None)
+    return contact_rank.block(invite)
 
 
 @router.delete("/sites/{site_id}/contacts/{contact_id}/", response={204: None})
