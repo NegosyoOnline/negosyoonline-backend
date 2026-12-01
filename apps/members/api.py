@@ -54,6 +54,7 @@ class MemberOut(Schema):
     email_verified: bool
     mobile_verified: bool
     membership_type: str
+    rank: str | None = None
     capabilities: dict
 
 
@@ -71,6 +72,7 @@ def _member_out(member):
         "email_verified": member.email_state == "verified",
         "mobile_verified": member.mobile_state == "verified",
         "membership_type": member.membership_type,
+        "rank": services.distributor_rank(member),
         "capabilities": capabilities(member),
     }
 

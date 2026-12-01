@@ -134,3 +134,48 @@ class ImportTests(ImportCase):
     def test_a_missing_file_is_refused(self):
         with self.assertRaises(CommandError):
             self.run_import(path=str(self.dir / "nope.csv"))
+
+
+RANKED = """username,mobile,name,email,rank
+a1,09170000011,,,Gold ED
+a2,09170000012,,,  senior   DIRECTOR
+a3,09170000013,,,platinum_ed
+a4,09170000014,,,Diamond ED
+a5,09170000015,,,
+a6,09170000016,,,Captain
+a7,09170000017
+"""
+
+
+class RankImportTests(ImportCase):
+    def ranks(self):
+        return {r.username: r.rank for r in DistributorInvite.objects.filter(site=self.site)}
+
+    def test_labels_codes_and_blank_are_read_and_an_unknown_label_refuses_its_line(self):
+        out = self.run_import("--apply", "--operator", "opie", path=self.file(RANKED))
+        self.assertEqual(self.ranks(), {"a1": "gold_ed", "a2": "senior_director", "a3": "platinum_ed",
+                                        "a4": "diamond_ed", "a5": None, "a7": None})
+        self.assertIn('"unknown_rank": 1', out)
+        self.assertIn("unknown_rank lines: 7", out)
+        self.assertNotIn("Captain", out)
+        self.assertNotIn("a6", out)
+
+    def test_a_file_without_the_rank_column_still_loads(self):
+        self.run_import("--apply", "--operator", "opie")
+        self.assertEqual(set(self.ranks().values()), {None})
+
+    def test_blank_keeps_and_a_different_rank_wins_on_re_import(self):
+        self.run_import("--apply", "--operator", "opie", path=self.file("a1,09170000011,,,Director\n"))
+        out = self.run_import("--apply", "--operator", "opie", path=self.file("a1,09170000011,,,\n"))
+        self.assertIn('"unchanged": 1', out)
+        self.assertEqual(self.ranks(), {"a1": "director"})
+        out = self.run_import("--apply", "--operator", "opie", path=self.file("a1,09170000011,,,Executive Director\n"))
+        self.assertIn('"updated": 1', out)
+        self.assertEqual(self.ranks(), {"a1": "executive_director"})
+        out = self.run_import("--apply", "--operator", "opie", path=self.file("a1,09170000011,,,Gold ED\n"))
+        self.assertEqual(self.ranks(), {"a1": "gold_ed"})
+
+    def test_an_unknown_rank_on_an_existing_row_leaves_it_untouched(self):
+        self.run_import("--apply", "--operator", "opie", path=self.file("a1,09170000011,,,Director\n"))
+        self.run_import("--apply", "--operator", "opie", path=self.file("a1,09170000011,,,Nope\n"))
+        self.assertEqual(self.ranks(), {"a1": "director"})
