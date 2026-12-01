@@ -124,3 +124,15 @@ manage.py members_import_distributors --site SITE_PUBLIC_ID --file ... --apply -
 CSV columns in order: `username`, `mobile`, `name` (optional), `email` (optional); a first line starting `username` is a header. Refuses a file inside the repository work tree and a site that is not a Santé site. The dry run does the whole run in a transaction and rolls it back. Upserts by (site, lower(username)); never touches a claimed row; a re-run reports every row `unchanged`. An invalid email is reported (`invalid_email`) and the row is imported without it. It prints counts (`new`, `updated`, `unchanged`, `already_claimed`, `invalid_mobile`, `invalid_row`, `duplicate_in_file`, `mobile_used_by_another_invite`, `invalid_email`) and rejected line numbers, never a name, username, mobile or email. `--apply` writes one `members_distributors_imported` audit entry with the counts and the operator. The list file is never committed. **Production import only on Coach Ed's explicit OK after the dry-run counts.** Staging: fake rows only.
 
 Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`, adds the `claim` code purpose and the `DistributorInvite` table) is additive; apply it on an environment before turning either switch on there.
+
+### Distributors list (owner, read-only)
+
+`GET /v1/sites/{site_id}/members/distributors/?state=all|claimed|unclaimed&q=&page=` in `apps/members/api_distributors.py`. Same owner gates as the other owner members routes (`member_site`: 404 for a missing, foreign or non-Santé site, 403 Billing-only, 404 while `MEMBERS_ENABLED` is off, 401 signed out). Answer, `Cache-Control: no-store`:
+
+```
+{"counts": {"invited": n, "claimed": n, "unclaimed": n},
+ "distributors": [{"username", "name", "mobile_masked", "claimed_at", "member_id"}],
+ "page": 1, "has_more": false}
+```
+
+`counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively; an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.

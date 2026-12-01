@@ -17,6 +17,7 @@ from apps.inquiries.api_messenger import owner as messenger_owner_router, public
 from apps.inbox.contacts_owner import router as store_contacts_router
 from apps.inquiries.api_owner import router as inquiries_router
 from apps.meta_ads.api_owner import router as meta_router
+from apps.members.api_distributors import router as member_distributors_router
 from apps.members.api_notices import router as member_notices_router
 from apps.members.api_owner import router as member_recovery_router
 from apps.pack.api_journey import router as pack_journey_router
@@ -55,6 +56,7 @@ api.add_router("", xendit_router)
 api.add_router("", xendit_public_router)
 api.add_router("", pack_owner_router)
 api.add_router("", pack_journey_router)
+api.add_router("", member_distributors_router)
 api.add_router("", member_recovery_router)
 api.add_router("", member_notices_router)
 api.add_router("", training_owner_router)
