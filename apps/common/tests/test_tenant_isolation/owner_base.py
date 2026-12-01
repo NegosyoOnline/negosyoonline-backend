@@ -295,6 +295,7 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/contacts/{contact_id}/"): 204,
     ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/"): 200,
     ("DELETE", "/sites/{site_id}/contacts/groups/{group_id}/"): 204,
+    ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/auto-fill/"): 200,
     # last: a cancelled trial is Billing-only, so every route called after it would answer 403
     ("POST", "/sites/{site_id}/billing/cancel/"): 200,
 }
@@ -352,7 +353,7 @@ def child_variants(template, own, foreign):
 
 
 @override_settings(
-    STORE_CONTACTS_ENABLED=True, BILLING_ENABLED=True, SANTE_SETTINGS_ENABLED=True, SANTE_CATALOG_ENABLED=True,
+    STORE_CONTACTS_ENABLED=True, SANTE_AUTO_GROUPS_ENABLED=True, BILLING_ENABLED=True, SANTE_SETTINGS_ENABLED=True, SANTE_CATALOG_ENABLED=True,
     PAYMENT_METHODS_ENABLED=True, PACK_ENABLED=True, META_EVENTS_ENABLED=True,
     BILLING_USAGE_ENABLED=True, SHOP_ENABLED=True, BILLING_INVOICE_REGISTER_ENABLED=True,
     MEMBERS_ENABLED=True, PACK_SHIPPING_ENABLED=True, BILLING_STATEMENTS_ENABLED=True,
@@ -709,6 +710,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 return {"text": "Fixture,," + number + "\n"}
             if template.endswith("/upload/save/"):
                 return {"text": "Fixture,," + number + "\n", "expected_new": 1}
+            if template.endswith("/auto-fill/"):
+                return {"auto_fill": "member"}
             if "/groups/" in template:
                 return {"name": f"Body group {self.creates}"}
             if method == "PATCH":
