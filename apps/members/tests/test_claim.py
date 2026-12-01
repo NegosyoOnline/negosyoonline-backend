@@ -264,3 +264,20 @@ class CapabilityTests(ClaimCase):
         Member.objects.filter(pk=self.member.pk).update(membership_type="distributor")
         self.member.refresh_from_db()
         self.assertTrue(is_distributor(self.member))
+
+
+class TestDataDeletionReleasesInviteTests(MembersTestCase):
+    def test_deleting_a_claiming_member_releases_the_invite_and_keeps_the_row(self):
+        from django.utils import timezone
+
+        from apps.common.test_data_deletion import delete_member
+        invite = DistributorInvite.objects.create(
+            site=self.site, username="gone1", mobile="+639170000009",
+            claimed_member=self.member, claimed_at=timezone.now(),
+        )
+        counts = delete_member(self.member)
+        self.assertEqual(counts["distributor_invites_released"], 1)
+        invite.refresh_from_db()
+        self.assertIsNone(invite.claimed_member)
+        self.assertIsNone(invite.claimed_at)
+        self.assertFalse(Member.objects.filter(pk=self.member.pk).exists())

@@ -5,7 +5,7 @@ from django.conf import settings
 from django.db.models import Q
 
 from apps.members.models import (
-    Member, MemberAddressEvent, MemberContactAudit, MemberNotification, MemberOrderLog,
+    DistributorInvite, Member, MemberAddressEvent, MemberContactAudit, MemberNotification, MemberOrderLog,
     MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
 )
 from apps.pack.models import PackBuyerNotice, PackOrder, SanteRegistration
@@ -48,6 +48,11 @@ def delete_member(member):
     by_member = {"member": member}
     audits = MemberContactAudit.objects.filter(**by_member)
     counts = {}
+    # A claimed distributor invite points at the member (PROTECT). Release it back to unclaimed, so the
+    # pre-loaded row survives (unclaimed rows are never deleted) and the member can go.
+    counts["distributor_invites_released"] = DistributorInvite.objects.filter(claimed_member=member).update(
+        claimed_member=None, claimed_at=None,
+    )
     for name, queryset in [
         ("member_security_holds", MemberSecurityHold.objects.filter(Q(member=member) | Q(audit__in=audits))),
         ("member_contact_audits", audits),
