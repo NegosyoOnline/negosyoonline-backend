@@ -52,6 +52,19 @@ class AddTests(AddCase):
         self.assertEqual(DistributorInvite.objects.count(), 1)
         self.assertEqual(self.audits("members_distributor_added"), 1)
 
+    def test_add_on_a_claimed_username_is_refused_and_changes_nothing(self):
+        member = Member.objects.create(site=self.site, full_name="Mia", mobile="+639170000009", email="m@x.test",
+                                       membership_type="distributor")
+        invite = DistributorInvite.objects.create(site=self.site, username="mia", mobile="+639170000009", full_name="Mia",
+                                                  claimed_at=timezone.now(), claimed_member=member)
+        body = self.error(self.post(self.add_url(), {**FULL, "username": "MIA", "mobile": "09179990001"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["username"], ["Already claimed by the distributor; not changed."])
+        invite.refresh_from_db(); member.refresh_from_db()
+        self.assertEqual((invite.full_name, invite.rank, invite.sponsor_username, invite.diamond_username, invite.membership_type, invite.mobile),
+                         ("Mia", None, "", "", "distributor", "+639170000009"))
+        self.assertEqual((member.full_name, member.membership_type), ("Mia", "distributor"))
+        self.assertEqual(self.audits("members_distributor_added"), 0)
+
     def test_bad_mobile_rank_type_and_missing_username(self):
         for change, field in (({"mobile": "123"}, "mobile"), ({"rank": "king"}, "rank"), ({"type": "boss"}, "type"),
                               ({"username": ""}, "username")):
@@ -141,8 +154,10 @@ class ImportTests(AddCase):
         self.assertEqual(body["counts"]["refused"], 1)
         self.assertEqual(body["refused"][0]["reason"], "Already claimed by the distributor; it cannot be changed.")
         invite = DistributorInvite.objects.get(username="mia")
-        self.assertEqual((invite.full_name, invite.rank, invite.sponsor_username, invite.membership_type),
-                         ("Mia", None, "", "distributor"))
+        self.assertEqual((invite.full_name, invite.rank, invite.sponsor_username, invite.diamond_username, invite.membership_type),
+                         ("Mia", None, "", "", "distributor"))
+        member.refresh_from_db()
+        self.assertEqual((member.full_name, member.membership_type), ("Mia", "distributor"))
 
     def test_the_old_command_layout_still_works(self):
         body = self.upload("username,mobile,name,email,rank\nold1,09170000031,Old One,old@x.test,Gold ED\nold2,09170000032,,,\n").json()

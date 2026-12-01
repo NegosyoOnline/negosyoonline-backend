@@ -365,8 +365,10 @@ def add_distributor(site, data, actor):
     with transaction.atomic():
         site = Site.objects.select_for_update().get(pk=site.pk)
         taken = {}
-        if DistributorInvite.objects.filter(site=site, username__iexact=got["username"]).exists():
-            taken["username"] = ["This username is already in your list."]
+        existing = DistributorInvite.objects.filter(site=site, username__iexact=got["username"]).first()
+        if existing is not None:
+            taken["username"] = (["Already claimed by the distributor; not changed."] if existing.claimed_at is not None
+                                 else ["This username is already in your list."])
         if DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exists():
             taken["mobile"] = ["This mobile number is already in your list."]
         if taken:
