@@ -260,6 +260,10 @@ def apply_state(site, state, *, now=None):
     registration.activate(order, now)  # T1: the registration starts when the payment is confirmed
     registration.on_payment_verified(order)  # T8
     notices.after_commit(notices.payment_verified_order, order.pk)
+    if order.member_id:  # AUTO-GROUPS (z8uq9mn888): the buyer now has a verified pack; never fails the payment
+        from apps.inbox import auto_groups
+
+        auto_groups.member_changed(order.member)
     return "applied", order.pk
 
 
