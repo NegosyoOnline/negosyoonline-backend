@@ -86,6 +86,7 @@ OWNER_ROUTES = {
     # members (the Subscriber's recovery of a member who lost both contacts)
     ("GET", "/sites/{site_id}/members/"): 200,
     ("GET", "/sites/{site_id}/members/by-order/"): 200,
+    ("GET", "/sites/{site_id}/members/distributors/"): 200,
     ("GET", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
