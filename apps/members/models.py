@@ -13,7 +13,13 @@ VERIFIED, PENDING, UNVERIFIED = "verified", "pending", "unverified"
 MOBILE_STATES = [(VERIFIED, "Verified"), (PENDING, "Pending verification")]
 EMAIL_STATES = [(VERIFIED, "Verified"), (UNVERIFIED, "Not verified"), (PENDING, "Pending verification")]
 ONBOARDING = "onboarding"
-SOURCES = [(ONBOARDING, "Membership Pack order")]  # operator_test waits for HQ and a test site
+DISTRIBUTOR_CLAIM = "distributor_claim"
+SOURCES = [
+    (ONBOARDING, "Membership Pack order"),
+    (DISTRIBUTOR_CLAIM, "Distributor claim"),
+]  # operator_test waits for HQ and a test site
+MEMBER_TYPE, DISTRIBUTOR_TYPE = "member", "distributor"
+MEMBERSHIP_TYPES = [(MEMBER_TYPE, "Member"), (DISTRIBUTOR_TYPE, "Distributor")]
 SIGN_OUT, CONTACT_CHANGE, RECOVERY = "sign_out", "contact_change", "recovery"
 REVOKE_REASONS = [(SIGN_OUT, "Signed out"), (CONTACT_CHANGE, "Contact change"), (RECOVERY, "Recovery")]
 OTP_PURPOSES = [
@@ -21,6 +27,7 @@ OTP_PURPOSES = [
     ("current_proof", "Current contact proof"), ("replacement_proof", "Replacement contact proof"),
     ("onboarding", "Onboarding"), ("cod_confirmation", "COD confirmation"),
     ("withdrawal", "Withdrawal confirmation"), ("payout_destination", "Payout account confirmation"),
+    ("claim", "Distributor claim"),
 ]
 SMS, EMAIL = "sms", "email"
 OTP_CHANNELS = [(SMS, "SMS"), (EMAIL, "Email")]
@@ -55,7 +62,8 @@ class Member(models.Model):
     email_state = models.CharField(max_length=10, choices=EMAIL_STATES, default=PENDING)
     email_verified_at = models.DateTimeField(null=True, blank=True)
     delivery_address = models.JSONField(default=dict, blank=True)  # line, barangay, city, province, zip, landmark
-    source = models.CharField(max_length=16, choices=SOURCES, default=ONBOARDING)
+    source = models.CharField(max_length=24, choices=SOURCES, default=ONBOARDING)
+    membership_type = models.CharField(max_length=12, choices=MEMBERSHIP_TYPES, default=MEMBER_TYPE)
     # Promotional text consent (z8uq9mbreu): a label and a filter only; nothing refuses a text for it.
     promo_sms_ok = models.BooleanField(default=False)
     promo_sms_at = models.DateTimeField(null=True, blank=True)  # when the current value was last set
@@ -357,6 +365,42 @@ class MemberOrderLog(models.Model):
             models.UniqueConstraint(fields=["member", "order_number"], name="members_orderlog_member_number"),
         ]
         indexes = [models.Index(fields=["member", "-ordered_on"], name="members_orderlog_member_date")]
+
+    def __str__(self):
+        return self.public_id
+
+
+def new_invite_id():
+    return new_public_id("dsi")
+
+
+class DistributorInvite(models.Model):
+    """One pre-loaded TWC distributor (ClickUp z8uq9mn1qg): the username and mobile the person must
+    both give to claim a distributor membership on this site. Unclaimed rows never expire and are
+    never deleted (ruling DIST-Q1-Q3). Loaded by `members_import_distributors`; claimed once, by
+    apps/members/claim.py. Personal data: never log the username or mobile."""
+
+    public_id = models.CharField(max_length=40, unique=True, default=new_invite_id, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="distributor_invites")
+    username = models.CharField(max_length=80)  # as given; matched case-insensitively
+    mobile = models.CharField(max_length=13)  # +639XXXXXXXXX
+    full_name = models.CharField(max_length=120, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    claimed_member = models.ForeignKey(
+        Member, null=True, blank=True, on_delete=models.PROTECT, related_name="distributor_invites"
+    )
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        constraints = [
+            models.UniqueConstraint(Lower("username"), "site", name="members_invite_site_username"),
+            models.CheckConstraint(
+                condition=models.Q(mobile__regex=r"^\+639[0-9]{9}$"), name="members_invite_mobile_normalised"
+            ),
+        ]
+        indexes = [models.Index(fields=["site", "mobile"], name="members_invite_site_mobile")]
 
     def __str__(self):
         return self.public_id
