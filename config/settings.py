@@ -450,6 +450,7 @@ INSTALLED_APPS = [
     'apps.storefront',
     'apps.members',
     'apps.training',
+    'apps.education',
     'apps.media_library',
     'apps.pack',
     'apps.shop',
