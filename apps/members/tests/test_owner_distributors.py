@@ -3,6 +3,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.operators.models import OperatorAuditEntry
 from apps.members.models import DistributorInvite, Member
 from apps.sites.models import Site
 from apps.sites.tests.api_base import SitesApiTestCase
@@ -91,7 +92,10 @@ class ListTests(DistributorListCase):
     def test_row_shape_and_masking(self):
         inv = self.invite("maria", name="Maria Santos", claimed=True)
         row = self.data()["distributors"][0]
-        self.assertEqual(set(row), {"username", "name", "mobile_masked", "membership_type", "claimed_at", "member_id"})
+        self.assertEqual(set(row), {"invite_id", "username", "name", "mobile_masked", "membership_type", "claimed_at",
+                                    "member_id", "rank", "rank_label"})
+        self.assertEqual(row["invite_id"], inv.public_id)
+        self.assertEqual((row["rank"], row["rank_label"]), (None, None))
         self.assertEqual(row["mobile_masked"], "+63917***" + inv.mobile[-4:])
         self.assertNotIn(inv.mobile, str(self.data()))
         self.assertEqual(row["member_id"], inv.claimed_member.public_id)
@@ -132,3 +136,87 @@ class ListTests(DistributorListCase):
         self.assertFalse(second["has_more"])
         self.assertEqual(second["page"], 2)
         self.assertEqual(self.data("?page=0")["page"], 1)
+
+
+class RankTests(DistributorListCase):
+    """OWN-1b (z8uq9mn6nz): the Rank field on each row and PATCH .../distributors/{invite_id}/rank/."""
+
+    def rank_url(self, invite, site_id=None):
+        return f"/v1/sites/{site_id or self.site_id}/members/distributors/{invite.public_id}/rank/"
+
+    def events(self):
+        return OperatorAuditEntry.objects.filter(action="members_distributor_rank_changed").count()
+
+    def test_list_carries_the_ladder_and_each_rank(self):
+        DistributorInvite.objects.filter(pk=self.invite("anna").pk).update(rank="gold_ed")
+        self.invite("ben")
+        body = self.data()
+        self.assertEqual([r["code"] for r in body["ranks"]], [
+            "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed"])
+        rows = {r["username"]: r for r in body["distributors"]}
+        self.assertEqual((rows["anna"]["rank"], rows["anna"]["rank_label"]), ("gold_ed", "Gold ED"))
+        self.assertEqual((rows["ben"]["rank"], rows["ben"]["rank_label"]), (None, None))
+
+    def test_claimed_row_reads_rank_from_the_invite(self):
+        inv = self.invite("claimed", claimed=True)
+        DistributorInvite.objects.filter(pk=inv.pk).update(rank="diamond_ed")
+        self.assertEqual(self.data()["distributors"][0]["rank"], "diamond_ed")
+
+    def test_set_returns_the_updated_row_and_audits_once(self):
+        inv = self.invite("anna", name="Anna")
+        response = self.patch(self.rank_url(inv), {"rank": "platinum_ed"})
+        self.assertEqual(response.status_code, 200, response.content)
+        row = response.json()
+        self.assertEqual((row["invite_id"], row["rank"], row["rank_label"]), (inv.public_id, "platinum_ed", "Platinum ED"))
+        self.assertEqual(row["username"], "anna")
+        inv.refresh_from_db()
+        self.assertEqual(inv.rank, "platinum_ed")
+        self.assertEqual(self.events(), 1)
+        self.assertEqual(self.data()["distributors"][0]["rank"], "platinum_ed")
+
+    def test_same_rank_again_writes_no_event(self):
+        inv = self.invite("anna")
+        self.patch(self.rank_url(inv), {"rank": "director"})
+        self.assertEqual(self.patch(self.rank_url(inv), {"rank": "director"}).status_code, 200)
+        self.assertEqual(self.events(), 1)
+
+    def test_clear_to_null(self):
+        inv = self.invite("anna")
+        self.patch(self.rank_url(inv), {"rank": "director"})
+        response = self.patch(self.rank_url(inv), {"rank": None})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()["rank"], response.json()["rank_label"]), (None, None))
+        inv.refresh_from_db()
+        self.assertIsNone(inv.rank)
+        self.assertEqual(self.events(), 2)
+
+    def test_bad_code_is_400_and_changes_nothing(self):
+        inv = self.invite("anna")
+        body = self.error(self.patch(self.rank_url(inv), {"rank": "king"}), 400, "invalid_request")
+        self.assertIn("rank", body["fields"])
+        inv.refresh_from_db()
+        self.assertIsNone(inv.rank)
+        self.assertEqual(self.events(), 0)
+
+    def test_another_sites_invite_and_an_unknown_id_are_404(self):
+        theirs = self.invite("theirs", site=self.ben_site)
+        self.error(self.patch(self.rank_url(theirs), {"rank": "director"}), 404, "not_found")
+        gone = DistributorInvite(public_id="dsi_00000000000000000000")
+        self.error(self.patch(self.rank_url(gone), {"rank": "director"}), 404, "not_found")
+        theirs.refresh_from_db()
+        self.assertIsNone(theirs.rank)
+        self.assertEqual(self.events(), 0)
+
+    def test_non_owner_is_refused(self):
+        inv = self.invite("anna")
+        self.client.cookies.clear()
+        self.assertEqual(self.patch(self.rank_url(inv), {"rank": "director"}).status_code, 401)
+        self.error(self.patch(self.rank_url(inv), {"rank": "director"}, client=self.ben), 404, "not_found")
+        self.error(self.patch(self.rank_url(inv, self.ben_site_id), {"rank": "director"}, client=self.ben), 404, "not_found")
+        inv.refresh_from_db()
+        self.assertIsNone(inv.rank)
+
+    def test_switch_off_is_404(self):
+        inv = self.invite("anna")
+        with override_settings(MEMBERS_ENABLED=False):
+            self.error(self.patch(self.rank_url(inv), {"rank": "director"}), 404, "not_found")

@@ -20,7 +20,7 @@ from apps.catalog.tests.base import FakeMedia, designate, image_file, make_produ
 from apps.invoices import services as invoice_services
 from apps.invoices.tests.test_scans import MemoryScanStore
 from apps.members import recovery
-from apps.members.models import Member, MemberNotice
+from apps.members.models import DistributorInvite, Member, MemberNotice
 from apps.inbox.models import Contact, ContactGroup
 from apps.inquiries.models import InquiryComment, InquiryCommentRule, InquiryConnection, InquiryPost
 from apps.inquiries.tests import base as inquiries_base
@@ -56,6 +56,7 @@ MISSING_CHILD = {
     "product_id": "prod_00000000000000000000",
     "member_id": "mem_00000000000000000000",
     "notice_id": "ntc_00000000000000000000",
+    "invite_id": "dsi_00000000000000000000",
     "course_id": "crs_00000000000000000000",
     "module_id": "mdl_00000000000000000000",
     "lesson_id": "lsn_00000000000000000000",
@@ -87,6 +88,7 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/members/"): 200,
     ("GET", "/sites/{site_id}/members/by-order/"): 200,
     ("GET", "/sites/{site_id}/members/distributors/"): 200,
+    ("PATCH", "/sites/{site_id}/members/distributors/{invite_id}/rank/"): 200,
     ("GET", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
@@ -475,6 +477,11 @@ class TwoOwnersTestCase(SitesApiTestCase):
         )
         return {"contact_id": contact.public_id, "group_id": group.public_id}
 
+    def make_invite(self, site):
+        self.creates += 1
+        return DistributorInvite.objects.create(
+            site=site, username=f"fixture{self.creates}", mobile=f"+639178{self.creates:06d}").public_id
+
     def make_media(self, site, video=False):
         """A media asset of this site: a published image with its file, or (video=True) a draft
         video with its poster and no video file yet."""
@@ -516,6 +523,7 @@ class TwoOwnersTestCase(SitesApiTestCase):
             "product_id": self.product.public_id,
             "member_id": order.member.public_id if not shop else MISSING_CHILD["member_id"],
             "notice_id": MemberNotice.objects.create(site=site, kind="promo", title="Fixture").public_id,
+            "invite_id": self.make_invite(site),
             **self.make_training(site),
             **self.make_media(site),
             **self.make_store_contacts(site),
@@ -555,6 +563,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             ids.update(self.make_children(self.site))
         elif "{account_id}" in template:
             ids["account_id"] = make_payment_account(self.site).public_id
+        if "{invite_id}" in template:  # made anew: a rank change is not undone by the next call
+            ids["invite_id"] = self.make_invite(self.site)
         if "{notice_id}" in template:  # made anew: the delete uses it up
             ids["notice_id"] = MemberNotice.objects.create(site=self.site, kind="promo", title="Fixture").public_id
         if "/training/" in template:  # made anew: the deletes use them up
@@ -682,6 +692,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
         return self.send("post", path, {"check_id": check_id, "new_email": "new-contact@buyer.test"}, client=client)
 
     def body_for(self, method, template):
+        if template.endswith("/rank/"):
+            return {"rank": "gold_ed"}
         if "/contacts/" in template:
             self.creates += 1
             number = f"+639171{self.creates:06d}"
