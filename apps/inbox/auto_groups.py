@@ -175,7 +175,7 @@ def sync_member(member_id, old_contact_id=None):
             contact_id=old_contact_id, contactgroup_id__in=[g.pk for g in linked.values()],
             contact__site=site,
         ).delete()
-    result = status_map.status(member)
+    result = status_map.status(member) if member.mobile_state == "verified" else None  # an unproven number is not placed
     desired = {member.mobile: (member.full_name, result)} if result else {}
     return reconcile(site, desired, mobiles={member.mobile})
 

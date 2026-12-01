@@ -36,7 +36,7 @@ class ServiceTriggerTests(MembersTestCase):
         self.staff = get_user_model().objects.create_user("boss", password="pw", is_staff=True)
 
     def distributor(self, rank=None):
-        Member.objects.filter(pk=self.member.pk).update(membership_type="distributor")
+        Member.objects.filter(pk=self.member.pk).update(membership_type="distributor", mobile_state="verified")
         self.member.refresh_from_db()
         return DistributorInvite.objects.create(
             site=self.site, username="twc_r1", mobile=self.member.mobile, rank=rank, claimed_member=self.member,
@@ -67,11 +67,28 @@ class ServiceTriggerTests(MembersTestCase):
         Member.objects.filter(pk=self.member.pk).update(mobile_state="pending")
         with self.captureOnCommitCallbacks(execute=True):
             auto_groups.member_changed(self.member)
+        self.assertEqual(mobiles(self.groups["distributor"]), set())  # an unproven number is not placed
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
+        self.member.refresh_from_db()
+        with self.captureOnCommitCallbacks(execute=True):
+            auto_groups.member_changed(self.member)
         self.assertEqual(mobiles(self.groups["distributor"]), {old})
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="pending")
+        self.member.refresh_from_db()
         challenge = SimpleNamespace(target="+639179990002", used_at=timezone.now())
         with self.captureOnCommitCallbacks(execute=True):
             services.confirm_pending_mobile(self.site, self.member, challenge)
         self.assertEqual(mobiles(self.groups["distributor"]), {"+639179990002"})
+
+    def test_a_pending_mobile_is_placed_by_neither_the_sync_nor_the_fill(self):
+        Member.objects.filter(pk=self.member.pk).update(membership_type="distributor", mobile_state="pending")
+        self.member.refresh_from_db()
+        DistributorInvite.objects.create(site=self.site, username="twc_p1", mobile=self.member.mobile,
+                                         claimed_member=self.member, claimed_at=timezone.now())
+        with self.captureOnCommitCallbacks(execute=True):
+            auto_groups.member_changed(self.member)
+        auto_groups.reconcile_site(self.site)
+        self.assertFalse(Contact.objects.exists())
 
     def test_a_self_service_mobile_change_moves_the_number(self):
         old = self.member.mobile

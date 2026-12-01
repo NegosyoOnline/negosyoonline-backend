@@ -2,7 +2,9 @@
 store's Members group, after the commit. A pending or rejected order does not."""
 from django.test import override_settings
 
+from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
+from apps.members.models import Member
 from apps.pack import constants as C, review
 from apps.pack.tests.test_member_pack import MemberPackCase
 from apps.pack.tests.xendit_base import XenditPackCase
@@ -21,6 +23,7 @@ class BankProofTests(MemberPackCase):
         self.assertFalse(Contact.objects.exists())
         self.reject()
         self.assertFalse(Contact.objects.exists())
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")  # the buyer proved the number
         with self.captureOnCommitCallbacks(execute=True):
             review.approve(self.owner, self.site, self.order.pk, state_version=self.order.state_version)
         self.assertEqual(set(Contact.objects.filter(groups=group).values_list("mobile", flat=True)), {self.member.mobile})
@@ -28,6 +31,7 @@ class BankProofTests(MemberPackCase):
 
     def test_off_nothing_happens(self):
         members_group(self.site)
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
         with override_settings(SANTE_AUTO_GROUPS_ENABLED=False), self.captureOnCommitCallbacks(execute=True):
             review.approve(self.owner, self.site, self.order.pk, state_version=self.order.state_version)
         self.assertFalse(Contact.objects.exists())
@@ -45,5 +49,10 @@ class XenditPaidTests(XenditPackCase):
         self.assertEqual(response.status_code, 200, response.content)
         order.refresh_from_db()
         self.assertEqual(order.payment_status, C.VERIFIED)
+        self.assertFalse(Contact.objects.exists())  # the number is not proven yet: nobody is placed
+        Member.objects.filter(pk=order.member_id).update(mobile_state="verified")
+        order.member.refresh_from_db()
+        with self.captureOnCommitCallbacks(execute=True):
+            auto_groups.member_changed(order.member)  # what confirming the number does
         self.assertEqual(
             set(Contact.objects.filter(groups=group).values_list("mobile", flat=True)), {order.member.mobile})

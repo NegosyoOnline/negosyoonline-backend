@@ -60,7 +60,7 @@ def statuses_for_site(site):
     packs = set(PackOrder.objects.filter(site=site, member__isnull=False, benefits_active_at__isnull=False)
                 .values_list("member_id", flat=True))
     found = {}
-    for pk, mobile, name, kind in Member.objects.filter(site=site).values_list(
+    for pk, mobile, name, kind in Member.objects.filter(site=site, mobile_state="verified").values_list(
             "pk", "mobile", "full_name", "membership_type").iterator(chunk_size=1000):
         result = status_of(kind, ranks.get(pk), pk in packs)
         if result:
