@@ -17,12 +17,13 @@ from apps.common.tests.test_tenant_isolation.owner_base import (
 )
 
 NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
-# What the guard expects from the URLconf today (12 + 18 + 2 + 10 + 7 + 13 + 10 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 12 = 188). The
+# What the guard expects from the URLconf today (12 + 18 + 2 + 10 + 7 + 13 + 10 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 12 + 7 = 195). The
 # "sites" count includes the 5 member-recovery routes under /sites/{site_id}/members/.
 EXPECTED_COUNTS = {
     "sites": 12, "billing": 18, "sante": 2, "catalog": 10, "payments": 7, "pack_owner": 13,
     "shop_owner": 10, "meta_ads": 4, "inquiries": 45, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 12,
+    "education": 7,
 }
 
 
@@ -45,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 188)
+        self.assertEqual(len(OWNER_ROUTES), 195)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -93,6 +94,8 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("DELETE", "/sites/{site_id}/member-notices/{notice_id}/"),
             ("DELETE", "/sites/{site_id}/member-notices/{notice_id}/image/"),
             ("DELETE", "/sites/{site_id}/payment-methods/accounts/{account_id}/"),
+            ("DELETE", "/sites/{site_id}/product-articles/{article_id}/"),
+            ("DELETE", "/sites/{site_id}/product-articles/{article_id}/cover/"),
             ("DELETE", "/sites/{site_id}/training/courses/{course_id}/"),
             ("DELETE", "/sites/{site_id}/training/courses/{course_id}/image/"),
             ("DELETE", "/sites/{site_id}/training/lessons/{lesson_id}/"),
@@ -122,6 +125,7 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("PATCH", "/sites/{site_id}/contacts/{contact_id}/"),
             ("PATCH", "/sites/{site_id}/media/{asset_id}/"),
             ("PATCH", "/sites/{site_id}/member-notices/{notice_id}/"),
+            ("PATCH", "/sites/{site_id}/product-articles/{article_id}/"),
             ("PATCH", "/sites/{site_id}/training/courses/{course_id}/"),
             ("PATCH", "/sites/{site_id}/training/lessons/{lesson_id}/"),
             ("PATCH", "/sites/{site_id}/training/live/{live_id}/"),
@@ -150,6 +154,8 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"),
             ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"),
             ("POST", "/sites/{site_id}/payment-methods/accounts/{account_id}/"),
+            ("POST", "/sites/{site_id}/product-articles/{article_id}/cover/"),
+            ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"),
             ("POST", "/sites/{site_id}/shop/orders/{order_id}/cancel/"),
             ("POST", "/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/"),
             ("POST", "/sites/{site_id}/shop/orders/{order_id}/deliver/"),
