@@ -161,10 +161,6 @@ PROMO_SMS_CONSENT_ENABLED = os.environ.get("PROMO_SMS_CONSENT_ENABLED", "").stri
 # phone. Works only while INQUIRY_SMS_ENABLED, SMS_GATEWAY_ENABLED and SMS_SITE_LINES_ENABLED are on
 # too. Off, the routes answer 404 and the poll queues nothing for a batch. Off by default.
 STORE_BULK_SMS_ENABLED = os.environ.get("STORE_BULK_SMS_ENABLED", "").strip() == "1"
-# DISTRIBUTOR-SMS (z8uq9mn1r8): "1" opens the member SMS routes (/storefront/v1/member/sms/) to a Santé
-# member of type distributor: own contacts, groups, compose, inbox, bulk and schedule, sent on the Santé site's own
-# line. Works only while the store text and bulk switches are on too. Off, every route answers 404. Off by default.
-DISTRIBUTOR_SMS_ENABLED = os.environ.get("DISTRIBUTOR_SMS_ENABLED", "").strip() == "1"
 # Account-side retention. "1" lets its rules delete and blank. Off, a run of them touches
 # nothing; only the dry run counts.
 RETENTION_ENABLED = os.environ.get("RETENTION_ENABLED", "").strip() == "1"
@@ -325,7 +321,9 @@ MEMBERS_ENABLED = os.environ.get("MEMBERS_ENABLED", "").strip() == "1"
 # Off, they answer the 404 of an unknown site. Needs MEMBERS_ENABLED.
 DISTRIBUTOR_CLAIM_ENABLED = os.environ.get("DISTRIBUTOR_CLAIM_ENABLED", "").strip() == "1"
 # Distributor SMS Marketing (z8uq9mn1qg): "1" lets the member `me` answer say a distributor may use SMS
-# marketing (capabilities.sms_marketing). Read only there; the SMS routes themselves are BE-2's. Needs MEMBERS_ENABLED.
+# marketing (capabilities.sms_marketing) and opens the member SMS routes (/storefront/v1/member/sms/, z8uq9mn1r8):
+# own contacts, groups, compose, inbox, bulk and schedule on the Santé site's own line. Off, they answer 404. Needs
+# MEMBERS_ENABLED and the store text and bulk switches (INQUIRY_SMS_ENABLED, SMS_GATEWAY_ENABLED, STORE_BULK_SMS_ENABLED).
 DISTRIBUTOR_SMS_ENABLED = os.environ.get("DISTRIBUTOR_SMS_ENABLED", "").strip() == "1"
 # The Santé Membership Pack checkout (apps/pack): the contact, duplicate-check and place-order
 # routes of the storefront surface, with bank-transfer proof. "1" turns on its three routes. Off,
