@@ -82,3 +82,45 @@ See `docs/runbooks/retention.md`: the `expired_member_sessions` and `expired_mem
 4. Set `MEMBERS_ENABLED=1`. The same call now answers `401 member_session_invalid` for a made-up token.
 
 To go back, unset `MEMBERS_ENABLED`; the tables and their rows stay. See the warning in the retention runbook before leaving it off after real members exist.
+
+## Distributor claim (ClickUp z8uq9mn1qg, BE-1)
+
+Santé has two membership types: `member` (Membership Pack buyers, the default) and `distributor`. Existing TWC distributors are pre-loaded as invites (`DistributorInvite`: site, TWC `username`, `mobile`, optional `full_name` and `email`, `claimed_at`, `claimed_member`). A person claims their invite by giving the exact username and mobile, proving the mobile with a text code, confirming their name and giving an email. Code: `apps/members/claim.py`, routes in `apps/members/api.py`, helper `apps.members.types.is_distributor(member)`. Rulings: DIST-Q1-Q3 (distributors only; unclaimed rows never expire and are never deleted; no extra consent step).
+
+### Switches (both default off; system checks `members.E001`/`E002` need `MEMBERS_ENABLED`)
+
+| Name | Meaning |
+|---|---|
+| `DISTRIBUTOR_CLAIM_ENABLED` | `1` turns on the five claim routes (`status`, `request`, `resend`, `verify`, `finish`). Off: every claim route answers the 404 of an unknown site and no claim row is read. |
+| `DISTRIBUTOR_SMS_ENABLED` | Read only by the `capabilities.sms_marketing` field of the member answer (true only for a distributor while on). BE-2's SMS routes check the same switch and `is_distributor`. |
+
+### Claim routes
+
+All `POST`, JSON, storefront bearer secret, `Cache-Control: no-store`, no cookie. Every body carries `host`, `visitor_ip` and `binding` (16 to 200 characters, the same browser binding as sign-in). Under `/storefront/v1/member/claim/`.
+
+| Route | Extra body | Answer |
+|---|---|---|
+| `status/` | none (only `host`) | `200 {"enabled": true}`; `404` while the switch is off. Sends nothing, writes nothing, counts toward no limit. For showing the "Activate your account" link. |
+| `request/` | `username`, `mobile` (any `09...`/`+639...` form) | `200 {"step": "code", "message": "If these details match an invited distributor, we sent a code to the mobile number."}` for **every** outcome (match, wrong username, wrong mobile, unknown, already claimed). A code goes by SMS to the invite's mobile only on an exact match (username case-insensitive, mobile normalised) with an unclaimed invite; every other input writes a decoy challenge and sends nothing. Padded to 1.5 s like sign-in. |
+| `resend/` | none | the same answer. A decoy stays a decoy; a real code is sent again (same code inside its 10 minutes). |
+| `verify/` | `code` (6 digits) | `200 {"ticket": str, "full_name": str, "email": str}`. `full_name` and `email` are the invite's (either may be `""`), to prefill the finish step. The ticket is valid 15 minutes, only with the same `binding`. Nobody is signed in yet. |
+| `finish/` | `ticket`, `full_name` (1 to 120), `email` | `200 {"token": str, "member": {...}}` exactly like sign-in `verify` (the token is shown once). |
+
+Errors: `404 not_found` (switch off, unknown or non-Santé host, `MEMBERS_ENABLED` off); `400 invalid_request` with `fields` (blank or too long username, malformed mobile, blank name, bad email); `429 rate_limited` (3 sends per 10 minutes and 10 per 24 hours per mobile, 60-second resend wait, per-IP limits); `503 sms_paused` "Please try again shortly." at the SMS ceiling, `503 sms_unavailable` with no SMS gateway (the same for every input, decided before any lookup); `400 wrong_code`, `code_burned` (5 wrong guesses), `code_expired` (also a bad or foreign ticket or binding); `422 claim_refused` at finish: the invite was claimed already, or the mobile or email is in use on another live Site, or the email is taken on this Site. It never says which field.
+
+`finish` does everything in one transaction under the Site lock: it creates the Member (type `distributor`, source `distributor_claim`, mobile verified by the code, email `pending`, so the first sign-in code to it verifies it), or, if a Member of this Site already has that mobile, switches that Member to `distributor` (name, email and orders are kept; the email typed is ignored), marks the invite claimed, and opens a 30-day member session. A claimed row can never be claimed again.
+
+### Member answers
+
+`member` objects (sign-in `verify`, claim `finish`, `me/`) now also carry `membership_type` (`"member"` or `"distributor"`) and `capabilities: {"sms_marketing": bool}` (true only for a distributor while `DISTRIBUTOR_SMS_ENABLED` is on). The owner members API row (`/v1/sites/{site_id}/members/...`) carries `membership_type`.
+
+### Loading the list: `members_import_distributors`
+
+```
+manage.py members_import_distributors --site SITE_PUBLIC_ID --file /path/outside/the/repo/list.csv            # dry run (default)
+manage.py members_import_distributors --site SITE_PUBLIC_ID --file ... --apply --operator STAFF_USERNAME
+```
+
+CSV columns in order: `username`, `mobile`, `name` (optional), `email` (optional); a first line starting `username` is a header. Refuses a file inside the repository work tree and a site that is not a Santé site. The dry run does the whole run in a transaction and rolls it back. Upserts by (site, lower(username)); never touches a claimed row; a re-run reports every row `unchanged`. An invalid email is reported (`invalid_email`) and the row is imported without it. It prints counts (`new`, `updated`, `unchanged`, `already_claimed`, `invalid_mobile`, `invalid_row`, `duplicate_in_file`, `mobile_used_by_another_invite`, `invalid_email`) and rejected line numbers, never a name, username, mobile or email. `--apply` writes one `members_distributors_imported` audit entry with the counts and the operator. The list file is never committed. **Production import only on Coach Ed's explicit OK after the dry-run counts.** Staging: fake rows only.
+
+Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`, adds the `claim` code purpose and the `DistributorInvite` table) is additive; apply it on an environment before turning either switch on there.
