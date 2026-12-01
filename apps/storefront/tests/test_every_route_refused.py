@@ -37,6 +37,7 @@ def routes():
     PACK_ENABLED=True, MEMBERS_ENABLED=True, SHOP_ENABLED=True, META_EVENTS_ENABLED=True,
     SANTE_CATALOG_ENABLED=True, PAYMENT_METHODS_ENABLED=True, SANTE_AGREEMENT_ENABLED=True,
     INQUIRIES_ENABLED=True, INQUIRY_WEBCHAT_ENABLED=True,  # so the chat routes are walked too
+    DISTRIBUTOR_SMS_ENABLED=True,  # so the member SMS routes are walked too (a served host answers 401 with no session)
 )
 class EveryRouteRefusedTests(SurfaceTestCase):
     def ask(self, method, path, host):

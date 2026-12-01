@@ -62,7 +62,11 @@ def run(site, *orders, flags=(), actor=None):
     call_command("pack_delete_test_order", *args, *flags, stdout=out)
     return out.getvalue()
 
-RELEASED = {"members.DistributorInvite"}
+RELEASED = {"members.DistributorInvite"} | {
+    # a distributor's own SMS Marketing rows: delete_member removes them (test_data_deletion._distributor_sms_rows)
+    "inbox.Contact", "inbox.ContactGroup", "inquiries.InquiryConversation", "inquiries.InquiryReply",
+    "inquiries.InquiryMessage", "inquiries.InquirySmsOptOut", "notifications.StoreBulkBatch", "notifications.StoreBulkRecipient",
+}
 
 
 def snapshot():
