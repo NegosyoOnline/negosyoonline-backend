@@ -55,16 +55,11 @@ class MapCase(base.OwnerCase):
             idempotency_key=f"auto-{MapCase.n}", benefits_active_at=timezone.now() if verified else None,
         )
 
-    def link(self, name, status, base_url=None):
-        group = self.group(name, base=base_url)
-        response = self.send("patch", (base_url or self.base) + f"groups/{group['id']}/auto-fill/", {"auto_fill": status})
-        self.assertEqual(response.status_code, 200, response.content)
-        return group["id"]
-
-    def four(self):
-        return {s: self.link(label, s) for s, label in
-                (("member", "Members"), ("distributor", "Distributors"),
-                 ("executive_director", "Executive Directors"), ("diamond_ed", "Diamond ED"))}
+    def four(self, site=None):
+        """The store's four built-in groups, made the way a first listing makes them: {status: public id}."""
+        site = site or self.site
+        auto_groups.ensure_builtin(site)
+        return {g.auto_fill: g.public_id for g in ContactGroup.objects.filter(owner_kind="site", site=site).exclude(auto_fill="")}
 
     def mobiles_in(self, public_id):
         return set(Contact.objects.filter(groups__public_id=public_id).values_list("mobile", flat=True))
@@ -170,12 +165,13 @@ class SyncTests(MapCase):
         self.assertEqual(self.mobiles_in(other["id"]), {member.mobile})
         self.assertEqual(self.mobiles_in(groups["member"]), {member.mobile})
 
-    def test_a_status_with_no_linked_group_puts_the_person_nowhere(self):
-        only_members = self.link("Members", "member")
-        dist = self.member(kind="distributor")
-        self.run_changed(dist)
-        self.assertEqual(self.mobiles_in(only_members), set())
-        self.assertFalse(Contact.objects.filter(mobile=dist.mobile).exists())
+    def test_a_first_member_event_makes_the_built_in_groups_itself(self):
+        member = self.member(pack=True)
+        self.assertFalse(ContactGroup.objects.exclude(auto_fill="").exists())
+        self.run_changed(member)
+        groups = {g.auto_fill: g for g in ContactGroup.objects.filter(site=self.site).exclude(auto_fill="")}
+        self.assertEqual(set(groups), set(status_map.STATUSES))
+        self.assertEqual(self.mobiles_in(groups["member"].public_id), {member.mobile})
 
     def test_a_mobile_change_moves_the_old_number_out_and_the_new_one_in(self):
         groups = self.four()
@@ -200,16 +196,12 @@ class SyncTests(MapCase):
         groups = self.four()
         ben, ben_base, ben_site = self.ben_site()
         stranger = self.member("Sam Other", pack=True, site=ben_site)
-        self.run_changed(stranger)  # Ben has no linked group: nothing is made, and nothing reaches Ana's store
-        self.assertFalse(Contact.objects.filter(mobile=stranger.mobile).exists())
-        self.assertEqual(self.mobiles_in(groups["member"]), set())
-        theirs = self.post(ben_base + "groups/", {"name": "Theirs"}, client=ben).json()
-        with self.captureOnCommitCallbacks(execute=True):
-            linked = self.send("patch", ben_base + f"groups/{theirs['id']}/auto-fill/", {"auto_fill": "member"}, client=ben)
-        self.assertEqual(linked.status_code, 200, linked.content)
-        self.assertEqual(self.mobiles_in(theirs["id"]), {stranger.mobile})
-        self.assertEqual(self.mobiles_in(groups["member"]), set())  # Ana's Members group gains nothing from Ben's store
+        self.run_changed(stranger)  # lands in Ben's own built-in Members group, never in Ana's
         self.assertEqual(Contact.objects.get(mobile=stranger.mobile).site, ben_site)
+        self.assertEqual(self.mobiles_in(groups["member"]), set())
+        theirs = ContactGroup.objects.get(site=ben_site, auto_fill="member")
+        self.assertEqual(self.mobiles_in(theirs.public_id), {stranger.mobile})
+        self.assertNotEqual(theirs.pk, ContactGroup.objects.get(public_id=groups["member"]).pk)
 
     def test_a_deleted_member_makes_the_task_a_no_op(self):
         self.four()
@@ -250,94 +242,126 @@ class SyncTests(MapCase):
 
 
 @on
-class LinkTests(MapCase):
-    def test_linking_fills_the_group_replacing_its_contacts(self):
-        member = self.member(pack=True)
-        dist = self.member(kind="distributor")
-        stray = self.add(base.ANA)
-        group = self.group("Members")
-        ContactGroup.objects.get(public_id=group["id"]).contacts.add(Contact.objects.get(public_id=stray["id"]))
-        self.link_to(group["id"], "member")
-        self.assertEqual(self.mobiles_in(group["id"]), {member.mobile})
-        self.assertFalse(Contact.objects.filter(mobile=dist.mobile).exists())  # no linked Distributors group yet
-        self.assertTrue(Contact.objects.filter(public_id=stray["id"]).exists())  # the contact itself stays
+class BuiltinTests(MapCase):
+    LABELS = ["Members", "Distributors", "Executive Directors", "Diamond EDs"]
 
-    def link_to(self, group_id, status):
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.send("patch", self.base + f"groups/{group_id}/auto-fill/", {"auto_fill": status})
+    def listed(self, **kw):
+        response = self.get(self.base + "groups/", **kw)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
-    def test_the_row_carries_the_fields_and_the_list_too(self):
+    def test_a_first_listing_makes_the_four_in_funnel_order_then_the_owners_own(self):
+        self.group("Zebra club")
+        self.group("Apple club")
+        rows = self.listed()
+        self.assertEqual([r["name"] for r in rows], self.LABELS + ["Apple club", "Zebra club"])
+        self.assertEqual([r["builtin"] for r in rows], [True] * 4 + [False] * 2)
+        for row in rows:
+            self.assertNotIn("auto_fill", row)
+            self.assertNotIn("auto_fill_label", row)
+        self.assertEqual(self.listed(), rows)  # a second listing changes nothing
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 6)
+
+    def test_a_new_group_made_by_the_owner_is_not_built_in(self):
+        row = self.group("Mine")
+        self.assertIs(row["builtin"], False)
+
+    def test_takeover_ignores_case_and_spaces_and_makes_no_duplicates(self):
+        old = {name: self.group(name) for name in ("  members ", "DISTRIBUTORS", "executive   directors", "Diamond ED")}
+        ids = {ContactGroup.objects.get(public_id=g["id"]).pk for g in old.values()}
+        rows = self.listed()
+        self.assertEqual([r["name"] for r in rows], self.LABELS)
+        self.assertEqual({r["id"] for r in rows}, {g["id"] for g in old.values()})  # the same four rows, not new ones
+        self.assertEqual({ContactGroup.objects.get(public_id=r["id"]).pk for r in rows}, ids)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 4)
+        self.assertEqual(
+            [ContactGroup.objects.get(public_id=r["id"]).auto_fill for r in rows],
+            ["member", "distributor", "executive_director", "diamond_ed"],
+        )
+
+    def test_diamond_eds_wins_over_diamond_ed_and_the_other_stays_plain(self):
+        keep = self.group("Diamond EDs")
+        other = self.group("diamond ed")
+        rows = self.listed()
+        self.assertEqual(rows[3]["id"], keep["id"])
+        self.assertEqual(self.group_row(rows, other["id"])["builtin"], False)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 5)
+
+    def group_row(self, rows, public_id):
+        return next(r for r in rows if r["id"] == public_id)
+
+    def test_a_taken_over_group_keeps_its_people_and_is_then_reconciled(self):
         group = self.group("Members")
-        row = self.link_to(group["id"], "member")
-        self.assertEqual((row["auto_fill"], row["auto_fill_label"]), ("member", "Members"))
-        listed = self.get(self.base + "groups/").json()
-        self.assertEqual([(g["auto_fill"], g["auto_fill_label"]) for g in listed], [("member", "Members")])
-        plain = self.group("Plain")
-        self.assertEqual(self.get(self.base + "groups/").json()[1]["auto_fill"], "")
-        self.assertNotIn("auto_fill", plain)
-
-    def test_labels(self):
-        for status, label in (("member", "Members"), ("distributor", "Distributors"),
-                              ("executive_director", "Executive Directors"), ("diamond_ed", "Diamond ED")):
-            g = self.group(f"G {status}")
-            self.assertEqual(self.link_to(g["id"], status)["auto_fill_label"], label)
-
-    def test_a_taken_status_is_409_and_turning_it_off_frees_it(self):
-        first, second = self.group("Distributors"), self.group("Dist 2")
-        self.link_to(first["id"], "distributor")
-        response = self.send("patch", self.base + f"groups/{second['id']}/auto-fill/", {"auto_fill": "distributor"})
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["error"]["code"], "auto_fill_taken")
-        self.assertIn("Distributors already fills Distributors", response.json()["error"]["message"])
-        self.link_to(first["id"], "")
-        self.link_to(second["id"], "distributor")
-
-    def test_same_value_is_a_no_op_and_an_unknown_value_is_400(self):
-        group = self.group("Members")
-        self.link_to(group["id"], "member")
-        self.link_to(group["id"], "member")
-        response = self.send("patch", self.base + f"groups/{group['id']}/auto-fill/", {"auto_fill": "vip"})
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["error"]["code"], "invalid_request")
-        extra = self.send("patch", self.base + f"groups/{group['id']}/auto-fill/", {"auto_fill": "", "x": 1})
-        self.assertEqual(extra.status_code, 400)
-
-    def test_unlinking_keeps_the_contacts_as_ordinary_members(self):
+        stray = self.add(base.ANA)
+        ContactGroup.objects.get(public_id=group["id"]).contacts.add(Contact.objects.get(public_id=stray["id"]))
         member = self.member(pack=True)
-        group = self.group("Members")
-        self.link_to(group["id"], "member")
-        self.assertEqual(self.mobiles_in(group["id"]), {member.mobile})
-        self.link_to(group["id"], "")
-        self.assertEqual(self.mobiles_in(group["id"]), {member.mobile})
-        self.run_changed(self.member(pack=True))  # nothing linked: nothing moves
-        self.assertEqual(self.mobiles_in(group["id"]), {member.mobile})
-        added = self.send("post", self.base, {**base.BEN, "groups": [group["id"]]})
-        self.assertEqual(added.status_code, 201)  # manual editing is back
+        with self.captureOnCommitCallbacks(execute=True):
+            self.listed()
+        self.assertEqual(self.mobiles_in(group["id"]), {member.mobile})  # the stray is out, the member is in
+        self.assertTrue(Contact.objects.filter(public_id=stray["id"]).exists())
 
-    def test_another_stores_group_is_404_and_non_site_groups_cannot_carry_it(self):
-        ben, ben_base, _ = self.ben_site()
-        theirs = self.post(ben_base + "groups/", {"name": "Theirs"}, client=ben).json()
-        response = self.send("patch", self.base + f"groups/{theirs['id']}/auto-fill/", {"auto_fill": "member"})
-        self.assertEqual(response.status_code, 404)
+    def test_running_it_twice_changes_nothing(self):
+        self.group("Members")
+        self.assertTrue(auto_groups.ensure_builtin(self.site))
+        before = sorted(ContactGroup.objects.values_list("pk", "name", "auto_fill"))
+        self.assertFalse(auto_groups.ensure_builtin(self.site))
+        self.assertEqual(sorted(ContactGroup.objects.values_list("pk", "name", "auto_fill")), before)
+
+    def test_a_lost_race_is_not_an_error(self):
+        from django.db import IntegrityError
+
+        with mock.patch.object(ContactGroup.objects, "create", side_effect=IntegrityError("taken")):
+            self.assertFalse(auto_groups.ensure_builtin(self.site))
+
+    def test_a_listing_that_made_groups_queues_one_fill(self):
+        member = self.member(pack=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.listed()
+        self.assertEqual(self.mobiles_in(ContactGroup.objects.get(site=self.site, auto_fill="member").public_id), {member.mobile})
+
+    def test_a_rank_change_moves_the_person_between_built_ins(self):
+        groups = self.four()
+        member = self.member(kind="distributor", rank="director")
+        self.run_changed(member)
+        self.assertEqual(self.mobiles_in(groups["distributor"]), {member.mobile})
+        DistributorInvite.objects.filter(claimed_member=member).update(rank="gold_ed")
+        self.run_changed(member)
+        self.assertEqual(self.mobiles_in(groups["distributor"]), set())
+        self.assertEqual(self.mobiles_in(groups["executive_director"]), {member.mobile})
+
+    def test_the_nightly_pass_makes_the_groups_for_every_store(self):
+        ben, _, ben_site = self.ben_site()
+        auto_groups.reconcile_all()
+        for site in (self.site, ben_site):
+            self.assertEqual(ContactGroup.objects.filter(site=site).exclude(auto_fill="").count(), 4)
+
+    def test_one_stores_groups_are_not_shared_with_another(self):
+        ben, ben_base, ben_site = self.ben_site()
+        mine = {r["id"] for r in self.listed()}
+        theirs = {r["id"] for r in self.get(ben_base + "groups/", client=ben).json()}
+        self.assertEqual(len(theirs), 4)
+        self.assertFalse(mine & theirs)
+        self.assertEqual(self.send("patch", self.base + f"groups/{next(iter(theirs))}/", {"name": "X"}).status_code, 404)
+
+    def test_a_non_santé_row_cannot_carry_a_built_in_marker(self):
         from django.db import IntegrityError, transaction
-        for kwargs in ({"owner_kind": "hq"},):
-            with self.assertRaises(IntegrityError), transaction.atomic():
-                ContactGroup.objects.create(name="Bad", auto_fill="member", **kwargs)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ContactGroup.objects.create(name="Bad", auto_fill="member", owner_kind="hq")
 
     def test_signed_out_is_refused(self):
-        group = self.group("Members")
         self.client.cookies.clear()
-        response = self.send("patch", self.base + f"groups/{group['id']}/auto-fill/", {"auto_fill": "member"})
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.get(self.base + "groups/").status_code, 401)
+
+    def test_the_auto_fill_route_is_gone(self):
+        group = self.group("Members")
+        self.assertIn(self.send("patch", self.base + f"groups/{group['id']}/auto-fill/", {"auto_fill": "member"}).status_code, (404, 405))
 
 
 @on
 class BlockTests(MapCase):
     def setUp(self):
         super().setUp()
-        self.gid = self.link("Members", "member")
+        self.gid = self.four()["member"]
         self.plain = self.group("Regulars")["id"]
         self.contact = self.add({**base.ANA, "groups": [self.plain]})
 
@@ -381,36 +405,38 @@ class BlockTests(MapCase):
             self.assertBlocked(self.send("post", self.base + path, body))
         self.assertFalse(Contact.objects.filter(mobile="+639170000555").exists())
 
-    def test_removing_a_linked_group_says_turn_off_auto_fill_first(self):
-        self.assertBlocked(self.send("delete", self.base + f"groups/{self.gid}/"), "Turn off Auto-fill first.")
+    def test_deleting_a_built_in_is_refused_with_clear_text(self):
+        self.assertBlocked(self.send("delete", self.base + f"groups/{self.gid}/"), "You can't delete it.")
         self.assertTrue(ContactGroup.objects.filter(public_id=self.gid).exists())
 
-    def test_deleting_a_contact_in_a_linked_group_is_refused(self):
+    def test_renaming_a_built_in_is_refused(self):
+        self.assertBlocked(self.send("patch", self.base + f"groups/{self.gid}/", {"name": "Our Members"}), "You can't rename it.")
+        self.assertEqual(ContactGroup.objects.get(public_id=self.gid).name, "Members")
+
+    def test_deleting_a_contact_in_a_built_in_is_refused(self):
         member = self.member(pack=True)
         auto = Contact.objects.create(
             owner_kind="site", site=self.site, first_name="Auto", mobile=member.mobile, created_by_account=self.site.account)
         auto.groups.add(ContactGroup.objects.get(public_id=self.gid))
-        self.assertBlocked(self.send("delete", self.base + auto.public_id + "/"), "Turn off Auto-fill first.")
+        response = self.send("delete", self.base + auto.public_id + "/")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "auto_group"))
         self.assertTrue(Contact.objects.filter(pk=auto.pk).exists())
         self.assertEqual(self.send("delete", self.base + self.contact["id"] + "/").status_code, 204)  # an ordinary one
 
-    def test_rename_is_allowed(self):
-        response = self.send("patch", self.base + f"groups/{self.gid}/", {"name": "Our Members"})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["auto_fill"], "member")
-
-    def test_after_unlinking_everything_works_again(self):
-        self.send("patch", self.base + f"groups/{self.gid}/auto-fill/", {"auto_fill": ""})
-        self.assertEqual(self.send("post", self.base, {**base.BEN, "groups": [self.gid]}).status_code, 201)
-        self.assertEqual(self.send("delete", self.base + f"groups/{self.gid}/").status_code, 204)
+    def test_an_owner_group_can_still_be_renamed_and_deleted(self):
+        response = self.send("patch", self.base + f"groups/{self.plain}/", {"name": "Our Regulars"})
+        self.assertEqual((response.status_code, response.json()["builtin"]), (200, False))
+        self.assertEqual(self.send("delete", self.base + f"groups/{self.plain}/").status_code, 204)
 
 
 class SwitchOffTests(MapCase):
-    def test_off_the_endpoint_is_404_the_fields_are_absent_and_hooks_do_nothing(self):
+    def test_off_nothing_is_made_the_flag_is_absent_and_hooks_do_nothing(self):
         group = self.group("Members")
-        self.assertEqual(self.send("patch", self.base + f"groups/{group['id']}/auto-fill/", {"auto_fill": "member"}).status_code, 404)
         self.assertEqual(self.get(self.base + "groups/").json(), [{"id": group["id"], "name": "Members", "count": 0}])
+        self.assertFalse(auto_groups.ensure_builtin(self.site))
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 1)
         ContactGroup.objects.filter(public_id=group["id"]).update(auto_fill="member")
+        self.assertEqual(self.send("patch", self.base + f"groups/{group['id']}/", {"name": "Our Members"}).status_code, 200)  # plain
         member = self.member(pack=True)
         self.run_changed(member)
         self.assertFalse(Contact.objects.filter(mobile=member.mobile).exists())

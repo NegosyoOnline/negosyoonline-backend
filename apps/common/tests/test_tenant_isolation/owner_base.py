@@ -295,7 +295,6 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/contacts/{contact_id}/"): 204,
     ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/"): 200,
     ("DELETE", "/sites/{site_id}/contacts/groups/{group_id}/"): 204,
-    ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/auto-fill/"): 200,
     ("GET", "/sites/{site_id}/contacts/{contact_id}/rank/"): 200,
     ("PATCH", "/sites/{site_id}/contacts/{contact_id}/rank/"): 200,
     # last: a cancelled trial is Billing-only, so every route called after it would answer 403
@@ -714,8 +713,6 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 return {"text": "Fixture,," + number + "\n"}
             if template.endswith("/upload/save/"):
                 return {"text": "Fixture,," + number + "\n", "expected_new": 1}
-            if template.endswith("/auto-fill/"):
-                return {"auto_fill": "member"}
             if "/groups/" in template:
                 return {"name": f"Body group {self.creates}"}
             if method == "PATCH":

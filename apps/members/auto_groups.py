@@ -25,7 +25,7 @@ STATUS_BY_RANK = {
 }
 STATUSES = (MEMBER, DISTRIBUTOR, EXECUTIVE_DIRECTOR, DIAMOND_ED)
 LABELS = {
-    MEMBER: "Members", DISTRIBUTOR: "Distributors", EXECUTIVE_DIRECTOR: "Executive Directors", DIAMOND_ED: "Diamond ED",
+    MEMBER: "Members", DISTRIBUTOR: "Distributors", EXECUTIVE_DIRECTOR: "Executive Directors", DIAMOND_ED: "Diamond EDs",
 }
 
 

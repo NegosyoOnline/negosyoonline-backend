@@ -11,11 +11,13 @@
                                         no Santé distributor of the site (z8uq9mn888). GET .../{id}/ also carries `sante_rank`
                                         (that block, or null)
     DELETE .../{id}/                    -> 204
-    GET    .../groups/                  -> [{id, name, count}]
+    GET    .../groups/                  -> [{id, name, count, builtin?}]  A Santé store (SANTE_AUTO_GROUPS_ENABLED on) gets
+                                        four built-in groups first, in funnel order: Members, Distributors, Executive
+                                        Directors, Diamond EDs (`builtin: true`; they fill themselves, and rename, delete,
+                                        add and remove people are refused with `auto_group`), then the owner's own
+                                        (`builtin: false`). `builtin` is absent while the switch is off (z8uq9mn888).
     POST   .../groups/                  {name}  -> 201
     PATCH  .../groups/{id}/             {name}
-    PATCH  .../groups/{id}/auto-fill/   {auto_fill: ""|member|distributor|executive_director|diamond_ed}  -> the group row
-                                        (AUTO-GROUPS, z8uq9mn888; 404 while SANTE_AUTO_GROUPS_ENABLED is off; 409 auto_fill_taken)
     DELETE .../groups/{id}/             -> 204 (the contacts stay)
     POST   .../upload/check/            {text, group?} -> {new, already, refused: [{line, reason}]}
     POST   .../upload/save/             {text, group?, expected_new} -> 201 the counts
@@ -67,11 +69,6 @@ class ContactPatch(Schema):
 class GroupIn(Schema):
     model_config = ConfigDict(extra="forbid")
     name: str
-
-
-class AutoFillIn(Schema):
-    model_config = ConfigDict(extra="forbid")
-    auto_fill: str
 
 
 class RankIn(Schema):
@@ -128,11 +125,6 @@ def groups_add(request, site_id: str, payload: GroupIn):
 @router.patch("/sites/{site_id}/contacts/groups/{group_id}/")
 def groups_rename(request, site_id: str, group_id: str, payload: GroupIn):
     return contacts.rename_group(_scope(request), group_id, payload.model_dump())
-
-
-@router.patch("/sites/{site_id}/contacts/groups/{group_id}/auto-fill/")
-def groups_auto_fill(request, site_id: str, group_id: str, payload: AutoFillIn):
-    return contacts.set_auto_fill(_scope(request), group_id, payload.auto_fill)
 
 
 @router.delete("/sites/{site_id}/contacts/groups/{group_id}/", response={204: None})
