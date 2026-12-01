@@ -412,8 +412,9 @@ class PurposeListTests(TestCase):
         # in the lowest, paced sending class, and the list is closed.
         self.assertEqual(
             set(sms.PURPOSES),
-            {"mobile_verify", "member_signin_code", "member_mobile_verify", "member_claim_code", "inbox_reply", "inbox_compose",
-             "inbox_bulk", "store_reply", "store_compose", "store_bulk", "distributor_compose", "distributor_reply"},
+            {"mobile_verify", "member_signin_code", "member_mobile_verify", "member_claim_code", "inbox_reply",
+             "inbox_compose", "inbox_bulk", "store_reply", "store_compose", "store_bulk", "distributor_compose",
+             "distributor_reply"},
         )
         for name, purpose in sms.PURPOSES.items():
             with self.subTest(purpose=name):
