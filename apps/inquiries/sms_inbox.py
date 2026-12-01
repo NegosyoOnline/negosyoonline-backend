@@ -43,6 +43,8 @@ from apps.notifications.models import SmsMessage
 
 logger = logging.getLogger(__name__)
 
+GONE = "gone"  # `route_incoming_to`'s answer for a distributor who is no longer one: the body is dropped, a STOP still counts
+
 ROUTE_WITHIN = timedelta(days=7)  # an incoming text goes to the store that texted that number in the last 7 days
 ROUTED_PURPOSES = (
     "store_reply", "store_compose", "inbox_reply", "inbox_compose", "inbox_bulk",
@@ -458,7 +460,11 @@ def route_incoming_to(number, now=None):
     distributor's (DISTRIBUTOR-SMS, Q3) the answer is that distributor's own inbox. Only while the switches are on and the tables are there. The last text
     sent to the number in the last 7 days among the store's and HQ's reply purposes decides: it
     must be a store text, to a store that is not closed and has text conversations on. Codes are
-    never looked at, so a code sent after a store text does not take the reply from the store."""
+    never looked at, so a code sent after a store text does not take the reply from the store.
+
+    The second value is None (the store owner's inbox), a distributor Member, or `GONE` (BE2-EXDIST-REPLY): the last
+    text was a distributor's who is no longer one. The caller then stores no body anywhere (not the owner's inbox,
+    not a distributor's, not HQ's) but a STOP is still the site's opt-out (`store_incoming` does that)."""
     if not sms_ready():
         return None, None
     now = now or timezone.now()
@@ -482,9 +488,8 @@ def route_incoming_to(number, now=None):
         return None, None
     if not last.member_ref:
         return site, None
-    distributor = distributor_of(site, last)
-    # A distributor's text whose distributor is gone never falls to the store owner's inbox.
-    return (site, distributor) if distributor is not None else (None, None)
+    # A distributor's text whose distributor is gone never falls to the store owner's or HQ's inbox.
+    return site, (distributor_of(site, last) or GONE)
 
 
 def distributor_of(site, message):
@@ -512,7 +517,14 @@ def seen_refs(device, refs):
 def store_incoming(site, device, number, ref, text, occurred_at, stop, distributor=None):
     """Store one incoming text in the store's conversation, or (`distributor`, a Member) in that
     distributor's own conversation. Returns False when this text was stored already. A STOP also puts
-    the number on the store's own opt-out list (site-wide, never HQ's, whoever was texting)."""
+    the number on the store's own opt-out list (site-wide, never HQ's, whoever was texting).
+    With `distributor=GONE` (an ex-distributor's reply) the body is stored nowhere; only a STOP is kept, as the
+    site's opt-out and the promo opt-out. Both are idempotent, so a redelivered text does no harm."""
+    if distributor == GONE:
+        if stop:
+            InquirySmsOptOut.objects.get_or_create(site=site, mobile=number)
+            promo.opt_out_mobile(site, number)
+        return False
     if distributor is not None:
         from apps.inquiries import distributor_sms
 

@@ -11,7 +11,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 
-from apps.inbox.models import Contact, ContactGroup
+from apps.inbox.models import Contact, ContactGroup, Conversation, ConversationMessage, DoNotText
 from apps.inbox.tests.base import inbox_on
 from apps.inquiries import sms_inbox, store_bulk, store_bulk_schedule, stored
 from apps.inquiries.api_member_sms import router
@@ -25,7 +25,7 @@ from apps.members import sessions
 from apps.members.models import Member
 from apps.members.tests.base import NOT_FOUND, NOT_SIGNED_IN, MembersTestCase
 from apps.notifications import sms
-from apps.notifications.models import SmsMessage, StoreBulkBatch
+from apps.notifications.models import SmsDevice, SmsMessage, StoreBulkBatch
 from apps.notifications.tests.base import (
     gateway_on,
     make_phone,
@@ -36,6 +36,7 @@ from apps.storefront.tests.base import HOST
 
 MANILA = ZoneInfo("Asia/Manila")
 TOKEN = "token-dist-site-phone"
+PLATFORM_TOKEN = "token-dist-platform-phone"
 TEXT = "Hello from my shop, see you soon."
 DAY = datetime(2026, 11, 24, 10, 0, tzinfo=MANILA)
 NOW = datetime(2026, 11, 24, 9, 0, tzinfo=MANILA)
@@ -475,10 +476,20 @@ class RoundRobinTests(DistCase):
 
 
 class ReplyRoutingTests(DistCase):
-    def incoming(self, sender, text="Yes please", ref="in_1"):
+    def setUp(self):
+        super().setUp()
+        SmsDevice.objects.filter(pk=self.platform.pk).update(token_hash=sms.token_hash(PLATFORM_TOKEN))
+
+    def stored_everywhere(self):
+        return (
+            InquiryConversation.objects.count(), InquiryMessage.objects.count(),
+            Conversation.objects.count(), ConversationMessage.objects.count(),
+        )
+
+    def incoming(self, sender, text="Yes please", ref="in_1", token=TOKEN):
         response = self.client.post(
             "/gateway/v1/received", data=json.dumps({"messages": [{"id": ref, "from": sender, "text": text}]}),
-            content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {TOKEN}", HTTP_X_REAL_IP="203.0.113.7",
+            content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7",
         )
         self.assertEqual(response.status_code, 204, response.content)
 
@@ -530,11 +541,37 @@ class ReplyRoutingTests(DistCase):
         self.incoming(n(3), ref="in_3")
         self.assertFalse(InquiryConversation.objects.filter(contact_mobile=n(3)).exists())
 
-    def test_a_reply_to_a_distributor_who_is_no_longer_one_never_falls_to_the_owner(self):
-        self.sent(self.alice.pk, n(1))
-        Member.objects.filter(pk=self.alice.pk).update(membership_type="member")
-        self.incoming(n(1))
-        self.assertFalse(InquiryConversation.objects.filter(contact_mobile=n(1)).exists())
+    def test_an_ex_distributors_ordinary_reply_is_stored_nowhere_on_either_phone(self):
+        for token, number, ref in ((TOKEN, n(1), "in_site"), (PLATFORM_TOKEN, n(2), "in_plat")):
+            with self.subTest(token=token):
+                self.sent(self.alice.pk, number)
+                Member.objects.filter(pk=self.alice.pk).update(membership_type="member")
+                before = self.stored_everywhere()
+                self.incoming(number, ref=ref, token=token)
+                self.assertEqual(self.stored_everywhere(), before)
+                self.assertFalse(InquirySmsOptOut.objects.filter(mobile=number).exists())
+                self.assertFalse(DoNotText.objects.exists())
+                Member.objects.filter(pk=self.alice.pk).update(membership_type="distributor")
+
+    def test_an_ex_distributors_stop_is_the_sites_opt_out_and_nothing_is_stored(self):
+        for token, number, ref in ((TOKEN, n(3), "in_site"), (PLATFORM_TOKEN, n(4), "in_plat")):
+            with self.subTest(token=token), mock.patch("apps.inquiries.sms_inbox.promo.opt_out_mobile") as promo_out:
+                self.sent(self.alice.pk, number)
+                Member.objects.filter(pk=self.alice.pk).update(membership_type="member")
+                before = self.stored_everywhere()
+                self.incoming(number, text="STOP", ref=ref, token=token)
+                self.incoming(number, text="STOP", ref=ref, token=token)  # a redelivery does no harm
+                self.assertEqual(self.stored_everywhere(), before)
+                self.assertEqual(InquirySmsOptOut.objects.filter(site=self.site, mobile=number).count(), 1)
+                promo_out.assert_called_with(self.site, number)
+                self.assertFalse(DoNotText.objects.exists())  # not HQ's list
+                Member.objects.filter(pk=self.alice.pk).update(membership_type="distributor")
+
+    def test_a_current_distributors_reply_is_unchanged_on_the_platform_phone(self):
+        self.sent(self.alice.pk, n(5))
+        self.incoming(n(5), ref="in_plat", token=PLATFORM_TOKEN)
+        self.assertTrue(InquiryConversation.objects.filter(member=self.alice, contact_mobile=n(5)).exists())
+        self.assertEqual(Conversation.objects.count(), 0)
 
     def test_the_platform_phone_route_names_the_distributor(self):
         self.sent(self.alice.pk, n(1))

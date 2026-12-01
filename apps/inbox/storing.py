@@ -153,9 +153,11 @@ def _store_site(device, texts, now, sms_inbox):
                 created_at__gte=since,
             ).order_by("-created_at", "-pk").first() if can_reply else None
             distributor = sms_inbox.distributor_of(device.site, last) if last is not None else None
-            if last is None or (last.member_ref and distributor is None):
+            if last is None:
                 dropped += 1
                 continue
+            if last.member_ref and distributor is None:
+                distributor = sms_inbox.GONE  # no longer a distributor: no body kept, a STOP is still the site's
             sms_inbox.store_incoming(
                 device.site, device, contact, ref, text, _when(received_at, now), _is_stop(text), distributor=distributor,
             )
