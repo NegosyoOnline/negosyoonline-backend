@@ -296,6 +296,7 @@ OWNER_ROUTES = {
     ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/"): 200,
     ("DELETE", "/sites/{site_id}/contacts/groups/{group_id}/"): 204,
     ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/auto-fill/"): 200,
+    ("GET", "/sites/{site_id}/contacts/{contact_id}/rank/"): 200,
     ("PATCH", "/sites/{site_id}/contacts/{contact_id}/rank/"): 200,
     # last: a cancelled trial is Billing-only, so every route called after it would answer 403
     ("POST", "/sites/{site_id}/billing/cancel/"): 200,

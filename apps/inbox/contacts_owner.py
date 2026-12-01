@@ -6,6 +6,7 @@
     GET    .../{id}/                    -> the row and the full `mobile`; writes the audit entry `store_contact_opened`
     POST   .../                         {first_name, last_name?, mobile, groups?}  -> 201 the row
     PATCH  .../{id}/                    the same fields, all optional  -> the row
+    GET    .../{id}/rank/               -> {sante_rank: block|null}; no audit entry; 404 only for an unknown or foreign contact
     PATCH  .../{id}/rank/               {rank: code|null}  -> {invite_id, rank, rank_label, ranks}; 404 for a contact that is
                                         no Santé distributor of the site (z8uq9mn888). GET .../{id}/ also carries `sante_rank`
                                         (that block, or null)
@@ -193,11 +194,25 @@ def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
     return _list_row(row)
 
 
+def _rank_contact(request, contact_id):
+    scope = _scope(request)
+    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+    return scope, contact
+
+
+@router.get("/sites/{site_id}/contacts/{contact_id}/rank/")
+def get_rank(request, site_id: str, contact_id: str):
+    """The Santé rank block of one contact, or null. No audit entry (the detail read audits; this is read on select)."""
+    scope, contact = _rank_contact(request, contact_id)
+    if contact is None:
+        raise _not_found()
+    return {"sante_rank": contact_rank.sante_rank(scope, contact.mobile)}
+
+
 @router.patch("/sites/{site_id}/contacts/{contact_id}/rank/")
 def set_rank(request, site_id: str, contact_id: str, payload: RankIn):
     """Change the Santé rank of the distributor this contact is (z8uq9mn888). Reuses set_distributor_rank."""
-    scope = _scope(request)
-    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+    scope, contact = _rank_contact(request, contact_id)
     invite = contact_rank.invite_for(scope.site, contact.mobile) if contact else None
     if invite is None:
         raise _not_found()

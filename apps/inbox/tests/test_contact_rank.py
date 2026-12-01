@@ -56,6 +56,32 @@ class DetailTests(ContactRankCase):
         self.assertIsNone(self.get(self.base + f"{contact.public_id}/").json()["sante_rank"])
 
 
+class GetRankTests(ContactRankCase):
+    def audits(self):
+        from apps.accounts.models import AccountAuditEvent
+        return AccountAuditEvent.objects.count()
+
+    def test_returns_the_block_and_writes_no_audit(self):
+        member = self.member(kind="distributor", rank="gold_ed")
+        contact = self.contact_of(member.mobile)
+        before = self.audits()
+        response = self.get(self.url(contact))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["sante_rank"]["rank"], "gold_ed")
+        self.assertEqual(self.audits(), before)
+
+    def test_null_for_a_non_distributor(self):
+        response = self.get(self.url(self.contact_of("+639170009010")))
+        self.assertEqual((response.status_code, response.json()), (200, {"sante_rank": None}))
+
+    def test_unknown_and_foreign_contacts_are_404(self):
+        self.assertEqual(self.get(self.base + "cont_00000000000000000000/rank/").status_code, 404)
+        _, ben_base, ben_site = self.ben_site()
+        theirs = self.contact_of("+639170009011", site=ben_site)
+        self.assertEqual(self.get(self.url(theirs)).status_code, 404)
+        self.assertEqual(self.get(ben_base + f"{theirs.public_id}/rank/").status_code, 404)  # this owner's session on the other site
+
+
 class PatchTests(ContactRankCase):
     def test_sets_and_clears_the_rank_and_audits_ids_only(self):
         member = self.member(kind="distributor", rank="director")
