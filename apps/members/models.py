@@ -385,6 +385,7 @@ class DistributorInvite(models.Model):
     username = models.CharField(max_length=80)  # as given; matched case-insensitively
     mobile = models.CharField(max_length=13)  # +639XXXXXXXXX
     full_name = models.CharField(max_length=120, blank=True)
+    email = models.EmailField(max_length=254, blank=True)  # optional, lowercase; only prefills the claim's email step
     claimed_at = models.DateTimeField(null=True, blank=True)
     claimed_member = models.ForeignKey(
         Member, null=True, blank=True, on_delete=models.PROTECT, related_name="distributor_invites"
@@ -399,8 +400,8 @@ class DistributorInvite(models.Model):
             models.CheckConstraint(
                 condition=models.Q(mobile__regex=r"^\+639[0-9]{9}$"), name="members_invite_mobile_normalised"
             ),
+            models.UniqueConstraint(fields=["site", "mobile"], name="members_invite_site_mobile_unique"),
         ]
-        indexes = [models.Index(fields=["site", "mobile"], name="members_invite_site_mobile")]
 
     def __str__(self):
         return self.public_id
