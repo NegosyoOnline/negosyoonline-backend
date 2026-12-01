@@ -88,6 +88,8 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/members/"): 200,
     ("GET", "/sites/{site_id}/members/by-order/"): 200,
     ("GET", "/sites/{site_id}/members/distributors/"): 200,
+    ("POST", "/sites/{site_id}/members/distributors/"): 201,
+    ("POST", "/sites/{site_id}/members/distributors/import/"): 200,
     ("PATCH", "/sites/{site_id}/members/distributors/{invite_id}/rank/"): 200,
     ("GET", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"): 200,
@@ -692,6 +694,12 @@ class TwoOwnersTestCase(SitesApiTestCase):
         return self.send("post", path, {"check_id": check_id, "new_email": "new-contact@buyer.test"}, client=client)
 
     def body_for(self, method, template):
+        if template.endswith("/members/distributors/"):
+            self.creates += 1
+            return {"username": f"made{self.creates}", "mobile": f"+639179{self.creates:06d}", "first_name": "Made"}
+        if template.endswith("/members/distributors/import/"):
+            self.creates += 1
+            return {"text": f"username,mobile\nimp{self.creates},+639176{self.creates:06d}\n"}
         if template.endswith("/rank/"):
             return {"rank": "gold_ed"}
         if "/contacts/" in template:

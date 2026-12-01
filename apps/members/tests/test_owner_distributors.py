@@ -63,7 +63,7 @@ class GateTests(DistributorListCase):
         self.assertEqual(self.get(self.url())["Cache-Control"], "no-store")
 
     def test_read_only(self):
-        self.assertEqual(self.send("post", self.url(), {}).status_code, 405)
+        self.assertEqual(self.send("put", self.url(), {}).status_code, 405)
 
 
 class ListTests(DistributorListCase):
@@ -93,7 +93,8 @@ class ListTests(DistributorListCase):
         inv = self.invite("maria", name="Maria Santos", claimed=True)
         row = self.data()["distributors"][0]
         self.assertEqual(set(row), {"invite_id", "username", "name", "mobile_masked", "membership_type", "claimed_at",
-                                    "member_id", "rank", "rank_label"})
+                                    "member_id", "rank", "rank_label", "sponsor_username", "sponsor_name",
+                                    "diamond_username", "diamond_name"})
         self.assertEqual(row["invite_id"], inv.public_id)
         self.assertEqual((row["rank"], row["rank_label"]), (None, None))
         self.assertEqual(row["mobile_masked"], "+63917***" + inv.mobile[-4:])

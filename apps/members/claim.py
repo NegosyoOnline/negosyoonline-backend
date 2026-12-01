@@ -147,6 +147,9 @@ def finish(site, *, ticket, full_name, email, binding_raw, ip=None):
                 member = services.create_member(
                     site, full_name=name, mobile=proof.target, email=email, source="distributor_claim",
                     claim_proof=proof, email_state=PENDING)
+            if member.membership_type != invite.membership_type:  # the claim keeps the Type stored on the invite
+                member.membership_type = invite.membership_type
+                member.save(update_fields=["membership_type", "updated_at"])
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
             _, raw = sessions.create_session(site, member, ip=ip, now=now)
