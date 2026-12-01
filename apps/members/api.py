@@ -192,6 +192,21 @@ def _claim_paced(call):
     return {"step": "code", "message": message}
 
 
+class ClaimStatusIn(Schema):
+    host: str = ""
+
+
+class ClaimStatusOut(Schema):
+    enabled: bool
+
+
+@router.post("/claim/status/", response=ClaimStatusOut)
+def claim_status(request, body: ClaimStatusIn):
+    """Is the claim open for this host. Sends nothing and counts toward no limit; 404 while the switch is off."""
+    _claim_site(body.host)
+    return {"enabled": True}
+
+
 @router.post("/claim/request/", response=ClaimOut)
 def claim_request(request, body: ClaimRequestIn):
     site, binding, ip = _claim_site(body.host), _binding(body.binding), _ip(body.visitor_ip)

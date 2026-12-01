@@ -91,7 +91,7 @@ Santé has two membership types: `member` (Membership Pack buyers, the default) 
 
 | Name | Meaning |
 |---|---|
-| `DISTRIBUTOR_CLAIM_ENABLED` | `1` turns on the four claim routes. Off: every claim route answers the 404 of an unknown site and no claim row is read. |
+| `DISTRIBUTOR_CLAIM_ENABLED` | `1` turns on the five claim routes (`status`, `request`, `resend`, `verify`, `finish`). Off: every claim route answers the 404 of an unknown site and no claim row is read. |
 | `DISTRIBUTOR_SMS_ENABLED` | Read only by the `capabilities.sms_marketing` field of the member answer (true only for a distributor while on). BE-2's SMS routes check the same switch and `is_distributor`. |
 
 ### Claim routes
@@ -100,6 +100,7 @@ All `POST`, JSON, storefront bearer secret, `Cache-Control: no-store`, no cookie
 
 | Route | Extra body | Answer |
 |---|---|---|
+| `status/` | none (only `host`) | `200 {"enabled": true}`; `404` while the switch is off. Sends nothing, writes nothing, counts toward no limit. For showing the "Activate your account" link. |
 | `request/` | `username`, `mobile` (any `09...`/`+639...` form) | `200 {"step": "code", "message": "If these details match an invited distributor, we sent a code to the mobile number."}` for **every** outcome (match, wrong username, wrong mobile, unknown, already claimed). A code goes by SMS to the invite's mobile only on an exact match (username case-insensitive, mobile normalised) with an unclaimed invite; every other input writes a decoy challenge and sends nothing. Padded to 1.5 s like sign-in. |
 | `resend/` | none | the same answer. A decoy stays a decoy; a real code is sent again (same code inside its 10 minutes). |
 | `verify/` | `code` (6 digits) | `200 {"ticket": str, "full_name": str, "email": str}`. `full_name` and `email` are the invite's (either may be `""`), to prefill the finish step. The ticket is valid 15 minutes, only with the same `binding`. Nobody is signed in yet. |

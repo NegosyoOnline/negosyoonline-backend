@@ -218,6 +218,15 @@ class IsolationAndSwitchTests(ClaimCase):
                 self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), path)
         self.assertEqual(MemberOtpChallenge.objects.count(), 0)
 
+    def test_status_is_enabled_sends_nothing_and_404s_when_off(self):
+        response = self.claim("status/")
+        self.assertEqual((response.status_code, response.json()), (200, {"enabled": True}))
+        self.assertEqual((self.sent, MemberOtpChallenge.objects.count()), ([], 0))
+        self.assertEqual(self.claim("status/", host=OTHER_HOST).status_code, 200)
+        self.assertEqual(self.claim("status/", host="unknown.negosyotest.com").status_code, 404)
+        with override_settings(DISTRIBUTOR_CLAIM_ENABLED=False):
+            self.assertEqual(self.claim("status/").json(), NOT_FOUND)
+
     def test_members_off_also_404s(self):
         with override_settings(MEMBERS_ENABLED=False):
             self.assertEqual(self.ask().status_code, 404)
