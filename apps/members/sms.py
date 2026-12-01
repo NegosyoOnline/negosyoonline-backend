@@ -2,8 +2,8 @@
 
 A code goes by SMS through apps.notifications.services.send_sms with no email fallback of its own:
 TWCinc only OFFERS the email, and the member then asks for it. The challenge row is written first;
-a text that cannot go out supersedes it, so its code never verifies. Two codes only: signing in by
-mobile, and confirming the mobile after the first order. Nothing else is texted from here.
+a text that cannot go out supersedes it, so its code never verifies. Three codes only: signing in by
+mobile, confirming the mobile after the first order, and a distributor's claim. Nothing else is texted from here.
 """
 import logging
 
@@ -16,7 +16,7 @@ from apps.notifications.services import send_sms, sms_statuses
 
 logger = logging.getLogger(__name__)
 
-PURPOSES = {"signin": "member_signin_code", "onboarding": "member_mobile_verify"}
+PURPOSES = {"signin": "member_signin_code", "onboarding": "member_mobile_verify", "claim": "member_claim_code"}
 PAUSED_REASONS = frozenset({"paused", "platform_limit"})
 FAILED_STATUSES = frozenset({"failed", "expired"})
 
