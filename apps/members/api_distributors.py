@@ -4,7 +4,7 @@
         -> {counts: {invited, claimed, unclaimed}, distributors: [row], page, has_more}
 
 `counts` always cover the whole site, whatever the filter or search. A row is {username, name,
-mobile_masked, claimed_at, member_id} (member_id is the claimed Member's public id, null while
+mobile_masked, membership_type, claimed_at, member_id} (membership_type is "member" or "distributor": the claimed Member's, "distributor" while unclaimed; member_id is the claimed Member's public id, null while
 unclaimed). Rows are in username order (case-insensitive), 20 a page. `q` matches the username or the
 name, case-insensitively. Same gates as the other owner members routes (member_site): the site is
 found first (404 for a missing, foreign or non-Santé site), then the Billing-only rule (403); 404
@@ -39,6 +39,7 @@ def _row(invite):
         "username": invite.username,
         "name": invite.full_name or (member.full_name if member else ""),
         "mobile_masked": mask_mobile(invite.mobile),
+        "membership_type": member.membership_type if member else "distributor",  # an unclaimed invite is a distributor
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
         "member_id": member.public_id if member else None,
     }

@@ -131,8 +131,8 @@ Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`,
 
 ```
 {"counts": {"invited": n, "claimed": n, "unclaimed": n},
- "distributors": [{"username", "name", "mobile_masked", "claimed_at", "member_id"}],
+ "distributors": [{"username", "name", "mobile_masked", "membership_type", "claimed_at", "member_id"}],
  "page": 1, "has_more": false}
 ```
 
-`counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively; an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.
+`counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively; an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `membership_type` is `"member"` or `"distributor"` (the claimed Member's; `"distributor"` while unclaimed); `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.

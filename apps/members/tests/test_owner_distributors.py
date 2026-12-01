@@ -91,7 +91,7 @@ class ListTests(DistributorListCase):
     def test_row_shape_and_masking(self):
         inv = self.invite("maria", name="Maria Santos", claimed=True)
         row = self.data()["distributors"][0]
-        self.assertEqual(set(row), {"username", "name", "mobile_masked", "claimed_at", "member_id"})
+        self.assertEqual(set(row), {"username", "name", "mobile_masked", "membership_type", "claimed_at", "member_id"})
         self.assertEqual(row["mobile_masked"], "+63917***" + inv.mobile[-4:])
         self.assertNotIn(inv.mobile, str(self.data()))
         self.assertEqual(row["member_id"], inv.claimed_member.public_id)
@@ -100,6 +100,14 @@ class ListTests(DistributorListCase):
         todo = next(r for r in self.data()["distributors"] if r["username"] == "pending")
         self.assertIsNone(todo["claimed_at"])
         self.assertIsNone(todo["member_id"])
+
+    def test_membership_type_label(self):
+        self.invite("claimeddist", claimed=True)
+        plain = self.invite("claimedplain", claimed=True)
+        Member.objects.filter(pk=plain.claimed_member_id).update(membership_type="member")
+        self.invite("waiting")
+        types = {r["username"]: r["membership_type"] for r in self.data()["distributors"]}
+        self.assertEqual(types, {"claimeddist": "distributor", "claimedplain": "member", "waiting": "distributor"})
 
     def test_search_username_or_name_case_insensitive(self):
         self.invite("Zed99", name="Juan Dela Cruz")
