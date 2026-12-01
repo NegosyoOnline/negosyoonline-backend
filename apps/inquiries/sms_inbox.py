@@ -18,6 +18,7 @@ InquirySmsOptOut. The thread shows the number masked.
 Everything is dark behind INQUIRY_SMS_ENABLED (apps/inquiries/switch.py): off, or before
 inquiries.0010 is applied, no function here reads or writes a text table except the disposal ones
 in retention.py, which only delete."""
+import hashlib
 import logging
 from datetime import timedelta
 
@@ -43,7 +44,10 @@ from apps.notifications.models import SmsMessage
 logger = logging.getLogger(__name__)
 
 ROUTE_WITHIN = timedelta(days=7)  # an incoming text goes to the store that texted that number in the last 7 days
-ROUTED_PURPOSES = ("store_reply", "store_compose", "inbox_reply", "inbox_compose", "inbox_bulk")
+ROUTED_PURPOSES = (
+    "store_reply", "store_compose", "inbox_reply", "inbox_compose", "inbox_bulk",
+    "distributor_compose", "distributor_reply",  # DISTRIBUTOR-SMS: the reply goes to that distributor's own inbox
+)
 LIVE_STATUSES = (SmsMessage.Status.QUEUED, SmsMessage.Status.DISPATCHED, SmsMessage.Status.SENT)
 MAX_BODY = 2000
 CUSTOMER = "Customer"
@@ -58,6 +62,9 @@ REASON_TEXTS = {
     "gateway_off": "Texting is not available right now.",
     "paused": "Texting is paused right now. Try again later.",
     "site_limit": "This store has reached today's text limit. Try again tomorrow.",
+    "bulk_limit": "This store has reached today's text limit. Try again tomorrow.",
+    "distributor_limit": "You have reached today's text limit. Try again tomorrow.",
+    "no_line": "Texting is not available right now.",
     "site_hour_limit": "This store has reached this hour's text limit. Try again in the next hour.",
     "stores_limit": "Stores have reached today's text limit. Try again tomorrow.",
     "staff_limit": "Texting has reached today's limit. Try again tomorrow.",
@@ -69,6 +76,7 @@ REASON_TEXTS = {
 AUDIT_CODE = {
     "gateway_offline": outcomes.PROVIDER_DOWN, "site_phone_offline": outcomes.PROVIDER_DOWN, "gateway_off": outcomes.PROVIDER_DOWN, "paused": outcomes.PROVIDER_DOWN,
     "site_limit": outcomes.RATE_LIMITED, "site_hour_limit": outcomes.RATE_LIMITED,
+    "bulk_limit": outcomes.RATE_LIMITED, "distributor_limit": outcomes.RATE_LIMITED, "no_line": outcomes.PROVIDER_DOWN,
     "stores_limit": outcomes.RATE_LIMITED, "staff_limit": outcomes.RATE_LIMITED,
     "expired": outcomes.PROVIDER_DOWN, TEXT_INVALID: outcomes.BAD_RESPONSE, NOT_SENT: outcomes.PROVIDER_DOWN,
 }
@@ -157,7 +165,8 @@ def names_for(site, mobiles):
 def _conversation(site, mobile, member=None, now=None):
     """(conversation, created): the store's text conversation with this number. A race for the
     one row the unique constraint allows is settled by reading the winner's."""
-    found = InquiryConversation.objects.filter(site=site, provider=InquiryConversation.SMS, contact_mobile=mobile).first()
+    found = InquiryConversation.objects.filter(
+        site=site, provider=InquiryConversation.SMS, contact_mobile=mobile, member__isnull=True).first()
     if found:
         return found, False
     member = member or _member_of(site, mobile)
@@ -174,7 +183,7 @@ def _conversation(site, mobile, member=None, now=None):
             ), True
     except IntegrityError:
         return InquiryConversation.objects.get(
-            site=site, provider=InquiryConversation.SMS, contact_mobile=mobile), False
+            site=site, provider=InquiryConversation.SMS, contact_mobile=mobile, member__isnull=True), False
 
 
 def _new_ref():
@@ -226,10 +235,18 @@ def _earlier(existing, mobile):
     return outcomes.OK, existing
 
 
-def _send(site, account, conversation, text, key, purpose):
+def scoped_key(distributor, key):
+    """The idempotency key as kept for a distributor's text: scoped to the distributor, so two
+    distributors' keys can never meet and a key never reaches the store owner's rows."""
+    return "d" + hashlib.sha256(f"{distributor.pk}:{key}".encode()).hexdigest()[:62]
+
+
+def _send(site, account, conversation, text, key, purpose, distributor=None):
     """Write the outgoing message and audit row, then hand the text to the gateway. Returns
     (OK, reply row) or ("idempotency_conflict", None). A text the gateway refuses is a failed
-    message, not an error: the owner sees the fixed reason."""
+    message, not an error: the owner sees the fixed reason. With `distributor` (a Member) the text is
+    theirs: `key` is already scoped to them, the audit row names the member, the text is counted against
+    their daily share and nothing is published to the store owner's live feed."""
     existing = InquiryReply.objects.filter(site=site, idempotency_key=key).select_related("conversation", "message").first()
     if existing:
         return _earlier(existing, conversation.contact_mobile)
@@ -241,7 +258,7 @@ def _send(site, account, conversation, text, key, purpose):
                 sender_kind=InquiryMessage.OWNER, body=text, created_at=now,
             )
             row = InquiryReply.objects.create(
-                site=site, conversation=conversation, author=account, idempotency_key=key,
+                site=site, conversation=conversation, author=account, member=distributor, idempotency_key=key,
                 body_length=len(text), message=message,
             )
     except IntegrityError:  # the same key arrived twice at once: the first one wins
@@ -252,6 +269,7 @@ def _send(site, account, conversation, text, key, purpose):
     try:
         result = services.send_sms(
             to=conversation.contact_mobile, purpose=purpose, text=text, site=site, ttl=services.SMS_STAFF_TEXT_LIFETIME,
+            member=distributor,
         )
         if result.outcome == sms.QUEUED and result.message is not None:
             queued = result.message
@@ -269,13 +287,15 @@ def _send(site, account, conversation, text, key, purpose):
         )
         row.state = InquiryReply.SENT
         row.save(update_fields=["state"])
-        live.publish(site, conversation.external_id, live.KIND_MESSAGE, now)
+        if distributor is None:
+            live.publish(site, conversation.external_id, live.KIND_MESSAGE, now)
     else:
         InquiryMessage.objects.filter(pk=message.pk).update(delivery_state="failed", error_code=reason)
         row.state, row.error_code = InquiryReply.FAILED, AUDIT_CODE.get(reason, outcomes.PROVIDER_DOWN)
         row.save(update_fields=["state", "error_code"])
         message.error_code, message.delivery_state = reason, "failed"
-        live.publish(site, conversation.external_id, None, event=live.MESSAGE_STATUS)
+        if distributor is None:
+            live.publish(site, conversation.external_id, None, event=live.MESSAGE_STATUS)
     row.message = message
     message.error_code = reason
     return outcomes.OK, row
@@ -428,12 +448,19 @@ def thread_extras(site, conversation):
 
 def route_incoming(number, now=None):
     """The Site whose conversation an incoming text from `number` belongs to, or None (the text
-    goes to HQ as before). Only while the switches are on and the tables are there. The last text
+    goes to HQ as before). See `route_incoming_to`, which also names a distributor."""
+    return route_incoming_to(number, now)[0]
+
+
+def route_incoming_to(number, now=None):
+    """(the Site, the distributor Member or None) whose conversation an incoming text from `number`
+    belongs to, or (None, None) (the text goes to HQ as before). When the last text to the number was a
+    distributor's (DISTRIBUTOR-SMS, Q3) the answer is that distributor's own inbox. Only while the switches are on and the tables are there. The last text
     sent to the number in the last 7 days among the store's and HQ's reply purposes decides: it
     must be a store text, to a store that is not closed and has text conversations on. Codes are
     never looked at, so a code sent after a store text does not take the reply from the store."""
     if not sms_ready():
-        return None
+        return None, None
     now = now or timezone.now()
     # ONE-PHONE: a store_bulk text counts only when the platform phone (a phone with no Site) sent it.
     bulk = Q(purpose="store_bulk", device__isnull=False)
@@ -449,11 +476,26 @@ def route_incoming(number, now=None):
         .order_by("-at", "-pk").select_related("site").first()
     )
     if last is None or last.purpose not in sms.STORE_PURPOSES or last.site is None:
-        return None
+        return None, None
     site = last.site
     if getattr(site, "deleted_at", None) is not None or not enabled(site):
+        return None, None
+    if not last.member_ref:
+        return site, None
+    distributor = distributor_of(site, last)
+    # A distributor's text whose distributor is gone never falls to the store owner's inbox.
+    return (site, distributor) if distributor is not None else (None, None)
+
+
+def distributor_of(site, message):
+    """The distributor Member that sent this send record on this site, or None when the record names
+    no member, or one that is gone or is no longer this site's distributor."""
+    if not message.member_ref:
         return None
-    return site
+    from apps.members.types import is_distributor
+
+    member = Member.objects.filter(pk=message.member_ref, site=site).first()
+    return member if member is not None and is_distributor(member) else None
 
 
 def seen_refs(device, refs):
@@ -467,10 +509,16 @@ def seen_refs(device, refs):
     return {wanted[key] for key in found}
 
 
-def store_incoming(site, device, number, ref, text, occurred_at, stop):
-    """Store one incoming text in the store's conversation. Returns False when this text was
-    stored already. A STOP also puts the number on the store's own opt-out list (never HQ's)."""
-    conversation, _ = _conversation(site, number, now=occurred_at)
+def store_incoming(site, device, number, ref, text, occurred_at, stop, distributor=None):
+    """Store one incoming text in the store's conversation, or (`distributor`, a Member) in that
+    distributor's own conversation. Returns False when this text was stored already. A STOP also puts
+    the number on the store's own opt-out list (site-wide, never HQ's, whoever was texting)."""
+    if distributor is not None:
+        from apps.inquiries import distributor_sms
+
+        conversation, _ = distributor_sms.conversation(site, distributor, number, now=occurred_at)
+    else:
+        conversation, _ = _conversation(site, number, now=occurred_at)
     try:
         with transaction.atomic():
             message = InquiryMessage.objects.create(
@@ -488,5 +536,6 @@ def store_incoming(site, device, number, ref, text, occurred_at, stop):
         unread=True, status=InquiryConversation.OPEN, last_inbound_at=occurred_at,
         last_message_at=max(latest, occurred_at) if latest else occurred_at,
     )
-    live.publish(site, conversation.external_id, live.KIND_MESSAGE, occurred_at)
+    if distributor is None:
+        live.publish(site, conversation.external_id, live.KIND_MESSAGE, occurred_at)
     return True

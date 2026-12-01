@@ -48,7 +48,10 @@ class StoreTextPurposeTests(SmsTestCase):
                 self.assertEqual(declared.priority, SmsMessage.Priority.REPLY)
                 self.assertTrue(declared.paced)
                 self.assertIn(name, sms.paced_purposes())
-        self.assertEqual(sms.STORE_PURPOSES, ("store_reply", "store_compose", "store_bulk"))
+        self.assertEqual(
+            sms.STORE_PURPOSES,
+            ("store_reply", "store_compose", "store_bulk", "distributor_compose", "distributor_reply"),
+        )
 
     def test_a_store_text_names_its_site_and_has_no_email_fallback(self):
         with self.assertRaises(ValueError):
@@ -251,7 +254,8 @@ class PolicyColumnsTests(SmsTestCase):
             self.assertFalse([q for q in queries.captured_queries if "store_daily_limit" in q["sql"]])
             self.assertEqual(code().outcome, sms.QUEUED)
         with mock.patch.object(services, "store_limit_columns_exist", return_value=False), \
-                mock.patch.object(services, "store_bulk_limit_column_exists", return_value=False):
+                mock.patch.object(services, "store_bulk_limit_column_exists", return_value=False), \
+                mock.patch.object(services, "distributor_limit_column_exists", return_value=False):
             self.assertEqual(services.policy_fields(), services.POLICY_FIELDS)
             with CaptureQueriesContext(connection) as queries:
                 services.change_policy(self.operator(), {
