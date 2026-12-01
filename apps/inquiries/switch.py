@@ -148,3 +148,9 @@ def store_bulk_on():
 def store_bulk_ready():
     """The switches are on and the tables are there: the only state in which a bulk route works."""
     return store_bulk_on() and sms_tables_exist() and store_bulk_tables_exist()
+
+
+def distributor_sms_on():
+    """DISTRIBUTOR_SMS_ENABLED (z8uq9mn1r8): a distributor member's own SMS Marketing. Off, every member SMS
+    route answers 404 before a member is read. The routes also need `store_bulk_ready()` where they send."""
+    return bool(settings.DISTRIBUTOR_SMS_ENABLED)

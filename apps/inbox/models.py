@@ -16,6 +16,16 @@ _OWNER = (
 )
 
 
+# Contacts and groups have a fourth owner: one distributor member of a Santé site (DISTRIBUTOR-SMS, z8uq9mn1r8).
+# The conversations table keeps the three above; a distributor's conversations live in apps.inquiries.
+_CONTACT_OWNER = (
+    Q(owner_kind="hq", site__isnull=True, account__isnull=True, member__isnull=True)
+    | Q(owner_kind="site", site__isnull=False, account__isnull=True, member__isnull=True)
+    | Q(owner_kind="account", site__isnull=True, account__isnull=False, member__isnull=True)
+    | Q(owner_kind="member", site__isnull=False, account__isnull=True, member__isnull=False)
+)
+
+
 def new_conversation_id():
     return new_public_id("conv")
 
@@ -123,6 +133,9 @@ class InboxAccess(models.Model):
         ]
 
 
+CONTACT_OWNERS = [*Conversation.Owner.choices, ("member", "A distributor")]
+
+
 def new_contact_id():
     return new_public_id("cont")
 
@@ -133,21 +146,25 @@ def new_group_id():
 
 class ContactGroup(models.Model):
     public_id = models.CharField(max_length=40, unique=True, default=new_group_id, editable=False)
-    owner_kind = models.CharField(max_length=8, choices=Conversation.Owner.choices)
+    owner_kind = models.CharField(max_length=8, choices=CONTACT_OWNERS)
     site = models.ForeignKey("sites.Site", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     account = models.ForeignKey("accounts.Account", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     name = models.CharField(max_length=60)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
-            models.CheckConstraint(name="inbox_group_owner", condition=_OWNER),
+            models.CheckConstraint(name="inbox_group_owner", condition=_CONTACT_OWNER),
             models.UniqueConstraint(
                 Lower("name"), name="inbox_group_one_name_per_hq", condition=Q(owner_kind="hq"),
             ),
             models.UniqueConstraint(
                 Lower("name"), "site", name="inbox_group_one_name_per_site", condition=Q(owner_kind="site"),
+            ),
+            models.UniqueConstraint(
+                Lower("name"), "member", name="inbox_group_one_name_per_member", condition=Q(owner_kind="member"),
             ),
         ]
 
@@ -160,9 +177,10 @@ class Contact(models.Model):
     A site's rows also go with the site's data. No other job removes it."""
 
     public_id = models.CharField(max_length=40, unique=True, default=new_contact_id, editable=False)
-    owner_kind = models.CharField(max_length=8, choices=Conversation.Owner.choices)
+    owner_kind = models.CharField(max_length=8, choices=CONTACT_OWNERS)
     site = models.ForeignKey("sites.Site", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     account = models.ForeignKey("accounts.Account", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     first_name = models.CharField(max_length=80)
     last_name = models.CharField(max_length=80, blank=True)
     mobile = models.CharField(max_length=13)
@@ -176,13 +194,14 @@ class Contact(models.Model):
 
     class Meta:
         constraints = [
-            models.CheckConstraint(name="inbox_contact_owner", condition=_OWNER),
+            models.CheckConstraint(name="inbox_contact_owner", condition=_CONTACT_OWNER),
             models.CheckConstraint(
                 name="inbox_contact_creator",
                 condition=(
                     Q(owner_kind="hq", created_by__isnull=False)
                     | Q(owner_kind="site", site__isnull=False, created_by_account__isnull=False)
                     | Q(owner_kind="account")
+                    | Q(owner_kind="member")
                 ),
             ),
             models.UniqueConstraint(
@@ -190,6 +209,9 @@ class Contact(models.Model):
             ),
             models.UniqueConstraint(
                 name="inbox_contact_one_number_per_site", fields=["site", "mobile"], condition=Q(owner_kind="site"),
+            ),
+            models.UniqueConstraint(
+                name="inbox_contact_one_number_per_member", fields=["member", "mobile"], condition=Q(owner_kind="member"),
             ),
         ]
 

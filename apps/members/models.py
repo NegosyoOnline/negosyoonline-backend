@@ -374,6 +374,16 @@ def new_invite_id():
     return new_public_id("dsi")
 
 
+DISTRIBUTOR_RANKS = [
+    ("director", "Director"),
+    ("senior_director", "Senior Director"),
+    ("executive_director", "Executive Director"),
+    ("gold_ed", "Gold ED"),
+    ("platinum_ed", "Platinum ED"),
+    ("diamond_ed", "Diamond ED"),
+]  # ladder order, display only (ClickUp z8uq9mn6nu); no commission or requirement logic hangs on it
+
+
 class DistributorInvite(models.Model):
     """One pre-loaded TWC distributor (ClickUp z8uq9mn1qg): the username and mobile the person must
     both give to claim a distributor membership on this site. Unclaimed rows never expire and are
@@ -386,6 +396,7 @@ class DistributorInvite(models.Model):
     mobile = models.CharField(max_length=13)  # +639XXXXXXXXX
     full_name = models.CharField(max_length=120, blank=True)
     email = models.EmailField(max_length=254, blank=True)  # optional, lowercase; only prefills the claim's email step
+    rank = models.CharField(max_length=20, choices=DISTRIBUTOR_RANKS, null=True, blank=True)  # the single source
     claimed_at = models.DateTimeField(null=True, blank=True)
     claimed_member = models.ForeignKey(
         Member, null=True, blank=True, on_delete=models.PROTECT, related_name="distributor_invites"

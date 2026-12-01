@@ -413,7 +413,7 @@ class PurposeListTests(TestCase):
         self.assertEqual(
             set(sms.PURPOSES),
             {"mobile_verify", "member_signin_code", "member_mobile_verify", "inbox_reply", "inbox_compose", "inbox_bulk",
-             "store_reply", "store_compose", "store_bulk"},
+             "store_reply", "store_compose", "store_bulk", "distributor_compose", "distributor_reply"},
         )
         for name, purpose in sms.PURPOSES.items():
             with self.subTest(purpose=name):
@@ -430,7 +430,10 @@ class PurposeListTests(TestCase):
                 self.assertEqual(purpose.priority, sms.Priority.REPLY)
                 self.assertTrue(purpose.paced)
         self.assertFalse(sms.PURPOSES["mobile_verify"].paced)
-        self.assertEqual(sorted(sms.paced_purposes()), ["inbox_bulk", "inbox_compose", "inbox_reply", "store_bulk", "store_compose", "store_reply"])
+        self.assertEqual(sorted(sms.paced_purposes()), [
+            "distributor_compose", "distributor_reply", "inbox_bulk", "inbox_compose", "inbox_reply",
+            "store_bulk", "store_compose", "store_reply",
+        ])
 
 
     def test_31_the_member_code_purposes_are_codes_that_are_not_paced(self):

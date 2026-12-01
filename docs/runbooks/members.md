@@ -92,7 +92,7 @@ Santé has two membership types: `member` (Membership Pack buyers, the default) 
 | Name | Meaning |
 |---|---|
 | `DISTRIBUTOR_CLAIM_ENABLED` | `1` turns on the five claim routes (`status`, `request`, `resend`, `verify`, `finish`). Off: every claim route answers the 404 of an unknown site and no claim row is read. |
-| `DISTRIBUTOR_SMS_ENABLED` | Read only by the `capabilities.sms_marketing` field of the member answer (true only for a distributor while on). BE-2's SMS routes check the same switch and `is_distributor`. |
+| `DISTRIBUTOR_SMS_ENABLED` | `capabilities.sms_marketing` of the member answer (true only for a distributor while on) and the `/storefront/v1/member/sms/` routes (z8uq9mn1r8, BE-2): off, every one answers the 404 of an unknown site; on, a member of type `member` gets 403 `forbidden`. They also need the store text and bulk switches (`INQUIRY_SMS_ENABLED`, `SMS_GATEWAY_ENABLED`, `SMS_SITE_LINES_ENABLED`, `STORE_BULK_SMS_ENABLED`; `STORE_CONTACTS_ENABLED` for contacts). See `docs/runbooks/sms-gateway.md`, "Distributor SMS Marketing". |
 
 ### Claim routes
 
@@ -114,6 +114,14 @@ Errors: `404 not_found` (switch off, unknown or non-Santé host, `MEMBERS_ENABLE
 
 `member` objects (sign-in `verify`, claim `finish`, `me/`) now also carry `membership_type` (`"member"` or `"distributor"`) and `capabilities: {"sms_marketing": bool}` (true only for a distributor while `DISTRIBUTOR_SMS_ENABLED` is on). The owner members API row (`/v1/sites/{site_id}/members/...`) carries `membership_type`.
 
+### Distributor rank (display only, ClickUp z8uq9mn6nu)
+
+`DistributorInvite.rank` (nullable; migration `members.0007_distributorinvite_rank`, additive) is the single source of a distributor's rank; there is no copy on `Member`. The six TWC ranks in ladder order: `director` Director, `senior_director` Senior Director, `executive_director` Executive Director, `gold_ed` Gold ED, `platinum_ed` Platinum ED, `diamond_ed` Diamond ED (`services.RANKS`). No commission, payout, recruit count or requirement logic hangs on it. `member` objects carry a read-only `rank`: the rank of the invite the member claimed, else `null` (pack members, and distributors with no rank, are "Not ranked yet"). No member route changes it.
+
+Import: the optional 5th CSV column `rank` takes a label or code, case-insensitive with spaces collapsed ("Gold ED", "gold ed", "gold_ed"). Blank keeps the existing rank on a re-import (none on a new row); a different rank updates it (the list wins; the owner can change it again). An unknown label refuses that line (`unknown_rank`, nothing written for the row, line number reported, the value never printed).
+
+Owner change: `services.set_distributor_rank(site, invite_public_id, rank, actor)` (site-scoped: another site's invite is not found; `rank` is a code or `None`, else a validation error on `rank`) writes audit `members_distributor_rank_changed` with the invite public_id and old/new codes only. The HQ Distributors page wires the site-scoped PATCH.
+
 ### Loading the list: `members_import_distributors`
 
 ```
@@ -121,7 +129,7 @@ manage.py members_import_distributors --site SITE_PUBLIC_ID --file /path/outside
 manage.py members_import_distributors --site SITE_PUBLIC_ID --file ... --apply --operator STAFF_USERNAME
 ```
 
-CSV columns in order: `username`, `mobile`, `name` (optional), `email` (optional); a first line starting `username` is a header. Refuses a file inside the repository work tree and a site that is not a Santé site. The dry run does the whole run in a transaction and rolls it back. Upserts by (site, lower(username)); never touches a claimed row; a re-run reports every row `unchanged`. An invalid email is reported (`invalid_email`) and the row is imported without it. It prints counts (`new`, `updated`, `unchanged`, `already_claimed`, `invalid_mobile`, `invalid_row`, `duplicate_in_file`, `mobile_used_by_another_invite`, `invalid_email`) and rejected line numbers, never a name, username, mobile or email. `--apply` writes one `members_distributors_imported` audit entry with the counts and the operator. The list file is never committed. **Production import only on Coach Ed's explicit OK after the dry-run counts.** Staging: fake rows only.
+CSV columns in order: `username`, `mobile`, `name` (optional), `email` (optional), `rank` (optional); a first line starting `username` is a header. Refuses a file inside the repository work tree and a site that is not a Santé site. The dry run does the whole run in a transaction and rolls it back. Upserts by (site, lower(username)); never touches a claimed row; a re-run reports every row `unchanged`. An invalid email is reported (`invalid_email`) and the row is imported without it. It prints counts (`new`, `updated`, `unchanged`, `already_claimed`, `invalid_mobile`, `invalid_row`, `duplicate_in_file`, `mobile_used_by_another_invite`, `invalid_email`, `unknown_rank`) and rejected line numbers, never a name, username, mobile or email. `--apply` writes one `members_distributors_imported` audit entry with the counts and the operator. The list file is never committed. **Production import only on Coach Ed's explicit OK after the dry-run counts.** Staging: fake rows only.
 
 Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`, adds the `claim` code purpose and the `DistributorInvite` table) is additive; apply it on an environment before turning either switch on there.
 

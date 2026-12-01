@@ -3,7 +3,7 @@
     manage.py members_import_distributors --site SITE --file /path/outside/the/repo/list.csv           (dry run)
     manage.py members_import_distributors --site SITE --file ... --apply --operator STAFF_USERNAME
 
-CSV columns, in this order: username, mobile, name (optional), email (optional). A first line whose first cell
+CSV columns, in this order: username, mobile, name (optional), email (optional), rank (optional). A first line whose first cell
 is "username" is a header and is skipped. The file must live outside the repository work tree; it is never
 committed. Mobiles are normalised to +639XXXXXXXXX. A row is upserted by (site, lower(username)); a claimed row is
 never touched. A re-run of the same file gives "unchanged" for every row. The dry run (the default) does the whole
@@ -24,14 +24,14 @@ from apps.accounts.management.commands import _shared
 from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.members import contacts
-from apps.members.models import DistributorInvite
+from apps.members.models import DISTRIBUTOR_RANKS, DistributorInvite
 from apps.operators import audit
 from apps.sites import templates
 from apps.sites.models import Site
 
 USERNAME_MAX, NAME_MAX = 80, 120
 CATEGORIES = ("new", "updated", "unchanged", "already_claimed", "invalid_mobile", "invalid_row",
-              "duplicate_in_file", "mobile_used_by_another_invite", "invalid_email")
+              "duplicate_in_file", "mobile_used_by_another_invite", "invalid_email", "unknown_rank")
 QUIET = ("new", "updated", "unchanged")  # counted, but no line numbers listed
 
 
@@ -49,6 +49,16 @@ def _inside_repository(path):
     return any(path == root or root in path.parents for root in roots)
 
 
+def _rank_key(text):
+    return " ".join(text.lower().replace("_", " ").split())
+
+
+RANK_LOOKUP = {}
+for _code, _label in DISTRIBUTOR_RANKS:
+    RANK_LOOKUP[_rank_key(_code)] = _code
+    RANK_LOOKUP[_rank_key(_label)] = _code
+
+
 def _rows(path):
     with open(path, newline="", encoding="utf-8-sig") as handle:
         for number, cells in enumerate(csv.reader(handle), start=1):
@@ -56,7 +66,7 @@ def _rows(path):
                 continue
             if number == 1 and cells and cells[0].strip().lower() == "username":
                 continue
-            yield number, [c.strip() for c in cells] + [""] * 4
+            yield number, [c.strip() for c in cells] + [""] * 5
 
 
 class Command(BaseCommand):
@@ -113,7 +123,7 @@ class Command(BaseCommand):
 
         seen = set()
         for number, cells in rows:
-            username, mobile_raw, name, email_raw = cells[0], cells[1], cells[2], cells[3]
+            username, mobile_raw, name, email_raw, rank_raw = cells[0], cells[1], cells[2], cells[3], cells[4]
             if not 1 <= len(username) <= USERNAME_MAX or len(name) > NAME_MAX:
                 note("invalid_row", number)
                 continue
@@ -123,6 +133,10 @@ class Command(BaseCommand):
                 mobile = ""
             if not mobile or not mobile.isascii():
                 note("invalid_mobile", number)
+                continue
+            rank = RANK_LOOKUP.get(_rank_key(rank_raw)) if rank_raw else None
+            if rank_raw and rank is None:
+                note("unknown_rank", number)
                 continue
             if username.lower() in seen:
                 note("duplicate_in_file", number)
@@ -145,10 +159,11 @@ class Command(BaseCommand):
                 note("mobile_used_by_another_invite", number)
                 continue
             if invite is None:
-                DistributorInvite.objects.create(site=site, username=username, mobile=mobile, full_name=name, email=email)
+                DistributorInvite.objects.create(site=site, username=username, mobile=mobile, full_name=name, email=email, rank=rank)
                 note("new", number)
                 continue
-            want = {"mobile": mobile, "full_name": name or invite.full_name, "email": email or invite.email}
+            want = {"mobile": mobile, "full_name": name or invite.full_name, "email": email or invite.email,
+                    "rank": rank or invite.rank}
             changed = [f for f, v in want.items() if getattr(invite, f) != v]
             if not changed:
                 note("unchanged", number)

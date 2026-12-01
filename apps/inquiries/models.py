@@ -71,6 +71,9 @@ class InquiryConversation(models.Model):
     AUTH_FLAGS = [("", "None"), (UNVERIFIED_SENDER, "Unverified sender")]
 
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="inquiry_conversations")
+    # DISTRIBUTOR-SMS (Q3): the distributor member whose own inbox this text conversation is. Empty for the store
+    # owner's conversations; the owner's Inbox lists and counts never include a row with a member.
+    member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     connection = models.ForeignKey(
         InquiryConnection, null=True, blank=True, on_delete=models.PROTECT, related_name="conversations",
     )  # null for channels with no external connection (a later slice)
@@ -111,10 +114,17 @@ class InquiryConversation(models.Model):
             models.UniqueConstraint(
                 fields=["thread_token"], condition=~Q(thread_token=""), name="inquiry_conversation_thread_token_uniq",
             ),
-            # SMS-OWNER: one text conversation per store and number.
+            # SMS-OWNER: one text conversation per store and number (the owner's)...
             models.UniqueConstraint(
-                fields=["site", "contact_mobile"], condition=Q(provider="sms") & ~Q(contact_mobile=""),
+                fields=["site", "contact_mobile"],
+                condition=Q(provider="sms", member__isnull=True) & ~Q(contact_mobile=""),
                 name="inquiry_conversation_sms_mobile_uniq",
+            ),
+            # ... and one per distributor and number (DISTRIBUTOR-SMS).
+            models.UniqueConstraint(
+                fields=["member", "contact_mobile"],
+                condition=Q(provider="sms", member__isnull=False) & ~Q(contact_mobile=""),
+                name="inquiry_conversation_sms_member_mobile_uniq",
             ),
         ]
         indexes = [
@@ -142,7 +152,8 @@ class InquiryReply(models.Model):
 
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="inquiry_replies")
     conversation = models.ForeignKey(InquiryConversation, on_delete=models.PROTECT, related_name="replies")
-    author = models.ForeignKey("accounts.Account", on_delete=models.PROTECT, related_name="inquiry_replies")
+    author = models.ForeignKey("accounts.Account", null=True, blank=True, on_delete=models.PROTECT, related_name="inquiry_replies")
+    member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")  # a distributor's reply (DISTRIBUTOR-SMS): no author account
     state = models.CharField(max_length=16, choices=STATES, default=SENDING)
     error_code = models.CharField(max_length=24, blank=True, choices=[(c, c) for c in outcomes.CODES])
     idempotency_key = models.CharField(max_length=64)

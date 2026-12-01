@@ -83,6 +83,30 @@ def forget_store_bulk_limit_check():
     _STORE_BULK_LIMIT.update(found=False, checked=0.0)
 
 
+_DISTRIBUTOR_LIMIT = {"found": False, "checked": 0.0}
+DISTRIBUTOR_COLUMN = "distributor_daily_limit"
+
+
+def distributor_limit_column_exists():
+    """Whether notifications.0011 (SmsPolicy.distributor_daily_limit) is applied. Until it is, every SmsPolicy
+    query leaves the column out and the rest of the SMS code behaves as before. Remembered once found; a
+    missing one is looked for again every 30 s."""
+    if _DISTRIBUTOR_LIMIT["found"]:
+        return True
+    now = time.monotonic()
+    if _DISTRIBUTOR_LIMIT["checked"] and now - _DISTRIBUTOR_LIMIT["checked"] < _RECHECK_AFTER:
+        return False
+    table = SmsPolicy._meta.db_table
+    with connection.cursor() as cursor:
+        columns = {c.name for c in connection.introspection.get_table_description(cursor, table)}
+    _DISTRIBUTOR_LIMIT.update(found=DISTRIBUTOR_COLUMN in columns, checked=now)
+    return _DISTRIBUTOR_LIMIT["found"]
+
+
+def forget_distributor_limit_check():
+    _DISTRIBUTOR_LIMIT.update(found=False, checked=0.0)
+
+
 class SmsDeviceManager(models.Manager):
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -197,6 +221,9 @@ class SmsMessage(models.Model):
     device = models.ForeignKey(
         SmsDevice, null=True, blank=True, on_delete=models.PROTECT, related_name="messages"
     )
+    # The distributor member who sent this text (DISTRIBUTOR-SMS, z8uq9mn1r8): the members.Member pk, no foreign
+    # key (as the bulk recipients). Empty for every other text. It is how a distributor's own daily share is counted.
+    member_ref = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     dispatched_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
@@ -245,6 +272,7 @@ class SmsLineDisable(models.Model):
 STORE_DAILY_LIMIT_DEFAULT = 50  # Coach Ed, 2026-11-21 (SO4): texts a store may send a day
 ALL_STORES_DAILY_LIMIT_DEFAULT = 1000  # ... and all stores together
 STORE_BULK_DAILY_LIMIT_DEFAULT = 2000  # Coach Ed, 2026-11-23 (STORE-BULK D3): bulk texts a store may send a day
+DISTRIBUTOR_DAILY_LIMIT_DEFAULT = 200  # SANTE Supervisor R7, 2026-12-01: one distributor's texts a day (compose + bulk)
 
 
 class SmsPolicyManager(models.Manager):
@@ -255,6 +283,8 @@ class SmsPolicyManager(models.Manager):
             missing += ["store_daily_limit", "all_stores_daily_limit"]
         if not store_bulk_limit_column_exists():
             missing.append(STORE_BULK_COLUMN)
+        if not distributor_limit_column_exists():
+            missing.append(DISTRIBUTOR_COLUMN)
         return queryset.defer(*missing) if missing else queryset
 
 
@@ -282,6 +312,11 @@ class SmsPolicy(models.Model):
         default=STORE_BULK_DAILY_LIMIT_DEFAULT,
         help_text="Bulk texts a day (Manila time) one store may send to its own members, apart from its one-to-one texts.",
     )
+    distributor_daily_limit = models.PositiveIntegerField(
+        default=DISTRIBUTOR_DAILY_LIMIT_DEFAULT,
+        help_text="Texts a day (Manila time) one distributor member may send (one-to-one and bulk together). "
+                  "They also count toward the store's bulk limit.",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     objects = SmsPolicyManager()
@@ -293,6 +328,7 @@ class SmsPolicy(models.Model):
         instance.__dict__.setdefault("store_daily_limit", STORE_DAILY_LIMIT_DEFAULT)
         instance.__dict__.setdefault("all_stores_daily_limit", ALL_STORES_DAILY_LIMIT_DEFAULT)
         instance.__dict__.setdefault(STORE_BULK_COLUMN, STORE_BULK_DAILY_LIMIT_DEFAULT)
+        instance.__dict__.setdefault(DISTRIBUTOR_COLUMN, DISTRIBUTOR_DAILY_LIMIT_DEFAULT)
         return instance
 
     class Meta:
@@ -326,7 +362,9 @@ class StoreBulkBatch(models.Model):
 
     public_id = models.CharField(max_length=40, unique=True, default=new_store_bulk_id, editable=False)
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="store_bulk_batches")
-    created_by = models.ForeignKey("accounts.Account", on_delete=models.PROTECT, related_name="+")
+    # Who made the batch: the store owner's account, or (DISTRIBUTOR-SMS) a distributor member; exactly one.
+    created_by = models.ForeignKey("accounts.Account", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     request_id = models.CharField(max_length=64)
     text = models.CharField(max_length=160)  # exactly as the owner typed it
     audience = models.CharField(max_length=5, choices=AUDIENCES, default=ALL)
@@ -349,9 +387,21 @@ class StoreBulkBatch(models.Model):
         verbose_name = "store bulk batch"
         constraints = [
             models.UniqueConstraint(fields=["site", "request_id"], name="store_bulk_site_request_uniq"),
+            # One active batch for the store's owner, and one for each distributor (DISTRIBUTOR-SMS).
             models.UniqueConstraint(
-                fields=["site"], condition=models.Q(state__in=["waiting", "sending"]),
+                fields=["site"], condition=models.Q(state__in=["waiting", "sending"], member__isnull=True),
                 name="store_bulk_one_active_per_site",
+            ),
+            models.UniqueConstraint(
+                fields=["site", "member"], condition=models.Q(state__in=["waiting", "sending"], member__isnull=False),
+                name="store_bulk_one_active_per_member",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(created_by__isnull=False, member__isnull=True)
+                    | models.Q(created_by__isnull=True, member__isnull=False)
+                ),
+                name="store_bulk_one_maker",
             ),
         ]
 

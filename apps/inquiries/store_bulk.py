@@ -90,11 +90,12 @@ REASON_TEXTS = {
     "outside_window": "The start time came after texts may go out (06:00 to 22:00 Manila time).",
     "daily_cap": "The store's daily bulk text limit was reached at the start time.",
     "phone_offline": "Your phone was offline at the start time.",
+    "distributor_cap": "Your daily text limit was reached.",
     NO_LINE: BLOCKED_TEXTS[NO_LINE],
     sms_inbox.SMS_OFF: BLOCKED_TEXTS[sms_inbox.SMS_OFF],
     sms_inbox.REPLIES_OFF: BLOCKED_TEXTS[sms_inbox.REPLIES_OFF],
 }
-PAUSED_REASONS = ("outside_window", "daily_cap", "phone_offline")
+PAUSED_REASONS = ("outside_window", "daily_cap", "phone_offline", "distributor_cap")
 
 
 # -- time and availability ------------------------------------------------------------------
@@ -148,6 +149,34 @@ def _at_cap(site):
     return sms.store_bulk_used_today(site) >= _limit()
 
 
+def _at_member_cap(member):
+    """A distributor's own share of the day (compose and bulk together) is used up."""
+    return sms.distributor_used_today(member.site, member.pk) >= sms.distributor_limit()
+
+
+def _capped(site, member=None):
+    """`daily_cap` when the store's bulk day is used up, `distributor_cap` when the distributor's own share is, else ""."""
+    if _at_cap(site):
+        return "daily_cap"
+    if member is not None and _at_member_cap(member):
+        return "distributor_cap"
+    return ""
+
+
+def _of(site, member=None):
+    """The batches of one sender on a store: the store owner's (no member), or one distributor's."""
+    return StoreBulkBatch.objects.filter(site=site, member=member)
+
+
+def _contacts_of(batch):
+    """The contact rows a batch's recipients point at: the distributor's own, or the store's own."""
+    from apps.inbox.models import Contact
+
+    if batch.member_id:
+        return Contact.objects.filter(owner_kind="member", member_id=batch.member_id)
+    return Contact.objects.filter(owner_kind="site", site=batch.site)
+
+
 # -- audience -------------------------------------------------------------------------------
 
 def _invalid_audience(message="Choose All groups, or pick groups or contacts."):
@@ -168,23 +197,23 @@ def _ids(value, what):
     return list(dict.fromkeys(value))
 
 
-def _picked_scope(site, account):
+def _picked_scope(site, account, member=None):
     from apps.inbox import contacts  # not at import: inbox is a later layer for this module
 
-    scope = contacts.site_scope(account, site)
+    scope = contacts.member_scope(member) if member is not None else contacts.site_scope(account, site)
     if scope is None:  # the store-contacts switch is off or the tables are not there
         raise _invalid_audience()
     return scope
 
 
-def _select_pick(site, account, picked):
+def _select_pick(site, account, picked, member=None):
     """([(contact pk, name, mobile)], {reason: count}, total). The contacts in the picked groups plus
     the picked contacts, of this store only, in the order they were added; each counted once, under
     the first reason that applies. No consent filter: a contact is the store's own list."""
     groups, contacts = _ids((picked or {}).get("groups"), "groups"), _ids((picked or {}).get("contacts"), "contacts")
     if not groups and not contacts:
         raise _invalid_audience("Pick at least one group or contact.")
-    scope = _picked_scope(site, account)
+    scope = _picked_scope(site, account, member)
     found_groups = set()
     for i in range(0, len(groups), CHUNK):
         found_groups.update(scope.groups.filter(public_id__in=groups[i:i + CHUNK]).values_list("pk", flat=True))
@@ -219,26 +248,26 @@ def _select_pick(site, account, picked):
     return chosen, left, len(rows)
 
 
-def _group_contacts(site, account):
+def _group_contacts(site, account, member=None):
     """[(pk, first_name, last_name, mobile)] of every contact of this store that is in at least one of
     the store's groups, in the order they were added; [] when the store-contacts switch is off or
     the tables are not there (`site_scope` is None)."""
     from apps.inbox import contacts  # not at import: inbox is a later layer for this module
 
-    scope = contacts.site_scope(account, site)
+    scope = contacts.member_scope(member) if member is not None else contacts.site_scope(account, site)
     if scope is None:
         return []
     return list(scope.contacts.filter(groups__isnull=False).values_list("pk", "first_name", "last_name", "mobile").distinct().order_by("pk"))
 
 
-def _select(site, kind, account=None, picked=None):
+def _select(site, kind, account=None, picked=None, member=None):
     """([(contact id, name, mobile)], {reason: count}, total). "all" means All groups (ALL-GROUPS-OPTION,
     Coach Ed, 2026-11-25): every contact of this store that is in at least one of its groups, in the
     order they were added, each phone once, under the first reason that applies. Members are not
     read at all. With the store-contacts switch off there is nobody. "pick": see `_select_pick`."""
     if kind == StoreBulkBatch.PICK:
-        return _select_pick(site, account, picked)
-    rows = _group_contacts(site, account)
+        return _select_pick(site, account, picked, member)
+    rows = _group_contacts(site, account, member)
     stopped = set(InquirySmsOptOut.objects.filter(site=site).values_list("mobile", flat=True))
     left = dict.fromkeys(LEFT_OUT, 0)
     chosen, seen = [], set()
@@ -255,9 +284,9 @@ def _select(site, kind, account=None, picked=None):
     return chosen, left, len(rows)
 
 
-def audience(site, kind, account=None, picked=None):
+def audience(site, kind, account=None, picked=None, member=None):
     """What a confirm would send: the count and the counts left out by reason. Never a number."""
-    chosen, left, total = _select(site, _kind(kind), account, picked)
+    chosen, left, total = _select(site, _kind(kind), account, picked, member)
     return {"audience": kind, "total_members": total, "will_send": len(chosen), "left_out": left}
 
 
@@ -315,9 +344,7 @@ def _first_word(name):
 def _recipient_first_name(batch, recipient):
     """The first name of the contact or member behind a recipient, read now; "" when gone or blank."""
     if recipient.contact_ref:
-        from apps.inbox.models import Contact
-
-        contact = Contact.objects.filter(pk=recipient.contact_ref, owner_kind="site", site=batch.site).first()
+        contact = _contacts_of(batch).filter(pk=recipient.contact_ref).first()
         return contact.first_name if contact else ""
     member = Member.objects.filter(pk=recipient.member_ref, site=batch.site).first() if recipient.member_ref else None
     return _first_word(member.full_name) if member else ""
@@ -341,6 +368,8 @@ def _refuse_if_blocked(site):
 def _gateway_error(reason):
     if reason in ("bulk_limit",):
         return ApiError(reason, "This store has reached today's bulk text limit. Try again tomorrow.", status=409)
+    if reason == "distributor_limit":
+        return ApiError(reason, "You have reached today's text limit. Try again tomorrow.", status=409)
     if reason in ("no_line", "site_phone_offline"):
         message = BLOCKED_TEXTS[NO_LINE] if reason == "no_line" else sms_inbox.REASON_TEXTS["site_phone_offline"]
         return ApiError(reason, message, status=409)
@@ -349,22 +378,30 @@ def _gateway_error(reason):
     return ApiError(sms_inbox.NOT_SENT, sms_inbox.REASON_TEXTS[sms_inbox.NOT_SENT], status=409)
 
 
-def test_send(site, account, text, key):
-    """One text to the owner's own account mobile, from the store's phone. It counts as one of the
-    day's bulk texts. The same key twice sends once."""
+def test_send(site, account, text, key, member=None):
+    """One text to the owner's own account mobile (a distributor's: their own verified mobile), from the
+    store's phone. It counts as one of the day's bulk texts (and a distributor's own). The same key twice
+    sends once."""
     _refuse_if_blocked(site)
     template = template_text(site, text)
-    full = fill_text(template, _first_word(account.name))
-    try:
-        mobile = account.mobile.number
-    except AccountMobile.DoesNotExist:
-        mobile = ""
+    if member is not None:
+        mobile = member.mobile if member.mobile_state == "verified" and not member.mobile.startswith("+63900") else ""
+        full = fill_text(template, _first_word(member.full_name))
+        key = sms_inbox.scoped_key(member, key)
+    else:
+        full = fill_text(template, _first_word(account.name))
+        try:
+            mobile = account.mobile.number
+        except AccountMobile.DoesNotExist:
+            mobile = ""
     if not mobile:
         raise ApiError("no_mobile", "Add and verify your own mobile number in your account to send a test.", status=409)
     if not cache.add(f"sbk:test:{site.pk}:{key}", 1, TEST_KEPT):
         return {"state": "queued", "repeated": True}
     try:
-        result = services.send_sms(to=mobile, purpose=PURPOSE, text=full, site=site, ttl=services.SMS_STAFF_TEXT_LIFETIME)
+        result = services.send_sms(
+            to=mobile, purpose=PURPOSE, text=full, site=site, ttl=services.SMS_STAFF_TEXT_LIFETIME, member=member,
+        )
     except ValueError:
         cache.delete(f"sbk:test:{site.pk}:{key}")
         raise sms_inbox._invalid("That text cannot be sent.") from None
@@ -387,8 +424,9 @@ def paused_reason(batch):
         return ""
     if not in_window():
         return "outside_window"
-    if _at_cap(batch.site):
-        return "daily_cap"
+    capped = _capped(batch.site, batch.member)
+    if capped:
+        return capped
     if not sms.gateway_online(batch.site, sms.STORE_BULK):
         return "phone_offline"
     return ""
@@ -409,7 +447,7 @@ def _cannot_continue(batch):
     code = blocked(batch.site) or _end_reason(batch.site)
     if code:
         return code, BLOCKED_TEXTS.get(code) or REASON_TEXTS[code]
-    if StoreBulkBatch.objects.filter(site=batch.site, state__in=StoreBulkBatch.ACTIVE).exists():
+    if _of(batch.site, batch.member).filter(state__in=StoreBulkBatch.ACTIVE).exists():
         return "batch_running", "A batch is already sending. Wait for it to finish or stop it."
     return None
 
@@ -449,7 +487,10 @@ def batch_out(batch):
 
 def _audit(batch, event, actor=None, **counts):
     """The audit entry of a batch: its id and counts and a reason code, never the text or a number."""
-    account_services.record_event(actor or batch.created_by, event, batch=batch.public_id, site=batch.site.public_id, **counts)
+    who = actor or batch.created_by
+    if who is None:  # a distributor's batch: no audit table takes a member as its actor; the batch row is the record
+        return
+    account_services.record_event(who, event, batch=batch.public_id, site=batch.site.public_id, **counts)
 
 
 def make_recipients(batch, kind, chosen):
@@ -465,10 +506,11 @@ def make_recipients(batch, kind, chosen):
     )
 
 
-def confirm(site, account, data):
+def confirm(site, account, data, member=None):
     """Start a batch. Returns (the batch dict, created). `data`: text, audience,
-    idempotency_key, confirm (true), expected_count (optional)."""
-    key = data["idempotency_key"]
+    idempotency_key, confirm (true), expected_count (optional). With `member` (a distributor) the batch is
+    theirs: their contacts only, their own active batch, their key scoped to them."""
+    key = data["idempotency_key"] if member is None else sms_inbox.scoped_key(member, data["idempotency_key"])
     existing = StoreBulkBatch.objects.filter(site=site, request_id=key).first()
     if existing:
         return batch_out(existing), False
@@ -477,10 +519,10 @@ def confirm(site, account, data):
     kind = _kind(data["audience"])
     _refuse_if_blocked(site)
     full = template_text(site, data["text"])
-    if StoreBulkBatch.objects.filter(site=site, state__in=StoreBulkBatch.ACTIVE).exists():
+    if _of(site, member).filter(state__in=StoreBulkBatch.ACTIVE).exists():
         raise ApiError("batch_running", "A batch is already sending. Wait for it to finish or stop it.", status=409)
     picked = {"groups": _ids(data.get("groups"), "groups"), "contacts": _ids(data.get("contacts"), "contacts")} if kind == StoreBulkBatch.PICK else {}
-    chosen, left, _ = _select(site, kind, account, picked)
+    chosen, left, _ = _select(site, kind, account, picked, member)
     if not chosen:
         raise ApiError("empty_audience", "There is nobody to send to.", status=409)
     expected = data.get("expected_count")
@@ -493,7 +535,7 @@ def confirm(site, account, data):
     try:
         with transaction.atomic():
             batch = StoreBulkBatch.objects.create(
-                site=site, created_by=account, request_id=key, text=full,
+                site=site, created_by=None if member is not None else account, member=member, request_id=key, text=full,
                 audience=kind, picked=picked, size=len(chosen), left_out=left,
             )
             make_recipients(batch, kind, chosen)
@@ -590,9 +632,7 @@ def _skip_reason(batch, recipient):
     """Why this member is not texted any more, or "" when they still are: the member is still the
     store's, with the same verified number and not on the STOP list."""
     if recipient.contact_ref:
-        from apps.inbox.models import Contact
-
-        contact = Contact.objects.filter(pk=recipient.contact_ref, owner_kind="site", site=batch.site).first()
+        contact = _contacts_of(batch).filter(pk=recipient.contact_ref).first()
         if contact is None:
             return "contact_removed"
         if contact.mobile != recipient.mobile:
@@ -622,7 +662,7 @@ def _drive(batch, now):
         return  # waits for the morning
     if batch.recipients.filter(state=StoreBulkRecipient.QUEUED).exists():
         return  # one at a time: the last is not reported yet
-    if _at_cap(batch.site):
+    if _capped(batch.site, batch.member):
         return  # waits for tomorrow's room
     for _ in range(MAX_SKIPS):
         following = batch.recipients.filter(state=StoreBulkRecipient.WAITING).order_by("position").first()
@@ -642,7 +682,7 @@ def _drive(batch, now):
     try:
         result = services.send_sms(
             to=following.mobile, purpose=PURPOSE, text=text, site=batch.site,
-            ttl=services.SMS_STAFF_TEXT_LIFETIME,
+            ttl=services.SMS_STAFF_TEXT_LIFETIME, member=batch.member,
         )
     except ValueError:
         following.state, following.reason = StoreBulkRecipient.NOT_SENT, sms_inbox.TEXT_INVALID
@@ -655,7 +695,7 @@ def _drive(batch, now):
         if batch.state == StoreBulkBatch.WAITING:
             batch.state = StoreBulkBatch.SENDING
             batch.save(update_fields=["state"])
-    elif result.reason in ("bulk_limit", "paused", "gateway_offline", "gateway_off", "site_phone_offline", "no_line"):
+    elif result.reason in ("bulk_limit", "distributor_limit", "paused", "gateway_offline", "gateway_off", "site_phone_offline", "no_line"):
         return  # nothing is lost: the next poll tries again
     else:
         following.state, following.reason = StoreBulkRecipient.NOT_SENT, (result.reason or sms_inbox.NOT_SENT)[:40]
@@ -669,7 +709,7 @@ def _settle_over(site):
     holding = StoreBulkRecipient.objects.filter(
         batch__site=site, state=StoreBulkRecipient.QUEUED).exclude(batch__state__in=StoreBulkBatch.ACTIVE)
     # skip_locked: a batch another request holds is being settled by it
-    for batch in StoreBulkBatch.objects.select_for_update(skip_locked=True).select_related("site", "created_by").filter(
+    for batch in StoreBulkBatch.objects.select_for_update(skip_locked=True, of=("self",)).select_related("site").filter(
             pk__in=holding.values("batch_id")):
         settle(batch)
 
@@ -681,11 +721,14 @@ def feed(site, now=None):
     now = now or timezone.now()
     store_bulk_schedule.start_due(site=site, now=now)  # a due scheduled batch starts on the phone's pull
     with transaction.atomic():
-        batch = StoreBulkBatch.objects.select_for_update().select_related("site", "created_by").filter(
-            site=site, state__in=StoreBulkBatch.ACTIVE).first()
-        if batch is not None:
+        # The store owner's active batch and each distributor's (one each) are driven in turn, the one
+        # that has sent the fewest first, and each queues at most one text per poll: no sender starves another
+        # (DISTRIBUTOR-SMS, round-robin). The phone then takes the queued texts one at a time, in the order queued.
+        batches = list(StoreBulkBatch.objects.select_for_update(of=("self",)).select_related("site").filter(
+            site=site, state__in=StoreBulkBatch.ACTIVE).order_by("sent", "pk"))
+        for batch in batches:
             _drive(batch, now)
-        else:
+        if not batches:
             _settle_over(site)
 
 
@@ -717,19 +760,20 @@ def feed_platform(device, now=None):
 
 # -- stop, read -----------------------------------------------------------------------------
 
-def _find(site, public_id, *, lock=False):
+def _find(site, public_id, *, lock=False, member=None):
+    """The batch of this store and sender (the owner's, or this distributor's); another sender's is a 404."""
     if not isinstance(public_id, str) or not is_public_id(public_id, "sbk"):
         raise ApiError("not_found", "Not found.", status=404)
-    rows = StoreBulkBatch.objects.select_related("site", "created_by").filter(site=site, public_id=public_id)
-    batch = (rows.select_for_update() if lock else rows).first()
+    rows = StoreBulkBatch.objects.select_related("site").filter(site=site, member=member, public_id=public_id)
+    batch = (rows.select_for_update(of=("self",)) if lock else rows).first()
     if batch is None:
         raise ApiError("not_found", "Not found.", status=404)
     return batch
 
 
-def stop(site, account, public_id):
+def stop(site, account, public_id, member=None):
     with transaction.atomic():
-        batch = _find(site, public_id, lock=True)
+        batch = _find(site, public_id, lock=True, member=member)
         if batch.state not in StoreBulkBatch.ACTIVE:
             raise ApiError("not_running", "That batch is not sending.", status=409)
         settle(batch)
@@ -793,24 +837,25 @@ def refresh(site):
     from apps.inquiries import store_bulk_schedule  # not at import: that module imports this one
 
     store_bulk_schedule.start_due(site=site)
-    rows = StoreBulkBatch.objects.select_related("site", "created_by").filter(site=site, state__in=StoreBulkBatch.ACTIVE)
-    batch = rows.first()
-    if batch is None:
+    rows = StoreBulkBatch.objects.select_related("site").filter(site=site, state__in=StoreBulkBatch.ACTIVE)
+    batches = list(rows.order_by("pk"))
+    if not batches:
         with transaction.atomic():
             _settle_over(site)
-    elif needs_settle(batch):  # an unchanged batch is read with no lock and no write
-        with transaction.atomic():
-            batch = rows.select_for_update().first()
-            if batch is not None:
-                settle(batch)
+    for batch in batches:
+        if needs_settle(batch):  # an unchanged batch is read with no lock and no write
+            with transaction.atomic():
+                locked = rows.select_for_update(of=("self",)).filter(pk=batch.pk).first()
+                if locked is not None:
+                    settle(locked)
 
 
 def _limit_of(value):
     return max(1, min(value if value is not None else PAGE[0], PAGE[1]))
 
 
-def active_batch(site):
-    batch = StoreBulkBatch.objects.filter(site=site, state__in=StoreBulkBatch.ACTIVE).select_related("site").first()
+def active_batch(site, member=None):
+    batch = _of(site, member).filter(state__in=StoreBulkBatch.ACTIVE).select_related("site").first()
     return batch_out(batch) if batch else None
 
 
@@ -835,12 +880,12 @@ def status(site):
     }
 
 
-def list_batches(site, *, cursor="", limit=None):
+def list_batches(site, *, cursor="", limit=None, member=None):
     refresh(site)
-    rows = StoreBulkBatch.objects.filter(site=site).exclude(
+    rows = _of(site, member).exclude(
         state__in=(StoreBulkBatch.SCHEDULED, StoreBulkBatch.CANCELLED)).select_related("site").order_by("-pk")
     if cursor:
-        last = StoreBulkBatch.objects.filter(site=site, public_id=cursor).first() if is_public_id(cursor, "sbk") else None
+        last = _of(site, member).filter(public_id=cursor).first() if is_public_id(cursor, "sbk") else None
         if last is None:
             raise ApiError("invalid_cursor", "That page marker is not valid.", status=422)
         rows = rows.filter(pk__lt=last.pk)
@@ -850,17 +895,17 @@ def list_batches(site, *, cursor="", limit=None):
     items = items[:size]
     from apps.inquiries import store_bulk_schedule  # not at import: that module imports this one
 
-    return store_bulk_schedule.with_names(site, items), (items[-1].public_id if more else None)
+    return store_bulk_schedule.with_names(site, items, member), (items[-1].public_id if more else None)
 
 
-def open_batch(site, public_id, *, cursor="", limit=None):
+def open_batch(site, public_id, *, cursor="", limit=None, member=None):
     refresh(site)
-    batch = _find(site, public_id)
+    batch = _find(site, public_id, member=member)
     if batch.state in (StoreBulkBatch.SCHEDULED, StoreBulkBatch.CANCELLED):  # see store_bulk_schedule
         raise ApiError("not_found", "Not found.", status=404)
     if needs_settle(batch):
         with transaction.atomic():
-            batch = _find(site, public_id, lock=True)
+            batch = _find(site, public_id, lock=True, member=member)
             settle(batch)
     answer = batch_out(batch)
     if cursor and (not isinstance(cursor, str) or not cursor.isdigit() or len(cursor) > 9):

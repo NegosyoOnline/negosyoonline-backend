@@ -281,3 +281,16 @@ class TestDataDeletionReleasesInviteTests(MembersTestCase):
         self.assertIsNone(invite.claimed_member)
         self.assertIsNone(invite.claimed_at)
         self.assertFalse(Member.objects.filter(pk=self.member.pk).exists())
+
+
+class RankPayloadTests(ClaimCase):
+    me = CapabilityTests.me
+    def test_rank_is_the_claimed_invites_rank_and_null_for_pack_and_unclaimed(self):
+        member = self.new_member(email="r@example.test", mobile="09175552222")
+        Member.objects.filter(pk=member.pk).update(membership_type="distributor")
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(rank="gold_ed")  # unclaimed: not on any member
+        self.assertIsNone(self.me(member)["rank"])
+        self.assertIsNone(self.me(self.member)["rank"])  # a pack member
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(claimed_member=member, claimed_at=self.invite.created_at)
+        self.assertEqual(self.me(member)["rank"], "gold_ed")
+        self.assertIsNone(self.me(self.member)["rank"])

@@ -1,0 +1,282 @@
+"""A distributor member's own SMS Marketing (DISTRIBUTOR-SMS, ClickUp z8uq9mn1r8): one text to one of
+their own contacts, their own inbox of replies (Q3), and the status that says whether and how much they may
+send. Bulk and schedule are the store's `store_bulk` and `store_bulk_schedule` run with `member=`.
+
+Everything is the distributor's own: contacts and groups of `apps.inbox` with owner kind "member", conversations
+of `InquiryConversation.member`, batches of `StoreBulkBatch.member`. The store owner's Inbox never lists or
+counts them (`stored.py` filters `member__isnull=True`). Texts go on the Santé site's own line (the platform
+pays), count toward the site's bulk day (`store_bulk_daily_limit`) and the distributor's own share
+(`SmsPolicy.distributor_daily_limit`). A STOP anywhere is the site-wide `InquirySmsOptOut`.
+
+Nothing here logs or audits a number or a text."""
+from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django.utils import timezone
+
+from apps.common.errors import ApiError
+from apps.common.ids import is_public_id
+from apps.common.masking import mask_mobile
+from apps.inquiries import outcomes, sms_inbox, store_bulk, stored
+from apps.inquiries.models import InquiryConversation, InquiryMessage, InquiryReply
+from apps.notifications import sms
+
+NOT_AVAILABLE = "SMS Marketing is not available right now."
+BLOCKED_TEXT = {
+    store_bulk.SITE_HELD: NOT_AVAILABLE,
+    sms_inbox.SMS_OFF: NOT_AVAILABLE,
+    sms_inbox.REPLIES_OFF: NOT_AVAILABLE,
+    store_bulk.NO_LINE: NOT_AVAILABLE,
+}
+LIST_LIMIT = 30
+THREAD_LIMIT = 200
+
+
+# -- availability and room ------------------------------------------------------------------
+
+def blocked(site):
+    """Why the site's line cannot carry a text now (`site_held`, `sms_off`, `replies_off`, `no_line`), else ""."""
+    return store_bulk.blocked(site)
+
+
+def room(member):
+    """(distributor used, distributor limit, site used, site limit) for today (Manila time)."""
+    site = member.site
+    return (
+        sms.distributor_used_today(site, member.pk), sms.distributor_limit(),
+        sms.store_bulk_used_today(site), sms.policy().store_bulk_daily_limit,
+    )
+
+
+def cap_reason(member):
+    """`distributor_limit` when this distributor's own share is used up, `bulk_limit` when the site's day is, else ""."""
+    own, own_limit, site_used, site_limit = room(member)
+    if own >= own_limit:
+        return "distributor_limit"
+    if site_used >= site_limit:
+        return "bulk_limit"
+    return ""
+
+
+def refuse_if_blocked(member, mobile=None):
+    code = blocked(member.site)
+    if code:
+        raise ApiError(code, BLOCKED_TEXT.get(code, NOT_AVAILABLE), status=409)
+    if mobile and sms_inbox.opted_out(member.site, mobile):
+        raise ApiError(sms_inbox.OPTED_OUT, "That number has asked for no more texts (STOP).", status=409)
+    reason = cap_reason(member)
+    if reason:
+        raise ApiError(reason, sms_inbox.REASON_TEXTS[reason], status=409)
+
+
+def status(member):
+    """The SMS Marketing screen's state for this distributor."""
+    site = member.site
+    store_bulk.refresh(site)
+    code = blocked(site)
+    own, own_limit, site_used, site_limit = room(member)
+    on = sms.gateway_on()
+    return {
+        "available": True,
+        "line_ready": not code,
+        "blocked": code,
+        "blocked_message": BLOCKED_TEXT.get(code, NOT_AVAILABLE) if code else "",
+        "incoming_ready": sms_inbox.incoming_ready(),
+        "phone_online": bool(on and sms.gateway_online(site, sms.STORE_BULK)),
+        "you": {"daily_limit": own_limit, "used_today": own, "left_today": max(own_limit - own, 0)},
+        "site": {"daily_limit": site_limit, "used_today": site_used, "left_today": max(site_limit - site_used, 0)},
+        "left_today": max(min(own_limit - own, site_limit - site_used), 0),
+        "max_length": sms.MAX_LENGTH,
+        "window": {
+            "start": store_bulk.WINDOW[0].strftime("%H:%M"), "end": store_bulk.WINDOW[1].strftime("%H:%M"),
+            "timezone": "Asia/Manila",
+        },
+        "in_window": store_bulk.in_window(),
+        "seconds_between": {"min": store_bulk.SECONDS[0], "max": store_bulk.SECONDS[1]},
+        "mobile_verified": bool(member.mobile_state == "verified" and not member.mobile.startswith("+63900")),
+        "active_batch": store_bulk.active_batch(site, member),
+        "unread_total": unread_count(member),
+    }
+
+
+# -- conversations --------------------------------------------------------------------------
+
+def _mine(member):
+    return InquiryConversation.objects.filter(
+        site=member.site, member=member, provider=InquiryConversation.SMS, stores_history=True,
+    )
+
+
+def _contact_of(member, mobile):
+    from apps.inbox.models import Contact
+
+    return Contact.objects.filter(owner_kind="member", member=member, mobile=mobile).first()
+
+
+def _name_of(member, mobile):
+    contact = _contact_of(member, mobile)
+    return f"{contact.first_name} {contact.last_name}".strip() if contact else ""
+
+
+def conversation(site, member, mobile, now=None):
+    """(conversation, created): this distributor's text conversation with this number. A race for the one
+    row the unique constraint allows is settled by reading the winner's."""
+    rows = InquiryConversation.objects.filter(
+        site=site, member=member, provider=InquiryConversation.SMS, contact_mobile=mobile)
+    found = rows.first()
+    if found:
+        return found, False
+    name = _name_of(member, mobile)
+    try:
+        with transaction.atomic():
+            return InquiryConversation.objects.create(
+                site=site, member=member, provider=InquiryConversation.SMS, external_id=sms_inbox._new_ref(),
+                stores_history=True, display_name=name, contact_name=name, contact_mobile=mobile,
+                status=InquiryConversation.OPEN, last_message_at=now or timezone.now(),
+            ), True
+    except IntegrityError:
+        return rows.get(), False
+
+
+def _find(member, ref):
+    if not isinstance(ref, str) or not stored.is_stored_ref(ref):
+        return None
+    return _mine(member).filter(external_id=ref).first()
+
+
+def unread_count(member):
+    return _mine(member).filter(unread=True).count()
+
+
+def _snippet(conversation):
+    last = InquiryMessage.objects.filter(conversation=conversation).order_by("-created_at", "-pk").first()
+    return stored._snippet(last.body) if last else ""
+
+
+def list_items(member, *, after=None, query=None, unread=None, limit=LIST_LIMIT):
+    """(items, next_cursor): this distributor's conversations, latest first. `query` (already checked by
+    `stored.valid_query`) matches the name, the number's digits or a message's text."""
+    rows = _mine(member).order_by(F("last_message_at").desc(nulls_last=True), "-pk")
+    if unread is not None:
+        rows = rows.filter(unread=unread)
+    if query:
+        digits = "".join(ch for ch in query if ch.isdigit())
+        match = Q(contact_name__icontains=query) | Q(display_name__icontains=query) | Q(messages__body__icontains=query)
+        if len(digits) >= 3:
+            match |= Q(contact_mobile__contains=digits[-10:])
+        rows = rows.filter(match).distinct()
+    if after:
+        rows = stored._after(rows, after)
+    rows = list(rows[: limit + 1])
+    more, rows = len(rows) > limit, rows[:limit]
+    items = [{
+        "ref": c.external_id,
+        "display_name": c.contact_name or c.display_name or _name_of(member, c.contact_mobile) or sms_inbox.CUSTOMER,
+        "contact_mobile": mask_mobile(c.contact_mobile),
+        "snippet": _snippet(c),
+        "updated_at": c.last_message_at.isoformat() if c.last_message_at else None,
+        "unread": c.unread,
+    } for c in rows]
+    return items, (stored.cursor_of(rows[-1]) if more else None)
+
+
+def thread(member, ref):
+    """The thread dict, or None when this distributor has no such conversation."""
+    conv = _find(member, ref)
+    if conv is None:
+        return None
+    latest = list(InquiryMessage.objects.filter(conversation=conv).order_by("-created_at", "-pk")[:THREAD_LIMIT])
+    latest.reverse()
+    sms_inbox.refresh(conv, latest)
+    messages = []
+    for m in latest:
+        item = {
+            "id": str(m.pk), "direction": m.direction, "text": m.body,
+            "at": m.created_at.isoformat(), "delivery_state": m.delivery_state,
+        }
+        if sms_inbox.message_error(m):
+            item["error_code"], item["error_message"] = m.error_code, sms_inbox.message_error(m)
+        messages.append(item)
+    out_of = sms_inbox.opted_out(member.site, conv.contact_mobile)
+    code = blocked(member.site)
+    reason = sms_inbox.OPTED_OUT if out_of else code
+    return {
+        "ref": conv.external_id,
+        "display_name": conv.contact_name or conv.display_name or _name_of(member, conv.contact_mobile) or sms_inbox.CUSTOMER,
+        "contact_mobile": mask_mobile(conv.contact_mobile),
+        "unread": conv.unread,
+        "messages": messages,
+        "opted_out": out_of,
+        "max_length": sms.MAX_LENGTH,
+        "reply": {"open": not reason, "reason": reason},
+    }
+
+
+def mark_read(member, ref):
+    conv = _find(member, ref)
+    if conv is None:
+        return None
+    if conv.unread:
+        InquiryConversation.objects.filter(pk=conv.pk).update(unread=False)
+    return {"ref": conv.external_id, "unread": False}
+
+
+# -- sending --------------------------------------------------------------------------------
+
+def _existing(site, key):
+    return InquiryReply.objects.filter(site=site, idempotency_key=key).select_related("conversation", "message").first()
+
+
+def _contact(member, contact_id):
+    """The distributor's own contact they may text, or None (404). Never the store's, HQ's or another distributor's."""
+    from apps.inbox import contacts
+
+    scope = contacts.member_scope(member)
+    if scope is None or not is_public_id(contact_id or "", "cont"):
+        return None
+    contact = scope.contacts.filter(public_id=contact_id).first()
+    if contact is None or contact.mobile.startswith("+63900"):
+        return None
+    return contact
+
+
+def compose(member, contact_id, text, key):
+    """One text to one of the distributor's own contacts. Returns (code, dict) like `sms_inbox.compose`."""
+    site = member.site
+    contact = _contact(member, contact_id)
+    if contact is None:
+        return outcomes.NOT_FOUND, None
+    scoped = sms_inbox.scoped_key(member, key)
+    existing = _existing(site, scoped)
+    if existing:
+        code, row = sms_inbox._earlier(existing, contact.mobile)
+        if row is None:
+            return code, None
+        return outcomes.OK, {"ref": existing.conversation.external_id, "new_conversation": False, **sms_inbox._reply_out(row)}
+    refuse_if_blocked(member, contact.mobile)
+    body = sms_inbox._full_text(site, text)
+    conv, created = conversation(site, member, contact.mobile)
+    purpose = "distributor_compose" if created or not sms_inbox._has_inbound(conv) else "distributor_reply"
+    code, row = sms_inbox._send(site, None, conv, body, scoped, purpose, distributor=member)
+    if row is None:
+        return code, None
+    return outcomes.OK, {"ref": conv.external_id, "new_conversation": created, **sms_inbox._reply_out(row)}
+
+
+def reply(member, ref, text, key):
+    """The distributor's reply in their own inbox. Returns (code, dict)."""
+    site = member.site
+    conv = _find(member, ref)
+    if conv is None:
+        return outcomes.NOT_FOUND, None
+    scoped = sms_inbox.scoped_key(member, key)
+    existing = _existing(site, scoped)
+    if existing:
+        code, row = sms_inbox._earlier(existing, conv.contact_mobile)
+        return (code, None) if row is None else (outcomes.OK, sms_inbox._reply_out(row))
+    refuse_if_blocked(member, conv.contact_mobile)
+    body = sms_inbox._full_text(site, text)
+    code, row = sms_inbox._send(site, None, conv, body, scoped, "distributor_reply", distributor=member)
+    if row is None:
+        return code, None
+    InquiryConversation.objects.filter(pk=conv.pk).update(unread=False)
+    return outcomes.OK, sms_inbox._reply_out(row)

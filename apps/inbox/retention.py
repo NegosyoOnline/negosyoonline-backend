@@ -61,8 +61,8 @@ def erase_site_inbox(sites, dry_run=False):
         if not dry_run:
             conversations.delete()  # their messages go with them
     if contacts_tables_exist():
-        contacts = Contact.objects.filter(owner_kind="site", site__in=sites)
-        groups = ContactGroup.objects.filter(owner_kind="site", site__in=sites)
+        contacts = Contact.objects.filter(owner_kind__in=("site", "member"), site__in=sites)
+        groups = ContactGroup.objects.filter(owner_kind__in=("site", "member"), site__in=sites)
         counts[CONTACTS], counts[GROUPS] = contacts.count(), groups.count()
         if not dry_run:
             contacts.delete()

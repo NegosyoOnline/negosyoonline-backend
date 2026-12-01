@@ -9,12 +9,14 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from apps.common.errors import ApiError
+from apps.operators import audit
 from apps.sites.models import Site
 
 from apps.common import throttle
 
 from . import contacts, holds, hooks
 from .models import (
+    DISTRIBUTOR_RANKS, DistributorInvite,
     DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
     MemberOtpChallenge,
 )
@@ -297,3 +299,35 @@ def save_own_address(site, member, data, *, ip=None):
 
     address_zip.learn_saved_address(cleaned, "member")  # after the commit; never fails the save
     return cleaned
+
+
+RANKS = list(DISTRIBUTOR_RANKS)  # (code, label) in ladder order, for the owner's row and PATCH
+RANK_CODES = {code for code, _ in RANKS}
+
+
+def distributor_rank(member):
+    """The rank of the invite this member claimed, else None (a pack member is never ranked)."""
+    return (DistributorInvite.objects.filter(claimed_member=member).values_list("rank", flat=True).first()
+            if member is not None else None)
+
+
+def set_distributor_rank(site, invite_public_id, rank, actor):
+    """Owner sets or clears (None) one distributor's display rank. Site-scoped: another site's invite is not found.
+    Raises ApiError 404 not_found / 400 invalid_request. Audit holds the invite public_id and the old and new codes only."""
+    if rank == "":
+        rank = None  # "" and None both mean no rank
+    if rank is not None and rank not in RANK_CODES:
+        raise _invalid("rank", "Choose one of the listed ranks.")
+    with transaction.atomic():
+        invite = DistributorInvite.objects.select_for_update().filter(site=site, public_id=invite_public_id).first()
+        if invite is None:
+            raise ApiError("not_found", "Not found.", status=404)
+        old = invite.rank
+        if old != rank:
+            invite.rank = rank
+            invite.save(update_fields=["rank", "updated_at"])
+            audit.record(
+                actor, "members_distributor_rank_changed", target_type="site", target_id=site.public_id,
+                detail={"invite": invite.public_id, "old_rank": old, "new_rank": rank},
+            )
+    return invite

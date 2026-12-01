@@ -52,6 +52,7 @@ ACTIONS = {
     "shop_test_order_removed": KEPT,
     "pack_test_order_deleted": KEPT,
     "members_distributors_imported": KEPT,
+    "members_distributor_rank_changed": KEPT,  # invite public_id and old/new rank codes only
     "shop_test_order_deleted": KEPT,
     "billing_exempt_set": KEPT,
     # The one-off emptying of the billing and ledger tables after the P7 production copy.
