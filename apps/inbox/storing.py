@@ -145,15 +145,22 @@ def _store_site(device, texts, now, sms_inbox):
                 continue
             seen.add(ref)
             contact, can_reply = _contact(sender)
-            texted = can_reply and SmsMessage.objects.filter(
+            # The latest such text decides whose conversation the answer joins: a distributor's own inbox
+            # when it was a distributor's text (DISTRIBUTOR-SMS, Q3), else the store's.
+            last = SmsMessage.objects.filter(
                 site=device.site, recipient=contact, purpose__in=sms.STORE_PURPOSES,
                 device=device, status__in=(SmsMessage.Status.DISPATCHED, SmsMessage.Status.SENT),
                 created_at__gte=since,
-            ).exists()
-            if not texted:
+            ).order_by("-created_at", "-pk").first() if can_reply else None
+            distributor = sms_inbox.distributor_of(device.site, last) if last is not None else None
+            if last is None:
                 dropped += 1
                 continue
-            sms_inbox.store_incoming(device.site, device, contact, ref, text, _when(received_at, now), _is_stop(text))
+            if last.member_ref and distributor is None:
+                distributor = sms_inbox.GONE  # no longer a distributor: no body kept, a STOP is still the site's
+            sms_inbox.store_incoming(
+                device.site, device, contact, ref, text, _when(received_at, now), _is_stop(text), distributor=distributor,
+            )
     if dropped:
         logger.info("sms_site_incoming_dropped count=%s", dropped)  # a count only, never who or what
     return True
@@ -195,9 +202,9 @@ def store(device, body):
             if can_reply:
                 # The store that texted this number last (7 days) gets the answer, STOP included:
                 # a STOP to a store is that store's opt-out, not HQ's. None: it goes to HQ below.
-                site = sms_inbox.route_incoming(contact, now)
+                site, distributor = sms_inbox.route_incoming_to(contact, now)
                 if site is not None:
-                    sms_inbox.store_incoming(site, device, contact, ref, text, occurred_at, _is_stop(text))
+                    sms_inbox.store_incoming(site, device, contact, ref, text, occurred_at, _is_stop(text), distributor=distributor)
                     continue
             conversation, _ = Conversation.objects.get_or_create(
                 platform=SMS, line=device, contact=contact, **owner_of(device),

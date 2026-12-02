@@ -18,7 +18,7 @@ from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from apps.inquiries import sms_inbox, store_bulk
-from apps.inquiries.store_bulk import MANILA, _audit, _find, _ids, _kind, _select, batch_out, make_recipients
+from apps.inquiries.store_bulk import MANILA, _audit, _find, _ids, _kind, _of, _select, batch_out, make_recipients
 from apps.notifications import sms
 from apps.notifications.models import StoreBulkBatch
 
@@ -62,18 +62,18 @@ def _picked(kind, groups, contacts):
     return {"groups": _ids(groups, "groups"), "contacts": _ids(contacts, "contacts")} if kind == StoreBulkBatch.PICK else {}
 
 
-def _count(site, account, kind, picked):
-    chosen, left, _ = _select(site, kind, account, picked)
+def _count(site, account, kind, picked, member=None):
+    chosen, left, _ = _select(site, kind, account, picked, member)
     if not chosen:
         raise ApiError("empty_audience", "There is nobody to send to.", status=409)
     return len(chosen), left
 
 
-def create(site, account, data, now=None):
+def create(site, account, data, now=None, member=None):
     """Schedule a batch. Returns (the batch dict, created). `data`: text, audience, scheduled_at,
-    idempotency_key, groups, contacts."""
+    idempotency_key, groups, contacts. With `member` (a distributor) the batch is theirs, like `store_bulk.confirm`."""
     now = now or _now()
-    key = data["idempotency_key"]
+    key = data["idempotency_key"] if member is None else sms_inbox.scoped_key(member, data["idempotency_key"])
     existing = StoreBulkBatch.objects.filter(site=site, request_id=key).first()
     if existing:
         return batch_out(existing), False
@@ -81,14 +81,15 @@ def create(site, account, data, now=None):
     full = store_bulk.template_text(site, data["text"])
     when = parse_time(data["scheduled_at"])
     _check_time(when, now)
-    if StoreBulkBatch.objects.filter(site=site, state=StoreBulkBatch.SCHEDULED).count() >= MAX_SCHEDULED:
+    if _of(site, member).filter(state=StoreBulkBatch.SCHEDULED).count() >= MAX_SCHEDULED:
         raise ApiError("schedule_limit", "You can have at most 20 scheduled texts. Cancel one first.", status=409)
     picked = _picked(kind, data.get("groups"), data.get("contacts"))
-    size, left = _count(site, account, kind, picked)
+    size, left = _count(site, account, kind, picked, member)
     try:
         with transaction.atomic():
             batch = StoreBulkBatch.objects.create(
-                site=site, created_by=account, request_id=key, text=full, audience=kind, picked=picked,
+                site=site, created_by=None if member is not None else account, member=member,
+                request_id=key, text=full, audience=kind, picked=picked,
                 size=size, left_out=left, state=StoreBulkBatch.SCHEDULED, scheduled_at=when,
             )
             _audit(batch, "store_bulk_scheduled", size=size, audience=kind, left_out=left)
@@ -100,8 +101,8 @@ def create(site, account, data, now=None):
     return batch_out(batch), True
 
 
-def _find_scheduled(site, public_id, *, lock=False):
-    batch = _find(site, public_id, lock=lock)
+def _find_scheduled(site, public_id, *, lock=False, member=None):
+    batch = _find(site, public_id, lock=lock, member=member)
     if batch.scheduled_at is None:
         raise ApiError("not_found", "Not found.", status=404)
     return batch
@@ -111,11 +112,11 @@ def _started():
     return ApiError("already_started", "That text has already started or was cancelled, so it cannot be changed.", status=409)
 
 
-def edit(site, account, public_id, data, now=None):
+def edit(site, account, public_id, data, now=None, member=None):
     """Change a scheduled batch (any of text, audience, groups, contacts, scheduled_at), same checks."""
     now = now or _now()
     with transaction.atomic():
-        batch = _find_scheduled(site, public_id, lock=True)
+        batch = _find_scheduled(site, public_id, lock=True, member=member)
         if batch.state != StoreBulkBatch.SCHEDULED:
             raise _started()
         if "text" in data:
@@ -129,17 +130,17 @@ def edit(site, account, public_id, data, now=None):
             old = batch.picked or {}
             batch.audience = kind
             batch.picked = _picked(kind, data.get("groups", old.get("groups")), data.get("contacts", old.get("contacts")))
-        batch.size, batch.left_out = _count(site, account, batch.audience, batch.picked)
+        batch.size, batch.left_out = _count(site, account, batch.audience, batch.picked, member)
         batch.save(update_fields=["text", "scheduled_at", "audience", "picked", "size", "left_out"])
         _audit(batch, "store_bulk_schedule_edited", actor=account, size=batch.size, audience=batch.audience, left_out=batch.left_out)
     return batch_out(batch)
 
 
-def cancel(site, account, public_id, now=None):
+def cancel(site, account, public_id, now=None, member=None):
     """Cancel a scheduled batch. A second cancel answers the same."""
     now = now or _now()
     with transaction.atomic():
-        batch = _find_scheduled(site, public_id, lock=True)
+        batch = _find_scheduled(site, public_id, lock=True, member=member)
         if batch.state == StoreBulkBatch.CANCELLED:
             return batch_out(batch)
         if batch.state != StoreBulkBatch.SCHEDULED:
@@ -151,7 +152,7 @@ def cancel(site, account, public_id, now=None):
     return batch_out(batch)
 
 
-def picked_names(site, batches):
+def picked_names(site, batches, member=None):
     """{batch pk: (groups, contacts)} for a page of batches of one store. For a "pick" batch: the
     picked groups ({id, name}) and contacts ({id, first_name, last_name, mobile_masked}), of the
     store only, in the picked order; ids that are gone are skipped. "all" batches get ([], []).
@@ -161,7 +162,10 @@ def picked_names(site, batches):
     wanted = {b.pk: (b.picked or {}) for b in batches if b.audience == StoreBulkBatch.PICK}
     group_ids = list(dict.fromkeys(i for p in wanted.values() for i in p.get("groups") or []))
     contact_ids = list(dict.fromkeys(i for p in wanted.values() for i in p.get("contacts") or []))
-    scope = inbox_contacts.site_scope(None, site) if (group_ids or contact_ids) else None
+    if not (group_ids or contact_ids):
+        scope = None
+    else:
+        scope = inbox_contacts.member_scope(member) if member is not None else inbox_contacts.site_scope(None, site)
     found_groups, found = {}, {}
     if scope is not None:
         for i in range(0, len(group_ids), store_bulk.CHUNK):
@@ -180,9 +184,9 @@ def picked_names(site, batches):
     return out
 
 
-def with_names(site, batches):
+def with_names(site, batches, member=None):
     """The `batch_out` of each batch plus its `groups` and `contacts` (see `picked_names`)."""
-    names = picked_names(site, batches)
+    names = picked_names(site, batches, member)
     rows = []
     for b in batches:
         row = batch_out(b)
@@ -191,19 +195,19 @@ def with_names(site, batches):
     return rows
 
 
-def get(site, public_id):
+def get(site, public_id, member=None):
     store_bulk.refresh(site)
-    return with_names(site, [_find_scheduled(site, public_id)])[0]
+    return with_names(site, [_find_scheduled(site, public_id, member=member)], member)[0]
 
 
-def list_scheduled(site, *, cursor="", limit=None):
-    """Every batch of the store that has a scheduled time, soonest first."""
+def list_scheduled(site, *, cursor="", limit=None, member=None):
+    """Every batch of the sender (the store owner's, or one distributor's) that has a scheduled time, soonest first."""
     store_bulk.refresh(site)
-    rows = StoreBulkBatch.objects.filter(site=site, scheduled_at__isnull=False).select_related("site").order_by("scheduled_at", "pk")
+    rows = _of(site, member).filter(scheduled_at__isnull=False).select_related("site").order_by("scheduled_at", "pk")
     if cursor:
         last = None
         if isinstance(cursor, str) and is_public_id(cursor, "sbk"):
-            last = StoreBulkBatch.objects.filter(site=site, public_id=cursor, scheduled_at__isnull=False).first()
+            last = _of(site, member).filter(public_id=cursor, scheduled_at__isnull=False).first()
         if last is None:
             raise ApiError("invalid_cursor", "That page marker is not valid.", status=422)
         rows = rows.filter(Q(scheduled_at__gt=last.scheduled_at) | Q(scheduled_at=last.scheduled_at, pk__gt=last.pk))
@@ -211,7 +215,7 @@ def list_scheduled(site, *, cursor="", limit=None):
     items = list(rows[: size + 1])
     more = len(items) > size
     items = items[:size]
-    return with_names(site, items), (items[-1].public_id if more else None)
+    return with_names(site, items, member), (items[-1].public_id if more else None)
 
 
 # -- the runner -----------------------------------------------------------------------------
@@ -230,17 +234,17 @@ def _start_reason(batch, now):
         store_bulk._end_reason(site)  # site_held, billing_only, line_disabled
         or store_bulk.blocked(site)  # sms_off, replies_off, no_line
         or ("" if store_bulk.in_window(now) else "outside_window")
-        or ("daily_cap" if store_bulk._at_cap(site) else "")
+        or store_bulk._capped(site, batch.member)  # daily_cap, or distributor_cap for a distributor
         or ("" if sms.gateway_online(site, sms.STORE_BULK) else "phone_offline")
     )
 
 
 def _start_one(pk, now):
-    batch = StoreBulkBatch.objects.select_for_update().select_related("site", "created_by").filter(
+    batch = StoreBulkBatch.objects.select_for_update(of=("self",)).select_related("site").filter(
         pk=pk, state=StoreBulkBatch.SCHEDULED, scheduled_at__lte=now).first()
     if batch is None:  # cancelled, edited later or started by another run
         return
-    if StoreBulkBatch.objects.filter(site=batch.site, state__in=StoreBulkBatch.ACTIVE).exists():
+    if _of(batch.site, batch.member).filter(state__in=StoreBulkBatch.ACTIVE).exists():
         if not store_bulk.in_window(now):
             _end(batch, "batch_running", now)
         return  # tried again on the next run
@@ -249,7 +253,7 @@ def _start_one(pk, now):
         _end(batch, reason, now)
         return
     try:
-        chosen, left, _ = _select(batch.site, batch.audience, batch.created_by, batch.picked)
+        chosen, left, _ = _select(batch.site, batch.audience, batch.created_by, batch.picked, batch.member)
     except ApiError:  # a picked group or contact is gone
         chosen, left = [], batch.left_out
     if not chosen:

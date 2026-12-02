@@ -77,9 +77,16 @@ PURPOSES = {
     # never NegosyoOnline's daily limit or the room kept for codes, and only ever from the store's
     # own paired phone. The lowest sending class, so a one-to-one text is handed out first.
     "store_bulk": Purpose(category=STORE_BULK, priority=Priority.MARKETING, paced=True),
+    # A distributor member's text on the Santé site's own line (DISTRIBUTOR-SMS, z8uq9mn1r8): one text to one of
+    # the distributor's own contacts or a reply in their own inbox. Counted with the bulk texts (the site's bulk
+    # day and the distributor's own day, SmsPolicy.distributor_daily_limit), never against NegosyoOnline's daily
+    # limit or the room kept for codes. The same sending class as a store's one-to-one text.
+    "distributor_compose": Purpose(category=STORE_BULK, priority=Priority.REPLY, paced=True),
+    "distributor_reply": Purpose(category=STORE_BULK, priority=Priority.REPLY, paced=True),
 }
 
-STORE_PURPOSES = ("store_reply", "store_compose", "store_bulk")
+STORE_PURPOSES = ("store_reply", "store_compose", "store_bulk", "distributor_compose", "distributor_reply")
+DISTRIBUTOR_PURPOSES = ("distributor_compose", "distributor_reply")
 
 
 def paced_purposes():
@@ -289,6 +296,19 @@ def store_bulk_used_today(site):
     return _counted().filter(site=site, category=STORE_BULK).count()
 
 
+def _distributor_key(site, member_ref):
+    return f"sms:count:distributor:{site.pk}:{member_ref}:{_today():%Y%m%d}"
+
+
+def distributor_used_today(site, member_ref):
+    """Today's texts of one distributor (one-to-one and bulk together) that used a slot, from the records."""
+    return _counted().filter(site=site, category=STORE_BULK, member_ref=member_ref).count()
+
+
+def distributor_limit():
+    return policy().distributor_daily_limit
+
+
 def refusal(message):
     """Why this text is not sent now, or "" when it may be queued. Takes its daily slots.
 
@@ -326,6 +346,10 @@ def refusal(message):
         mine = _counted(message).filter(site=message.site, category=STORE_BULK)
         if not claim(_store_bulk_key(message.site), rules.store_bulk_daily_limit, mine.count):
             return refuse("bulk_limit")
+        if message.member_ref:  # a distributor's own share of the store's day (compose and bulk together)
+            own = mine.filter(member_ref=message.member_ref)
+            if not claim(_distributor_key(message.site, message.member_ref), rules.distributor_daily_limit, own.count):
+                return refuse("distributor_limit")
         if bulk_phone(message.site) is None:
             return refuse("no_line")
         if not gateway_online(message.site, message.category):

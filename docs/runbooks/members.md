@@ -92,7 +92,7 @@ Santé has two membership types: `member` (Membership Pack buyers, the default) 
 | Name | Meaning |
 |---|---|
 | `DISTRIBUTOR_CLAIM_ENABLED` | `1` turns on the five claim routes (`status`, `request`, `resend`, `verify`, `finish`). Off: every claim route answers the 404 of an unknown site and no claim row is read. |
-| `DISTRIBUTOR_SMS_ENABLED` | Read only by the `capabilities.sms_marketing` field of the member answer (true only for a distributor while on). BE-2's SMS routes check the same switch and `is_distributor`. |
+| `DISTRIBUTOR_SMS_ENABLED` | `capabilities.sms_marketing` of the member answer (true only for a distributor while on) and the `/storefront/v1/member/sms/` routes (z8uq9mn1r8, BE-2): off, every one answers the 404 of an unknown site; on, a member of type `member` gets 403 `forbidden`. They also need the store text and bulk switches (`INQUIRY_SMS_ENABLED`, `SMS_GATEWAY_ENABLED`, `SMS_SITE_LINES_ENABLED`, `STORE_BULK_SMS_ENABLED`; `STORE_CONTACTS_ENABLED` for contacts). See `docs/runbooks/sms-gateway.md`, "Distributor SMS Marketing". |
 
 ### Claim routes
 
