@@ -1,0 +1,274 @@
+"""Partner HQ referral tracking (ClickUp z8uq9mnumq): resolving a username, the username a member or a
+distributor gets, the partnership route and what erasing a member does to it."""
+from datetime import date, timedelta
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from apps.members import partnership, referral, retention as member_retention
+from apps.members.models import DistributorInvite, Member
+from apps.members.tests.base import MembersTestCase
+from apps.pack import constants as C
+from apps.pack.models import PackOrder, PackVisit, SanteRegistration
+
+
+def make_visit(site, ref, **fields):
+    return PackVisit.objects.create(site=site, visitor_ref=ref * 16, **fields)
+
+
+def make_registration(member, desired="", alternate="", registered=True):
+    order = PackOrder.objects.create(
+        site=member.site, member=member, order_number=f"SMP{member.pk:05d}", price_centavos=C.PRICE_CENTAVOS,
+        buyer_name=member.full_name, payment_status=C.VERIFIED, idempotency_key=f"k{member.pk}")
+    return SanteRegistration.objects.create(
+        site=member.site, member=member, pack_order=order, status="registered" if registered else "in_registration",
+        desired_username=desired, alternate_username=alternate, date_of_birth=date(1990, 1, 1),
+        registered_at=timezone.now() if registered else None)
+
+
+def make_order(site, n, **fields):
+    """An order with no member, as an unpaid Xendit order is."""
+    return PackOrder.objects.create(
+        site=site, order_number=f"SMP{n:05d}", price_centavos=C.PRICE_CENTAVOS, buyer_name=fields.pop("buyer_name", "X"),
+        payment_method=C.XENDIT, xendit_external_id=f"ext-{site.pk}-{n}", payment_status=C.AWAITING_XENDIT,
+        idempotency_key=f"k{n}", **fields)
+
+
+class ResolveTests(MembersTestCase):
+    def setUp(self):
+        super().setUp()
+        Member.objects.filter(pk=self.member.pk).update(referral_username="MariaS")
+        self.ben = self.new_member(self.other_site, email="ben@buyer.test", mobile="09175550120", name="Ben Cruz")
+        Member.objects.filter(pk=self.ben.pk).update(referral_username="BenC")
+
+    def test_any_case_and_padding_finds_the_member_of_this_site(self):
+        for typed in ("MariaS", "mariaS", " MARIAS "):
+            self.assertEqual(referral.resolve(self.site, typed), self.member)
+
+    def test_unknown_blank_other_site_and_overlong_find_nothing(self):
+        for typed in ("nobody", "", "   ", None, "x" * 81, 5):
+            self.assertIsNone(referral.resolve(self.site, typed))
+        self.assertIsNone(referral.resolve(self.site, "BenC"))  # Ben's username on Ana's site
+        self.assertEqual(referral.resolve(self.other_site, "benc"), self.ben)
+
+    def test_an_erased_member_is_ignored(self):
+        member_retention.blank_members([self.site], only_member=self.member, ignore_switch=True)
+        self.assertIsNone(referral.resolve(self.site, "MariaS"))
+
+    def test_self_is_the_same_member_or_the_same_mobile(self):
+        self.assertTrue(referral.is_self(self.member, member=self.member))
+        self.assertTrue(referral.is_self(self.member, mobile=self.member.mobile))
+        self.assertFalse(referral.is_self(self.member, mobile="+639170000099"))
+        self.assertFalse(referral.is_self(self.member, member=self.new_member(email="b@b.test", mobile="09170000011")))
+        self.assertFalse(referral.is_self(None, mobile="+639170000099"))
+
+    def test_the_index_refuses_a_second_holder_in_any_case_but_not_blank_or_another_site(self):
+        other = self.new_member(email="c@b.test", mobile="09170000012")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Member.objects.filter(pk=other.pk).update(referral_username="mariaS")
+        Member.objects.filter(pk=other.pk).update(referral_username="")  # blank is never a clash
+        Member.objects.filter(pk=self.ben.pk).update(referral_username="mariaS")  # nor is another site
+
+
+class EnsureUsernameTests(MembersTestCase):
+    def test_a_registered_member_gets_the_desired_username(self):
+        make_registration(self.member, "mariasantos90", "msantos1990")
+        self.assertEqual(referral.ensure_username(self.member), "mariasantos90")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "mariasantos90")
+
+    def test_the_alternate_when_a_member_or_a_distributor_holds_the_desired(self):
+        make_registration(self.member, "taken1", "free1")
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="TAKEN1")
+        self.assertEqual(referral.ensure_username(self.member), "free1")
+        other = self.new_member(email="o@b.test", mobile="09170000014")
+        make_registration(other, "dist_name", "free2")
+        DistributorInvite.objects.create(site=self.site, username="Dist_Name", mobile="+639170000050")  # unclaimed
+        self.assertEqual(referral.ensure_username(other), "free2")
+
+    def test_none_when_both_are_taken_and_none_before_the_member_is_registered(self):
+        make_registration(self.member, "a1", "b1")
+        for name, n in (("a1", 15), ("B1", 16)):
+            holder = self.new_member(email=f"h{n}@b.test", mobile=f"091700000{n}")
+            Member.objects.filter(pk=holder.pk).update(referral_username=name)
+        self.assertEqual(referral.ensure_username(self.member), "")
+        waiting = self.new_member(email="w@b.test", mobile="09170000017")
+        make_registration(waiting, "later1", "", registered=False)
+        self.assertEqual(referral.ensure_username(waiting), "")
+        self.assertEqual(referral.ensure_username(self.new_member(email="n@b.test", mobile="09170000018")), "")
+
+    def test_the_same_username_in_another_site_is_not_a_clash(self):
+        ben = self.new_member(self.other_site, email="ben@buyer.test", mobile="09175550120", name="Ben Cruz")
+        Member.objects.filter(pk=ben.pk).update(referral_username="mariasantos90")
+        make_registration(self.member, "mariasantos90")
+        self.assertEqual(referral.ensure_username(self.member), "mariasantos90")
+
+    def test_a_username_already_set_stays(self):
+        make_registration(self.member, "new1")
+        Member.objects.filter(pk=self.member.pk).update(referral_username="old1")
+        self.member.refresh_from_db()
+        self.assertEqual(referral.ensure_username(self.member), "old1")
+
+    def test_a_claimed_invite_sets_and_overrides_the_username(self):
+        invite = DistributorInvite.objects.create(
+            site=self.site, username="TWC_Dist1", mobile=self.member.mobile, claimed_at=timezone.now(),
+            claimed_member=self.member)
+        Member.objects.filter(pk=self.member.pk).update(referral_username="earlier")
+        self.member.refresh_from_db()
+        self.assertEqual(referral.ensure_username(self.member), invite.username)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "TWC_Dist1")
+
+    def test_an_invite_username_takes_it_from_a_member_who_held_it(self):
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="twc_dist1")
+        DistributorInvite.objects.create(
+            site=self.site, username="TWC_Dist1", mobile=self.member.mobile, claimed_at=timezone.now(),
+            claimed_member=self.member)
+        self.assertEqual(referral.ensure_username(self.member), "TWC_Dist1")
+        holder.refresh_from_db()
+        self.assertEqual(holder.referral_username, "")
+
+
+class PartnershipRouteTests(MembersTestCase):
+    def setUp(self):
+        super().setUp()
+        Member.objects.filter(pk=self.member.pk).update(referral_username="MariaS")
+        self.member.refresh_from_db()
+        self.token = self.sign_in()
+
+    def overview(self, token=None, host=None):
+        fields = {"token": token or self.token}
+        if host:
+            fields["host"] = host
+        return self.post("partnership/", **fields)
+
+    def test_the_shape_with_nothing_yet(self):
+        response = self.overview()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {"referral_username": "MariaS", "prospects": [], "team": []})
+
+    def test_a_prospect_shows_a_short_name_the_stage_and_a_masked_mobile_only(self):
+        landed = make_visit(self.site, "a", referrer=self.member, contact_name="Ana Maria Reyes",
+                            contact_mobile="+639171230099", contact_email="ana@secret.test", video_percent=0)
+        make_visit(self.site, "b", referrer=self.member, started_watching_at=timezone.now(), video_percent=25)
+        make_visit(self.site, "c", referrer=self.member, started_watching_at=timezone.now(),
+                   done_watching_at=timezone.now(), video_percent=90)
+        make_visit(self.site, "d", referrer=self.member, checkout_started_at=timezone.now(), video_percent=100)
+        PackVisit.objects.filter(pk=landed.pk).update(last_activity_at=timezone.now() + timedelta(hours=1))
+        response = self.overview()
+        rows = response.json()["prospects"]
+        self.assertEqual(rows[0]["stage"], "landing_page")  # the newest activity first
+        self.assertEqual(sorted(r["stage"] for r in rows),
+                         ["added_to_cart", "done_watching", "landing_page", "start_watching"])
+        first = rows[0]
+        self.assertEqual(first["name"], "Ana R.")
+        self.assertEqual(first["mobile_masked"], "•••• 0099")
+        self.assertEqual(first["source"], "Referral link")
+        self.assertEqual(set(first), {"id", "name", "source", "video_percent", "stage", "last_activity", "mobile_masked"})
+        self.assertEqual({r["name"] for r in rows[1:]}, {"Visitor"})
+        text = response.content.decode()
+        for secret in ("ana@secret.test", "171230099", "Maria Reyes", "a" * 16):
+            self.assertNotIn(secret, text)
+
+    def test_an_unpaid_order_is_checked_out_and_a_paid_one_leaves_the_list(self):
+        unpaid = make_order(self.site, 1, buyer_name="Rosa Dela Cruz", buyer_mobile="+639170001111")
+        paid = make_order(self.site, 2, buyer_name="Paid Buyer", verified_at=timezone.now())
+        paid_x = make_order(self.site, 3, buyer_name="Xen Paid", paid_at=timezone.now())
+        make_visit(self.site, "a", referrer=self.member, order=unpaid, checkout_started_at=timezone.now())
+        make_visit(self.site, "b", referrer=self.member, order=paid)
+        make_visit(self.site, "c", referrer=self.member, order=paid_x)
+        rows = self.overview().json()["prospects"]
+        self.assertEqual([(r["name"], r["stage"], r["mobile_masked"]) for r in rows],
+                         [("Rosa C.", "checked_out", "•••• 1111")])
+        self.assertNotIn("SMP0000", str(rows))
+
+    def test_the_team_lists_members_referred_by_me_with_their_type(self):
+        a = self.new_member(email="a@b.test", mobile="09170000021", name="Ana Lim")
+        b = self.new_member(email="b@b.test", mobile="09170000022", name="Bong")
+        self.new_member(email="s@b.test", mobile="09170000023", name="Stranger Person")
+        Member.objects.filter(pk__in=[a.pk, b.pk]).update(referred_by=self.member)
+        Member.objects.filter(pk=b.pk).update(membership_type="distributor")
+        team = self.overview().json()["team"]
+        self.assertEqual({(r["name"], r["type"]) for r in team}, {("Ana L.", "member"), ("Bong", "distributor")})
+        self.assertEqual(set(team[0]), {"id", "name", "type", "joined"})
+        self.assertNotIn("Stranger", str(team))
+        self.assertNotIn("a@b.test", str(team))
+        self.assertNotIn(a.public_id, str(team))
+
+    def test_at_most_200_rows_each_newest_first(self):
+        PackVisit.objects.bulk_create([
+            PackVisit(site=self.site, visitor_ref=f"{n:016d}", referrer=self.member,
+                      last_activity_at=timezone.now() - timedelta(minutes=n)) for n in range(205)])
+        Member.objects.bulk_create([
+            Member(site=self.site, full_name=f"Team {n}", mobile=f"+6391800{n:05d}", email=f"t{n}@b.test",
+                   referred_by=self.member, created_at=timezone.now() - timedelta(minutes=n)) for n in range(205)])
+        body = self.overview().json()
+        self.assertEqual((len(body["prospects"]), len(body["team"])), (200, 200))
+        stamps = [r["last_activity"] for r in body["prospects"]]
+        self.assertEqual(stamps, sorted(stamps, reverse=True))
+        joined = [r["joined"] for r in body["team"]]
+        self.assertEqual(joined, sorted(joined, reverse=True))
+
+    def test_the_first_load_fills_the_username_of_a_registered_member(self):
+        other = self.new_member(email="r@b.test", mobile="09170000031", name="Rita Reyes")
+        make_registration(other, "rita90", "rita91")
+        token = self.sign_in("r@b.test")
+        self.assertEqual(self.overview(token).json()["referral_username"], "rita90")
+
+    def test_no_username_is_an_empty_string(self):
+        self.new_member(email="q@b.test", mobile="09170000032")
+        token = self.sign_in("q@b.test")
+        self.assertEqual(self.overview(token).json()["referral_username"], "")
+
+    def test_the_gates(self):
+        self.assertEqual(self.post("partnership/", token="nope").status_code, 401)
+        self.assertEqual(self.post("partnership/", token=self.token, secret=None).status_code, 401)
+        self.assertEqual(self.post("partnership/", token=self.token, host="unknown.test").status_code, 404)
+
+    def test_only_my_own_referrals_show(self):
+        other = self.new_member(email="o@b.test", mobile="09170000041", name="Olga Other")
+        make_visit(self.site, "z", referrer=other, contact_name="Zed Zulu")
+        Member.objects.create(site=self.site, full_name="Not Mine", mobile="+639180000001", email="nm@b.test",
+                              referred_by=other)
+        body = self.overview().json()
+        self.assertEqual((body["prospects"], body["team"]), ([], []))
+
+
+class ErasureTests(MembersTestCase):
+    def test_erasing_a_member_clears_the_username_and_cuts_every_link_to_it(self):
+        Member.objects.filter(pk=self.member.pk).update(referral_username="MariaS")
+        other = self.new_member(email="o@b.test", mobile="09170000041", name="Olga Other")
+        Member.objects.filter(pk=other.pk).update(referred_by=self.member, referral_username="olga1")
+        visit = make_visit(self.site, "z", referrer=self.member)
+        order = make_order(self.site, 1, referred_by=self.member)
+        member_retention.blank_members([self.site], only_member=self.member, ignore_switch=True)
+        self.member.refresh_from_db(), other.refresh_from_db(), visit.refresh_from_db(), order.refresh_from_db()
+        self.assertEqual((self.member.referral_username, self.member.full_name), ("", ""))
+        self.assertEqual((other.referred_by, other.referral_username), (None, "olga1"))
+        self.assertEqual((visit.referrer, order.referred_by), (None, None))
+        self.assertIn("referral_username", member_retention.MEMBER_PERSONAL)
+
+    def test_the_foreign_keys_are_set_null(self):
+        for model, name in ((Member, "referred_by"), (PackVisit, "referrer"), (PackOrder, "referred_by")):
+            self.assertEqual(model._meta.get_field(name).remote_field.on_delete.__name__, "SET_NULL")
+
+    def test_removing_a_test_member_leaves_what_they_referred_with_no_link(self):
+        from apps.common.test_data_deletion import delete_member
+
+        other = self.new_member(email="o@b.test", mobile="09170000041", name="Olga Other")
+        Member.objects.filter(pk=other.pk).update(referred_by=self.member)
+        visit = make_visit(self.site, "z", referrer=self.member)
+        order = make_order(self.site, 1, referred_by=self.member)
+        delete_member(self.member)
+        self.assertFalse(Member.objects.filter(pk=self.member.pk).exists())
+        other.refresh_from_db(), visit.refresh_from_db(), order.refresh_from_db()
+        self.assertEqual((other.referred_by, visit.referrer, order.referred_by), (None, None, None))
+
+    def test_partnership_helpers(self):
+        self.assertEqual(partnership.short_name("Ana Maria Reyes", "Visitor"), "Ana R.")
+        self.assertEqual(partnership.short_name("Ana", "Visitor"), "Ana")
+        self.assertEqual(partnership.short_name("  ", "Visitor"), "Visitor")
+        self.assertEqual(partnership.mask_mobile("+639171231234"), "•••• 1234")
+        self.assertEqual(partnership.mask_mobile("12"), "")
