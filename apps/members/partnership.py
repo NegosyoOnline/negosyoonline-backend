@@ -3,8 +3,8 @@
 Prospects are the visits whose first referrer is this member and that have no paid order (never the
 referrer's own visits, matched by mobile); My Team is the members whose `referred_by` is this member and
 who have a paid order. Everything is filtered by the member's own site. A row shows a
-first name and last initial, a stage, the video percent, the last activity and a mobile masked to its last
-four digits: never an email, an address, an order number, an amount, or the visit's own ref. Rows carry an
+first name and last initial, a stage, the video percent, the last activity and the full mobile as stored
+(Coach Ed, PARTNER-REF-MOBILE-FULL): never an email, an address, an order number, an amount, or the visit's own ref. Rows carry an
 opaque id made from the row and the server key, never a database number. At most 200 rows each, newest first.
 """
 import hashlib
@@ -30,11 +30,6 @@ def short_name(full_name, blank):
     if not parts:
         return blank
     return parts[0] if len(parts) == 1 else f"{parts[0]} {parts[-1][0].upper()}."
-
-
-def mask_mobile(mobile):
-    digits = "".join(c for c in (mobile or "") if c.isdigit())
-    return f"•••• {digits[-4:]}" if len(digits) >= 4 else ""
 
 
 def _stage(visit):
@@ -77,7 +72,7 @@ def prospects(member):
         out.append({
             "id": _opaque("visit", member.site_id, v.pk), "name": short_name(name, "Visitor"), "source": SOURCE,
             "video_percent": v.video_percent, "stage": _stage(v),
-            "last_activity": v.last_activity_at.isoformat(), "mobile_masked": mask_mobile(mobile),
+            "last_activity": v.last_activity_at.isoformat(), "mobile": mobile,
         })
         if len(out) == MAX_ROWS:
             break

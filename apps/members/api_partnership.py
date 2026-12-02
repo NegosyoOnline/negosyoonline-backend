@@ -2,7 +2,7 @@
 routes (apps/storefront/api.py mounts this router under /member/):
 
     POST /storefront/v1/member/partnership/   {host, token, visitor_ip?}
-        -> {referral_username, prospects: [{id, name, source, video_percent, stage, last_activity, mobile_masked}],
+        -> {referral_username, prospects: [{id, name, source, video_percent, stage, last_activity, mobile}],
             team: [{id, name, type, joined}]}
 
 Same gates as the other member routes: the storefronts server's credential, MEMBERS_ENABLED, a served Santé
@@ -32,7 +32,7 @@ class ProspectOut(Schema):
     video_percent: int
     stage: str
     last_activity: str
-    mobile_masked: str
+    mobile: str
 
 
 class TeamOut(Schema):

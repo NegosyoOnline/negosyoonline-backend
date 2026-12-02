@@ -157,7 +157,7 @@ class PartnershipRouteTests(MembersTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json(), {"referral_username": "MariaS", "prospects": [], "team": []})
 
-    def test_a_prospect_shows_a_short_name_the_stage_and_a_masked_mobile_only(self):
+    def test_a_prospect_shows_a_short_name_the_stage_and_the_full_mobile_only(self):
         landed = make_visit(self.site, "a", referrer=self.member, contact_name="Ana Maria Reyes",
                             contact_mobile="+639171230099", contact_email="ana@secret.test", video_percent=0)
         make_visit(self.site, "b", referrer=self.member, started_watching_at=timezone.now(), video_percent=25)
@@ -172,12 +172,12 @@ class PartnershipRouteTests(MembersTestCase):
                          ["added_to_cart", "done_watching", "landing_page", "start_watching"])
         first = rows[0]
         self.assertEqual(first["name"], "Ana R.")
-        self.assertEqual(first["mobile_masked"], "•••• 0099")
+        self.assertEqual(first["mobile"], "+639171230099")
         self.assertEqual(first["source"], "Referral link")
-        self.assertEqual(set(first), {"id", "name", "source", "video_percent", "stage", "last_activity", "mobile_masked"})
+        self.assertEqual(set(first), {"id", "name", "source", "video_percent", "stage", "last_activity", "mobile"})
         self.assertEqual({r["name"] for r in rows[1:]}, {"Visitor"})
         text = response.content.decode()
-        for secret in ("ana@secret.test", "171230099", "Maria Reyes", "a" * 16):
+        for secret in ("ana@secret.test", "Maria Reyes", "a" * 16, "mobile_masked", "••••"):
             self.assertNotIn(secret, text)
 
     def test_an_unpaid_order_is_checked_out_and_a_paid_one_leaves_the_list(self):
@@ -188,8 +188,8 @@ class PartnershipRouteTests(MembersTestCase):
         make_visit(self.site, "b", referrer=self.member, order=paid)
         make_visit(self.site, "c", referrer=self.member, order=paid_x)
         rows = self.overview().json()["prospects"]
-        self.assertEqual([(r["name"], r["stage"], r["mobile_masked"]) for r in rows],
-                         [("Rosa C.", "checked_out", "•••• 1111")])
+        self.assertEqual([(r["name"], r["stage"], r["mobile"]) for r in rows],
+                         [("Rosa C.", "checked_out", "+639170001111")])
         self.assertNotIn("SMP0000", str(rows))
 
     def test_the_team_lists_members_referred_by_me_with_their_type(self):
@@ -319,5 +319,4 @@ class ErasureTests(MembersTestCase):
         self.assertEqual(partnership.short_name("Ana Maria Reyes", "Visitor"), "Ana R.")
         self.assertEqual(partnership.short_name("Ana", "Visitor"), "Ana")
         self.assertEqual(partnership.short_name("  ", "Visitor"), "Visitor")
-        self.assertEqual(partnership.mask_mobile("+639171231234"), "•••• 1234")
-        self.assertEqual(partnership.mask_mobile("12"), "")
+        self.assertFalse(hasattr(partnership, "mask_mobile"))
