@@ -158,7 +158,9 @@ class RankImportTests(ImportCase):
         self.assertIn('"unknown_rank": 1', out)
         self.assertIn("unknown_rank lines: 7", out)
         self.assertNotIn("Captain", out)
-        self.assertNotIn("a6", out)
+        # The report carries the site's random public ID, which may contain "a6"; the line
+        # number (7) is what identifies the refused row, never its username.
+        self.assertNotRegex(out.replace(self.site.public_id, ""), r"\ba6\b")
 
     def test_a_file_without_the_rank_column_still_loads(self):
         self.run_import("--apply", "--operator", "opie")
