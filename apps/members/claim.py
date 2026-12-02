@@ -16,7 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.errors import ApiError
-from apps.members import contacts, messaging, otp, services, sessions, signin
+from apps.members import contacts, messaging, otp, referral, services, sessions, signin
 from apps.members.models import (
     DISTRIBUTOR_TYPE, PENDING, VERIFIED, DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge,
 )
@@ -152,6 +152,7 @@ def finish(site, *, ticket, full_name, email, binding_raw, ip=None):
                 member.save(update_fields=["membership_type", "updated_at"])
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
+            referral.ensure_username(member)  # the invite's username is the referral link handle (z8uq9mnumq)
             _, raw = sessions.create_session(site, member, ip=ip, now=now)
     except ApiError as error:
         if error.code == "contact_in_use":

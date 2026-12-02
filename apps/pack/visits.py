@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from apps.common import throttle
 from apps.common.errors import ApiError
+from apps.members import referral
 from apps.pack import constants as C
 from apps.pack.models import PackVisit
 
@@ -45,19 +46,25 @@ def _limit(rule, key):
     throttle.hit(scope, key, limit=limit, window=window)
 
 
-def begin(site, ref, *, ip):
-    """The visit this ref names on this site, or a new one with a ref made here. Returns the ref."""
+def begin(site, ref, *, ip, referrer=""):
+    """The visit this ref names on this site, or a new one with a ref made here. Returns the ref.
+    `referrer` is the ?ref= username (z8uq9mnumq): the first valid one is kept on the visit and never
+    replaced; an unknown, other-site or erased one is ignored."""
     now = timezone.now()
     if ip:
         _limit(C.VISIT_IP_LIMIT, ip)
+    owner = referral.resolve(site, referrer) if referrer else None
     if isinstance(ref, str) and REF_RE.match(ref):
         if PackVisit.objects.filter(site=site, visitor_ref=ref).update(last_activity_at=now):
+            if owner is not None:
+                PackVisit.objects.filter(site=site, visitor_ref=ref, referrer__isnull=True).update(referrer=owner)
             return ref
     while True:
         new = secrets.token_urlsafe(16)
         if not PackVisit.objects.filter(site=site, visitor_ref=new).exists():
             break
-    PackVisit.objects.create(site=site, visitor_ref=new, landed_at=now, last_activity_at=now, created_at=now)
+    PackVisit.objects.create(
+        site=site, visitor_ref=new, landed_at=now, last_activity_at=now, created_at=now, referrer=owner)
     return new
 
 
