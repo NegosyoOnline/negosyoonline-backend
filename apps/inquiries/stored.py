@@ -63,7 +63,7 @@ def find(site, ref):
     if not is_stored_ref(ref):
         return None
     return InquiryConversation.objects.filter(
-        site=site, provider__in=providers(), external_id=ref, stores_history=True,
+        site=site, provider__in=providers(), external_id=ref, stores_history=True, member__isnull=True,
     ).first()
 
 
@@ -164,7 +164,7 @@ def unread_count(site, channel=None):
     """How many of the site's visible stored conversations are unread (one count on the site's rows);
     `channel` as in by_channel."""
     return by_channel(InquiryConversation.objects.filter(
-        site=site, provider__in=providers(), stores_history=True, unread=True,
+        site=site, provider__in=providers(), stores_history=True, unread=True, member__isnull=True,
     ), channel).count()
 
 
@@ -193,7 +193,7 @@ def list_items(site, limit=LIST_LIMIT, after=None, query=None, status=None, unre
     `unread` (True or False, None for all) keeps only the unread or only the read;
     `answered` (True or False, None for all) keeps only the answered or only the unanswered (see _with_answered)."""
     rows = InquiryConversation.objects.filter(
-        site=site, provider__in=providers(), stores_history=True,
+        site=site, provider__in=providers(), stores_history=True, member__isnull=True,  # a distributor's are theirs
     ).order_by(F("last_message_at").desc(nulls_last=True), "-pk")
     rows = by_channel(rows, channel)  # `channel`: "sms", "nosms" or None (see by_channel)
     rows = _with_answered(rows)
@@ -231,7 +231,7 @@ def list_items(site, limit=LIST_LIMIT, after=None, query=None, status=None, unre
 
 def has_any(site):
     return InquiryConversation.objects.filter(
-        site=site, provider__in=providers(), stores_history=True,
+        site=site, provider__in=providers(), stores_history=True, member__isnull=True,
     ).exists()
 
 

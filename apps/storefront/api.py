@@ -30,6 +30,7 @@ from ninja import NinjaAPI, Schema
 from apps.catalog.storefront_api import router as catalog_storefront_router
 from apps.common.errors import ApiError, error_body, register_error_handlers
 from apps.domains.storefront_api import router as domains_storefront_router
+from apps.inquiries.api_member_sms import router as member_sms_router
 from apps.inquiries.api_storefront import router as inquiries_storefront_router
 from apps.members.api import router as members_router
 from apps.members.api_content import router as member_content_router
@@ -57,6 +58,7 @@ register_error_handlers(api)
 api.add_router("/member/", members_router)
 api.add_router("/member/", member_content_router)  # notices and the bell (apps/members/api_content.py)
 api.add_router("/member/", member_orders_router)  # the Orders log (apps/members/api_orders.py)
+api.add_router("/member/", member_sms_router)  # a distributor's SMS Marketing (apps/inquiries/api_member_sms.py)
 api.add_router("/member/", training_router)  # courses, lessons, live training (apps/training/api.py)
 api.add_router("/member/", education_router)  # product education (apps/education/api.py)
 api.add_router("/member/", media_library_router)  # the media library (apps/media_library/api.py)

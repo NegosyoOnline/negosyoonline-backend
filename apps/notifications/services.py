@@ -17,7 +17,8 @@ from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.notifications import sms
 from apps.notifications.models import (
-    EmailMessage, SmsMessage, SmsPolicy, store_bulk_limit_column_exists, store_limit_columns_exist,
+    EmailMessage, SmsMessage, SmsPolicy, distributor_limit_column_exists, store_bulk_limit_column_exists,
+    store_limit_columns_exist,
 )
 from apps.operators import audit, background
 
@@ -234,11 +235,12 @@ def forget_sms(message):
     sms.forget(message)
 
 
-def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIFETIME):
+def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIFETIME, member=None):
     """Queue one text for the phone, or say why not. Returns an `sms.SmsResult`.
 
     `fallback` is an `sms.EmailFallback`: the email that goes out when the text cannot. `ttl`
-    is how many seconds the text is worth sending. Raises ValueError only for a programming
+    is how many seconds the text is worth sending. `member` is the distributor member whose text it is
+    (DISTRIBUTOR-SMS): the record carries it so the distributor's own daily share is counted. Raises ValueError only for a programming
     mistake: an undeclared purpose, a text that is not one plain SMS or holds a link, a number
     that is not a Philippine mobile, or a status text without its site or its fallback.
     """
@@ -252,6 +254,10 @@ def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIF
         raise ValueError("A status text must name its site and carry an email fallback.")
     if declared.category in (sms.STORE, sms.STORE_BULK) and (site is None or fallback is not None):
         raise ValueError("A store text must name its site and has no email fallback.")
+    if (purpose in sms.DISTRIBUTOR_PURPOSES and member is None) or (
+        member is not None and purpose not in (*sms.DISTRIBUTOR_PURPOSES, "store_bulk")
+    ):
+        raise ValueError("A distributor text names its member; no other text does.")
     recipient = normalise_ph_mobile(to)
 
     if not sms.gateway_on():
@@ -265,6 +271,7 @@ def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIF
         purpose=purpose,
         priority=declared.priority,
         site=site,
+        member_ref=member.pk if member is not None else None,
         expires_at=timezone.now() + timedelta(seconds=ttl),
     )
     reason = sms.refusal(message)
@@ -310,6 +317,7 @@ POLICY_FIELDS = ("sending_stopped", "platform_daily_limit", "site_daily_limit")
 # they are, so a screen built before them still saves.
 STORE_POLICY_FIELDS = ("store_daily_limit", "all_stores_daily_limit")
 STORE_BULK_POLICY_FIELDS = ("store_bulk_daily_limit",)  # added with notifications.0008
+DISTRIBUTOR_POLICY_FIELDS = ("distributor_daily_limit",)  # added with notifications.0011 (DISTRIBUTOR-SMS)
 POLICY_LIMIT_MAX = 2147483647  # the largest value the column holds
 
 
@@ -319,6 +327,8 @@ def policy_fields(values=None):
     extra = STORE_POLICY_FIELDS if store_limit_columns_exist() else ()
     if store_bulk_limit_column_exists():
         extra += STORE_BULK_POLICY_FIELDS
+    if distributor_limit_column_exists():
+        extra += DISTRIBUTOR_POLICY_FIELDS
     if values is not None:
         extra = tuple(name for name in extra if name in values)
     return POLICY_FIELDS + extra

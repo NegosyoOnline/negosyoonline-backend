@@ -316,6 +316,15 @@ BUNNY_STATS_API_BASE = os.environ.get("BUNNY_STATS_API_BASE", "https://api.bunny
 # routes. Off, they answer the 404 of an unknown site and no member table is read or written.
 # Sign-in codes and limits live in the cache, so it needs REDIS_URL outside local work.
 MEMBERS_ENABLED = os.environ.get("MEMBERS_ENABLED", "").strip() == "1"
+# Santé distributor claim (z8uq9mn1qg): "1" turns on the four /storefront/v1/member/claim/ routes, where an
+# invited TWC distributor gives their username and mobile, gets a text code and becomes a distributor member.
+# Off, they answer the 404 of an unknown site. Needs MEMBERS_ENABLED.
+DISTRIBUTOR_CLAIM_ENABLED = os.environ.get("DISTRIBUTOR_CLAIM_ENABLED", "").strip() == "1"
+# Distributor SMS Marketing (z8uq9mn1qg): "1" lets the member `me` answer say a distributor may use SMS
+# marketing (capabilities.sms_marketing) and opens the member SMS routes (/storefront/v1/member/sms/, z8uq9mn1r8):
+# own contacts, groups, compose, inbox, bulk and schedule on the Santé site's own line. Off, they answer 404. Needs
+# MEMBERS_ENABLED and the store text and bulk switches (INQUIRY_SMS_ENABLED, SMS_GATEWAY_ENABLED, STORE_BULK_SMS_ENABLED).
+DISTRIBUTOR_SMS_ENABLED = os.environ.get("DISTRIBUTOR_SMS_ENABLED", "").strip() == "1"
 # The Santé Membership Pack checkout (apps/pack): the contact, duplicate-check and place-order
 # routes of the storefront surface, with bank-transfer proof. "1" turns on its three routes. Off,
 # they answer the 404 of an unknown site and no pack table is read or written. Needs

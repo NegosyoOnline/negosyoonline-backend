@@ -82,3 +82,65 @@ See `docs/runbooks/retention.md`: the `expired_member_sessions` and `expired_mem
 4. Set `MEMBERS_ENABLED=1`. The same call now answers `401 member_session_invalid` for a made-up token.
 
 To go back, unset `MEMBERS_ENABLED`; the tables and their rows stay. See the warning in the retention runbook before leaving it off after real members exist.
+
+## Distributor claim (ClickUp z8uq9mn1qg, BE-1)
+
+Santé has two membership types: `member` (Membership Pack buyers, the default) and `distributor`. Existing TWC distributors are pre-loaded as invites (`DistributorInvite`: site, TWC `username`, `mobile`, optional `full_name` and `email`, `claimed_at`, `claimed_member`). A person claims their invite by giving the exact username and mobile, proving the mobile with a text code, confirming their name and giving an email. Code: `apps/members/claim.py`, routes in `apps/members/api.py`, helper `apps.members.types.is_distributor(member)`. Rulings: DIST-Q1-Q3 (distributors only; unclaimed rows never expire and are never deleted; no extra consent step).
+
+### Switches (both default off; system checks `members.E001`/`E002` need `MEMBERS_ENABLED`)
+
+| Name | Meaning |
+|---|---|
+| `DISTRIBUTOR_CLAIM_ENABLED` | `1` turns on the five claim routes (`status`, `request`, `resend`, `verify`, `finish`). Off: every claim route answers the 404 of an unknown site and no claim row is read. |
+| `DISTRIBUTOR_SMS_ENABLED` | `capabilities.sms_marketing` of the member answer (true only for a distributor while on) and the `/storefront/v1/member/sms/` routes (z8uq9mn1r8, BE-2): off, every one answers the 404 of an unknown site; on, a member of type `member` gets 403 `forbidden`. They also need the store text and bulk switches (`INQUIRY_SMS_ENABLED`, `SMS_GATEWAY_ENABLED`, `SMS_SITE_LINES_ENABLED`, `STORE_BULK_SMS_ENABLED`; `STORE_CONTACTS_ENABLED` for contacts). See `docs/runbooks/sms-gateway.md`, "Distributor SMS Marketing". |
+
+### Claim routes
+
+All `POST`, JSON, storefront bearer secret, `Cache-Control: no-store`, no cookie. Every body carries `host`, `visitor_ip` and `binding` (16 to 200 characters, the same browser binding as sign-in). Under `/storefront/v1/member/claim/`.
+
+| Route | Extra body | Answer |
+|---|---|---|
+| `status/` | none (only `host`) | `200 {"enabled": true}`; `404` while the switch is off. Sends nothing, writes nothing, counts toward no limit. For showing the "Activate your account" link. |
+| `request/` | `username`, `mobile` (any `09...`/`+639...` form) | `200 {"step": "code", "message": "If these details match an invited distributor, we sent a code to the mobile number."}` for **every** outcome (match, wrong username, wrong mobile, unknown, already claimed). A code goes by SMS to the invite's mobile only on an exact match (username case-insensitive, mobile normalised) with an unclaimed invite; every other input writes a decoy challenge and sends nothing. Padded to 1.5 s like sign-in. |
+| `resend/` | none | the same answer. A decoy stays a decoy; a real code is sent again (same code inside its 10 minutes). |
+| `verify/` | `code` (6 digits) | `200 {"ticket": str, "full_name": str, "email": str}`. `full_name` and `email` are the invite's (either may be `""`), to prefill the finish step. The ticket is valid 15 minutes, only with the same `binding`. Nobody is signed in yet. |
+| `finish/` | `ticket`, `full_name` (1 to 120), `email` | `200 {"token": str, "member": {...}}` exactly like sign-in `verify` (the token is shown once). |
+
+Errors: `404 not_found` (switch off, unknown or non-Santé host, `MEMBERS_ENABLED` off); `400 invalid_request` with `fields` (blank or too long username, malformed mobile, blank name, bad email); `429 rate_limited` (3 sends per 10 minutes and 10 per 24 hours per mobile, 60-second resend wait, per-IP limits); `503 sms_paused` "Please try again shortly." at the SMS ceiling, `503 sms_unavailable` with no SMS gateway (the same for every input, decided before any lookup); `400 wrong_code`, `code_burned` (5 wrong guesses), `code_expired` (also a bad or foreign ticket or binding); `422 claim_refused` at finish: the invite was claimed already, or the mobile or email is in use on another live Site, or the email is taken on this Site. It never says which field.
+
+`finish` does everything in one transaction under the Site lock: it creates the Member (type `distributor`, source `distributor_claim`, mobile verified by the code, email `pending`, so the first sign-in code to it verifies it), or, if a Member of this Site already has that mobile, switches that Member to `distributor` (name, email and orders are kept; the email typed is ignored), marks the invite claimed, and opens a 30-day member session. A claimed row can never be claimed again.
+
+### Member answers
+
+`member` objects (sign-in `verify`, claim `finish`, `me/`) now also carry `membership_type` (`"member"` or `"distributor"`) and `capabilities: {"sms_marketing": bool}` (true only for a distributor while `DISTRIBUTOR_SMS_ENABLED` is on). The owner members API row (`/v1/sites/{site_id}/members/...`) carries `membership_type`.
+
+### Distributor rank (display only, ClickUp z8uq9mn6nu)
+
+`DistributorInvite.rank` (nullable; migration `members.0007_distributorinvite_rank`, additive) is the single source of a distributor's rank; there is no copy on `Member`. The six TWC ranks in ladder order: `director` Director, `senior_director` Senior Director, `executive_director` Executive Director, `gold_ed` Gold ED, `platinum_ed` Platinum ED, `diamond_ed` Diamond ED (`services.RANKS`). No commission, payout, recruit count or requirement logic hangs on it. `member` objects carry a read-only `rank`: the rank of the invite the member claimed, else `null` (pack members, and distributors with no rank, are "Not ranked yet"). No member route changes it.
+
+Import: the optional 5th CSV column `rank` takes a label or code, case-insensitive with spaces collapsed ("Gold ED", "gold ed", "gold_ed"). Blank keeps the existing rank on a re-import (none on a new row); a different rank updates it (the list wins; the owner can change it again). An unknown label refuses that line (`unknown_rank`, nothing written for the row, line number reported, the value never printed).
+
+Owner change: `services.set_distributor_rank(site, invite_public_id, rank, actor)` (site-scoped: another site's invite is not found; `rank` is a code or `None`, else a validation error on `rank`) writes audit `members_distributor_rank_changed` with the invite public_id and old/new codes only. The HQ Distributors page wires the site-scoped PATCH.
+
+### Loading the list: `members_import_distributors`
+
+```
+manage.py members_import_distributors --site SITE_PUBLIC_ID --file /path/outside/the/repo/list.csv            # dry run (default)
+manage.py members_import_distributors --site SITE_PUBLIC_ID --file ... --apply --operator STAFF_USERNAME
+```
+
+CSV columns in order: `username`, `mobile`, `name` (optional), `email` (optional), `rank` (optional); a first line starting `username` is a header. Refuses a file inside the repository work tree and a site that is not a Santé site. The dry run does the whole run in a transaction and rolls it back. Upserts by (site, lower(username)); never touches a claimed row; a re-run reports every row `unchanged`. An invalid email is reported (`invalid_email`) and the row is imported without it. It prints counts (`new`, `updated`, `unchanged`, `already_claimed`, `invalid_mobile`, `invalid_row`, `duplicate_in_file`, `mobile_used_by_another_invite`, `invalid_email`, `unknown_rank`) and rejected line numbers, never a name, username, mobile or email. `--apply` writes one `members_distributors_imported` audit entry with the counts and the operator. The list file is never committed. **Production import only on Coach Ed's explicit OK after the dry-run counts.** Staging: fake rows only.
+
+Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`, adds the `claim` code purpose and the `DistributorInvite` table) is additive; apply it on an environment before turning either switch on there.
+
+### Distributors list (owner, read-only)
+
+`GET /v1/sites/{site_id}/members/distributors/?state=all|claimed|unclaimed&q=&page=` in `apps/members/api_distributors.py`. Same owner gates as the other owner members routes (`member_site`: 404 for a missing, foreign or non-Santé site, 403 Billing-only, 404 while `MEMBERS_ENABLED` is off, 401 signed out). Answer, `Cache-Control: no-store`:
+
+```
+{"counts": {"invited": n, "claimed": n, "unclaimed": n},
+ "distributors": [{"username", "name", "mobile_masked", "membership_type", "claimed_at", "member_id"}],
+ "page": 1, "has_more": false}
+```
+
+`counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively; an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `membership_type` is `"member"` or `"distributor"` (the claimed Member's; `"distributor"` while unclaimed); `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.
