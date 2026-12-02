@@ -304,6 +304,7 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/contacts/{contact_id}/"): 204,
     ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/"): 200,
     ("DELETE", "/sites/{site_id}/contacts/groups/{group_id}/"): 204,
+    ("GET", "/sites/{site_id}/contacts/{contact_id}/main-group/"): 200,
     # last: a cancelled trial is Billing-only, so every route called after it would answer 403
     ("POST", "/sites/{site_id}/billing/cancel/"): 200,
 }
@@ -362,7 +363,7 @@ def child_variants(template, own, foreign):
 
 
 @override_settings(
-    STORE_CONTACTS_ENABLED=True, BILLING_ENABLED=True, SANTE_SETTINGS_ENABLED=True, SANTE_CATALOG_ENABLED=True,
+    STORE_CONTACTS_ENABLED=True, SANTE_AUTO_GROUPS_ENABLED=True, BILLING_ENABLED=True, SANTE_SETTINGS_ENABLED=True, SANTE_CATALOG_ENABLED=True,
     PAYMENT_METHODS_ENABLED=True, PACK_ENABLED=True, META_EVENTS_ENABLED=True,
     BILLING_USAGE_ENABLED=True, SHOP_ENABLED=True, BILLING_INVOICE_REGISTER_ENABLED=True,
     MEMBERS_ENABLED=True, PACK_SHIPPING_ENABLED=True, BILLING_STATEMENTS_ENABLED=True,
@@ -487,6 +488,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             owner_kind="site", site=site, first_name="Fixture", mobile=f"+639170{self.creates:06d}",
             created_by_account=site.account,
         )
+        # an unclaimed Santé invite with the contact's mobile, so the contact's main-group route has a Legacy person to find
+        DistributorInvite.objects.create(site=site, username=f"contact{self.creates}", mobile=contact.mobile)
         return {"contact_id": contact.public_id, "group_id": group.public_id}
 
     def make_invite(self, site):

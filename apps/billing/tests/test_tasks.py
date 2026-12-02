@@ -116,7 +116,7 @@ class QueueSetupTests(SimpleTestCase):
             sorted(name for name in celery_app.tasks if not name.startswith("celery.")),
             [
                 "billing.notices", "billing.sweep", "db_backup.run", "domains.check_name", "domains.confirm_registered", "domains.daily_sweep", "domains.hourly_check", "domains.sweep",
-                "file_backup.run", "health.heartbeat", "inquiries.evaluate_comment_rules",
+                "file_backup.run", "health.heartbeat", "inbox.fill_site_groups", "inbox.reconcile_auto_groups", "inbox.sync_member_groups", "inquiries.evaluate_comment_rules",
                 "inquiries.fetch_comment_avatar", "inquiries.fetch_messenger_profile", "inquiries.fetch_post_text",
                 "inquiries.send_comment_auto_reply", "inquiries.store_bulk_start_due", "invoices.daily_alert",
                 "invoices.ensure_items", "lifecycle.run_approved", "media_library.ledger_audit", "meta_ads.send_order_event", "meta_ads.send_page_event", "meta_ads.sweep",
@@ -138,7 +138,7 @@ class QueueSetupTests(SimpleTestCase):
                 "billing-notices", "retention-daily", "file-backup-daily", "media-ledger-audit-daily", "video-meter-daily", "db-backup-daily", "inquiries-store-bulk-start-due",
                 "domains-sweep", "domains-hourly-check", "domains-daily-sweep", "pack-purge", "pack-buyer-notice",
                 "pack-registered-notice", "payments-xendit-reconcile",
-                "lifecycle-run-approved", "health-heartbeat",
+                "lifecycle-run-approved", "inbox-reconcile-auto-groups", "health-heartbeat",
             ],
         )
         self.assertEqual(schedule["billing-notices"]["task"], "billing.notices")

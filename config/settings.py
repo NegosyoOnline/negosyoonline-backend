@@ -217,6 +217,10 @@ SANTE_CATALOG_ENABLED = os.environ.get("SANTE_CATALOG_ENABLED", "").strip() == "
 # (apps/sante/agreement.py, pack_api.py). "1" turns them on. Off, the routes answer 404 and the
 # publish command refuses; the tables are not read or written.
 SANTE_AGREEMENT_ENABLED = os.environ.get("SANTE_AGREEMENT_ENABLED", "").strip() == "1"
+# AUTO-GROUPS (z8uq9mn888): a store's Contacts groups that fill themselves from Santé member status.
+# "1" turns on the hooks, the auto-fill endpoint, the list fields and the nightly reconcile. Off, the hooks
+# do nothing, the endpoint answers 404, the list fields are absent and the reconcile returns at once.
+SANTE_AUTO_GROUPS_ENABLED = os.environ.get("SANTE_AUTO_GROUPS_ENABLED", "").strip() == "1"
 # A site's payment methods (its bank and e-wallet accounts for direct transfer). "1" turns
 # on their endpoints. Off, the endpoints answer 404 and the payment tables
 # are not read or written.
@@ -707,6 +711,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "lifecycle.run_approved",
         "schedule": 300,
         "options": {"expires": 300},
+    },
+    # AUTO-GROUPS safety net: heals a missed trigger. Does nothing while SANTE_AUTO_GROUPS_ENABLED is off.
+    "inbox-reconcile-auto-groups": {
+        "task": "inbox.reconcile_auto_groups",
+        "schedule": 86400,
+        "options": {"expires": 3600},
     },
     # The heartbeat /readyz/ reads: a fresh one proves beat, the broker and the worker all work.
     "health-heartbeat": {

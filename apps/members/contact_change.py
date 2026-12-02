@@ -149,5 +149,7 @@ def replacement_confirm(site, member, *, session, session_raw, field, code, ip=N
                                                   new_masked=contacts.mask(field, ch.target), actor_type="member",
                                                   actor_ref=m.pk, ip_advisory=(ip or "")[:45])
         sessions.revoke_sessions(m, "contact_change", now=now)
+        if field == "mobile":
+            members._auto_groups(m, old)
     messaging.send_contact_notice(site, audit, kind="change", field=field, prior_verified=prior)
     return m

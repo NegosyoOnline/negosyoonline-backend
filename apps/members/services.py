@@ -175,6 +175,7 @@ def confirm_pending_mobile(site, member, challenge, *, ip=None):
         except IntegrityError as exc:
             raise in_use_error(exc) or exc
         same = old == m.mobile
+        _auto_groups(m, old)
         MemberContactAudit.objects.create(
             site=site, member=m, kind="first_verification" if same else "self_service", field="mobile",
             old_masked="" if same else contacts.mask("mobile", old),
@@ -182,6 +183,14 @@ def confirm_pending_mobile(site, member, challenge, *, ip=None):
             ip_advisory=(ip or "")[:45],
         )
     return m
+
+
+def _auto_groups(member, old_mobile=None):
+    """AUTO-GROUPS (z8uq9mn888): tell the store's auto-fill groups that a member's status or mobile changed.
+    Runs after the commit and never fails the caller."""
+    from apps.inbox import auto_groups
+
+    auto_groups.member_changed(member, old_mobile)
 
 
 def contacts_released(member):
@@ -330,6 +339,8 @@ def set_distributor_rank(site, invite_public_id, rank, actor):
                 actor, "members_distributor_rank_changed", target_type="site", target_id=site.public_id,
                 detail={"invite": invite.public_id, "old_rank": old, "new_rank": rank},
             )
+            if invite.claimed_member_id:
+                _auto_groups(invite.claimed_member)
     return invite
 
 

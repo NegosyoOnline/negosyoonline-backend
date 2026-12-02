@@ -18,6 +18,9 @@ from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from apps.common.pagination import page
 from apps.common.phones import normalise_ph_mobile
+from django.conf import settings
+
+from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup, DoNotText, InboxAccess
 from apps.accounts.services import record_event
 from apps.inbox.switch import (
@@ -235,8 +238,30 @@ def _row(contact, *, full=False, opted_out=()):
     }
 
 
-def _group_row(group, count):
-    return {"id": group.public_id, "name": group.name, "count": count}
+AUTO_NOTE = "{name} fills itself from your Santé members."
+AUTO_PEOPLE = "You can't add or remove people here."
+AUTO_RENAME = "You can't rename it."
+AUTO_DELETE = "You can't delete it."
+
+
+def auto_on():
+    """AUTO-GROUPS (z8uq9mn888): while SANTE_AUTO_GROUPS_ENABLED is off, a linked group is an ordinary group."""
+    return bool(settings.SANTE_AUTO_GROUPS_ENABLED)
+
+
+def _linked(group):
+    return auto_on() and bool(group.auto_fill)
+
+
+def _auto_error(group, tail=AUTO_PEOPLE):
+    return ApiError("auto_group", AUTO_NOTE.format(name=group.name) + (f" {tail}" if tail else ""))
+
+
+def _group_row(group, count, scope=None):
+    row = {"id": group.public_id, "name": group.name, "count": count}
+    if scope is not None and scope.is_site and auto_on():
+        row["builtin"] = bool(group.auto_fill)  # a built-in group fills itself; the owner cannot change it
+    return row
 
 
 def _group_by_id(scope, group_id):
@@ -384,6 +409,9 @@ def add_contact(scope, data):
     _may_change(scope)
     first, last, mobile = _clean(data)
     groups = _groups_from(scope, data.get("groups"))
+    for group in groups:
+        if _linked(group):
+            raise _auto_error(group)
     with transaction.atomic():
         _lock_site(scope)
         existing = scope.contacts.filter(mobile=mobile).first()
@@ -434,6 +462,11 @@ def edit_contact(scope, contact_id, data, partial=False, require_first_on_edit=F
         other = scope.contacts.filter(mobile=mobile).exclude(pk=contact.pk).first()
         if other:
             raise _already(other)
+        if auto_on():  # a linked group's people are the system's: only what the contact has now may stay
+            now = {group.pk: group for group in contact.groups.all()}
+            for group in [*groups, *now.values()]:
+                if group.auto_fill and (group.pk in now) != (group.pk in {g.pk for g in groups}):
+                    raise _auto_error(group)
         changed = [
             name for name, value in (("first_name", first), ("last_name", last), ("mobile", mobile))
             if getattr(contact, name) != value
@@ -467,6 +500,10 @@ def delete_contact(scope, contact_id):
         )
         if contact is None:
             return None
+        if auto_on():
+            linked = contact.groups.exclude(auto_fill="").first()
+            if linked is not None:
+                raise ApiError("auto_group", "This person is one of your Santé members, so the contact can't be deleted here.")
         groups = contact.groups.count()
         contact.delete()
         if not scope.store_event("contact_delete", contact.public_id, {"groups": groups}):
@@ -475,8 +512,16 @@ def delete_contact(scope, contact_id):
 
 
 def list_groups(scope):
-    groups = scope.groups.annotate(count=Count("contacts")).order_by(Lower("name"), "pk")[:MAX_GROUPS]
-    return [_group_row(group, group.count) for group in groups]
+    """The groups, with a Santé store's four built-in groups first in funnel order (Members, Distributors,
+    Executive Directors, Diamond EDs), then the owner's own by name. Making a store's built-in groups
+    happens here, the first time it is listed (AUTO-GROUPS, z8uq9mn888)."""
+    if scope.is_site and auto_on() and auto_groups.ensure_builtin(scope.site):
+        transaction.on_commit(lambda: auto_groups.queue_fill(scope.site.pk))
+    groups = list(scope.groups.annotate(count=Count("contacts")).order_by(Lower("name"), "pk"))
+    if scope.is_site and auto_on():
+        order = {status: place for place, status in enumerate(auto_groups.FUNNEL)}
+        groups.sort(key=lambda group: order.get(group.auto_fill, len(order)))  # stable: the owner's stay by name
+    return [_group_row(group, group.count, scope) for group in groups[:MAX_GROUPS]]
 
 
 def _group_name(data):
@@ -497,7 +542,7 @@ def add_group(scope, data):
     _may_change(scope)
     name = _group_name(data)
     with transaction.atomic():
-        if scope.groups.count() >= MAX_GROUPS:
+        if scope.groups.filter(auto_fill="").count() >= MAX_GROUPS:
             raise ApiError("group_limit", "There are as many groups as there can be.")
         existing = scope.groups.filter(name__iexact=name).first()
         if existing:
@@ -509,7 +554,7 @@ def add_group(scope, data):
             raise _name_taken(scope.groups.get(name__iexact=name))
         if not scope.store_event("contact_group_add", group.public_id):
             audit.record(scope.actor, "contact_group_add", target_type=GROUP, target_id=group.public_id)
-    return _group_row(group, 0)
+    return _group_row(group, 0, scope)
 
 
 def rename_group(scope, group_id, data):
@@ -518,6 +563,8 @@ def rename_group(scope, group_id, data):
     with transaction.atomic():
         group = _group_by_id(scope, group_id)
         group = scope.groups.select_for_update().get(pk=group.pk)
+        if _linked(group):
+            raise _auto_error(group, AUTO_RENAME)
         existing = scope.groups.filter(name__iexact=name).exclude(pk=group.pk).first()
         if existing:
             raise _name_taken(existing)
@@ -526,7 +573,7 @@ def rename_group(scope, group_id, data):
         if not scope.store_event("contact_group_rename", group.public_id):
             audit.record(scope.actor, "contact_group_rename", target_type=GROUP, target_id=group.public_id)
         count = group.contacts.count()
-    return _group_row(group, count)
+    return _group_row(group, count, scope)
 
 
 def remove_group(scope, group_id):
@@ -534,6 +581,8 @@ def remove_group(scope, group_id):
     with transaction.atomic():
         group = _group_by_id(scope, group_id)
         group = scope.groups.select_for_update().get(pk=group.pk)
+        if _linked(group):
+            raise _auto_error(group, AUTO_DELETE)
         held = group.contacts.count()
         group.delete()
         if not scope.store_event("contact_group_remove", group.public_id, {"contacts": held}):
@@ -616,7 +665,10 @@ def _upload_group(scope, group_id):
         return None  # a store (or a distributor) may save a file's numbers with no group
     if not isinstance(group_id, str):
         raise _invalid(group="Choose a group.")
-    return _group_by_id(scope, group_id)
+    group = _group_by_id(scope, group_id)
+    if _linked(group):
+        raise _auto_error(group)
+    return group
 
 
 def check_upload(scope, text, group_id):

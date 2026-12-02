@@ -144,3 +144,51 @@ Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`,
 ```
 
 `counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively; an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `membership_type` is `"member"` or `"distributor"` (the claimed Member's; `"distributor"` while unclaimed); `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.
+
+## Auto-fill Contacts groups (ClickUp z8uq9mn888, AUTO-GROUPS BE)
+
+A store owner links up to four of the store's own Contacts groups to a Santé status. A linked group fills itself;
+a person is in exactly one linked group and moves when their status changes. Groups that are not linked are never
+touched. STOP and opt-out (DoNotText, InquirySmsOptOut, `promo_sms_ok`) are never read or written: a STOP'd member is
+placed in their group and every bulk send still skips them at send time.
+
+### Switch
+`SANTE_AUTO_GROUPS_ENABLED` (default off). Off: the hooks do nothing, `PATCH .../groups/{id}/auto-fill/` is 404, the
+group list has no `auto_fill` fields, the blocks below are dormant, the nightly reconcile returns at once and
+`members_fill_auto_groups --apply` refuses. Migration `inbox/0006_contactgroup_auto_fill` (additive; depends on inbox 0005) must be
+applied first; there is no members migration.
+
+### Status map (`apps/members/auto_groups.py`, fixed; owner approved "Groups map OK", 2026-12-01)
+| Person | Status |
+|---|---|
+| Distributor, no rank / Director / Senior Director | `distributor` ("Distributors") |
+| Distributor, Executive Director / Gold ED / Platinum ED | `executive_director` ("Executive Directors") |
+| Distributor, Diamond ED | `diamond_ed` ("Diamond ED") |
+| Not a distributor, verified pack (`PackOrder.benefits_active_at` set) | `member` ("Members") |
+| Anyone else (pending or rejected payment, no pack) | none |
+
+A distributor who also bought a pack is a distributor. The rank is the one on the claimed invite.
+
+### What runs when
+`apps.inbox.auto_groups.member_changed(member, old_mobile=None)` runs after the commit and queues the Celery task
+`inbox.sync_member_groups(member_id, old_contact_id)` (ids only, never a number). It never fails its caller. Called from: pack bank approval
+(`pack/review.py`), Xendit paid (`pack/xendit.py`), claim finish (`members/claim.py`), `set_distributor_rank` (claimed invite only),
+`confirm_pending_mobile` and the self-service mobile change (the old number leaves, the new one joins), and
+`delete_member` (the contact leaves the linked groups; the contact row stays). `add_distributor` / `import_distributors` only create unclaimed
+rows, which have no member, so they need no hook (the claim is the trigger). The site erasure removes the store's contacts and groups itself.
+
+The sync matches the store contact by mobile (`owner_kind="site"`), creates it if missing (`auto_created=True`, `created_by_account` = the site's
+account, name split from the member's full name), never overwrites an existing contact's name, and never touches HQ or distributor-owned contacts.
+
+### Owner API
+`groups_list` rows gain `auto_fill` and `auto_fill_label`. `PATCH /v1/sites/{site_id}/contacts/groups/{group_id}/auto-fill/` with
+`{"auto_fill": ""|member|distributor|executive_director|diamond_ed}`. Linking queues `inbox.fill_site_groups` (replaces the linked groups' contacts with the
+computed list); another group already holding the status is 409 `auto_fill_taken`; unlinking keeps the contacts as ordinary members.
+For a linked group these are refused with 400 `auto_group`: manual add or an edit that changes it, upload into it, removing the group ("Turn off Auto-fill first."),
+and deleting a contact that is in it. Rename is allowed.
+
+### Fill and reconcile
+- `manage.py members_fill_auto_groups --site SITE_PUBLIC_ID` is a dry run (counts: add, remove, move, create_contacts). `--apply` writes, in batches of 500
+  contacts, needs the switch on, and is safe to repeat. Output holds counts only.
+- Celery beat `inbox.reconcile_auto_groups` runs daily while the switch is on, for every store with a linked group, and logs counts only.
+- Staging: run after the release, the switch and the owner's links. Production: only at Coach Ed's gate.

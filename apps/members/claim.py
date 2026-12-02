@@ -153,6 +153,9 @@ def finish(site, *, ticket, full_name, email, binding_raw, ip=None):
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
             _, raw = sessions.create_session(site, member, ip=ip, now=now)
+            from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the new distributor joins their group
+
+            auto_groups.member_changed(member)
     except ApiError as error:
         if error.code == "contact_in_use":
             raise _refused() from None

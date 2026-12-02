@@ -66,6 +66,9 @@ def delete_member(member):
     by_member = {"member": member}
     audits = MemberContactAudit.objects.filter(**by_member)
     counts = {}
+    from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the store contact leaves the linked groups, and stays
+
+    auto_groups.member_left(member)
     # A claimed distributor invite points at the member (PROTECT). Release it back to unclaimed, so the
     # pre-loaded row survives (unclaimed rows are never deleted) and the member can go.
     counts["distributor_invites_released"] = DistributorInvite.objects.filter(claimed_member=member).update(
