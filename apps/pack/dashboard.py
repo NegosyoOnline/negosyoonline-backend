@@ -22,7 +22,7 @@ PROBLEM_LINES = {
     "rejected": "We could not verify your payment.", "xendit_expired": "Your online payment was not completed.",
 }
 HEADLINE = "Santé Membership Package ×1"
-ITEM_NAME = "Santé Membership Package · 2 Boxes With Stevia, 20 Sachets"
+ITEM_NAME = C.item_of(C.REGULAR)  # the regular pack; an order shows its own package's line
 
 
 def pesos(centavos):
@@ -150,7 +150,7 @@ def card(member, o, *, first):
         "courier": o.courier_name if o.shipment_recorded_at else "",
         "tracking": o.tracking_number if o.shipment_recorded_at else "",
         "note": "", "shipping_label": "FREE", "headline": HEADLINE, "item_count": 1,
-        "item_lines": [{"qty": 1, "name": ITEM_NAME}],
+        "package": o.package, "item_lines": [{"qty": 1, "name": C.item_of(o.package)}],
         "receiver_name": addr.get("receiver_name") or o.buyer_name,
         "receiver_mobile": addr.get("receiver_mobile", ""),
         "address": place + (f" {addr['zip']}" if addr.get("zip") else ""),

@@ -110,10 +110,11 @@ def user_data(
     return data
 
 
-def pack_data():
+def pack_data(order=None):
+    """The Meta custom data; the value is the order's own price where an order exists, else the regular price."""
     return {
         "content_type": "product", "content_ids": [CONTENT_ID],
-        "value": C.PRICE_CENTAVOS / 100, "currency": C.CURRENCY,
+        "value": (order.price_centavos if order is not None else C.PRICE_CENTAVOS) / 100, "currency": C.CURRENCY,
     }
 
 
@@ -151,7 +152,7 @@ def order_event(delivery, order, context, visitor_ref=""):
     )
     if "client_ip_address" not in user or "client_user_agent" not in user:
         return None
-    custom = {**pack_data(), "order_id": order.order_number}
+    custom = {**pack_data(order), "order_id": order.order_number}
     if delivery.event_name == "Purchase":
         custom["value"], custom["currency"] = order.price_centavos / 100, order.currency
         when = delivery.created_at  # the buyer's first onboarding visit, when Purchase was queued

@@ -4,11 +4,12 @@ bought, the agreement and the accounts to pay. Reads only; checkout is a later s
 The price is a code constant, not a catalog product. Money is integer centavos.
 """
 from apps.common import private_files
+from apps.pack import constants as C
 from apps.payments import services as payments
 from apps.payments.models import SitePaymentAccount
 from apps.sante import agreement
 
-PRICE_CENTAVOS = 148800  # PHP 1,488.00
+PRICE_CENTAVOS = C.PRICE_CENTAVOS  # PHP 1,488.00, the regular price
 CURRENCY = "PHP"
 
 
@@ -19,6 +20,22 @@ def accounts(site):
     return [payments.account_out(row) for row in payments.active_accounts(site)]
 
 
+def sale_out(now=None):
+    """The Upgrade Sale window: open until SALE_ENDS (exclusive, Dec 11 00:00 Manila)."""
+    now = now or C.sale_clock()
+    return {"open": C.sale_open(now), "ends_at": C.SALE_ENDS.isoformat()}
+
+
+def packages_out(now=None):
+    """The packages on offer now: all three inside the sale window, only `regular` after it."""
+    now = now or C.sale_clock()
+    return [
+        {"code": code, "item": C.PACKAGES[code][1], "price_centavos": C.PACKAGES[code][0],
+         "retail_centavos": C.PACKAGES[code][2]}
+        for code in C.packages_open(now)
+    ]
+
+
 def pack_out(site):
     """The pack as the site's buyers see it. Available only with a payment account to pay to
     and a published agreement version (TWCinc: acceptance.available and the payment method)."""
@@ -27,6 +44,8 @@ def pack_out(site):
     active = agreement.active_version()
     return {
         "price_centavos": PRICE_CENTAVOS,
+        "packages": packages_out(),
+        "sale": sale_out(),
         "currency": CURRENCY,
         "methods": {"direct": bool(pay_to), "xendit": methods["xendit"]},
         "available": (bool(pay_to) or methods["xendit"]) and active is not None,

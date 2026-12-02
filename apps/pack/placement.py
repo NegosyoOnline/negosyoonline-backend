@@ -112,7 +112,8 @@ def _placed_new(pay_method, promo_sms_ok):
     return new
 
 
-def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip=None, meta=None, pay_method=C.PAYMENT_METHOD, promo_sms_ok=False):
+def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip=None, meta=None, pay_method=C.PAYMENT_METHOD, promo_sms_ok=False,
+                     package=C.REGULAR, sante_member_id=""):
     key = idempotency_key(token, submit_key)
     first = _replay(site, key)
     if first is not None:
@@ -120,6 +121,17 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
     if pay_method not in C.METHODS:
         raise ApiError("method_unavailable", C.MSG_PAYMENT_UNAVAILABLE, status=409)  # never COD
     portal.require_sale_open()  # L45, before any file is stored
+    package = package or C.REGULAR
+    if package not in C.PACKAGES:
+        raise ApiError("invalid_package", C.MSG_UNKNOWN_PACKAGE, status=422, fields={"package": [C.MSG_UNKNOWN_PACKAGE]})
+    sante_member_id = (sante_member_id or "").strip()
+    if sante_member_id and not registration.SANTE_ID_RE.fullmatch(sante_member_id):
+        raise ApiError(
+            "invalid_sante_member_id", C.MSG_CHECK_FIELDS, status=422,
+            fields={"sante_member_id": [registration.SANTE_ID_ERROR]},
+        )
+    if package in C.SALE_PACKAGES and not C.sale_open(C.sale_clock()):  # again under the lock; here nothing is stored yet
+        raise ApiError("sale_ended", C.MSG_SALE_ENDED, status=409)
     if not token.pending_contact:
         raise ApiError("no_contact", C.MSG_NO_CONTACT, status=409)
     records.require_current(token)  # a held agreement only; before any file is stored, so a refused order leaves nothing behind
@@ -153,9 +165,11 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
             enrolled_at = records.require_enrollment(tok)
             member, challenge_id = (None, _hold_contact(locked, tok, raw)) if by_xendit else (_member(locked, tok, raw), None)
             now = timezone.now()
+            if package in C.SALE_PACKAGES and not C.sale_open(C.sale_clock()):  # decided under the lock, by the server's clock
+                raise ApiError("sale_ended", C.MSG_SALE_ENDED, status=409)
             order = PackOrder.objects.create(
                 site=locked, member=member, order_number=_next_number(locked),
-                price_centavos=C.PRICE_CENTAVOS, buyer_name=tok.pending_contact["full_name"],
+                price_centavos=C.price_of(package), package=package, sante_member_id=sante_member_id, buyer_name=tok.pending_contact["full_name"],
                 delivery_address=tok.pending_contact["delivery_address"], payment_method=pay_method,
                 payment_status=C.AWAITING_XENDIT if by_xendit else C.PENDING_REVIEW,
                 benefits_active_at=None, idempotency_key=key,  # benefits come on only at verify (1100430000578068)

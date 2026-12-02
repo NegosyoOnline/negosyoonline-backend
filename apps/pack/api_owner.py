@@ -121,6 +121,8 @@ def row(order):
         "paid_at": order.paid_at.isoformat() if order.paid_at else None,
         "payment_status": order.payment_status, "created_at": order.created_at.isoformat(),
         "state_version": order.state_version, "price_centavos": order.price_centavos,
+        "package": order.package, "package_label": dict(C.PACKAGE_CHOICES).get(order.package, ""),
+        "item": C.item_of(order.package), "sante_member_id": order.sante_member_id,
         "shipment_status": order.shipment_status, "shipping_enabled": settings.PACK_SHIPPING_ENABLED,
         "courier": order.courier_name, "tracking_number": order.tracking_number,
         "shipped_on": order.shipped_on.isoformat() if order.shipped_on else None,
@@ -142,7 +144,7 @@ def _shipment(order):
     }
 
 
-def _submission(sub):
+def _submission(sub, order):
     return {
         "id": sub.public_id, "seq": sub.seq, "account_kind": sub.account_kind,
         "account_provider_name": sub.account_provider_name, "account_name": sub.account_name,
@@ -154,7 +156,7 @@ def _submission(sub):
         "decisions": [
             {
                 "decision": d.decision, "reason_code": d.reason_code,
-                "reason_label": C.REASON_LABELS.get(d.reason_code, ""), "other_text": d.other_text,
+                "reason_label": C.reason_label(d.reason_code, order), "other_text": d.other_text,
                 "actor_label": d.actor_label, "decided_at": d.decided_at.isoformat(),
             }
             for d in sub.decisions.all()
@@ -167,7 +169,7 @@ def detail(order):
         **row(order), "price_centavos": order.price_centavos, "currency": order.currency,
         "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
-        "submissions": [_submission(s) for s in order.submissions.prefetch_related("decisions")],
+        "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
         "events": [
             {
                 "kind": e.kind, "old": e.old, "new": e.new, "actor_label": e.actor_label,
