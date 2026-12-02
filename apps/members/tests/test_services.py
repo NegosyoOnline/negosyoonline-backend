@@ -3,8 +3,9 @@ from django.utils import timezone
 
 from apps.common.errors import ApiError
 from apps.members import hooks, otp, services, sessions
-from apps.members.models import Member, MemberContactAudit, MemberOtpChallenge
+from apps.members.models import DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge
 from apps.members.tests.base import BINDING, EMAIL, MOBILE, MembersTestCase
+from apps.operators.models import OperatorAuditEntry
 from apps.sites.models import Site
 
 
@@ -234,3 +235,64 @@ class HookTests(MembersTestCase):
         self.assertTrue(sessions.recheck(session.pk, self.member.pk))
         sessions.revoke_session(session, "recovery")
         self.assertFalse(sessions.recheck(session.pk, self.member.pk))
+
+
+class SetDistributorRankTests(MembersTestCase):
+    def setUp(self):
+        super().setUp()
+        self.invite = DistributorInvite.objects.create(site=self.site, username="u1", mobile="+639170000031")
+        self.actor = __import__("django.contrib.auth", fromlist=["x"]).get_user_model().objects.create_user(
+            "opie", "o@example.test", "pw", is_staff=True)
+
+    def audit(self):
+        return OperatorAuditEntry.objects.filter(action="members_distributor_rank_changed")
+
+    def test_ranks_are_in_ladder_order(self):
+        self.assertEqual([c for c, _ in services.RANKS], [
+            "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed"])
+        self.assertEqual(services.RANKS[3], ("gold_ed", "Gold ED"))
+
+    def test_set_change_and_clear_with_an_audit_event_holding_no_personal_data(self):
+        services.set_distributor_rank(self.site, self.invite.public_id, "gold_ed", self.actor)
+        services.set_distributor_rank(self.site, self.invite.public_id, None, self.actor)
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.rank)
+        details = [e.detail for e in self.audit().order_by("pk")]
+        self.assertEqual(details, [
+            {"invite": self.invite.public_id, "old_rank": None, "new_rank": "gold_ed"},
+            {"invite": self.invite.public_id, "old_rank": "gold_ed", "new_rank": None},
+        ])
+        self.assertNotIn("u1", str([e.__dict__ for e in self.audit()]))
+        self.assertNotIn("0031", str([e.__dict__ for e in self.audit()]))
+
+    def test_an_empty_string_clears_like_none(self):
+        services.set_distributor_rank(self.site, self.invite.public_id, "director", self.actor)
+        services.set_distributor_rank(self.site, self.invite.public_id, "", self.actor)
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.rank)
+        self.assertEqual(self.audit().order_by("-pk").first().detail["new_rank"], None)
+
+    def test_an_unknown_public_id_is_not_found_and_errors_carry_their_status(self):
+        with self.assertRaises(ApiError) as caught:
+            services.set_distributor_rank(self.site, "nope", "director", self.actor)
+        self.assertEqual((caught.exception.status, caught.exception.code), (404, "not_found"))
+        with self.assertRaises(ApiError) as caught:
+            services.set_distributor_rank(self.site, self.invite.public_id, "zzz", self.actor)
+        self.assertEqual((caught.exception.status, caught.exception.code), (400, "invalid_request"))
+
+    def test_no_change_writes_no_event(self):
+        services.set_distributor_rank(self.site, self.invite.public_id, None, self.actor)
+        self.assertEqual(self.audit().count(), 0)
+
+    def test_an_invalid_code_is_refused_and_nothing_changes(self):
+        with self.assertRaises(ApiError) as caught:
+            services.set_distributor_rank(self.site, self.invite.public_id, "Gold ED", self.actor)
+        self.assertEqual(caught.exception.fields, {"rank": ["Choose one of the listed ranks."]})
+        self.assertEqual(self.audit().count(), 0)
+
+    def test_another_sites_invite_is_not_found(self):
+        with self.assertRaises(ApiError) as caught:
+            services.set_distributor_rank(self.other_site, self.invite.public_id, "director", self.actor)
+        self.assertEqual(caught.exception.status, 404)
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.rank)
