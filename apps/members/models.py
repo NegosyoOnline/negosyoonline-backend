@@ -68,12 +68,20 @@ class Member(models.Model):
     promo_sms_ok = models.BooleanField(default=False)
     promo_sms_at = models.DateTimeField(null=True, blank=True)  # when the current value was last set
     promo_sms_version = models.CharField(max_length=16, blank=True)  # wording version shown when set to true
+    # Partner HQ referral tracking (z8uq9mnumq): the handle used in ?ref=, unique per site ignoring case
+    # when set (apps/members/referral.py), and the member who referred this one (first referred paid order).
+    referral_username = models.CharField(max_length=80, blank=True, default="")
+    referred_by = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="referrals")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["created_at", "pk"]
         constraints = [
+            models.UniqueConstraint(
+                Lower("referral_username"), "site", condition=~models.Q(referral_username=""),
+                name="members_member_site_referral_username"),
             models.UniqueConstraint(fields=["site", "mobile"], name="members_member_site_mobile"),
             models.UniqueConstraint(fields=["site", "email"], name="members_member_site_email"),
             models.CheckConstraint(

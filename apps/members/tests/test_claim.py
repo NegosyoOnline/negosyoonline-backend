@@ -72,6 +72,20 @@ class FlowTests(ClaimCase):
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["member"]["membership_type"], "distributor")
 
+    def test_a_claim_sets_the_referral_username_from_the_invite_and_overrides_an_earlier_one(self):
+        member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        Member.objects.filter(pk=member.pk).update(referral_username="earlier")
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        self.assertEqual(self.finish(ticket, email="x@example.test").status_code, 200)
+        member.refresh_from_db()
+        self.assertEqual(member.referral_username, "TWC_Dist1")
+
+    def test_a_new_claimed_distributor_gets_the_invite_username(self):
+        ticket = self.to_ticket()["ticket"]
+        self.assertEqual(self.finish(ticket).status_code, 200)
+        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).referral_username, "TWC_Dist1")
+
     def _claim_with_stored_type(self, stored):
         DistributorInvite.objects.filter(pk=self.invite.pk).update(membership_type=stored)
         self.ask()

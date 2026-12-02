@@ -16,7 +16,7 @@ from apps.sites.models import Site
 
 MEMBERS, SESSIONS = "members", "member_sessions"
 CHALLENGES, AUDITS = "member_otp_challenges", "member_contact_audits"
-MEMBER_PERSONAL = ("full_name", "mobile", "email", "delivery_address")
+MEMBER_PERSONAL = ("full_name", "mobile", "email", "delivery_address", "referral_username")
 ADDRESS_EVENTS = "member_address_events"
 ORDER_LOGS = "member_order_logs"  # the member's own order notebook: a third party's first name and city
 ADDRESS_EVENT_PERSONAL = ("old", "new", "ip_advisory")  # the rows stay; these three are blanked
@@ -73,6 +73,16 @@ def blank_members_of(account, dry_run=False):
     return blank_members(Site.objects.filter(account=account), dry_run)
 
 
+def _cut_referrals(member):
+    """Nothing keeps pointing at an erased member's referral link (z8uq9mnumq): the visits that came by it,
+    the orders that took it and the members it brought, which keep their own rows."""
+    from apps.pack.models import PackOrder, PackVisit
+
+    PackVisit.objects.filter(referrer=member).update(referrer=None)
+    PackOrder.objects.filter(referred_by=member).update(referred_by=None)
+    Member.objects.filter(referred_by=member).update(referred_by=None)
+
+
 def blank_members(sites, dry_run=False, *, ignore_switch=False, only_member=None):
     """The same for the members of the sites in `sites`. `ignore_switch` reads the tables
     whatever MEMBERS_ENABLED says (the site erasure, plan D13); the default is unchanged.
@@ -108,8 +118,9 @@ def blank_members(sites, dry_run=False, *, ignore_switch=False, only_member=None
             Member.objects.filter(pk=member.pk).update(
                 full_name="", delivery_address={}, email=disposed_address(f"member-{member.pk}"),
                 mobile=_placeholder_mobile(member), mobile_state="pending", mobile_verified_at=None,
-                email_state="pending", email_verified_at=None,
+                email_state="pending", email_verified_at=None, referral_username="", referred_by=None,
             )
+            _cut_referrals(member)
     return counts
 
 
@@ -135,6 +146,7 @@ def export_members_of(account):
                 "email": row.email,
                 "email_verified_at": _iso(row.email_verified_at),
                 "delivery_address": row.delivery_address,
+                "referral_username": row.referral_username,
                 "source": row.source,
                 "created_at": _iso(row.created_at),
             }

@@ -56,3 +56,17 @@ class IsolationTests(MembersTestCase):
         )
         self.assertIsNone(sessions.find_session(self.site, mine))
         self.assertIsNotNone(sessions.find_session(self.other_site, theirs))
+
+    def test_a_referral_username_and_the_partnership_list_stay_in_their_site(self):
+        from apps.members import referral
+        from apps.pack.models import PackVisit
+
+        Member.objects.filter(pk=self.member.pk).update(referral_username="MariaS")
+        Member.objects.filter(pk=self.ben.pk).update(referral_username="MariaS")  # the same handle in another site
+        self.assertEqual(referral.resolve(self.site, "marias"), self.member)
+        self.assertEqual(referral.resolve(self.other_site, "marias"), self.ben)
+        PackVisit.objects.create(site=self.site, visitor_ref="a" * 16, referrer=self.member, contact_name="Ana Visitor")
+        _, theirs = sessions.create_session(self.other_site, self.ben)
+        body = self.post("partnership/", host=OTHER_HOST, token=theirs).json()
+        self.assertEqual((body["prospects"], body["team"]), ([], []))
+        self.assertEqual(self.post("partnership/", token=theirs).status_code, 401)  # Ben's session on Ana's host

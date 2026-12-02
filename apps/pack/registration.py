@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.billing import services as billing
 from apps.common.errors import ApiError
-from apps.members import contacts, services as member_services
+from apps.members import contacts, referral, services as member_services
 from apps.pack import address_zip, constants as C, notices, records, registration_rules as rules
 from apps.pack.models import (
     PackAgreementAcceptance, PackOrder, PackRegisteredNotice, SanteRegistration, SanteRegistrationEvent,
@@ -386,6 +386,7 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
         now = timezone.now()
         reg.sante_member_id, reg.registered_at = sid, now
         _transition(reg, "T11+", actor=actor, now=now)
+        referral.ensure_username(reg.member)  # the referral link handle (z8uq9mnumq)
         notice, created = PackRegisteredNotice.objects.get_or_create(registration=reg, defaults={"site": site})
         if created:
             from apps.pack import registered_notice  # sends after commit; imports this module
