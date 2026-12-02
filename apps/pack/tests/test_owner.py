@@ -17,8 +17,8 @@ class ListAndDetailTests(OwnerTestCase):
         row = body["orders"][1]
         self.assertEqual(
             sorted(row),
-            ["buyer_name", "courier", "created_at", "delivered_on", "id", "method", "mobile_masked", "order_number",
-             "paid_at", "payment_method_label", "payment_status", "price_centavos", "shipment_status", "shipped_on", "shipping_enabled", "state_version",
+            ["buyer_name", "courier", "created_at", "delivered_on", "id", "item", "method", "mobile_masked", "order_number",
+             "package", "package_label", "paid_at", "payment_method_label", "payment_status", "price_centavos", "sante_member_id", "shipment_status", "shipped_on", "shipping_enabled", "state_version",
              "tracking_number"],
         )
         self.assertEqual(row["price_centavos"], 148800)
