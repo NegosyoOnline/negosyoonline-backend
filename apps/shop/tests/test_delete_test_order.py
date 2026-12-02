@@ -17,7 +17,7 @@ from apps.members.models import Member, MemberNotification, MemberSession
 from apps.meta_ads.models import MetaDelivery
 from apps.operators.models import OperatorAuditEntry
 from apps.pack.tests.owner_base import make_order as make_pack_order
-from apps.pack.tests.test_delete_test_order import HANDLED as PACK_HANDLED
+from apps.pack.tests.test_delete_test_order import HANDLED as PACK_HANDLED, RELEASED as PACK_RELEASED
 from apps.payments.tests.base import use_local_private_store
 from apps.sante.tests.agreement_helpers import make_operator
 from apps.shop.management.commands import shop_delete_test_order as command
@@ -110,7 +110,7 @@ class DeleteTestShopOrderTests(TestCase):
             model._meta.label for model in django_apps.get_models() for field in model._meta.get_fields()
             if isinstance(field, (ForeignKey, OneToOneField)) and field.related_model._meta.label == "members.Member"
         }
-        self.assertEqual(member_side - PACK_HANDLED, set())
+        self.assertEqual(member_side - PACK_HANDLED - PACK_RELEASED, set())
 
     # -- dry run and apply --------------------------------------------------------------------
 

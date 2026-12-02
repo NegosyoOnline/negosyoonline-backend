@@ -217,6 +217,10 @@ SANTE_CATALOG_ENABLED = os.environ.get("SANTE_CATALOG_ENABLED", "").strip() == "
 # (apps/sante/agreement.py, pack_api.py). "1" turns them on. Off, the routes answer 404 and the
 # publish command refuses; the tables are not read or written.
 SANTE_AGREEMENT_ENABLED = os.environ.get("SANTE_AGREEMENT_ENABLED", "").strip() == "1"
+# AUTO-GROUPS (z8uq9mn888): a store's Contacts groups that fill themselves from Santé member status.
+# "1" turns on the hooks, the auto-fill endpoint, the list fields and the nightly reconcile. Off, the hooks
+# do nothing, the endpoint answers 404, the list fields are absent and the reconcile returns at once.
+SANTE_AUTO_GROUPS_ENABLED = os.environ.get("SANTE_AUTO_GROUPS_ENABLED", "").strip() == "1"
 # A site's payment methods (its bank and e-wallet accounts for direct transfer). "1" turns
 # on their endpoints. Off, the endpoints answer 404 and the payment tables
 # are not read or written.
@@ -316,6 +320,15 @@ BUNNY_STATS_API_BASE = os.environ.get("BUNNY_STATS_API_BASE", "https://api.bunny
 # routes. Off, they answer the 404 of an unknown site and no member table is read or written.
 # Sign-in codes and limits live in the cache, so it needs REDIS_URL outside local work.
 MEMBERS_ENABLED = os.environ.get("MEMBERS_ENABLED", "").strip() == "1"
+# Santé distributor claim (z8uq9mn1qg): "1" turns on the four /storefront/v1/member/claim/ routes, where an
+# invited TWC distributor gives their username and mobile, gets a text code and becomes a distributor member.
+# Off, they answer the 404 of an unknown site. Needs MEMBERS_ENABLED.
+DISTRIBUTOR_CLAIM_ENABLED = os.environ.get("DISTRIBUTOR_CLAIM_ENABLED", "").strip() == "1"
+# Distributor SMS Marketing (z8uq9mn1qg): "1" lets the member `me` answer say a distributor may use SMS
+# marketing (capabilities.sms_marketing) and opens the member SMS routes (/storefront/v1/member/sms/, z8uq9mn1r8):
+# own contacts, groups, compose, inbox, bulk and schedule on the Santé site's own line. Off, they answer 404. Needs
+# MEMBERS_ENABLED and the store text and bulk switches (INQUIRY_SMS_ENABLED, SMS_GATEWAY_ENABLED, STORE_BULK_SMS_ENABLED).
+DISTRIBUTOR_SMS_ENABLED = os.environ.get("DISTRIBUTOR_SMS_ENABLED", "").strip() == "1"
 # The Santé Membership Pack checkout (apps/pack): the contact, duplicate-check and place-order
 # routes of the storefront surface, with bank-transfer proof. "1" turns on its three routes. Off,
 # they answer the 404 of an unknown site and no pack table is read or written. Needs
@@ -698,6 +711,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "lifecycle.run_approved",
         "schedule": 300,
         "options": {"expires": 300},
+    },
+    # AUTO-GROUPS safety net: heals a missed trigger. Does nothing while SANTE_AUTO_GROUPS_ENABLED is off.
+    "inbox-reconcile-auto-groups": {
+        "task": "inbox.reconcile_auto_groups",
+        "schedule": 86400,
+        "options": {"expires": 3600},
     },
     # The heartbeat /readyz/ reads: a fresh one proves beat, the broker and the worker all work.
     "health-heartbeat": {

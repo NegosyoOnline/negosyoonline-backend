@@ -1,0 +1,176 @@
+"""The owner's add-one and CSV upload of distributors, sponsor and diamond names (ClickUp z8uq9mn1t8, OWN-1 fix round)."""
+from django.test import override_settings
+from django.utils import timezone
+
+from apps.members.models import DistributorInvite, Member
+from apps.operators.models import OperatorAuditEntry
+from apps.members.tests.test_owner_distributors import DistributorListCase
+
+FULL = {"username": "Anna01", "mobile": "0917 000 0001", "first_name": "Anna", "last_name": "Cruz",
+        "type": "Member", "rank": "Gold ED", "sponsor_username": "boss", "diamond_username": "dia1"}
+NEW_HEADER = "username,mobile,first_name,last_name,type,rank,sponsor_username,diamond_username\n"
+
+
+class AddCase(DistributorListCase):
+    def add_url(self, site_id=None):
+        return f"/v1/sites/{site_id or self.site_id}/members/distributors/"
+
+    def import_url(self, site_id=None):
+        return f"/v1/sites/{site_id or self.site_id}/members/distributors/import/"
+
+    def audits(self, action):
+        return OperatorAuditEntry.objects.filter(action=action).count()
+
+    def upload(self, text, **kw):
+        return self.post(self.import_url(), {"text": text}, **kw)
+
+
+class AddTests(AddCase):
+    def test_add_returns_the_row_and_audits_once(self):
+        response = self.post(self.add_url(), FULL)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        row = response.json()
+        self.assertEqual((row["username"], row["name"], row["membership_type"], row["rank"], row["sponsor_username"],
+                          row["diamond_username"]), ("Anna01", "Anna Cruz", "member", "gold_ed", "boss", "dia1"))
+        self.assertEqual(row["mobile_masked"], "+63917***0001")
+        self.assertEqual((row["sponsor_name"], row["diamond_name"]), (None, None))
+        invite = DistributorInvite.objects.get(public_id=row["invite_id"])
+        self.assertEqual((invite.site, invite.mobile, invite.membership_type), (self.site, "+639170000001", "member"))
+        self.assertEqual(self.audits("members_distributor_added"), 1)
+
+    def test_blank_type_and_rank_default_to_distributor_and_none(self):
+        row = self.post(self.add_url(), {"username": "x1", "mobile": "09170000002"}).json()
+        self.assertEqual((row["membership_type"], row["rank"]), ("distributor", None))
+
+    def test_duplicate_username_and_mobile_are_field_errors(self):
+        self.post(self.add_url(), FULL)
+        body = self.error(self.post(self.add_url(), {**FULL, "username": "ANNA01", "mobile": "09179990000"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["username"], ["This username is already in your list."])
+        body = self.error(self.post(self.add_url(), {**FULL, "username": "other"}), 400, "invalid_request")
+        self.assertIn("mobile", body["fields"])
+        self.assertEqual(DistributorInvite.objects.count(), 1)
+        self.assertEqual(self.audits("members_distributor_added"), 1)
+
+    def test_add_on_a_claimed_username_is_refused_and_changes_nothing(self):
+        member = Member.objects.create(site=self.site, full_name="Mia", mobile="+639170000009", email="m@x.test",
+                                       membership_type="distributor")
+        invite = DistributorInvite.objects.create(site=self.site, username="mia", mobile="+639170000009", full_name="Mia",
+                                                  claimed_at=timezone.now(), claimed_member=member)
+        body = self.error(self.post(self.add_url(), {**FULL, "username": "MIA", "mobile": "09179990001"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["username"], ["Already claimed by the distributor; not changed."])
+        invite.refresh_from_db(); member.refresh_from_db()
+        self.assertEqual((invite.full_name, invite.rank, invite.sponsor_username, invite.diamond_username, invite.membership_type, invite.mobile),
+                         ("Mia", None, "", "", "distributor", "+639170000009"))
+        self.assertEqual((member.full_name, member.membership_type), ("Mia", "distributor"))
+        self.assertEqual(self.audits("members_distributor_added"), 0)
+
+    def test_bad_mobile_rank_type_and_missing_username(self):
+        for change, field in (({"mobile": "123"}, "mobile"), ({"rank": "king"}, "rank"), ({"type": "boss"}, "type"),
+                              ({"username": ""}, "username")):
+            body = self.error(self.post(self.add_url(), {**FULL, **change}), 400, "invalid_request")
+            self.assertIn(field, body["fields"], change)
+        self.assertEqual(DistributorInvite.objects.count(), 0)
+
+    def test_gates(self):
+        self.error(self.post(self.add_url(), FULL, client=self.ben), 404, "not_found")
+        self.error(self.post(self.add_url(self.ben_site_id), FULL), 404, "not_found")
+        with override_settings(MEMBERS_ENABLED=False):
+            self.error(self.post(self.add_url(), FULL), 404, "not_found")
+            self.error(self.upload("a"), 404, "not_found")
+        self.client.cookies.clear()
+        self.assertEqual(self.post(self.add_url(), FULL).status_code, 401)
+        self.assertEqual(self.upload("a").status_code, 401)
+        self.assertEqual(DistributorInvite.objects.count(), 0)
+
+
+class NamesTests(AddCase):
+    def test_sponsor_and_diamond_names_resolve_case_insensitively_else_null(self):
+        DistributorInvite.objects.create(site=self.site, username="Boss", mobile="+639170000010", full_name="Big Boss")
+        DistributorInvite.objects.create(site=self.ben_site, username="dia1", mobile="+639170000011", full_name="Ben Diamond")
+        self.post(self.add_url(), FULL)  # sponsor "boss" resolves; diamond "dia1" exists only on the other site
+        rows = {r["username"]: r for r in self.data()["distributors"]}
+        self.assertEqual((rows["Anna01"]["sponsor_name"], rows["Anna01"]["diamond_name"]), ("Big Boss", None))
+        self.assertEqual(rows["Anna01"]["diamond_username"], "dia1")
+        self.assertEqual((rows["Boss"]["sponsor_username"], rows["Boss"]["sponsor_name"]), ("", None))
+
+    def test_the_list_resolves_names_in_one_extra_query(self):
+        for n in range(5):
+            DistributorInvite.objects.create(site=self.site, username=f"u{n}", mobile=f"+63917000002{n}",
+                                             sponsor_username="u0", diamond_username="u1")
+        with self.assertNumQueries(6) as ctx:
+            self.get(self.url())
+        self.assertTrue(ctx)
+
+
+class ImportTests(AddCase):
+    FILE = (NEW_HEADER +
+            "alpha,09170000001,Al,Pha,Member,Director,boss,dia\n"
+            "beta,09170000002,Be,Ta,,,,\n"
+            "ALPHA,09170000003,Dup,,,,,\n"
+            "gamma,12345,Bad,Mobile,,,,\n"
+            "delta,09170000002,Same,Mobile,,,,\n"
+            "eps,09170000005,E,P,,Captain,,\n"
+            "zeta,09170000006,Z,T,Boss,,,\n"
+            ",09170000007,No,Name,,,,\n")
+
+    def test_mixed_file_reports_counts_and_refused_lines_with_reasons(self):
+        response = self.upload(self.FILE)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        body = response.json()
+        self.assertEqual(body["counts"], {"new": 2, "updated": 0, "unchanged": 0, "refused": 6})
+        self.assertEqual(body["refused"], [
+            {"line": 4, "reason": "Duplicate username in this file."},
+            {"line": 5, "reason": "Invalid mobile number."},
+            {"line": 6, "reason": "Mobile used by another distributor."},
+            {"line": 7, "reason": "Unknown rank."},
+            {"line": 8, "reason": "Unknown type (use Member or Distributor)."},
+            {"line": 9, "reason": "Missing username."},
+        ])
+        alpha = DistributorInvite.objects.get(site=self.site, username="alpha")
+        self.assertEqual((alpha.full_name, alpha.membership_type, alpha.rank, alpha.sponsor_username, alpha.diamond_username),
+                         ("Al Pha", "member", "director", "boss", "dia"))
+        self.assertEqual(DistributorInvite.objects.get(username="beta").membership_type, "distributor")
+        self.assertEqual(self.audits("members_distributors_imported"), 1)
+        detail = OperatorAuditEntry.objects.get(action="members_distributors_imported").detail
+        self.assertNotIn("alpha", str(detail))
+
+    def test_reupload_is_unchanged_and_a_change_is_updated(self):
+        self.upload(self.FILE)
+        again = self.upload(self.FILE).json()
+        self.assertEqual(again["counts"], {"new": 0, "updated": 0, "unchanged": 2, "refused": 6})
+        changed = self.upload(NEW_HEADER + "alpha,09170000001,Al,Pha,Member,Gold ED,boss2,dia\n").json()
+        self.assertEqual(changed["counts"], {"new": 0, "updated": 1, "unchanged": 0, "refused": 0})
+        alpha = DistributorInvite.objects.get(username="alpha")
+        self.assertEqual((alpha.rank, alpha.sponsor_username), ("gold_ed", "boss2"))
+
+    def test_a_claimed_row_is_never_touched(self):
+        member = Member.objects.create(site=self.site, full_name="Mia", mobile="+639170000009", email="m@x.test",
+                                       membership_type="distributor")
+        DistributorInvite.objects.create(site=self.site, username="mia", mobile="+639170000009", full_name="Mia",
+                                         claimed_at=timezone.now(), claimed_member=member)
+        body = self.upload(NEW_HEADER + "mia,09170000009,Changed,Name,Member,Director,s,d\n").json()
+        self.assertEqual(body["counts"]["refused"], 1)
+        self.assertEqual(body["refused"][0]["reason"], "Already claimed by the distributor; it cannot be changed.")
+        invite = DistributorInvite.objects.get(username="mia")
+        self.assertEqual((invite.full_name, invite.rank, invite.sponsor_username, invite.diamond_username, invite.membership_type),
+                         ("Mia", None, "", "", "distributor"))
+        member.refresh_from_db()
+        self.assertEqual((member.full_name, member.membership_type), ("Mia", "distributor"))
+
+    def test_the_old_command_layout_still_works(self):
+        body = self.upload("username,mobile,name,email,rank\nold1,09170000031,Old One,old@x.test,Gold ED\nold2,09170000032,,,\n").json()
+        self.assertEqual(body["counts"]["new"], 2)
+        old = DistributorInvite.objects.get(username="old1")
+        self.assertEqual((old.full_name, old.email, old.rank), ("Old One", "old@x.test", "gold_ed"))
+
+    def test_not_text_and_too_big_are_refused(self):
+        self.assertIn(self.post(self.import_url(), {}).status_code, (400, 422))
+        big = self.upload("username,mobile\\n" + "x" * 1_100_000)
+        self.assertEqual(big.status_code, 413)
+        self.assertEqual(DistributorInvite.objects.count(), 0)
+
+    def test_another_site_is_untouched(self):
+        self.upload(self.FILE)
+        self.assertEqual(DistributorInvite.objects.filter(site=self.ben_site).count(), 0)

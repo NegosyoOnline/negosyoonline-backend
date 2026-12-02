@@ -5,7 +5,7 @@ from django.conf import settings
 from django.db.models import Q
 
 from apps.members.models import (
-    Member, MemberAddressEvent, MemberContactAudit, MemberNotification, MemberOrderLog,
+    DistributorInvite, Member, MemberAddressEvent, MemberContactAudit, MemberNotification, MemberOrderLog,
     MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
 )
 from apps.pack.models import PackBuyerNotice, PackOrder, SanteRegistration
@@ -43,11 +43,38 @@ def member_in_use(member):
     )
 
 
+def _distributor_sms_rows(member):
+    """A distributor's own SMS Marketing rows (DISTRIBUTOR-SMS), leaf to root: replies, conversations (their
+    messages go with them), batches (their recipients go with them), contacts and groups. A site-wide STOP
+    stays: it only loses its link to the message."""
+    from apps.inbox.models import Contact, ContactGroup
+    from apps.inquiries.models import InquiryConversation, InquiryReply
+    from apps.notifications.models import StoreBulkBatch
+
+    by_member = {"member": member}
+    return {
+        "distributor_inquiry_replies": gone(InquiryReply.objects.filter(**by_member)),
+        "distributor_conversations": gone(InquiryConversation.objects.filter(**by_member)),
+        "distributor_bulk_batches": gone(StoreBulkBatch.objects.filter(**by_member)),
+        "distributor_contacts": gone(Contact.objects.filter(**by_member)),
+        "distributor_contact_groups": gone(ContactGroup.objects.filter(**by_member)),
+    }
+
+
 def delete_member(member):
     """The member's own rows, leaf to root, then the member. Returns the counts per table."""
     by_member = {"member": member}
     audits = MemberContactAudit.objects.filter(**by_member)
     counts = {}
+    from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the store contact leaves the linked groups, and stays
+
+    auto_groups.member_left(member)
+    # A claimed distributor invite points at the member (PROTECT). Release it back to unclaimed, so the
+    # pre-loaded row survives (unclaimed rows are never deleted) and the member can go.
+    counts["distributor_invites_released"] = DistributorInvite.objects.filter(claimed_member=member).update(
+        claimed_member=None, claimed_at=None,
+    )
+    counts.update(_distributor_sms_rows(member))
     for name, queryset in [
         ("member_security_holds", MemberSecurityHold.objects.filter(Q(member=member) | Q(audit__in=audits))),
         ("member_contact_audits", audits),

@@ -9,13 +9,15 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from apps.common.errors import ApiError
+from apps.operators import audit
 from apps.sites.models import Site
 
 from apps.common import throttle
 
 from . import contacts, holds, hooks
 from .models import (
-    ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
+    DISTRIBUTOR_RANKS, DistributorInvite,
+    DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
     MemberOtpChallenge,
 )
 
@@ -97,8 +99,20 @@ def _consume_onboarding_proof(site, mobile, proof):
     return row
 
 
+def consume_claim_proof(site, mobile, proof):
+    """The used `claim` challenge for this number, locked and still unattached to a member."""
+    row = (
+        MemberOtpChallenge.objects.select_for_update()
+        .filter(pk=proof.pk, site=site, purpose="claim", target=mobile, used_at__isnull=False, member__isnull=True)
+        .first()
+    )
+    if row is None:
+        raise ApiError("mobile_not_verified", PROOF_ERROR, fields={"mobile": [PROOF_ERROR]})
+    return row
+
+
 def create_member(site, *, full_name, mobile, email, delivery_address=None, source=ONBOARDING,
-                  mobile_proof=None, email_state=UNVERIFIED):
+                  mobile_proof=None, email_state=UNVERIFIED, claim_proof=None):
     """A new member of this site, in one transaction under the site row lock. With `mobile_proof`
     (the used onboarding challenge for this number) the mobile starts verified, otherwise pending.
     The email starts unverified, as in TWCinc; pass email_state=PENDING for an email that a code may verify. The delivery address is optional
@@ -109,8 +123,10 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
     if not 1 <= len(name) <= 120:
         raise _invalid("full_name", NAME_ERROR)
     mobile, email = contacts.clean_mobile(mobile), contacts.clean_email(email)
-    if source != ONBOARDING:
+    if source not in (ONBOARDING, DISTRIBUTOR_CLAIM):
         raise ValueError(f"unknown member source {source!r}")
+    if (source == DISTRIBUTOR_CLAIM) != (claim_proof is not None) or (claim_proof is not None and mobile_proof is not None):
+        raise ValueError("a distributor claim needs its claim proof, and only it")
     if email_state not in (PENDING, UNVERIFIED):
         raise ValueError(f"a new member's email cannot start {email_state!r}")
     address = clean_address(delivery_address) if delivery_address else {}
@@ -118,7 +134,10 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
         locked = Site.objects.select_for_update().filter(pk=site.pk, deleted_at__isnull=True).first()
         if locked is None:
             raise ApiError("not_found", "Not found.", status=404)
-        proof = _consume_onboarding_proof(locked, mobile, mobile_proof) if mobile_proof is not None else None
+        if claim_proof is not None:
+            proof = consume_claim_proof(locked, mobile, claim_proof)
+        else:
+            proof = _consume_onboarding_proof(locked, mobile, mobile_proof) if mobile_proof is not None else None
         states = {"email_state": email_state}
         if proof is not None:
             states.update(mobile_state=VERIFIED, mobile_verified_at=proof.used_at)
@@ -130,7 +149,8 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
             with transaction.atomic():
                 member = Member.objects.create(
                     site=locked, full_name=name, mobile=mobile, email=email,
-                    delivery_address=address, source=source, **states,
+                    delivery_address=address, source=source,
+                    membership_type=DISTRIBUTOR_TYPE if source == DISTRIBUTOR_CLAIM else MEMBER_TYPE, **states,
                 )
         except IntegrityError as exc:
             raise in_use_error(exc) or exc
@@ -155,6 +175,7 @@ def confirm_pending_mobile(site, member, challenge, *, ip=None):
         except IntegrityError as exc:
             raise in_use_error(exc) or exc
         same = old == m.mobile
+        _auto_groups(m, old)
         MemberContactAudit.objects.create(
             site=site, member=m, kind="first_verification" if same else "self_service", field="mobile",
             old_masked="" if same else contacts.mask("mobile", old),
@@ -162,6 +183,14 @@ def confirm_pending_mobile(site, member, challenge, *, ip=None):
             ip_advisory=(ip or "")[:45],
         )
     return m
+
+
+def _auto_groups(member, old_mobile=None):
+    """AUTO-GROUPS (z8uq9mn888): tell the store's auto-fill groups that a member's status or mobile changed.
+    Runs after the commit and never fails the caller."""
+    from apps.inbox import auto_groups
+
+    auto_groups.member_changed(member, old_mobile)
 
 
 def contacts_released(member):
@@ -279,3 +308,107 @@ def save_own_address(site, member, data, *, ip=None):
 
     address_zip.learn_saved_address(cleaned, "member")  # after the commit; never fails the save
     return cleaned
+
+
+RANKS = list(DISTRIBUTOR_RANKS)  # (code, label) in ladder order, for the owner's row and PATCH
+RANK_CODES = {code for code, _ in RANKS}
+
+
+def distributor_rank(member):
+    """The rank of the invite this member claimed, else None (a pack member is never ranked)."""
+    return (DistributorInvite.objects.filter(claimed_member=member).values_list("rank", flat=True).first()
+            if member is not None else None)
+
+
+def set_distributor_rank(site, invite_public_id, rank, actor):
+    """Owner sets or clears (None) one distributor's display rank. Site-scoped: another site's invite is not found.
+    Raises ApiError 404 not_found / 400 invalid_request. Audit holds the invite public_id and the old and new codes only."""
+    if rank == "":
+        rank = None  # "" and None both mean no rank
+    if rank is not None and rank not in RANK_CODES:
+        raise _invalid("rank", "Choose one of the listed ranks.")
+    with transaction.atomic():
+        invite = DistributorInvite.objects.select_for_update().filter(site=site, public_id=invite_public_id).first()
+        if invite is None:
+            raise ApiError("not_found", "Not found.", status=404)
+        old = invite.rank
+        if old != rank:
+            invite.rank = rank
+            invite.save(update_fields=["rank", "updated_at"])
+            audit.record(
+                actor, "members_distributor_rank_changed", target_type="site", target_id=site.public_id,
+                detail={"invite": invite.public_id, "old_rank": old, "new_rank": rank},
+            )
+            if invite.claimed_member_id:
+                _auto_groups(invite.claimed_member)
+    return invite
+
+
+_ADD_FIELD_ERRORS = {  # a refused category of distributor_import.clean, as the add form's field error
+    "missing_username": ("username", "Enter the username."),
+    "invalid_row": ("username", "A value is too long."),
+    "invalid_mobile": ("mobile", "Enter a valid Philippine mobile number."),
+    "unknown_rank": ("rank", "Choose one of the listed ranks."),
+    "unknown_type": ("type", "Choose Member or Distributor."),
+}
+
+
+def add_distributor(site, data, actor):
+    """Owner adds one distributor to the list. data: username, mobile, first_name, last_name, type, rank,
+    sponsor_username, diamond_username (all text; blank type is a distributor). ApiError 400 invalid_request with field
+    errors. Audit holds the invite public_id only."""
+    from apps.members import distributor_import as di
+
+    given = {k: (data.get(k) or "").strip() for k in ("username", "mobile", "first_name", "last_name", "type", "rank",
+                                                      "sponsor_username", "diamond_username")}
+    row = {"username": given["username"], "mobile": given["mobile"], "email": "", "type": given["type"],
+           "rank": given["rank"], "sponsor": given["sponsor_username"], "diamond": given["diamond_username"],
+           "full_name": " ".join(p for p in (given["first_name"], given["last_name"]) if p)}
+    got, refused = di.clean(row)
+    if refused:
+        field, message = _ADD_FIELD_ERRORS[refused]
+        if refused == "invalid_row":  # the first value over its limit
+            field = next((f for f, v in (("sponsor_username", given["sponsor_username"]),
+                                         ("diamond_username", given["diamond_username"])) if len(v) > 80), "username")
+            if len(row["full_name"]) > 120:
+                field = "first_name"
+        raise _invalid(field, message)
+    with transaction.atomic():
+        site = Site.objects.select_for_update().get(pk=site.pk)
+        taken = {}
+        existing = DistributorInvite.objects.filter(site=site, username__iexact=got["username"]).first()
+        if existing is not None:
+            taken["username"] = (["Already claimed by the distributor; not changed."] if existing.claimed_at is not None
+                                 else ["This username is already in your list."])
+        if DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exists():
+            taken["mobile"] = ["This mobile number is already in your list."]
+        if taken:
+            raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
+        invite = DistributorInvite.objects.create(
+            site=site, username=got["username"], mobile=got["mobile"], full_name=got["full_name"], rank=got["rank"],
+            membership_type=got["type"] or DISTRIBUTOR_TYPE, sponsor_username=got["sponsor"], diamond_username=got["diamond"])
+        audit.record(actor, "members_distributor_added", target_type="site", target_id=site.public_id,
+                     detail={"invite": invite.public_id})
+    return invite
+
+
+def import_distributors(site, text, actor, shown=200):
+    """Owner uploads a CSV (the file's text) in one atomic call. Returns {counts: {new, updated, unchanged, refused},
+    refused: [{line, reason}] (the first `shown`), refused_count}. Audit holds the counts only."""
+    from apps.members import distributor_import as di
+
+    if not isinstance(text, str):
+        raise _invalid("text", "Choose a CSV file.")
+    if len(text.encode("utf-8")) > 1_048_576:
+        raise ApiError("file_too_large", "The file is over 1 MB.", status=413)
+    rows = di.parse_text(text)
+    counts, lines = di.new_tallies()
+    with transaction.atomic():
+        site = Site.objects.select_for_update().get(pk=site.pk)
+        di.load(site, rows, counts, lines)
+        refused = sorted((n, di.REASONS[c]) for c in di.REASONS for n in lines[c])
+        answer = {"new": counts["new"], "updated": counts["updated"], "unchanged": counts["unchanged"],
+                  "refused": len(refused)}
+        audit.record(actor, "members_distributors_imported", target_type="site", target_id=site.public_id,
+                     detail={"counts": answer, "rows": len(rows)})
+    return {"counts": answer, "refused": [{"line": n, "reason": r} for n, r in refused[:shown]]}

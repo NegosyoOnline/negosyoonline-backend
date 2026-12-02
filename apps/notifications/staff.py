@@ -61,6 +61,8 @@ def _state(row):
         state["all_stores_daily_limit"] = row.all_stores_daily_limit
     if services.store_bulk_limit_column_exists():
         state["store_bulk_daily_limit"] = row.store_bulk_daily_limit
+    if services.distributor_limit_column_exists():
+        state["distributor_daily_limit"] = row.distributor_daily_limit
     return state
 
 

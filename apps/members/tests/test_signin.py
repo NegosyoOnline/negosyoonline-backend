@@ -287,6 +287,7 @@ class VerifyTests(MembersTestCase):
         self.assertEqual(body["member"], {
             "id": self.member.public_id, "full_name": "Maria Santos", "email": EMAIL,
             "mobile": "+639171234567", "email_verified": True, "mobile_verified": False,
+            "membership_type": "member", "rank": None, "capabilities": {"sms_marketing": False},
         })
         self.assertEqual(response["Cache-Control"], "no-store")
 
