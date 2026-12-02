@@ -125,6 +125,7 @@ def _lock(order):
     from apps.pack import review
     from apps.sante import pack as sante_pack
     label, other = review.member_reason(order)
+    label = C.reason_label_for(label, order)
     return {
         "reason_label": label, "other_text": other,
         "resubmitted": order.payment_status == C.PENDING_REVIEW,
@@ -140,7 +141,8 @@ def pack_panel(member):
     return {
         "order_number": order.order_number, "payment_status": order.payment_status,
         "payment_label": dict(C.PAYMENT_STATUSES)[order.payment_status], "method_label": method_label(order),
-        **payment_facts(order), "price_centavos": order.price_centavos, "tone": PACK_TONES.get(order.payment_status, "rev"),
+        **payment_facts(order), "price_centavos": order.price_centavos, "package": order.package,
+        "item": C.item_of(order.package), "tone": PACK_TONES.get(order.payment_status, "rev"),
         "lock": _lock(order), "benefits_off": not interfaces.benefits_active(member),
         "proofs": [
             {

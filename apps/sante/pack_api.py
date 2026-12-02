@@ -43,8 +43,22 @@ class AccountOut(Schema):
     has_qr: bool
 
 
-class PackOut(Schema):
+class PackageOut(Schema):
+    code: str
+    item: str
     price_centavos: int
+    retail_centavos: int | None = None
+
+
+class SaleOut(Schema):
+    open: bool
+    ends_at: str
+
+
+class PackOut(Schema):
+    price_centavos: int  # the regular price
+    packages: list[PackageOut]  # UPGRADE-SALE: all three inside the sale window, only `regular` after it
+    sale: SaleOut
     currency: str
     methods: dict[str, bool]
     available: bool

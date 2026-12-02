@@ -63,6 +63,12 @@ class PackOrder(models.Model):
     onboarding_challenge_id = models.PositiveBigIntegerField(null=True, blank=True)
     order_number = models.CharField(max_length=8)  # SMP00001
     price_centavos = models.PositiveIntegerField()
+    package = models.CharField(max_length=8, choices=C.PACKAGE_CHOICES, default=C.REGULAR)
+    # An affiliate who already has a Santé account may give its member ID (optional, same shape as the
+    # registration's `sante_member_id`); the store sees it on the order.
+    sante_member_id = models.CharField(
+        max_length=32, blank=True, default="", verbose_name=C.SANTE_MEMBER_ID_LABEL
+    )
     currency = models.CharField(max_length=3, default=C.CURRENCY)
     buyer_name = models.CharField(max_length=120)
     delivery_address = models.JSONField(default=dict)
@@ -114,7 +120,12 @@ class PackOrder(models.Model):
                 name="pack_order_one_live_per_member",
             ),
             models.CheckConstraint(
-                condition=Q(price_centavos=C.PRICE_CENTAVOS), name="pack_order_fixed_amount"
+                condition=(
+                    Q(package=C.REGULAR, price_centavos=C.price_of(C.REGULAR))
+                    | Q(package=C.SALE_A, price_centavos=C.price_of(C.SALE_A))
+                    | Q(package=C.SALE_B, price_centavos=C.price_of(C.SALE_B))
+                ),
+                name="pack_order_package_price",
             ),
             models.CheckConstraint(
                 condition=Q(payment_method__in=C.METHODS), name="pack_order_method"
