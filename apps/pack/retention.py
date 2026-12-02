@@ -110,6 +110,7 @@ def _order_row(row, public_ids):
         "site": public_ids[row.site_id], "id": row.public_id, "number": row.order_number,
         "member": row.member.public_id if row.member_id else None, "buyer_name": row.buyer_name,
         "delivery_address": row.delivery_address, "price_centavos": row.price_centavos,
+        "package": row.package, "sante_member_id": row.sante_member_id,
         "currency": row.currency, "status": row.payment_status,
         "benefits_active_at": _iso(row.benefits_active_at), "verified_at": _iso(row.verified_at),
         "policy_version": row.policy_version, "created_at": _iso(row.created_at),

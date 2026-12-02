@@ -22,7 +22,7 @@ _HI = "Hi {first},\n\n"
 _SIGN = "\n\n{name}"
 RECEIVED = (
     "We received your payment proof for order {no}",
-    _HI + "Thank you for your order. We received your payment proof for your Membership Pack, order {no} (₱1,488.00).\n\n"
+    _HI + "Thank you for your order. We received your payment proof for your Membership Pack, order {no} ({amount}).\n\n"
     "The store will review your payment. Once it is verified, your Lifetime Membership turns on: 40% member savings on "
     "eligible Santé products, with no renewal fees, no monthly quotas and no maintenance purchases. Your pack ships "
     "after the payment is verified. You can follow your order in your dashboard: {url}\n\nPlease also add your Santé "
@@ -115,7 +115,7 @@ def order_received(order_pk):
     subject, body = RECEIVED
     values = {
         "name": messaging.store_name(site), "first": _first_name(member), "no": order.order_number,
-        "url": dashboard_url(site),
+        "amount": f"₱{order.price_centavos / 100:,.2f}", "url": dashboard_url(site),
     }
     if access.applies(member):  # an unconfirmed mobile cannot sign in: the email carries the way back
         host = host_for(site)

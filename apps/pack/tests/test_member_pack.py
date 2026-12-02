@@ -59,7 +59,7 @@ class ReadTests(MemberPackCase):
     def test_a_rejected_member_sees_the_reason_and_the_accounts(self):
         self.reject("amount_mismatch")
         pack = self.member_post("").json()["pack"]
-        self.assertEqual(pack["lock"]["reason_label"], C.REASON_LABELS["amount_mismatch"])
+        self.assertEqual(pack["lock"]["reason_label"], C.reason_label("amount_mismatch", self.order))
         self.assertFalse(pack["lock"]["resubmitted"])
         self.assertEqual([a["id"] for a in pack["lock"]["accounts"]], [self.account.public_id])
 

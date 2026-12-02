@@ -2,7 +2,56 @@
 
 Money is integer centavos. The wording is TWCinc's, character for character, except the
 support contact, which is each Subscriber's own (Subscribers are separate businesses)."""
-PRICE_CENTAVOS = 148800  # PHP 1,488.00, frozen on every order row
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+PRICE_CENTAVOS = 148800  # PHP 1,488.00, the regular price, frozen on every order row
+
+# The Upgrade Sale (Coach Ed, SALE-DECISIONS-ANSWER, 2026-12-02): packages A and B at their own prices until
+# the end of Dec 10, Manila time. A code constant, no switch: after SALE_ENDS only `regular` is on offer.
+REGULAR, SALE_A, SALE_B = "regular", "sale_a", "sale_b"
+SALE_ENDS = datetime(2026, 12, 11, 0, 0, tzinfo=ZoneInfo("Asia/Manila"))  # exclusive
+# code: (price centavos, item line, retail centavos or None). The DB check pack_order_package_price
+# repeats the three prices; change both together.
+PACKAGES = {
+    REGULAR: (148800, "Santé Membership Package · 2 Boxes With Stevia, 20 Sachets", None),
+    SALE_A: (138800, "Package A · 3 Boxes Santé Barley 10's", 222000),
+    SALE_B: (168800, "Package B · 1 Canister with Stevia", 280000),
+}
+SALE_PACKAGES = (SALE_A, SALE_B)
+PACKAGE_CHOICES = [(REGULAR, "Regular"), (SALE_A, "Upgrade Sale, Package A"), (SALE_B, "Upgrade Sale, Package B")]
+MSG_SALE_ENDED = "The Upgrade Sale ended on December 10. The Membership Pack is ₱1,488."
+MSG_UNKNOWN_PACKAGE = "Choose a package."
+SANTE_MEMBER_ID_LABEL = "Your Santé member ID (if you have one)"
+
+
+def sale_clock():
+    """The clock the sale window is read against (one place, so a test can move it)."""
+    from django.utils import timezone
+
+    return timezone.now()
+
+
+def sale_open(now):
+    return now < SALE_ENDS
+
+
+def price_of(package):
+    return PACKAGES[package][0]
+
+
+def item_of(package):
+    return PACKAGES.get(package, PACKAGES[REGULAR])[1]
+
+
+def peso_text(centavos):
+    """₱1,488 for a whole-peso amount, ₱1,488.50 otherwise."""
+    return f"₱{centavos / 100:,.0f}" if centavos % 100 == 0 else f"₱{centavos / 100:,.2f}"
+
+
+def packages_open(now):
+    """The packages a buyer may choose now: all three inside the sale window, only regular after it."""
+    return [REGULAR, *SALE_PACKAGES] if sale_open(now) else [REGULAR]
 CURRENCY = "PHP"
 PAYMENT_METHOD = "direct"  # bank or e-wallet transfer with proof; never COD
 XENDIT = "xendit"  # a Xendit hosted invoice, the site's own key (Coach Ed, 2026-11-18)
@@ -30,7 +79,8 @@ MSG_INVOICE_BUSY = "Payment is being prepared. Please try again shortly."
 INVOICE_RETRY_LIMIT = ("pack-invoice-retry", 5, 3600)
 
 REJECTION_REASONS = [
-    ("amount_mismatch", "Amount does not match ₱1,488."),
+    # {amount} is the order's own price, filled in by reason_label
+    ("amount_mismatch", "Amount does not match {amount}."),
     ("payment_not_found", "Payment not found in the receiving account."),
     ("proof_unreadable", "Proof is unreadable or incomplete."),
     ("reference_mismatch", "Reference number is missing or does not match."),
@@ -38,6 +88,21 @@ REJECTION_REASONS = [
     ("other", "Other, with a mandatory written explanation."),
 ]
 REASON_LABELS = dict(REJECTION_REASONS)
+
+
+def reason_label_for(label, order):
+    """A label template (as REASON_LABELS holds it) with this order's amount filled in."""
+    if "{amount}" in label:
+        label = label.format(amount=peso_text(order.price_centavos))
+    return label
+
+
+def reason_label(code, order=None):
+    """The label a buyer or owner reads; the amount is the order's own frozen price."""
+    label = REASON_LABELS.get(code, "")
+    if "{amount}" in label:
+        label = label.format(amount=peso_text(order.price_centavos if order is not None else PRICE_CENTAVOS))
+    return label
 EXPLAIN_REASON = "Explain the reason."
 MSG_PAYMENT_WRONG_STATUS = "This payment cannot be changed now."
 MSG_ORDER_STALE = "This order changed. Reload it and try again."

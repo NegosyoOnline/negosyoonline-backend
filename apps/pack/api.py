@@ -149,6 +149,8 @@ class PlaceIn(Schema):
     source_url: str = ""
     visitor_ref: str = ""  # the visit this buyer came from, when the storefront has one
     pay_method: str = "direct"  # "direct" (proof) or "xendit" (hosted invoice, no proof)
+    package: str = ""  # "regular" (default), "sale_a" or "sale_b" (Upgrade Sale); an unknown one is 422
+    sante_member_id: str = ""  # optional: the buyer's existing Santé member ID
     promo_sms_ok: str = ""  # "1" opts in to promotional texts; read only while PROMO_SMS_CONSENT_ENABLED is on
 
 
@@ -169,7 +171,7 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         "consent": body.meta_consent == "1", "host": body.host, "url": body.source_url, "fbp": body.fbp,
         "fbc": body.fbc, "user_agent": body.user_agent, "visitor_ref": body.visitor_ref,
     }
-    for name in ("meta_consent", "fbp", "fbc", "user_agent", "source_url", "visitor_ref", "pay_method", "promo_sms_ok"):  # not proof fields
+    for name in ("meta_consent", "fbp", "fbc", "user_agent", "source_url", "visitor_ref", "pay_method", "promo_sms_ok", "package", "sante_member_id"):  # not proof fields
         data.pop(name)
     for name in ("sender_name", "sender_first_name", "sender_last_name"):
         if name not in request.POST:  # an absent field is not an empty one (the name rule reads presence)
@@ -178,6 +180,7 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         site, token, body.token, submit_key=body.submit_key, data=data, upload=proof,
         ip=_ip(body.visitor_ip), meta=meta, pay_method=body.pay_method or C.PAYMENT_METHOD,
         promo_sms_ok=body.promo_sms_ok == "1" and promo.enabled(),
+        package=body.package or C.REGULAR, sante_member_id=body.sante_member_id,
     )
     visits.link_order(site, body.visitor_ref, placed.order)
     return {
