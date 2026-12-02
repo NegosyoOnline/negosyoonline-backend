@@ -144,6 +144,14 @@ def new_group_id():
     return new_public_id("grp")
 
 
+AUTO_FILL_CHOICES = [
+    ("member", "Members"),
+    ("distributor", "Distributors"),
+    ("executive_director", "Executive Directors"),
+    ("diamond_ed", "Diamond ED"),
+]  # AUTO-GROUPS (z8uq9mn888): the Santé status a store group fills itself from
+
+
 class ContactGroup(models.Model):
     public_id = models.CharField(max_length=40, unique=True, default=new_group_id, editable=False)
     owner_kind = models.CharField(max_length=8, choices=CONTACT_OWNERS)
@@ -151,12 +159,20 @@ class ContactGroup(models.Model):
     account = models.ForeignKey("accounts.Account", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     name = models.CharField(max_length=60)
+    auto_fill = models.CharField(max_length=20, blank=True, default="", choices=AUTO_FILL_CHOICES)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(name="inbox_group_owner", condition=_CONTACT_OWNER),
+            models.CheckConstraint(
+                name="inbox_group_auto_fill_site_only", condition=Q(auto_fill="") | Q(owner_kind="site"),
+            ),
+            models.UniqueConstraint(
+                fields=["site", "auto_fill"], name="inbox_group_one_auto_fill_per_site",
+                condition=Q(owner_kind="site") & ~Q(auto_fill=""),
+            ),
             models.UniqueConstraint(
                 Lower("name"), name="inbox_group_one_name_per_hq", condition=Q(owner_kind="hq"),
             ),
@@ -185,6 +201,7 @@ class Contact(models.Model):
     last_name = models.CharField(max_length=80, blank=True)
     mobile = models.CharField(max_length=13)
     groups = models.ManyToManyField(ContactGroup, blank=True, related_name="contacts")
+    auto_created = models.BooleanField(default=False)  # made by AUTO-GROUPS from a member, not typed by the owner
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     created_by_account = models.ForeignKey(
         "accounts.Account", null=True, blank=True, on_delete=models.PROTECT, related_name="+",

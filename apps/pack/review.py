@@ -38,6 +38,14 @@ def _save(order, fields):
     order.save(update_fields=[*fields, "state_version", "updated_at"])
 
 
+def _auto_groups(order):
+    """AUTO-GROUPS (z8uq9mn888): the buyer now has a verified pack. Never fails the approval."""
+    if order.member_id:
+        from apps.inbox import auto_groups
+
+        auto_groups.member_changed(order.member)
+
+
 def approve(account, site, order_id, *, state_version):
     kind, ref, label = subscriber_actor(account)
     with transaction.atomic():
@@ -58,6 +66,7 @@ def approve(account, site, order_id, *, state_version):
         _save(order, ["payment_status", "verified_at", "rejection_lock_active", "benefits_active_at"])
         registration.on_payment_verified(order)  # T8
         notices.after_commit(notices.payment_verified, decision.pk)
+        _auto_groups(order)
     return order
 
 

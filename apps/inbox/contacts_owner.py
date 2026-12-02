@@ -6,8 +6,20 @@
     GET    .../{id}/                    -> the row and the full `mobile`; writes the audit entry `store_contact_opened`
     POST   .../                         {first_name, last_name?, mobile, groups?}  -> 201 the row
     PATCH  .../{id}/                    the same fields, all optional  -> the row
+                                        PATCH also takes `main_group: code` (member, distributor, director, senior_director,
+                                        executive_director, gold_ed, platinum_ed, diamond_ed), saved in the same request;
+                                        400 when the contact's block is not editable (MAIN-GROUP-IN-EDIT, z8uq9mn888)
+    GET    .../{id}/main-group/         -> {main_group: block|null}; no audit entry; 404 only for an unknown or foreign
+                                        contact. GET .../{id}/ also carries `main_group`. The block is {editable: true,
+                                        choice, choice_label, group, choices: [{group, options: [{code, label}]}]} for a
+                                        Legacy person, {editable: false, choice, choice_label, group, note} for a
+                                        pack-only member, else null
     DELETE .../{id}/                    -> 204
-    GET    .../groups/                  -> [{id, name, count}]
+    GET    .../groups/                  -> [{id, name, count, builtin?}]  A Santé store (SANTE_AUTO_GROUPS_ENABLED on) gets
+                                        four built-in groups first, in funnel order: Members, Distributors, Executive
+                                        Directors, Diamond EDs (`builtin: true`; they fill themselves, and rename, delete,
+                                        add and remove people are refused with `auto_group`), then the owner's own
+                                        (`builtin: false`). `builtin` is absent while the switch is off (z8uq9mn888).
     POST   .../groups/                  {name}  -> 201
     PATCH  .../groups/{id}/             {name}
     DELETE .../groups/{id}/             -> 204 (the contacts stay)
@@ -23,8 +35,11 @@ from ninja import Router, Schema
 from pydantic import ConfigDict
 
 from apps.common.errors import ApiError
+from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
-from apps.inbox import contacts
+from django.db import transaction
+
+from apps.inbox import contact_main_group, contacts
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.api_owner import inquiries_site
 
@@ -54,6 +69,7 @@ class ContactPatch(Schema):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
+    main_group: str | None = None
 
 
 class GroupIn(Schema):
@@ -146,15 +162,18 @@ def add(request, site_id: str, payload: ContactIn):
 
 @router.get("/sites/{site_id}/contacts/{contact_id}/")
 def open_one(request, site_id: str, contact_id: str):
-    row = contacts.open_contact(_scope(request), contact_id)
+    scope = _scope(request)
+    row = contacts.open_contact(scope, contact_id)
     if row is None:
         raise _not_found()
-    return {**row, "mobile_masked": mask_mobile(row["mobile"])}
+    return {**row, "mobile_masked": mask_mobile(row["mobile"]),
+            "main_group": contact_main_group.main_group(scope, row["mobile"])}
 
 
 @router.patch("/sites/{site_id}/contacts/{contact_id}/")
 def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
     data = payload.model_dump(exclude_unset=True)
+    code = data.pop("main_group", None)
     for name in ("first_name", "mobile"):
         if name in data and data[name] is None:
             raise ApiError(
@@ -163,10 +182,30 @@ def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
             )
     if "last_name" in data and data["last_name"] is None:
         data["last_name"] = ""
-    row = contacts.edit_contact(_scope(request), contact_id, data, partial=True, require_first_on_edit=True)
-    if row is None:
-        raise _not_found()
+    scope = _scope(request)
+    invite = None
+    if code is not None:
+        contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+        if contact is None:
+            raise _not_found()
+        invite = contact_main_group.validate(scope, contact.mobile, code)
+    with transaction.atomic():
+        row = contacts.edit_contact(scope, contact_id, data, partial=True, require_first_on_edit=True)
+        if row is None:
+            raise _not_found()
+        if invite is not None:
+            contact_main_group.apply(scope.site, invite.pk, code)
     return _list_row(row)
+
+
+@router.get("/sites/{site_id}/contacts/{contact_id}/main-group/")
+def get_main_group(request, site_id: str, contact_id: str):
+    """The main-group block of one contact, or null. No audit entry (the detail read audits; this is read on select)."""
+    scope = _scope(request)
+    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+    if contact is None:
+        raise _not_found()
+    return {"main_group": contact_main_group.main_group(scope, contact.mobile)}
 
 
 @router.delete("/sites/{site_id}/contacts/{contact_id}/", response={204: None})

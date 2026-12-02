@@ -154,6 +154,9 @@ def finish(site, *, ticket, full_name, email, binding_raw, ip=None):
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
             referral.ensure_username(member)  # the invite's username is the referral link handle (z8uq9mnumq)
             _, raw = sessions.create_session(site, member, ip=ip, now=now)
+            from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the new distributor joins their group
+
+            auto_groups.member_changed(member)
     except ApiError as error:
         if error.code == "contact_in_use":
             raise _refused() from None
