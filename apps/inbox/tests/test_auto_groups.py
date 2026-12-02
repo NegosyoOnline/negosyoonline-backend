@@ -20,7 +20,9 @@ from apps.members.models import DistributorInvite, Member
 from apps.pack import constants as C
 from apps.pack.models import PackOrder
 
-on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True)
+# These tests read the groups straight after the event, so the follow-up task must run inline. Settings only
+# turn Celery eager when REDIS_URL is unset; force it so the suite passes with Redis configured too.
+on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
 RANK_STATUS = {
     None: "distributor", "director": "distributor", "senior_director": "distributor",
     "executive_director": "executive_director", "gold_ed": "executive_director", "platinum_ed": "executive_director",

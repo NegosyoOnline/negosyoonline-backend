@@ -94,7 +94,7 @@ def apply(site, invite_id, code):
     new_type = MEMBER_TYPE if code == "member" else DISTRIBUTOR_TYPE
     new_rank = code if code in services.RANK_CODES else None
     with transaction.atomic():
-        invite = DistributorInvite.objects.select_for_update().select_related("claimed_member").get(pk=invite_id, site=site)
+        invite = DistributorInvite.objects.select_for_update(of=("self",)).select_related("claimed_member").get(pk=invite_id, site=site)
         old_type, old_rank = invite.membership_type, invite.rank
         if (old_type, old_rank) == (new_type, new_rank) and (
                 invite.claimed_member is None or invite.claimed_member.membership_type == new_type):
