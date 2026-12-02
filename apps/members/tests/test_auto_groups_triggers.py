@@ -15,7 +15,9 @@ from apps.members.models import DistributorInvite, Member
 from apps.members.tests import test_claim
 from apps.members.tests.base import MembersTestCase
 
-on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True)
+# The groups are read straight after the event, so the follow-up task must run inline; settings only turn Celery
+# eager when REDIS_URL is unset, so force it here.
+on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
 
 
 def link_all(site):

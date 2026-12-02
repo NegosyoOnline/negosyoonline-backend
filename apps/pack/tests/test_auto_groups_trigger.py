@@ -9,7 +9,10 @@ from apps.pack import constants as C, review
 from apps.pack.tests.test_member_pack import MemberPackCase
 from apps.pack.tests.xendit_base import XenditPackCase
 
-on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, MEMBERS_ENABLED=True, PACK_ENABLED=True)
+# The groups are read straight after the event, so the follow-up task must run inline; settings only turn Celery
+# eager when REDIS_URL is unset, so force it here.
+on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, MEMBERS_ENABLED=True, PACK_ENABLED=True,
+                       CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
 
 
 def members_group(site):
