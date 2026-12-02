@@ -69,6 +69,12 @@ class DistCase(MembersTestCase):
         clock = mock.patch.object(store_bulk_schedule, "_now", return_value=NOW)
         clock.start()
         self.addCleanup(clock.stop)
+        # in_window() with no argument reads the real wall clock; read the frozen NOW instead so the
+        # suite does not fail between 22:00 and 06:00. A given time (the schedule rules) is untouched.
+        real_in_window = store_bulk.in_window
+        window = mock.patch.object(store_bulk, "in_window", side_effect=lambda now=None: real_in_window(now or NOW))
+        window.start()
+        self.addCleanup(window.stop)
         self.platform = online_phone(forwards_incoming=True)
         self.line = make_phone("store-line", TOKEN, site=self.site)
         InquirySmsSettings.objects.create(site=self.site, enabled=True)
