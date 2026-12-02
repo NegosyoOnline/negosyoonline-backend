@@ -2,6 +2,7 @@
 store's Members group, after the commit. A pending or rejected order does not."""
 from django.test import override_settings
 
+from apps.common.testing import eager_tasks
 from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
 from apps.members.models import Member
@@ -9,10 +10,9 @@ from apps.pack import constants as C, review
 from apps.pack.tests.test_member_pack import MemberPackCase
 from apps.pack.tests.xendit_base import XenditPackCase
 
-# The groups are read straight after the event, so the follow-up task must run inline; settings only turn Celery
-# eager when REDIS_URL is unset, so force it here.
-on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, MEMBERS_ENABLED=True, PACK_ENABLED=True,
-                       CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
+def on(cls):
+    """Switch on, and run the follow-up Celery task inline: these tests read the groups straight after the event."""
+    return eager_tasks(override_settings(SANTE_AUTO_GROUPS_ENABLED=True, MEMBERS_ENABLED=True, PACK_ENABLED=True)(cls))
 
 
 def members_group(site):

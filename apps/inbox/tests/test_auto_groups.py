@@ -10,6 +10,7 @@ from django.core.management.base import CommandError
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.common.testing import eager_tasks
 from apps.inbox import auto_groups, tasks
 from apps.inbox.models import Contact, ContactGroup
 from apps.inbox.tests import test_contacts_owner as base
@@ -20,9 +21,12 @@ from apps.members.models import DistributorInvite, Member
 from apps.pack import constants as C
 from apps.pack.models import PackOrder
 
-# These tests read the groups straight after the event, so the follow-up task must run inline. Settings only
-# turn Celery eager when REDIS_URL is unset; force it so the suite passes with Redis configured too.
-on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
+
+def on(cls):
+    """Switch on, and run the follow-up Celery task inline: these tests read the groups straight after the event."""
+    return eager_tasks(override_settings(SANTE_AUTO_GROUPS_ENABLED=True)(cls))
+
+
 RANK_STATUS = {
     None: "distributor", "director": "distributor", "senior_director": "distributor",
     "executive_director": "executive_director", "gold_ed": "executive_director", "platinum_ed": "executive_director",

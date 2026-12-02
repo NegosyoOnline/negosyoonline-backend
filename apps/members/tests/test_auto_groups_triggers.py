@@ -8,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.common import test_data_deletion
+from apps.common.testing import eager_tasks
 from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
 from apps.members import claim as claim_module, contact_change, services
@@ -15,9 +16,10 @@ from apps.members.models import DistributorInvite, Member
 from apps.members.tests import test_claim
 from apps.members.tests.base import MembersTestCase
 
-# The groups are read straight after the event, so the follow-up task must run inline; settings only turn Celery
-# eager when REDIS_URL is unset, so force it here.
-on = override_settings(SANTE_AUTO_GROUPS_ENABLED=True, CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
+
+def on(cls):
+    """Switch on, and run the follow-up Celery task inline: these tests read the groups straight after the event."""
+    return eager_tasks(override_settings(SANTE_AUTO_GROUPS_ENABLED=True)(cls))
 
 
 def link_all(site):
