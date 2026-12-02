@@ -1,7 +1,8 @@
 """The member's Partner HQ view of their referrals (ClickUp z8uq9mnumq, option B). Written for NegosyoOnline.
 
-Prospects are the visits whose first referrer is this member and that have no paid order; My Team is the
-members whose `referred_by` is this member. Everything is filtered by the member's own site. A row shows a
+Prospects are the visits whose first referrer is this member and that have no paid order (never the
+referrer's own visits, matched by mobile); My Team is the members whose `referred_by` is this member and
+who have a paid order. Everything is filtered by the member's own site. A row shows a
 first name and last initial, a stage, the video percent, the last activity and a mobile masked to its last
 four digits: never an email, an address, an order number, an amount, or the visit's own ref. Rows carry an
 opaque id made from the row and the server key, never a database number. At most 200 rows each, newest first.
@@ -9,7 +10,8 @@ opaque id made from the row and the server key, never a database number. At most
 import hashlib
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Min, Q
+from django.db.models.functions import Coalesce
 
 from apps.members import referral, types
 from apps.members.models import Member
@@ -46,14 +48,28 @@ def _stage(visit):
     return "added_to_cart" if stage == "checked_out" else stage
 
 
+def _tail(mobile):
+    """The last ten digits of a mobile as typed (+639171234567, 0917 123 4567 and 9171234567 agree)."""
+    return "".join(c for c in (mobile or "") if c.isdigit())[-10:]
+
+
+def _is_own(visit, own):
+    order = visit.order
+    mobiles = (visit.contact_mobile, order.buyer_mobile if order is not None else "",
+               order.member.mobile if order is not None and order.member_id else "")
+    return any(_tail(m) == own for m in mobiles if m)
+
+
 def prospects(member):
     from apps.pack.models import PackVisit
 
     rows = (PackVisit.objects.filter(site=member.site_id, referrer=member)
             .filter(Q(order__isnull=True) | Q(order__paid_at__isnull=True, order__verified_at__isnull=True))
-            .select_related("order", "order__member").order_by("-last_activity_at", "-pk")[:MAX_ROWS])
-    out = []
-    for v in rows:
+            .select_related("order", "order__member").order_by("-last_activity_at", "-pk"))
+    own, out = _tail(member.mobile), []
+    for v in rows.iterator():
+        if own and _is_own(v, own):  # the referrer's own visits are never their prospects
+            continue
         order = v.order
         name = v.contact_name or (order.buyer_name if order is not None else "")
         mobile = v.contact_mobile or (order.member.mobile if order is not None and order.member_id else "") \
@@ -63,14 +79,21 @@ def prospects(member):
             "video_percent": v.video_percent, "stage": _stage(v),
             "last_activity": v.last_activity_at.isoformat(), "mobile_masked": mask_mobile(mobile),
         })
+        if len(out) == MAX_ROWS:
+            break
     return out
 
 
 def team(member):
-    rows = Member.objects.filter(site=member.site_id, referred_by=member).order_by("-created_at", "-pk")[:MAX_ROWS]
+    """Members this member referred who have paid (a paid_at or a verified_at on a Pack order: the same
+    meaning of paid as the prospects list, so nobody is in both). Joined is the first payment."""
+    paid = Q(pack_orders__paid_at__isnull=False) | Q(pack_orders__verified_at__isnull=False)
+    rows = (Member.objects.filter(site=member.site_id, referred_by=member)
+            .annotate(joined_at=Min(Coalesce("pack_orders__paid_at", "pack_orders__verified_at"), filter=paid))
+            .filter(joined_at__isnull=False).order_by("-joined_at", "-pk")[:MAX_ROWS])
     return [{
         "id": _opaque("member", member.site_id, m.pk), "name": short_name(m.full_name, "Member"),
-        "type": "distributor" if types.is_distributor(m) else "member", "joined": m.created_at.isoformat(),
+        "type": "distributor" if types.is_distributor(m) else "member", "joined": m.joined_at.isoformat(),
     } for m in rows]
 
 

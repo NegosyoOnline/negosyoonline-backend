@@ -34,6 +34,14 @@ def make_order(site, n, **fields):
         idempotency_key=f"k{n}", **fields)
 
 
+def member_order(member, n, **fields):
+    """A bank order of this member; paid when `verified_at` or `paid_at` is given."""
+    return PackOrder.objects.create(
+        site=member.site, member=member, order_number=f"SMM{n:05d}", price_centavos=C.PRICE_CENTAVOS,
+        buyer_name=member.full_name, payment_status=fields.pop("payment_status", C.PENDING_REVIEW),
+        idempotency_key=f"m{n}", **fields)
+
+
 class ResolveTests(MembersTestCase):
     def setUp(self):
         super().setUp()
@@ -190,6 +198,8 @@ class PartnershipRouteTests(MembersTestCase):
         self.new_member(email="s@b.test", mobile="09170000023", name="Stranger Person")
         Member.objects.filter(pk__in=[a.pk, b.pk]).update(referred_by=self.member)
         Member.objects.filter(pk=b.pk).update(membership_type="distributor")
+        member_order(a, 1, verified_at=timezone.now(), payment_status=C.VERIFIED)
+        member_order(b, 2, paid_at=timezone.now(), payment_status=C.VERIFIED)
         team = self.overview().json()["team"]
         self.assertEqual({(r["name"], r["type"]) for r in team}, {("Ana L.", "member"), ("Bong", "distributor")})
         self.assertEqual(set(team[0]), {"id", "name", "type", "joined"})
@@ -197,13 +207,52 @@ class PartnershipRouteTests(MembersTestCase):
         self.assertNotIn("a@b.test", str(team))
         self.assertNotIn(a.public_id, str(team))
 
+    def test_the_team_is_only_the_members_who_paid_and_joined_is_the_first_payment(self):
+        paid = self.new_member(email="a@b.test", mobile="09170000021", name="Ana Lim")
+        unpaid = self.new_member(email="b@b.test", mobile="09170000022", name="Bong Unpaid")
+        rejected = self.new_member(email="c@b.test", mobile="09170000024", name="Cora Rejected")
+        Member.objects.filter(pk__in=[paid.pk, unpaid.pk, rejected.pk]).update(referred_by=self.member)
+        first, later = timezone.now() - timedelta(days=3), timezone.now() - timedelta(days=1)
+        member_order(paid, 1, paid_at=first, verified_at=later, payment_status=C.VERIFIED)
+        member_order(unpaid, 3)  # placed, proof under review: a prospect-side person, not on the team
+        member_order(rejected, 4, payment_status=C.REJECTED)
+        team = self.overview().json()["team"]
+        self.assertEqual([r["name"] for r in team], ["Ana L."])
+        self.assertEqual(team[0]["joined"], first.isoformat())
+
+    def test_nobody_is_in_both_lists(self):
+        buyer = self.new_member(email="a@b.test", mobile="09170000021", name="Ana Lim")
+        Member.objects.filter(pk=buyer.pk).update(referred_by=self.member)
+        order = member_order(buyer, 1, verified_at=timezone.now(), payment_status=C.VERIFIED)
+        make_visit(self.site, "a", referrer=self.member, order=order, contact_name="Ana Lim")
+        body = self.overview().json()
+        self.assertEqual(([r["name"] for r in body["team"]], body["prospects"]), (["Ana L."], []))
+
+    def test_the_referrers_own_visits_are_not_prospects(self):
+        # The referrer's mobile is +639171234567; each mobile form must match, on the visit, the order or its member.
+        Member.objects.filter(pk=self.member.pk).update(mobile="+639175550001")
+        self.member.refresh_from_db()
+        make_visit(self.site, "a", referrer=self.member, contact_mobile="0917 555 0001", contact_name="Own Typed")
+        make_visit(self.site, "b", referrer=self.member, contact_mobile="+639175550001", contact_name="Own Intl")
+        make_visit(self.site, "c", referrer=self.member, order=make_order(self.site, 1, buyer_mobile="+639175550001"),
+                   contact_name="Own Order")
+        own_member_order = member_order(self.member, 2, payment_status=C.PENDING_REVIEW)
+        make_visit(self.site, "d", referrer=self.member, order=own_member_order, contact_name="Own Member Order")
+        make_visit(self.site, "e", referrer=self.member, contact_mobile="09175550002", contact_name="Real Prospect")
+        make_visit(self.site, "f", referrer=self.member, contact_name="No Mobile")
+        names = [r["name"] for r in self.overview().json()["prospects"]]
+        self.assertEqual(sorted(names), ["No M.", "Real P."])
+
     def test_at_most_200_rows_each_newest_first(self):
         PackVisit.objects.bulk_create([
             PackVisit(site=self.site, visitor_ref=f"{n:016d}", referrer=self.member,
                       last_activity_at=timezone.now() - timedelta(minutes=n)) for n in range(205)])
         Member.objects.bulk_create([
             Member(site=self.site, full_name=f"Team {n}", mobile=f"+6391800{n:05d}", email=f"t{n}@b.test",
-                   referred_by=self.member, created_at=timezone.now() - timedelta(minutes=n)) for n in range(205)])
+                   referred_by=self.member) for n in range(205)])
+        for n, team_member in enumerate(Member.objects.filter(referred_by=self.member)):
+            member_order(team_member, 100 + n, verified_at=timezone.now() - timedelta(minutes=n),
+                         payment_status=C.VERIFIED)
         body = self.overview().json()
         self.assertEqual((len(body["prospects"]), len(body["team"])), (200, 200))
         stamps = [r["last_activity"] for r in body["prospects"]]
