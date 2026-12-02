@@ -12,7 +12,7 @@ to put the order under review."""
 from django.db import transaction
 
 from apps.common.errors import ApiError
-from apps.members import promo, services as members
+from apps.members import promo, referral, services as members
 from apps.members.models import MemberOtpChallenge
 from apps.pack import checkout
 
@@ -61,6 +61,7 @@ def attach_member(order, *, state_bump=True):
     if state_bump:
         order.state_version += 1
     order.save(update_fields=[*KEPT, "state_version", "updated_at"])
+    referral.apply_to_member(order, member)  # the referral link the order came by (z8uq9mnumq)
     return member, None
 
 

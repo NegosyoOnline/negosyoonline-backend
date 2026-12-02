@@ -63,6 +63,8 @@ def run(site, *orders, flags=(), actor=None):
     return out.getvalue()
 
 RELEASED = {"members.DistributorInvite"} | {
+    # a referral link to the deleted member (referred_by, PackVisit.referrer, PackOrder.referred_by) is SET_NULL
+    "members.Member",
     # a distributor's own SMS Marketing rows: delete_member removes them (test_data_deletion._distributor_sms_rows)
     "inbox.Contact", "inbox.ContactGroup", "inquiries.InquiryConversation", "inquiries.InquiryReply",
     "inquiries.InquiryMessage", "inquiries.InquirySmsOptOut", "notifications.StoreBulkBatch", "notifications.StoreBulkRecipient",

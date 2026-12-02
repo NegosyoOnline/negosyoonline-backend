@@ -22,10 +22,12 @@ as data: Django sets no cookie. While PACK_ENABLED is off, and for an unknown, f
 host, every route answers the same 404 before any pack table is read.
 """
 import ipaddress
+import logging
 
 from django.utils import timezone
 
 from django.conf import settings
+from django.db import transaction
 from django.http import HttpResponse
 from ninja import File, Form, Router, Schema
 from ninja.files import UploadedFile
@@ -36,10 +38,11 @@ from apps.pack import (
     access, address_zip, checkout, visits, constants as C, dashboard, interfaces, notices, onboarding, panels, placement, policies, portal, records,
     registration, registration_rules, review, xendit,
 )
-from apps.members import promo, sessions
+from apps.members import promo, referral, sessions
 from apps.pack.models import PackOrder, PackProofSubmission, SanteRegistration
 from apps.storefront.services import served_sante_site
 
+logger = logging.getLogger(__name__)
 router = Router()
 
 
@@ -183,10 +186,20 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         package=body.package or C.REGULAR, sante_member_id=body.sante_member_id,
     )
     visits.link_order(site, body.visitor_ref, placed.order)
+    _attach_referrer(placed.order)
     return {
         "order_number": placed.order.order_number, "replay": placed.replay,
         "pay_url": xendit.continue_url(placed.order),
     }
+
+
+def _attach_referrer(order):
+    """The referral link the buyer came by (z8uq9mnumq). The order is placed; this never fails it."""
+    try:
+        with transaction.atomic():
+            referral.attach_referrer(order)
+    except Exception:  # noqa: BLE001
+        logger.exception("referral attach failed")
 
 
 class PaymentStatusIn(Schema):
@@ -259,6 +272,10 @@ class VisitIn(Schema):
     ref: str = ""
 
 
+class VisitBeginIn(VisitIn):
+    referrer: str = ""  # the ?ref= username of the member whose link brought this visitor (first touch only)
+
+
 class VisitOut(Schema):
     ref: str
 
@@ -279,9 +296,9 @@ class OkOut(Schema):
 
 
 @router.post("/visit/", response=VisitOut)
-def visit_begin(request, body: VisitIn):
+def visit_begin(request, body: VisitBeginIn):
     site = _site(body.host)
-    return {"ref": visits.begin(site, body.ref, ip=_ip(body.visitor_ip))}
+    return {"ref": visits.begin(site, body.ref, ip=_ip(body.visitor_ip), referrer=body.referrer)}
 
 
 @router.post("/visit/event/", response=OkOut)

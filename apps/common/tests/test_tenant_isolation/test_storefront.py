@@ -242,7 +242,7 @@ class StorefrontIsolationTests(PackTestCase):
         _, session_a = sessions.create_session(self.site, order_a.member)
         _, session_b = sessions.create_session(self.other_site, order_b.member)
 
-        for path in ("member/pack/", "member/orders/", "member/home/"):
+        for path in ("member/pack/", "member/orders/", "member/home/", "member/partnership/"):
             with self.subTest(path=path):
                 for host, own, theirs, order in ((HOST, session_a, session_b, order_a),
                                                  (OTHER_HOST, session_b, session_a, order_b)):
@@ -258,6 +258,25 @@ class StorefrontIsolationTests(PackTestCase):
         cards = self.raw("member/orders/", HOST, token=session_a).json()["cards"]
         self.assertEqual(len(cards), 1)
         self.assertIn(order_a.order_number, str(cards))
+
+    def test_a_members_referrals_are_never_seen_from_the_other_store(self):
+        from apps.pack.models import PackVisit
+        order_a, _ = make_order(self.site, content=PNG + b"A")
+        order_b, _ = make_order(self.other_site, content=PNG + b"B")
+        Member.objects.filter(pk=order_a.member_id).update(referral_username="AnaRef")
+        Member.objects.filter(pk=order_b.member_id).update(referral_username="BenRef")
+        PackVisit.objects.create(site=self.site, visitor_ref="a" * 16, referrer=order_a.member, contact_name="Ana Visitor")
+        PackVisit.objects.create(site=self.other_site, visitor_ref="b" * 16, referrer=order_b.member, contact_name="Ben Visitor")
+        _, session_a = sessions.create_session(self.site, order_a.member)
+        _, session_b = sessions.create_session(self.other_site, order_b.member)
+        mine = self.raw("member/partnership/", HOST, token=session_a).json()
+        theirs = self.raw("member/partnership/", OTHER_HOST, token=session_b).json()
+        self.assertEqual((mine["referral_username"], [r["name"] for r in mine["prospects"]]), ("AnaRef", ["Ana V."]))
+        self.assertEqual((theirs["referral_username"], [r["name"] for r in theirs["prospects"]]), ("BenRef", ["Ben V."]))
+        # a referral username of one store resolves to nothing on the other
+        from apps.members import referral
+        self.assertIsNone(referral.resolve(self.other_site, "AnaRef"))
+        self.assertIsNone(referral.resolve(self.site, "BenRef"))
 
     def test_a_proof_file_is_read_only_by_its_own_member_on_its_own_host(self):
         order_a, proof_a = make_order(self.site, content=PNG + b"A")
