@@ -4,6 +4,7 @@
     a distributor with no rank, Director or Senior Director      -> distributor
     a distributor who is Executive Director, Gold ED, Platinum ED -> executive_director
     a distributor who is Diamond ED                               -> diamond_ed
+    a claimed Legacy person of Type Member (no pack needed)       -> member  (MAIN-GROUP-IN-EDIT, B1)
     otherwise a verified Membership Pack (benefits_active_at set) -> member
     otherwise                                                     -> None
 
@@ -29,11 +30,12 @@ LABELS = {
 }
 
 
-def status_of(membership_type, rank, has_pack):
-    """The status for a type, a rank code (or None) and whether a pack is verified. Pure."""
+def status_of(membership_type, rank, has_pack, claimed_legacy=False):
+    """The status for a type, a rank code (or None), whether a pack is verified and whether the member is the
+    claimed person of a Legacy row of the site. Pure."""
     if membership_type == DISTRIBUTOR_TYPE:
         return STATUS_BY_RANK.get(rank, DISTRIBUTOR)  # a rank code this map does not know stays a distributor
-    return MEMBER if has_pack else None
+    return MEMBER if (has_pack or claimed_legacy) else None
 
 
 def has_verified_pack(member):
@@ -47,7 +49,8 @@ def status(member):
     if member.membership_type == DISTRIBUTOR_TYPE:
         rank = (DistributorInvite.objects.filter(claimed_member=member).values_list("rank", flat=True).first())
         return status_of(member.membership_type, rank, False)
-    return status_of(member.membership_type, None, has_verified_pack(member))
+    claimed = DistributorInvite.objects.filter(claimed_member=member, site_id=member.site_id).exists()
+    return status_of(member.membership_type, None, has_verified_pack(member), claimed)
 
 
 def statuses_for_site(site):
@@ -56,13 +59,13 @@ def statuses_for_site(site):
     from apps.pack.models import PackOrder
 
     ranks = dict(DistributorInvite.objects.filter(site=site, claimed_member__isnull=False)
-                 .values_list("claimed_member_id", "rank"))
+                 .values_list("claimed_member_id", "rank"))  # every claimed Legacy person of the site
     packs = set(PackOrder.objects.filter(site=site, member__isnull=False, benefits_active_at__isnull=False)
                 .values_list("member_id", flat=True))
     found = {}
     for pk, mobile, name, kind in Member.objects.filter(site=site, mobile_state="verified").values_list(
             "pk", "mobile", "full_name", "membership_type").iterator(chunk_size=1000):
-        result = status_of(kind, ranks.get(pk), pk in packs)
+        result = status_of(kind, ranks.get(pk), pk in packs, pk in ranks)
         if result:
             found[pk] = (mobile, name, result)
     return found

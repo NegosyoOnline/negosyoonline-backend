@@ -295,8 +295,7 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/contacts/{contact_id}/"): 204,
     ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/"): 200,
     ("DELETE", "/sites/{site_id}/contacts/groups/{group_id}/"): 204,
-    ("GET", "/sites/{site_id}/contacts/{contact_id}/rank/"): 200,
-    ("PATCH", "/sites/{site_id}/contacts/{contact_id}/rank/"): 200,
+    ("GET", "/sites/{site_id}/contacts/{contact_id}/main-group/"): 200,
     # last: a cancelled trial is Billing-only, so every route called after it would answer 403
     ("POST", "/sites/{site_id}/billing/cancel/"): 200,
 }
@@ -479,7 +478,7 @@ class TwoOwnersTestCase(SitesApiTestCase):
             owner_kind="site", site=site, first_name="Fixture", mobile=f"+639170{self.creates:06d}",
             created_by_account=site.account,
         )
-        # an unclaimed Santé invite with the contact's mobile, so the contact's rank route has a distributor to find
+        # an unclaimed Santé invite with the contact's mobile, so the contact's main-group route has a Legacy person to find
         DistributorInvite.objects.create(site=site, username=f"contact{self.creates}", mobile=contact.mobile)
         return {"contact_id": contact.public_id, "group_id": group.public_id}
 

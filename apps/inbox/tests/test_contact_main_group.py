@@ -1,0 +1,260 @@
+"""MAIN-GROUP-IN-EDIT (z8uq9mn888): the owner changes a Legacy person's main group (one of the four built-in Santé
+groups) from the contact edit. Every name and number is made up."""
+from django.test import override_settings
+
+from apps.inbox.models import Contact
+from apps.inbox.tests import test_auto_groups as auto
+from apps.members import auto_groups as status_map
+from apps.members.models import DistributorInvite, Member
+from apps.operators.models import OperatorAuditEntry
+
+members_on = override_settings(MEMBERS_ENABLED=True)
+CODES = ["member", "distributor", "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed"]
+WRITES = {  # code: (invite type, invite rank)
+    "member": ("member", None), "distributor": ("distributor", None), "director": ("distributor", "director"),
+    "senior_director": ("distributor", "senior_director"), "executive_director": ("distributor", "executive_director"),
+    "gold_ed": ("distributor", "gold_ed"), "platinum_ed": ("distributor", "platinum_ed"),
+    "diamond_ed": ("distributor", "diamond_ed"),
+}
+
+
+@members_on
+@auto.on
+class MainGroupCase(auto.MapCase):
+    def contact_of(self, mobile, site=None):
+        return Contact.objects.create(
+            owner_kind="site", site=site or self.site, first_name="Pia", mobile=mobile,
+            created_by_account=(site or self.site).account,
+        )
+
+    def detail(self, contact, base=None):
+        return self.get((base or self.base) + f"{contact.public_id}/").json()["main_group"]
+
+    def save(self, contact, data, client=None, base=None):
+        return self.send("patch", (base or self.base) + f"{contact.public_id}/", data, client=client)
+
+    def pick(self, contact, code, base=None, **extra):
+        return self.save(contact, {"main_group": code, **extra}, base=base)
+
+    def legacy(self, kind="distributor", rank=None, claimed=True):
+        """(contact, invite, member or None) for a Legacy person."""
+        if claimed:
+            member = self.member(kind=kind, rank=rank)
+            if kind == "member":
+                invite = DistributorInvite.objects.create(
+                    site=self.site, username=f"cl{member.pk}", mobile=member.mobile, claimed_member=member,
+                    membership_type="member", rank=rank)
+            else:
+                invite = DistributorInvite.objects.get(claimed_member=member)
+            return self.contact_of(member.mobile), invite, member
+        auto.MapCase.n += 1
+        invite = DistributorInvite.objects.create(
+            site=self.site, username=f"un{auto.MapCase.n}", mobile=f"+63918{auto.MapCase.n:07d}", rank=rank, membership_type=kind)
+        return self.contact_of(invite.mobile), invite, None
+
+
+class BlockTests(MainGroupCase):
+    def test_a_claimed_distributor_shows_the_editable_block(self):
+        contact, invite, _ = self.legacy(rank="gold_ed")
+        block = self.detail(contact)
+        self.assertEqual((block["editable"], block["choice"], block["choice_label"], block["group"]),
+                         (True, "gold_ed", "Gold ED", "Executive Directors"))
+        self.assertEqual([g["group"] for g in block["choices"]], ["Members", "Distributors", "Executive Directors", "Diamond EDs"])
+        self.assertEqual([o["code"] for g in block["choices"] for o in g["options"]], CODES)
+        self.assertEqual(block["choices"][1]["options"][0], {"code": "distributor", "label": "Distributor"})
+
+    def test_no_rank_is_distributor_and_type_member_is_member(self):
+        contact, _, _ = self.legacy(rank=None)
+        self.assertEqual((self.detail(contact)["choice"], self.detail(contact)["group"]), ("distributor", "Distributors"))
+        contact, _, _ = self.legacy(kind="member")
+        self.assertEqual((self.detail(contact)["choice"], self.detail(contact)["group"]), ("member", "Members"))
+
+    def test_an_unclaimed_invite_by_mobile_is_editable(self):
+        contact, _, _ = self.legacy(rank="director", claimed=False)
+        self.assertEqual(self.detail(contact)["choice"], "director")
+        contact, _, _ = self.legacy(kind="member", claimed=False)
+        self.assertEqual(self.detail(contact)["choice"], "member")
+
+    def test_a_pack_only_member_is_locked_with_a_note(self):
+        member = self.member(kind="member", pack=True)
+        block = self.detail(self.contact_of(member.mobile))
+        self.assertEqual(block, {"editable": False, "choice": "member", "choice_label": "Member", "group": "Members",
+                                 "note": "Becomes a distributor by claiming from the Legacy list"})
+
+    def test_everyone_else_has_none(self):
+        self.assertIsNone(self.detail(self.contact_of("+639170009002")))
+        self.assertIsNone(self.detail(self.contact_of(self.member(kind="member").mobile)))  # no pack, no invite
+        pending = self.member(kind="member")
+        self.buy(pending, verified=False)
+        self.assertIsNone(self.detail(self.contact_of(pending.mobile)))
+
+    def test_another_sites_invite_does_not_count(self):
+        _, _, ben_site = self.ben_site()
+        DistributorInvite.objects.create(site=ben_site, username="b1", mobile="+639170009003")
+        self.assertIsNone(self.detail(self.contact_of("+639170009003")))
+
+    def test_a_non_sante_store_has_none(self):
+        contact, _, _ = self.legacy(rank="gold_ed")
+        from unittest import mock
+        with mock.patch("apps.inbox.contact_main_group._on", return_value=False):  # a store that is not Santé
+            self.assertIsNone(self.detail(contact))
+            self.assertEqual(self.pick(contact, "gold_ed").status_code, 400)
+
+    def test_members_switch_off_has_none(self):
+        contact, _, _ = self.legacy(rank="director")
+        with override_settings(MEMBERS_ENABLED=False):
+            self.assertIsNone(self.detail(contact))
+            self.assertEqual(self.pick(contact, "gold_ed").status_code, 400)
+
+
+class GetRouteTests(MainGroupCase):
+    def test_returns_the_block_and_writes_no_audit(self):
+        from apps.accounts.models import AccountAuditEvent
+        contact, _, _ = self.legacy(rank="gold_ed")
+        before = AccountAuditEvent.objects.count()
+        response = self.get(self.base + f"{contact.public_id}/main-group/")
+        self.assertEqual((response.status_code, response.json()["main_group"]["choice"]), (200, "gold_ed"))
+        self.assertEqual(AccountAuditEvent.objects.count(), before)
+
+    def test_null_unknown_and_foreign(self):
+        plain = self.contact_of("+639170009010")
+        self.assertEqual(self.get(self.base + f"{plain.public_id}/main-group/").json(), {"main_group": None})
+        self.assertEqual(self.get(self.base + "cont_00000000000000000000/main-group/").status_code, 404)
+        _, ben_base, ben_site = self.ben_site()
+        theirs = self.contact_of("+639170009011", site=ben_site)
+        self.assertEqual(self.get(self.base + f"{theirs.public_id}/main-group/").status_code, 404)
+
+    def test_the_old_rank_route_is_gone(self):
+        contact, _, _ = self.legacy(rank="gold_ed")
+        self.assertEqual(self.get(self.base + f"{contact.public_id}/rank/").status_code, 404)
+        self.assertIn(self.send("patch", self.base + f"{contact.public_id}/rank/", {"rank": None}).status_code, (404, 405))
+
+
+class SaveTests(MainGroupCase):
+    def test_each_choice_writes_the_right_type_and_rank_claimed_and_unclaimed(self):
+        for claimed in (True, False):
+            for code, (kind, rank) in WRITES.items():
+                contact, invite, member = self.legacy(kind="distributor" if code == "member" else "member", rank=None, claimed=claimed)
+                response = self.pick(contact, code)
+                self.assertEqual(response.status_code, 200, (code, response.content))
+                invite.refresh_from_db()
+                self.assertEqual((invite.membership_type, invite.rank), (kind, rank), (code, claimed))
+                if member:
+                    member.refresh_from_db()
+                    self.assertEqual(member.membership_type, kind, code)
+                self.assertEqual(self.detail(contact)["choice"], code)
+
+    def test_it_is_saved_with_the_other_fields_in_one_request(self):
+        contact, invite, _ = self.legacy(rank="director")
+        response = self.pick(contact, "diamond_ed", first_name="Pia Maria")
+        self.assertEqual(response.status_code, 200, response.content)
+        contact.refresh_from_db()
+        invite.refresh_from_db()
+        self.assertEqual((contact.first_name, invite.rank), ("Pia Maria", "diamond_ed"))
+
+    def test_a_refused_edit_leaves_the_main_group_alone(self):
+        contact, invite, _ = self.legacy(rank="director")
+        response = self.pick(contact, "gold_ed", mobile="not a number")
+        self.assertEqual(response.status_code, 400)
+        invite.refresh_from_db()
+        self.assertEqual(invite.rank, "director")
+
+    def test_audits_ids_and_codes_only(self):
+        contact, invite, member = self.legacy(rank="director")
+        self.pick(contact, "member")
+        entry = OperatorAuditEntry.objects.get(action="members_distributor_main_group_changed")
+        self.assertEqual(entry.detail, {"invite": invite.public_id, "old_type": "distributor", "new_type": "member",
+                                        "old_rank": "director", "new_rank": None})
+        self.assertNotIn(member.mobile, str(entry.detail))
+        self.pick(contact, "member")  # no change, no second entry
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="members_distributor_main_group_changed").count(), 1)
+
+    def test_the_groups_follow_at_once(self):
+        groups = self.four()
+        contact, invite, member = self.legacy(rank="director")
+        self.run_changed(member)
+        self.assertIn(member.mobile, self.mobiles_in(groups["distributor"]))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.pick(contact, "gold_ed").status_code, 200)
+        self.assertNotIn(member.mobile, self.mobiles_in(groups["distributor"]))
+        self.assertIn(member.mobile, self.mobiles_in(groups["executive_director"]))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.pick(contact, "member")  # B1: a claimed Legacy Member counts as a member without a pack
+        self.assertNotIn(member.mobile, self.mobiles_in(groups["executive_director"]))
+        self.assertIn(member.mobile, self.mobiles_in(groups["member"]))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.pick(contact, "diamond_ed")
+        self.assertIn(member.mobile, self.mobiles_in(groups["diamond_ed"]))
+        self.assertNotIn(member.mobile, self.mobiles_in(groups["member"]))
+
+    def test_own_groups_without_main_group_leave_the_built_in_alone(self):
+        groups = self.four()
+        contact, invite, member = self.legacy(rank="gold_ed")
+        self.run_changed(member)
+        own = self.group("Regulars")
+        built_in = groups["executive_director"]
+        response = self.save(contact, {"groups": [own["id"], built_in]})
+        self.assertEqual(response.status_code, 200, response.content)
+        invite.refresh_from_db()
+        self.assertEqual((invite.membership_type, invite.rank), ("distributor", "gold_ed"))
+        self.assertIn(member.mobile, self.mobiles_in(built_in))
+        self.assertEqual(self.save(contact, {"groups": [built_in]}).status_code, 200)
+        invite.refresh_from_db()
+        self.assertEqual(invite.rank, "gold_ed")
+        self.assertIn(member.mobile, self.mobiles_in(built_in))
+
+    def test_unknown_code_is_400(self):
+        contact, invite, _ = self.legacy(rank="director")
+        response = self.pick(contact, "king")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("main_group", response.json()["error"]["fields"])
+
+    def test_a_pack_only_member_and_a_plain_contact_are_400(self):
+        member = self.member(kind="member", pack=True)
+        self.assertEqual(self.pick(self.contact_of(member.mobile), "distributor").status_code, 400)
+        self.assertEqual(self.pick(self.contact_of("+639170009004"), "member").status_code, 400)
+        self.assertEqual(Member.objects.get(pk=member.pk).membership_type, "member")
+
+    def test_unknown_contact_is_404(self):
+        self.assertEqual(self.send("patch", self.base + "cont_00000000000000000000/", {"main_group": "member"}).status_code, 404)
+
+    def test_another_owners_contact_is_404_and_unchanged(self):
+        ben, ben_base, ben_site = self.ben_site()
+        invite = DistributorInvite.objects.create(site=ben_site, username="b2", mobile="+639170009005", rank="director")
+        theirs = self.contact_of(invite.mobile, site=ben_site)
+        self.assertEqual(self.pick(theirs, "gold_ed", base=self.base).status_code, 404)
+        invite.refresh_from_db()
+        self.assertEqual(invite.rank, "director")
+
+    def test_a_site_cannot_reach_another_sites_invite_by_mobile(self):
+        _, _, ben_site = self.ben_site()
+        invite = DistributorInvite.objects.create(site=ben_site, username="b3", mobile="+639170009006", rank="director")
+        mine = self.contact_of(invite.mobile)  # same number, this owner's contact
+        self.assertEqual(self.pick(mine, "gold_ed").status_code, 400)
+        invite.refresh_from_db()
+        self.assertEqual(invite.rank, "director")
+
+
+class ClaimedMemberMapTests(MainGroupCase):
+    """B1: a claimed Legacy person of Type Member is a member without a verified pack."""
+
+    def test_status_and_the_site_read_agree(self):
+        claimed = self.member(kind="member")
+        DistributorInvite.objects.create(site=self.site, username="cm1", mobile=claimed.mobile, claimed_member=claimed,
+                                         membership_type="member")
+        plain = self.member(kind="member")
+        unclaimed = DistributorInvite.objects.create(site=self.site, username="cm2", mobile=plain.mobile, membership_type="member")
+        self.assertEqual(status_map.status(claimed), "member")
+        self.assertIsNone(status_map.status(plain))  # an unclaimed row stays out
+        by_site = status_map.statuses_for_site(self.site)
+        self.assertEqual(by_site[claimed.pk][2], "member")
+        self.assertNotIn(plain.pk, by_site)
+        self.assertIsNone(unclaimed.claimed_member)
+
+    def test_another_sites_claim_does_not_count(self):
+        _, _, ben_site = self.ben_site()
+        member = self.member(kind="member")
+        DistributorInvite.objects.create(site=ben_site, username="cm3", mobile=member.mobile, claimed_member=member,
+                                         membership_type="member")
+        self.assertIsNone(status_map.status(member))
+        self.assertNotIn(member.pk, status_map.statuses_for_site(self.site))

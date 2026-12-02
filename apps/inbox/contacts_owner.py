@@ -6,10 +6,14 @@
     GET    .../{id}/                    -> the row and the full `mobile`; writes the audit entry `store_contact_opened`
     POST   .../                         {first_name, last_name?, mobile, groups?}  -> 201 the row
     PATCH  .../{id}/                    the same fields, all optional  -> the row
-    GET    .../{id}/rank/               -> {sante_rank: block|null}; no audit entry; 404 only for an unknown or foreign contact
-    PATCH  .../{id}/rank/               {rank: code|null}  -> {invite_id, rank, rank_label, ranks}; 404 for a contact that is
-                                        no Santé distributor of the site (z8uq9mn888). GET .../{id}/ also carries `sante_rank`
-                                        (that block, or null)
+                                        PATCH also takes `main_group: code` (member, distributor, director, senior_director,
+                                        executive_director, gold_ed, platinum_ed, diamond_ed), saved in the same request;
+                                        400 when the contact's block is not editable (MAIN-GROUP-IN-EDIT, z8uq9mn888)
+    GET    .../{id}/main-group/         -> {main_group: block|null}; no audit entry; 404 only for an unknown or foreign
+                                        contact. GET .../{id}/ also carries `main_group`. The block is {editable: true,
+                                        choice, choice_label, group, choices: [{group, options: [{code, label}]}]} for a
+                                        Legacy person, {editable: false, choice, choice_label, group, note} for a
+                                        pack-only member, else null
     DELETE .../{id}/                    -> 204
     GET    .../groups/                  -> [{id, name, count, builtin?}]  A Santé store (SANTE_AUTO_GROUPS_ENABLED on) gets
                                         four built-in groups first, in funnel order: Members, Distributors, Executive
@@ -33,10 +37,11 @@ from pydantic import ConfigDict
 from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
-from apps.inbox import contact_rank, contacts
+from django.db import transaction
+
+from apps.inbox import contact_main_group, contacts
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.api_owner import inquiries_site
-from apps.members import services as member_services
 
 
 def contacts_site(request):
@@ -64,16 +69,12 @@ class ContactPatch(Schema):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
+    main_group: str | None = None
 
 
 class GroupIn(Schema):
     model_config = ConfigDict(extra="forbid")
     name: str
-
-
-class RankIn(Schema):
-    model_config = ConfigDict(extra="forbid")
-    rank: str | None = None
 
 
 class UploadIn(Schema):
@@ -166,12 +167,13 @@ def open_one(request, site_id: str, contact_id: str):
     if row is None:
         raise _not_found()
     return {**row, "mobile_masked": mask_mobile(row["mobile"]),
-            "sante_rank": contact_rank.sante_rank(scope, row["mobile"])}
+            "main_group": contact_main_group.main_group(scope, row["mobile"])}
 
 
 @router.patch("/sites/{site_id}/contacts/{contact_id}/")
 def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
     data = payload.model_dump(exclude_unset=True)
+    code = data.pop("main_group", None)
     for name in ("first_name", "mobile"):
         if name in data and data[name] is None:
             raise ApiError(
@@ -180,36 +182,30 @@ def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
             )
     if "last_name" in data and data["last_name"] is None:
         data["last_name"] = ""
-    row = contacts.edit_contact(_scope(request), contact_id, data, partial=True, require_first_on_edit=True)
-    if row is None:
-        raise _not_found()
+    scope = _scope(request)
+    invite = None
+    if code is not None:
+        contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+        if contact is None:
+            raise _not_found()
+        invite = contact_main_group.validate(scope, contact.mobile, code)
+    with transaction.atomic():
+        row = contacts.edit_contact(scope, contact_id, data, partial=True, require_first_on_edit=True)
+        if row is None:
+            raise _not_found()
+        if invite is not None:
+            contact_main_group.apply(scope.site, invite.pk, code)
     return _list_row(row)
 
 
-def _rank_contact(request, contact_id):
+@router.get("/sites/{site_id}/contacts/{contact_id}/main-group/")
+def get_main_group(request, site_id: str, contact_id: str):
+    """The main-group block of one contact, or null. No audit entry (the detail read audits; this is read on select)."""
     scope = _scope(request)
     contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
-    return scope, contact
-
-
-@router.get("/sites/{site_id}/contacts/{contact_id}/rank/")
-def get_rank(request, site_id: str, contact_id: str):
-    """The Santé rank block of one contact, or null. No audit entry (the detail read audits; this is read on select)."""
-    scope, contact = _rank_contact(request, contact_id)
     if contact is None:
         raise _not_found()
-    return {"sante_rank": contact_rank.sante_rank(scope, contact.mobile)}
-
-
-@router.patch("/sites/{site_id}/contacts/{contact_id}/rank/")
-def set_rank(request, site_id: str, contact_id: str, payload: RankIn):
-    """Change the Santé rank of the distributor this contact is (z8uq9mn888). Reuses set_distributor_rank."""
-    scope, contact = _rank_contact(request, contact_id)
-    invite = contact_rank.invite_for(scope.site, contact.mobile) if contact else None
-    if invite is None:
-        raise _not_found()
-    invite = member_services.set_distributor_rank(scope.site, invite.public_id, payload.rank, None)
-    return contact_rank.block(invite)
+    return {"main_group": contact_main_group.main_group(scope, contact.mobile)}
 
 
 @router.delete("/sites/{site_id}/contacts/{contact_id}/", response={204: None})

@@ -22,7 +22,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
 EXPECTED_COUNTS = {
     "sites": 16, "billing": 18, "sante": 2, "catalog": 10, "payments": 7, "pack_owner": 13,
     "shop_owner": 10, "meta_ads": 4, "inquiries": 45, "member_notices": 6,
-    "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 14,
+    "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
 }
 
 
@@ -45,7 +45,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 194)
+        self.assertEqual(len(OWNER_ROUTES), 193)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -107,7 +107,7 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("GET", "/sites/{site_id}/billing/statements/{number}/"),
             ("GET", "/sites/{site_id}/billing/statements/{number}/pdf/"),
             ("GET", "/sites/{site_id}/contacts/{contact_id}/"),
-            ("GET", "/sites/{site_id}/contacts/{contact_id}/rank/"),
+            ("GET", "/sites/{site_id}/contacts/{contact_id}/main-group/"),
             ("GET", "/sites/{site_id}/inquiries/comment-rules/{ref}/"),
             ("GET", "/sites/{site_id}/inquiries/comments/{ref}/"),
             ("GET", "/sites/{site_id}/inquiries/conversations/{ref}/"),
@@ -121,7 +121,6 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("GET", "/sites/{site_id}/training/lessons/{lesson_id}/video/"),
             ("PATCH", "/sites/{site_id}/contacts/groups/{group_id}/"),
             ("PATCH", "/sites/{site_id}/contacts/{contact_id}/"),
-            ("PATCH", "/sites/{site_id}/contacts/{contact_id}/rank/"),
             ("PATCH", "/sites/{site_id}/media/{asset_id}/"),
             ("PATCH", "/sites/{site_id}/member-notices/{notice_id}/"),
             ("PATCH", "/sites/{site_id}/members/distributors/{invite_id}/rank/"),
