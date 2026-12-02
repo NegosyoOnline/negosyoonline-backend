@@ -62,6 +62,8 @@ def run(site, *orders, flags=(), actor=None):
     call_command("pack_delete_test_order", *args, *flags, stdout=out)
     return out.getvalue()
 
+RELEASED = {"members.DistributorInvite"}
+
 
 def snapshot():
     """Every row count of every model the command may touch, for before and after."""
@@ -155,7 +157,8 @@ class DeleteTestOrderTests(TestCase):
                     if isinstance(field, (ForeignKey, OneToOneField)) and field.related_model._meta.label in targets:
                         seen.add(model._meta.label)
             targets = targets | (seen - {"shop.ShopOrder"})  # a shop order only keeps its member
-        self.assertEqual(seen - HANDLED, set())
+        # DistributorInvite is released (claimed_member cleared), never deleted, so it is not counted.
+        self.assertEqual(seen - HANDLED - RELEASED, set())
 
     def run_json(self, *flags):
         import json

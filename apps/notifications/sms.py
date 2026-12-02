@@ -59,6 +59,9 @@ PURPOSES = {
     # the mobile confirmed after the first order. Codes only: platform limit, never a site cap.
     "member_signin_code": Purpose(category=CODE, priority=Priority.CODE),
     "member_mobile_verify": Purpose(category=CODE, priority=Priority.CODE),
+    # An invited TWC distributor's claim code, texted to the mobile on their invite (no member yet).
+    # Its own name so the record says what it was for; counted as any code.
+    "member_claim_code": Purpose(category=CODE, priority=Priority.CODE),
     "inbox_reply": Purpose(category=INBOX, priority=Priority.REPLY, paced=True),
     "inbox_compose": Purpose(category=INBOX, priority=Priority.REPLY, paced=True),
     # One announcement text of a Bulk SMS batch. MARKETING is the sending class (lowest, paced),

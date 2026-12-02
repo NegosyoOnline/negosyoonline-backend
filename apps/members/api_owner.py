@@ -92,6 +92,7 @@ def row(member, hold=None):
         "id": member.public_id, "full_name": member.full_name,
         "mobile_masked": contacts.mask("mobile", member.mobile), "email_masked": contacts.mask("email", member.email),
         "mobile_state": member.mobile_state, "email_state": member.email_state,
+        "membership_type": member.membership_type,
         "hold_ends_at": hold.ends_at.isoformat() if hold else None,
         "hold_ends_display": holds.display(hold.ends_at) if hold else None,
         "closed": recovery.is_closed(member),

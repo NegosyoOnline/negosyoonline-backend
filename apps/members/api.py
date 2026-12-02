@@ -4,6 +4,7 @@
     POST /storefront/v1/member/signin/resend/   {host, visitor_ip, binding}
     POST /storefront/v1/member/signin/accept-email/ {host, visitor_ip, binding}
     POST /storefront/v1/member/signin/verify/   {host, visitor_ip, binding, code}  -> {token, member}
+    POST /storefront/v1/member/claim/request|resend|verify|finish/   (distributor claim: see claim.py, docs/runbooks/members.md)
     POST /storefront/v1/member/me/              {host, token}                    -> {member}
     POST /storefront/v1/member/signout/         {host, token}
     POST /storefront/v1/member/address/         {host, visitor_ip, member_token, line, barangay, city, province,
@@ -21,7 +22,9 @@ import ipaddress
 from ninja import Router, Schema
 
 from apps.common.errors import ApiError
-from apps.members import promo, services, sessions, signin
+from django.conf import settings
+
+from apps.members import claim, promo, services, sessions, signin, types
 from apps.storefront.services import served_sante_site
 
 router = Router()
@@ -50,6 +53,13 @@ class MemberOut(Schema):
     mobile: str
     email_verified: bool
     mobile_verified: bool
+    membership_type: str
+    capabilities: dict
+
+
+def capabilities(member):
+    """What this member may use. sms_marketing: a distributor, while DISTRIBUTOR_SMS_ENABLED is on."""
+    return {"sms_marketing": bool(settings.DISTRIBUTOR_SMS_ENABLED and types.is_distributor(member))}
 
 
 def _member_out(member):
@@ -60,6 +70,8 @@ def _member_out(member):
         "mobile": member.mobile,
         "email_verified": member.email_state == "verified",
         "mobile_verified": member.mobile_state == "verified",
+        "membership_type": member.membership_type,
+        "capabilities": capabilities(member),
     }
 
 
@@ -147,6 +159,92 @@ class VerifyOut(Schema):
 def signin_verify(request, body: VerifyIn):
     site, binding = _site(body.host), _binding(body.binding)
     member, token = signin.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip))
+    return {"token": token, "member": _member_out(member)}
+
+
+# -- the distributor claim (apps/members/claim.py). Off (DISTRIBUTOR_CLAIM_ENABLED), every route answers the 404
+#    of an unknown site. The same binding and visitor_ip as sign-in; one neutral answer for every outcome. ----
+
+
+def _claim_site(host):
+    if not settings.DISTRIBUTOR_CLAIM_ENABLED:
+        raise ApiError("not_found", "Not found.", status=404, event="site_not_found", reason="missing")
+    return _site(host)
+
+
+class ClaimRequestIn(Schema):
+    host: str = ""
+    visitor_ip: str = ""
+    binding: str = ""
+    username: str = ""
+    mobile: str = ""
+
+
+class ClaimOut(Schema):
+    step: str
+    message: str
+
+
+def _claim_paced(call):
+    started = signin.clock()
+    message = call()
+    signin.pad(started)
+    return {"step": "code", "message": message}
+
+
+class ClaimStatusIn(Schema):
+    host: str = ""
+
+
+class ClaimStatusOut(Schema):
+    enabled: bool
+
+
+@router.post("/claim/status/", response=ClaimStatusOut)
+def claim_status(request, body: ClaimStatusIn):
+    """Is the claim open for this host. Sends nothing and counts toward no limit; 404 while the switch is off."""
+    _claim_site(body.host)
+    return {"enabled": True}
+
+
+@router.post("/claim/request/", response=ClaimOut)
+def claim_request(request, body: ClaimRequestIn):
+    site, binding, ip = _claim_site(body.host), _binding(body.binding), _ip(body.visitor_ip)
+    return _claim_paced(lambda: claim.request_code(site, body.username, body.mobile, binding_raw=binding, ip=ip))
+
+
+@router.post("/claim/resend/", response=ClaimOut)
+def claim_resend(request, body: BindingIn):
+    site, binding, ip = _claim_site(body.host), _binding(body.binding), _ip(body.visitor_ip)
+    return _claim_paced(lambda: claim.resend(site, binding_raw=binding, ip=ip))
+
+
+class ClaimVerifyOut(Schema):
+    ticket: str
+    full_name: str
+    email: str
+
+
+@router.post("/claim/verify/", response=ClaimVerifyOut)
+def claim_verify(request, body: VerifyIn):
+    site, binding = _claim_site(body.host), _binding(body.binding)
+    return claim.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip))
+
+
+class ClaimFinishIn(Schema):
+    host: str = ""
+    visitor_ip: str = ""
+    binding: str = ""
+    ticket: str = ""
+    full_name: str = ""
+    email: str = ""
+
+
+@router.post("/claim/finish/", response=VerifyOut)
+def claim_finish(request, body: ClaimFinishIn):
+    site, binding = _claim_site(body.host), _binding(body.binding)
+    member, token = claim.finish(site, ticket=body.ticket, full_name=body.full_name, email=body.email,
+                                 binding_raw=binding, ip=_ip(body.visitor_ip))
     return {"token": token, "member": _member_out(member)}
 
 

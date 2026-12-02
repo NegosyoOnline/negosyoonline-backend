@@ -15,7 +15,7 @@ from apps.common import throttle
 
 from . import contacts, holds, hooks
 from .models import (
-    ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
+    DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
     MemberOtpChallenge,
 )
 
@@ -97,8 +97,20 @@ def _consume_onboarding_proof(site, mobile, proof):
     return row
 
 
+def consume_claim_proof(site, mobile, proof):
+    """The used `claim` challenge for this number, locked and still unattached to a member."""
+    row = (
+        MemberOtpChallenge.objects.select_for_update()
+        .filter(pk=proof.pk, site=site, purpose="claim", target=mobile, used_at__isnull=False, member__isnull=True)
+        .first()
+    )
+    if row is None:
+        raise ApiError("mobile_not_verified", PROOF_ERROR, fields={"mobile": [PROOF_ERROR]})
+    return row
+
+
 def create_member(site, *, full_name, mobile, email, delivery_address=None, source=ONBOARDING,
-                  mobile_proof=None, email_state=UNVERIFIED):
+                  mobile_proof=None, email_state=UNVERIFIED, claim_proof=None):
     """A new member of this site, in one transaction under the site row lock. With `mobile_proof`
     (the used onboarding challenge for this number) the mobile starts verified, otherwise pending.
     The email starts unverified, as in TWCinc; pass email_state=PENDING for an email that a code may verify. The delivery address is optional
@@ -109,8 +121,10 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
     if not 1 <= len(name) <= 120:
         raise _invalid("full_name", NAME_ERROR)
     mobile, email = contacts.clean_mobile(mobile), contacts.clean_email(email)
-    if source != ONBOARDING:
+    if source not in (ONBOARDING, DISTRIBUTOR_CLAIM):
         raise ValueError(f"unknown member source {source!r}")
+    if (source == DISTRIBUTOR_CLAIM) != (claim_proof is not None) or (claim_proof is not None and mobile_proof is not None):
+        raise ValueError("a distributor claim needs its claim proof, and only it")
     if email_state not in (PENDING, UNVERIFIED):
         raise ValueError(f"a new member's email cannot start {email_state!r}")
     address = clean_address(delivery_address) if delivery_address else {}
@@ -118,7 +132,10 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
         locked = Site.objects.select_for_update().filter(pk=site.pk, deleted_at__isnull=True).first()
         if locked is None:
             raise ApiError("not_found", "Not found.", status=404)
-        proof = _consume_onboarding_proof(locked, mobile, mobile_proof) if mobile_proof is not None else None
+        if claim_proof is not None:
+            proof = consume_claim_proof(locked, mobile, claim_proof)
+        else:
+            proof = _consume_onboarding_proof(locked, mobile, mobile_proof) if mobile_proof is not None else None
         states = {"email_state": email_state}
         if proof is not None:
             states.update(mobile_state=VERIFIED, mobile_verified_at=proof.used_at)
@@ -130,7 +147,8 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
             with transaction.atomic():
                 member = Member.objects.create(
                     site=locked, full_name=name, mobile=mobile, email=email,
-                    delivery_address=address, source=source, **states,
+                    delivery_address=address, source=source,
+                    membership_type=DISTRIBUTOR_TYPE if source == DISTRIBUTOR_CLAIM else MEMBER_TYPE, **states,
                 )
         except IntegrityError as exc:
             raise in_use_error(exc) or exc
