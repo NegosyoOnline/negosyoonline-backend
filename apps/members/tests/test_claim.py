@@ -72,6 +72,31 @@ class FlowTests(ClaimCase):
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["member"]["membership_type"], "distributor")
 
+    def _claim_with_stored_type(self, stored):
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(membership_type=stored)
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        done = self.finish(ticket)
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(done.json()["member"]["membership_type"], Member.objects.get(site=self.site, mobile=MOBILE).membership_type)
+        return Member.objects.get(site=self.site, mobile=MOBILE).membership_type
+
+    def test_a_member_type_invite_claims_as_a_member(self):
+        self.assertEqual(self._claim_with_stored_type("member"), "member")
+
+    def test_a_distributor_type_invite_claims_as_a_distributor(self):
+        self.assertEqual(self._claim_with_stored_type("distributor"), "distributor")
+
+    def test_a_member_type_invite_switches_an_existing_member_without_making_them_a_distributor(self):
+        member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(mobile=member.mobile, membership_type="member")
+        self.sent.clear()
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        self.assertEqual(self.finish(ticket, email="x@example.test").status_code, 200)
+        member.refresh_from_db()
+        self.assertEqual(member.membership_type, "member")
+
     def test_username_is_matched_case_insensitively_and_the_mobile_in_any_typed_form(self):
         self.assertEqual(self.ask(username=" TWC_DIST1 ", mobile="+63 917 000 0001").status_code, 200)
         self.assertEqual(len(self.sent), 1)

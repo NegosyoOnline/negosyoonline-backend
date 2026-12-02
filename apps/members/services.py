@@ -331,3 +331,73 @@ def set_distributor_rank(site, invite_public_id, rank, actor):
                 detail={"invite": invite.public_id, "old_rank": old, "new_rank": rank},
             )
     return invite
+
+
+_ADD_FIELD_ERRORS = {  # a refused category of distributor_import.clean, as the add form's field error
+    "missing_username": ("username", "Enter the username."),
+    "invalid_row": ("username", "A value is too long."),
+    "invalid_mobile": ("mobile", "Enter a valid Philippine mobile number."),
+    "unknown_rank": ("rank", "Choose one of the listed ranks."),
+    "unknown_type": ("type", "Choose Member or Distributor."),
+}
+
+
+def add_distributor(site, data, actor):
+    """Owner adds one distributor to the list. data: username, mobile, first_name, last_name, type, rank,
+    sponsor_username, diamond_username (all text; blank type is a distributor). ApiError 400 invalid_request with field
+    errors. Audit holds the invite public_id only."""
+    from apps.members import distributor_import as di
+
+    given = {k: (data.get(k) or "").strip() for k in ("username", "mobile", "first_name", "last_name", "type", "rank",
+                                                      "sponsor_username", "diamond_username")}
+    row = {"username": given["username"], "mobile": given["mobile"], "email": "", "type": given["type"],
+           "rank": given["rank"], "sponsor": given["sponsor_username"], "diamond": given["diamond_username"],
+           "full_name": " ".join(p for p in (given["first_name"], given["last_name"]) if p)}
+    got, refused = di.clean(row)
+    if refused:
+        field, message = _ADD_FIELD_ERRORS[refused]
+        if refused == "invalid_row":  # the first value over its limit
+            field = next((f for f, v in (("sponsor_username", given["sponsor_username"]),
+                                         ("diamond_username", given["diamond_username"])) if len(v) > 80), "username")
+            if len(row["full_name"]) > 120:
+                field = "first_name"
+        raise _invalid(field, message)
+    with transaction.atomic():
+        site = Site.objects.select_for_update().get(pk=site.pk)
+        taken = {}
+        existing = DistributorInvite.objects.filter(site=site, username__iexact=got["username"]).first()
+        if existing is not None:
+            taken["username"] = (["Already claimed by the distributor; not changed."] if existing.claimed_at is not None
+                                 else ["This username is already in your list."])
+        if DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exists():
+            taken["mobile"] = ["This mobile number is already in your list."]
+        if taken:
+            raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
+        invite = DistributorInvite.objects.create(
+            site=site, username=got["username"], mobile=got["mobile"], full_name=got["full_name"], rank=got["rank"],
+            membership_type=got["type"] or DISTRIBUTOR_TYPE, sponsor_username=got["sponsor"], diamond_username=got["diamond"])
+        audit.record(actor, "members_distributor_added", target_type="site", target_id=site.public_id,
+                     detail={"invite": invite.public_id})
+    return invite
+
+
+def import_distributors(site, text, actor, shown=200):
+    """Owner uploads a CSV (the file's text) in one atomic call. Returns {counts: {new, updated, unchanged, refused},
+    refused: [{line, reason}] (the first `shown`), refused_count}. Audit holds the counts only."""
+    from apps.members import distributor_import as di
+
+    if not isinstance(text, str):
+        raise _invalid("text", "Choose a CSV file.")
+    if len(text.encode("utf-8")) > 1_048_576:
+        raise ApiError("file_too_large", "The file is over 1 MB.", status=413)
+    rows = di.parse_text(text)
+    counts, lines = di.new_tallies()
+    with transaction.atomic():
+        site = Site.objects.select_for_update().get(pk=site.pk)
+        di.load(site, rows, counts, lines)
+        refused = sorted((n, di.REASONS[c]) for c in di.REASONS for n in lines[c])
+        answer = {"new": counts["new"], "updated": counts["updated"], "unchanged": counts["unchanged"],
+                  "refused": len(refused)}
+        audit.record(actor, "members_distributors_imported", target_type="site", target_id=site.public_id,
+                     detail={"counts": answer, "rows": len(rows)})
+    return {"counts": answer, "refused": [{"line": n, "reason": r} for n, r in refused[:shown]]}

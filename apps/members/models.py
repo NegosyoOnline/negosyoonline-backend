@@ -397,6 +397,9 @@ class DistributorInvite(models.Model):
     full_name = models.CharField(max_length=120, blank=True)
     email = models.EmailField(max_length=254, blank=True)  # optional, lowercase; only prefills the claim's email step
     rank = models.CharField(max_length=20, choices=DISTRIBUTOR_RANKS, null=True, blank=True)  # the single source
+    sponsor_username = models.CharField(max_length=80, blank=True, default="")  # tracking only, as given; not checked
+    diamond_username = models.CharField(max_length=80, blank=True, default="")  # tracking only, as given; not checked
+    membership_type = models.CharField(max_length=12, choices=MEMBERSHIP_TYPES, default=DISTRIBUTOR_TYPE)  # the claim keeps it
     claimed_at = models.DateTimeField(null=True, blank=True)
     claimed_member = models.ForeignKey(
         Member, null=True, blank=True, on_delete=models.PROTECT, related_name="distributor_invites"
