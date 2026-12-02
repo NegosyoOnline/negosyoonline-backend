@@ -353,6 +353,10 @@ class StateOut(Schema):
     payment_method_label: str = ""
     payment_verified: bool = False
     expires_at: str
+    # the order's own package, item line and frozen price (UPGRADE-SALE fix round 1), for the Order Summary
+    package: str = C.REGULAR
+    item: str = ""
+    price_centavos: int = 0
 
 
 def _state(site, token, order, member, *, with_held=False):
@@ -389,6 +393,7 @@ def _state(site, token, order, member, *, with_held=False):
         "details_erased": panels.details_erased(reg), "registration_held": held,
         "payment_method_label": panels.method_label(order),
         "payment_verified": order.payment_status == C.VERIFIED, "expires_at": token.expires_at.isoformat(),
+        "package": order.package, "item": C.item_of(order.package), "price_centavos": order.price_centavos,
     }
 
 

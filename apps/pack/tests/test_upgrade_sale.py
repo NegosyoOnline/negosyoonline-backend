@@ -10,7 +10,7 @@ from django.db import IntegrityError, transaction
 from apps.meta_ads import events
 from apps.pack import api_owner, constants as C, dashboard
 from apps.pack.models import PackOrder
-from apps.pack.tests.base import EMAIL, PackTestCase
+from apps.pack.tests.base import EMAIL, HOST, SECRET, VISITOR, PackTestCase
 from apps.pack.tests.xendit_base import XenditPackCase
 
 MANILA = ZoneInfo("Asia/Manila")
@@ -185,6 +185,34 @@ class PlaceTransferTests(PackTestCase):
         card = dashboard.card(order.member, order, first=True)
         self.assertEqual(card["item_lines"][0]["name"], dashboard.ITEM_NAME)
         self.assertEqual(events.pack_data(order)["value"], 1488.0)
+
+
+class FunnelStateTests(PackTestCase):
+    """The onboarding state carries the order's own package, item and price."""
+
+    def ask(self, path, token):
+        return self.client.post(
+            "/storefront/v1/" + path, {"host": HOST, "visitor_ip": VISITOR, "token": token},
+            content_type="application/json", secure=True, HTTP_X_REAL_IP="198.51.100.200",
+            HTTP_AUTHORIZATION=f"Bearer {SECRET}",
+        )
+
+    def test_a_sale_order_shows_its_own_package_item_and_price(self):
+        token = self.start()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.place(token, package="sale_a", amount_sent=AMOUNT["sale_a"])
+        state = self.ask("onboarding/state/", token).json()
+        self.assertEqual(
+            (state["package"], state["item"], state["price_centavos"]), ("sale_a", ITEM_A, 138800),
+        )
+
+    def test_a_regular_order_shows_the_regular_package(self):
+        token, _ = self.placed()
+        state = self.ask("onboarding/state/", token).json()
+        self.assertEqual(
+            (state["package"], state["item"], state["price_centavos"]),
+            ("regular", C.PACKAGES["regular"][1], 148800),
+        )
 
 
 class XenditSaleTests(XenditPackCase):
