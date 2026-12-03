@@ -159,9 +159,11 @@ def members_by_order(request, site_id: str, ids: str = ""):
     """The member of each Membership Package order named in `ids`, so the Pack orders list can show
     the recovery action or the running hold per row. Orders of another site are left out."""
     from apps.pack.models import PackOrder
+    from apps.pack.owner_visible import owner_visible
 
     wanted = [i for i in dict.fromkeys(x.strip() for x in ids.split(",")) if i][:BY_ORDER_MAX]
-    orders = PackOrder.objects.select_related("member").filter(site=request.member_site, public_id__in=wanted)
+    orders = owner_visible(PackOrder.objects.select_related("member")).filter(
+        site=request.member_site, public_id__in=wanted)
     # An order with no member yet (a Xendit order not paid) has no recovery action: left out, like another site's.
     return _json({"members": {o.public_id: row(o.member, _hold(o.member)) for o in orders if o.member_id}})
 

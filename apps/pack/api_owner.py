@@ -41,6 +41,7 @@ from apps.common.throttle import hit
 from apps.members.contacts import mask
 from apps.pack import constants as C, fulfillment, registration, review
 from apps.pack.models import PackOrder, SanteRegistration
+from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
 from apps.sites.api import _owner_site
 from apps.sites.services import site_for
@@ -107,7 +108,7 @@ def _limit(request, scope):
 
 
 def _order(site, order_id):
-    order = PackOrder.objects.select_related("member").filter(site=site, public_id=order_id).first()
+    order = owner_visible(PackOrder.objects.select_related("member")).filter(site=site, public_id=order_id).first()
     if order is None:
         raise ApiError("not_found", "Not found.", status=404, event="object_not_found", reason="missing")
     return order
@@ -183,7 +184,8 @@ def detail(order):
 @router.get("/sites/{site_id}/pack/orders/")
 def orders_list(request, site_id: str, filter: str = "all"):
     orders = (
-        PackOrder.objects.select_related("member").filter(site=request.pack_site, **FILTERS.get(filter, {}))
+        owner_visible(PackOrder.objects.select_related("member"))
+        .filter(site=request.pack_site, **FILTERS.get(filter, {}))
         .order_by("-created_at", "-pk")[:LIST_MAX]
     )
     return {"orders": [row(o) for o in orders]}
