@@ -11,8 +11,9 @@
                                         400 when the contact's block is not editable (MAIN-GROUP-IN-EDIT, z8uq9mn888)
     GET    .../{id}/main-group/         -> {main_group: block|null}; no audit entry; 404 only for an unknown or foreign
                                         contact. GET .../{id}/ also carries `main_group`. The block is {editable: true,
-                                        choice, choice_label, group, choices: [{group, options: [{code, label}]}]} for a
-                                        Legacy person, {editable: false, choice, choice_label, group, note} for a
+                                        choice, choice_label, group, choices: [{group, options: [{code, label}]}],
+                                        pending_claim} for a Legacy person (pending_claim true plus a `note` when the
+                                        invite is not claimed yet: the choice sets the Legacy row only), {editable: false, choice, choice_label, group, note} for a
                                         pack-only member, else null
     DELETE .../{id}/                    -> 204
     GET    .../groups/                  -> [{id, name, count, builtin?}]  A Santé store (SANTE_AUTO_GROUPS_ENABLED on) gets

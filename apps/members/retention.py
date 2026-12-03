@@ -6,7 +6,7 @@ empty and reads no member table.
 """
 from django.db.models import Q
 
-from apps.common import retention
+from apps.common import private_files, retention
 from apps.common.disposal import disposed_address
 from apps.members import services
 from apps.members.models import (
@@ -16,7 +16,8 @@ from apps.sites.models import Site
 
 MEMBERS, SESSIONS = "members", "member_sessions"
 CHALLENGES, AUDITS = "member_otp_challenges", "member_contact_audits"
-MEMBER_PERSONAL = ("full_name", "mobile", "email", "delivery_address", "referral_username")
+MEMBER_PERSONAL = ("full_name", "mobile", "email", "delivery_address", "referral_username",
+                   "gender", "birth_date", "alt_email", "avatar_key")
 ADDRESS_EVENTS = "member_address_events"
 ORDER_LOGS = "member_order_logs"  # the member's own order notebook: a third party's first name and city
 ADDRESS_EVENT_PERSONAL = ("old", "new", "ip_advisory")  # the rows stay; these three are blanked
@@ -108,6 +109,8 @@ def blank_members(sites, dry_run=False, *, ignore_switch=False, only_member=None
     if not dry_run:
         if texts is not None:
             _delete_sms_conversations(texts)  # before the mobile is blanked: it is how they are found
+        for member in list(members.exclude(avatar_key="")):  # the member's picture is personal data
+            private_files.discard(member.avatar_key)
         sessions.delete()
         challenges.delete()
         order_logs.delete()  # nothing else needs the rows, and they name a third party
@@ -119,6 +122,7 @@ def blank_members(sites, dry_run=False, *, ignore_switch=False, only_member=None
                 full_name="", delivery_address={}, email=disposed_address(f"member-{member.pk}"),
                 mobile=_placeholder_mobile(member), mobile_state="pending", mobile_verified_at=None,
                 email_state="pending", email_verified_at=None, referral_username="", referred_by=None,
+                gender="", birth_date=None, alt_email="", alt_email_verified_at=None, avatar_key="",
             )
             _cut_referrals(member)
     return counts
@@ -147,6 +151,9 @@ def export_members_of(account):
                 "email_verified_at": _iso(row.email_verified_at),
                 "delivery_address": row.delivery_address,
                 "referral_username": row.referral_username,
+                "gender": row.gender,
+                "birth_date": row.birth_date.isoformat() if row.birth_date else None,
+                "alt_email": row.alt_email,
                 "source": row.source,
                 "created_at": _iso(row.created_at),
             }

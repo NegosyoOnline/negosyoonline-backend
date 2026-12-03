@@ -9,6 +9,7 @@ from django.core import mail
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.members.models import Member
 from apps.notifications.services import EmailNotSent
 from apps.pack import constants as C, registered_notice, registration
 from apps.pack.models import PackRegisteredNotice, SanteRegistration, SanteRegistrationEvent
@@ -54,8 +55,8 @@ class RegistrationBase(OwnerTestCase):
         """The owner's list. (The mark's own answer is built before the test's after-commit hook.)"""
         return self.get(self.url(f"?filter={filter}")).json()["registrations"]
 
-    def mark(self, reg, sid="SA-1234567"):
-        return self.act(reg, "registered", sante_member_id=sid)
+    def mark(self, reg, sid="SA-1234567", **extra):
+        return self.act(reg, "registered", sante_member_id=sid, **extra)
 
 
 class StartTests(RegistrationBase):
@@ -324,3 +325,87 @@ class IsolationTests(RegistrationBase):
     @override_settings(PACK_ENABLED=False)
     def test_the_switch_off_is_404(self):
         self.error(self.get(self.url()), 404, "not_found")
+
+
+class AssignedUsernameTests(RegistrationBase):
+    """ClickUp z8uq9mph5q: the member's referral username is the one Santé assigned."""
+
+    def handle(self, reg):
+        reg.member.refresh_from_db()
+        return reg.member.referral_username
+
+    def test_default_is_the_desired_username(self):
+        reg = self.in_registration()
+        self.assertEqual(self.mark(reg).status_code, 200)
+        self.assertEqual(self.handle(reg), "mariasantos90")
+
+    def test_desired_and_alternate_choices(self):
+        reg = self.in_registration()
+        self.assertEqual(self.mark(reg, assigned_username="desired").status_code, 200)
+        self.assertEqual(self.handle(reg), "mariasantos90")
+        reg2 = self.in_registration()
+        self.assertEqual(self.mark(reg2, assigned_username="alternate").status_code, 200)
+        self.assertEqual(self.handle(reg2), "msantos1990")
+
+    def test_the_choice_is_recorded_on_the_event_and_a_later_load_keeps_it(self):
+        from apps.members import referral
+
+        for choice in ("desired", "alternate"):
+            reg = self.in_registration()
+            self.mark(reg, assigned_username=choice)
+            event = SanteRegistrationEvent.objects.get(registration=reg, edge="T11+")
+            self.assertEqual(event.reason_code, f"assigned_{choice}")
+        Member.objects.update(referral_username="")
+        reg = self.in_registration()
+        holder = self.in_registration()
+        Member.objects.filter(pk=holder.member.pk).update(referral_username="mariasantos90")
+        self.mark(reg)  # desired is held: blank, still registered
+        reg.member.refresh_from_db()
+        self.assertEqual(referral.ensure_username(reg.member), "")  # a Partner HQ load does not swap it
+
+    def test_alternate_is_exact_even_when_the_desired_is_free(self):
+        reg = self.in_registration()
+        self.mark(reg, assigned_username="alternate")
+        self.assertNotEqual(self.handle(reg), "mariasantos90")
+
+    def test_an_invalid_value_is_422_on_the_field_and_nothing_changes(self):
+        reg = self.in_registration()
+        for bad in ("other", "", "DESIRED", None):
+            r = self.mark(reg, assigned_username=bad)
+            self.assertEqual(r.status_code, 422, bad)
+            self.assertIn("assigned_username", json.dumps(r.json()))
+        reg.refresh_from_db()
+        self.assertEqual(reg.status, "in_registration")
+        self.assertEqual(self.handle(reg), "")
+
+    def test_alternate_missing_is_422(self):
+        reg = self.in_registration()
+        SanteRegistration.objects.filter(pk=reg.pk).update(alternate_username="")
+        r = self.mark(reg, assigned_username="alternate")
+        self.assertEqual(r.status_code, 422, r.content)
+        self.assertEqual(list(r.json()["error"]["fields"]), ["assigned_username"])
+        reg.refresh_from_db()
+        self.assertEqual(reg.status, "in_registration")
+
+    def test_a_held_exact_name_still_registers_leaves_it_blank_and_logs_ids_only(self):
+        reg = self.in_registration()
+        other = self.in_registration()
+        Member.objects.filter(pk=other.member.pk).update(referral_username="MariaSantos90")
+        with self.assertLogs("apps.members.referral", "WARNING") as logs:
+            r = self.mark(reg)
+        self.assertEqual(r.status_code, 200, r.content)
+        reg.refresh_from_db()
+        self.assertEqual((reg.status, reg.sante_member_id), ("registered", "SA-1234567"))
+        self.assertEqual(self.handle(reg), "")
+        self.assertEqual(len(mail.outbox), 1)
+        text = "\n".join(logs.output).lower()
+        self.assertIn(reg.member.public_id, text)
+        for secret in ("mariasantos90", "msantos1990", reg.member.mobile, other.member.mobile):
+            self.assertNotIn(secret.lower(), text)
+
+    def test_the_same_name_held_on_another_site_is_no_conflict(self):
+        _, ben_site, ben_order, _ = self.other_site()
+        Member.objects.filter(pk=ben_order.member.pk).update(referral_username="mariasantos90")
+        reg = self.in_registration()
+        self.mark(reg)
+        self.assertEqual(self.handle(reg), "mariasantos90")

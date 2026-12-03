@@ -81,6 +81,17 @@ class FlowTests(ClaimCase):
         member.refresh_from_db()
         self.assertEqual(member.referral_username, "TWC_Dist1")
 
+    def test_a_claim_over_a_member_held_handle_logs_the_conflict_ids_only(self):
+        holder = self.new_member(email="h@buyer.test", mobile="09170000099", name="Holder")
+        Member.objects.filter(pk=holder.pk).update(referral_username="twc_dist1")
+        ticket = self.to_ticket()["ticket"]
+        with self.assertLogs("apps.members.referral", "WARNING") as logs:
+            self.assertEqual(self.finish(ticket).status_code, 200)
+        text = "\n".join(logs.output).lower()
+        self.assertIn(holder.public_id, text)
+        self.assertNotIn("twc_dist1", text)
+        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).referral_username, "")
+
     def test_a_new_claimed_distributor_gets_the_invite_username(self):
         ticket = self.to_ticket()["ticket"]
         self.assertEqual(self.finish(ticket).status_code, 200)

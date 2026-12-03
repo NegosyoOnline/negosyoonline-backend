@@ -23,6 +23,7 @@ CHOICES = [  # (group, [(code, label)]) in funnel order
 LABELS = {code: label for _, options in CHOICES for code, label in options}
 GROUP_OF = {code: group for group, options in CHOICES for code, _ in options}
 NOTE_PACK_ONLY = "Becomes a distributor by claiming from the Legacy list"
+NOTE_PENDING_CLAIM = "Applies when they claim from the Legacy list"  # z8uq9mphbm: the groups follow only a claimed invite
 
 
 def _on(site):
@@ -51,10 +52,13 @@ def _options():
 
 def block(invite):
     choice = choice_of(invite)
-    return {
+    data = {
         "editable": True, "choice": choice, "choice_label": LABELS[choice], "group": GROUP_OF[choice],
-        "choices": _options(),
+        "choices": _options(), "pending_claim": invite.claimed_member_id is None,
     }
+    if data["pending_claim"]:  # an unclaimed invite sets the Legacy row only; the groups move once it is claimed
+        data["note"] = NOTE_PENDING_CLAIM
+    return data
 
 
 def _pack_only_member(site, mobile):

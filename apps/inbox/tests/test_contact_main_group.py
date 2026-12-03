@@ -75,6 +75,19 @@ class BlockTests(MainGroupCase):
         contact, _, _ = self.legacy(kind="member", claimed=False)
         self.assertEqual(self.detail(contact)["choice"], "member")
 
+    def test_an_unclaimed_invite_is_flagged_pending_with_the_note(self):  # z8uq9mphbm
+        contact, _, _ = self.legacy(rank="director", claimed=False)
+        block = self.detail(contact)
+        self.assertIs(block["pending_claim"], True)
+        self.assertEqual(block["note"], "Applies when they claim from the Legacy list")
+        self.assertTrue(block["editable"])
+
+    def test_a_claimed_invite_is_not_pending_and_has_no_note(self):  # z8uq9mphbm
+        contact, _, _ = self.legacy(rank="director")
+        block = self.detail(contact)
+        self.assertIs(block["pending_claim"], False)
+        self.assertNotIn("note", block)
+
     def test_a_pack_only_member_is_locked_with_a_note(self):
         member = self.member(kind="member", pack=True)
         block = self.detail(self.contact_of(member.mobile))
@@ -143,6 +156,17 @@ class SaveTests(MainGroupCase):
                     member.refresh_from_db()
                     self.assertEqual(member.membership_type, kind, code)
                 self.assertEqual(self.detail(contact)["choice"], code)
+
+    def test_after_a_save_the_read_still_carries_pending_claim(self):  # z8uq9mphbm
+        contact, invite, _ = self.legacy(claimed=False)
+        self.assertEqual(self.pick(contact, "diamond_ed").status_code, 200)
+        block = self.get(self.base + f"{contact.public_id}/main-group/").json()["main_group"]
+        self.assertEqual((block["choice"], block["pending_claim"], block["note"]),
+                         ("diamond_ed", True, "Applies when they claim from the Legacy list"))
+        claimed, _, _ = self.legacy(claimed=True)
+        self.assertEqual(self.pick(claimed, "diamond_ed").status_code, 200)
+        block = self.get(self.base + f"{claimed.public_id}/main-group/").json()["main_group"]
+        self.assertEqual((block["pending_claim"], "note" in block), (False, False))
 
     def test_it_is_saved_with_the_other_fields_in_one_request(self):
         contact, invite, _ = self.legacy(rank="director")

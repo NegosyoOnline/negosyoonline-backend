@@ -27,7 +27,7 @@ OTP_PURPOSES = [
     ("current_proof", "Current contact proof"), ("replacement_proof", "Replacement contact proof"),
     ("onboarding", "Onboarding"), ("cod_confirmation", "COD confirmation"),
     ("withdrawal", "Withdrawal confirmation"), ("payout_destination", "Payout account confirmation"),
-    ("claim", "Distributor claim"),
+    ("claim", "Distributor claim"), ("alt_email", "Alternative email"),
 ]
 SMS, EMAIL = "sms", "email"
 OTP_CHANNELS = [(SMS, "SMS"), (EMAIL, "Email")]
@@ -40,6 +40,8 @@ AUDIT_KINDS = [
 ACTOR_TYPES = [
     ("member", "Member"), ("subscriber", "Subscriber"), ("operator", "Operator"), ("system", "System"),
 ]
+GENDERS = [("male", "Male"), ("female", "Female"), ("unspecified", "Prefer not to say")]
+LEGAL_DOCUMENTS = [("terms", "Terms of Use"), ("privacy", "Privacy Policy")]
 HOLD_KINDS = [("recovery", "Recovery hold"), ("payout_fallback", "Payout account change hold")]
 
 
@@ -73,12 +75,24 @@ class Member(models.Model):
     referral_username = models.CharField(max_length=80, blank=True, default="")
     referred_by = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="referrals")
+    # Account settings (z8uq9mpgyw). Every new NOT NULL column has a db_default, so code from before
+    # members.0010 still inserts rows after a rollback.
+    gender = models.CharField(max_length=12, blank=True, choices=GENDERS, default="", db_default="")
+    birth_date = models.DateField(null=True, blank=True)
+    alt_email = models.EmailField(max_length=254, blank=True, default="", db_default="")  # lowercase; "" = none
+    alt_email_verified_at = models.DateTimeField(null=True, blank=True)
+    avatar_key = models.CharField(max_length=120, blank=True, default="", db_default="")  # private Blob key
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["created_at", "pk"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["site", "alt_email"], condition=~models.Q(alt_email=""),
+                name="members_member_site_alt_email"),
+            models.CheckConstraint(
+                condition=models.Q(alt_email=Lower("alt_email")), name="members_member_alt_email_lowercase"),
             models.UniqueConstraint(
                 Lower("referral_username"), "site", condition=~models.Q(referral_username=""),
                 name="members_member_site_referral_username"),
@@ -95,6 +109,29 @@ class Member(models.Model):
 
     def __str__(self):
         return self.public_id
+
+
+class MemberLegalAcceptance(models.Model):
+    """A member's acceptance of one policy document (terms or privacy) at one version. Append-only:
+    the latest row per document wins. Nothing blocks the dashboard on it."""
+
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="member_legal_acceptances")
+    member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name="legal_acceptances")
+    document = models.CharField(max_length=8, choices=LEGAL_DOCUMENTS)
+    version = models.CharField(max_length=16)
+    accepted_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["-accepted_at", "-pk"]
+        indexes = [models.Index(fields=["member", "document"], name="members_legal_member_doc")]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None and not self._state.adding:
+            raise ImmutableRecordError("Legal acceptance rows are append-only.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableRecordError("Legal acceptance rows are append-only.")
 
 
 class MemberSession(models.Model):
