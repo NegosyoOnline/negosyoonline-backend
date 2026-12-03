@@ -13,10 +13,12 @@ from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
 from apps.inquiries.tests.base import switched_on
 from apps.members import retention as member_retention, sessions
+from apps.members.models import DistributorInvite
 from apps.members.tests.base import NOT_FOUND
 from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_routes import new_member
 from apps.pack.tests.owner_base import OwnerTestCase
+from apps.operators.models import OperatorAuditEntry
 from apps.sites.models import Site
 from apps.storefront.tests.base import SECRET
 
@@ -27,6 +29,7 @@ ANA = {"first_name": "Ana", "last_name": "Sample", "mobile": "0917 000 0201"}
 BEN = {"first_name": "Ben", "last_name": "Example", "mobile": "+639170000202"}
 CSV = "Cora,Dela Cruz,09170000203\nDan,Reyes,09170000204\nbad line"
 VIA = "(Santé Dashboard)"
+LEGACY_CSV = "username,mobile,first_name,last_name,type,rank,sponsor_username,diamond_username\nLeg01,09170000401,Lea,Cruz,Member,,,\nLeg02,09170000402,Leo,Cruz,,,,\n"
 
 
 @switched_on
@@ -46,7 +49,8 @@ class OwnerContactsCase(OwnerTestCase):
 
     def o(self, tail, token=None, host=HOST, **fields):
         body = {"host": host, "token": self.token if token is None else token, **fields}
-        return self.client.post(BASE + "contacts/" + tail, body, content_type="application/json", secure=True,
+        path = tail if tail.startswith("members/") else "contacts/" + tail  # the Legacy tab lives under members/
+        return self.client.post(BASE + path, body, content_type="application/json", secure=True,
                                 HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
 
     def dash_get(self, tail=""):
@@ -84,6 +88,8 @@ class GateTests(OwnerContactsCase):
             ("upload/check/", {"text": CSV}), ("upload/save/", {"text": CSV, "expected_new": 2}),
             ("", {}), ("add/", dict(ANA)), (f"{cid}/", {}), (f"{cid}/update/", {"first_name": "Q"}),
             (f"{cid}/delete/", {}), (f"{cid}/main-group/", {}),
+            ("members/distributors/", {}), ("members/distributors/add/", {"username": "zz1", "mobile": "09170000411"}),
+            ("members/distributors/import/", {"text": LEGACY_CSV}),
         ]
 
     def assert_closed(self, response, label):
@@ -117,6 +123,7 @@ class GateTests(OwnerContactsCase):
             with self.subTest(case="erased", route=tail):
                 self.assert_closed(self.o(tail, **fields), f"erased {tail}")
         self.assertEqual(before, self.counts())  # nothing a stranger sent changed anything
+        self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), 0)
 
     def test_the_server_credential_is_required(self):
         response = self.client.post(BASE + "contacts/status/", {"host": HOST, "token": self.token},
@@ -349,3 +356,60 @@ class IsolationTests(OwnerContactsCase):
         added = self.o("add/", first_name="Q", mobile="+639170000260", groups=[group.public_id])
         self.assertEqual(added.status_code, refused.status_code)
         self.assertEqual(group.contacts.count(), 0)
+
+
+class LegacyTabTests(OwnerContactsCase):
+    """The dash Contacts page's Legacy Distributor tab (apps/members/api_distributors.py)."""
+
+    def dash_url(self, tail=""):
+        return f"/v1/sites/{self.site_id}/members/distributors/{tail}"
+
+    def strip(self, row):
+        return {k: v for k, v in row.items() if k != "invite_id"}
+
+    def test_list_add_and_import_are_the_dash_answers(self):
+        self.assertEqual(self.o("members/distributors/").json(), self.get(self.dash_url()).json())
+        mine = self.o("members/distributors/add/", username="Anna01", mobile="0917 000 0411", first_name="Anna",
+                      last_name="Cruz", type="Member", rank="Gold ED", sponsor_username="boss")
+        dash = self.post(self.dash_url(), {"username": "Anna02", "mobile": "0917 000 0412", "first_name": "Anna",
+                                           "last_name": "Cruz", "type": "Member", "rank": "Gold ED", "sponsor_username": "boss"})
+        self.assertEqual((mine.status_code, dash.status_code), (201, 201))
+        self.assertEqual(sorted(mine.json()), sorted(dash.json()))
+        self.assertEqual(mine["Cache-Control"], "no-store")
+        again, dash_again = (self.o("members/distributors/add/", username="anna01", mobile="09179990000"),
+                             self.post(self.dash_url(), {"username": "anna01", "mobile": "09179990000"}))
+        self.assertEqual((again.status_code, again.json()), (dash_again.status_code, dash_again.json()))
+        listed = self.o("members/distributors/", state="unclaimed", q="anna", page=1)
+        self.assertEqual(listed.json(), self.get(self.dash_url("?state=unclaimed&q=anna&page=1")).json())
+        self.assertEqual(self.o("members/distributors/", state="nonsense").json(), self.o("members/distributors/").json())
+        imported = self.o("members/distributors/import/", text=LEGACY_CSV)
+        self.assertEqual((imported.status_code, imported.json()["counts"]["new"]), (200, 2))
+        again = self.o("members/distributors/import/", text=LEGACY_CSV).json()
+        self.assertEqual(again, self.post(self.dash_url("import/"), {"text": LEGACY_CSV}).json())
+        self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), 4)
+
+    def test_import_needs_text_and_switch_and_billing_rules_apply(self):
+        missing = self.o("members/distributors/import/")
+        self.assertEqual((missing.status_code, list(missing.json()["error"]["fields"])), (400, ["text"]))
+        with override_settings(MEMBERS_ENABLED=False):
+            for tail, fields in (("members/distributors/", {}), ("members/distributors/add/", {"username": "a"}),
+                                 ("members/distributors/import/", {"text": "x"})):
+                self.assertEqual(self.o(tail, **fields).status_code, 404, tail)
+        with mock.patch("apps.members.api_owner_orders.billing.position", return_value=mock.Mock(billing_only=True)):
+            response = self.o("members/distributors/")
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "billing_only"))
+
+    def test_audit_carries_the_label_and_only_this_site_is_reached(self):
+        self.o("members/distributors/add/", username="Anna01", mobile="09170000411")
+        self.o("members/distributors/import/", text=LEGACY_CSV)
+        self.post(self.dash_url(), {"username": "Dash01", "mobile": "09170000421"})
+        rows = {e.action: e for e in OperatorAuditEntry.objects.filter(
+            action__in=("members_distributor_added", "members_distributors_imported")).order_by("pk")}
+        self.assertEqual(rows["members_distributors_imported"].detail["via"], VIA)
+        added = list(OperatorAuditEntry.objects.filter(action="members_distributor_added").order_by("pk"))
+        self.assertEqual([e.detail.get("via") for e in added], [VIA, None])
+        ben_site, ben_token = self.ben()
+        DistributorInvite.objects.create(site=ben_site, username="benleg", mobile="+639170000431")
+        names = [r["username"] for r in self.o("members/distributors/").json()["distributors"]]
+        self.assertNotIn("benleg", names)
+        self.assertEqual(self.o("members/distributors/", host=BEN_HOST, token=ben_token).json()["counts"]["invited"], 1)

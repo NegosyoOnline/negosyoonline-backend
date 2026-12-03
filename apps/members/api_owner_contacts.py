@@ -13,6 +13,8 @@ differs from the dash route.
     contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
     contacts/ {group?, q?, cursor?, limit?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
+    members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
+        (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash)
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own switches
 (STORE_CONTACTS_ENABLED, INQUIRIES_ENABLED and the tables answer 404 while off) and its Billing-only rule
@@ -28,8 +30,8 @@ from apps.inbox import contacts, contacts_owner as dash
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
-from . import owner_link
-from .api_owner_orders import Gate, need
+from . import api_distributors as legacy, owner_link
+from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
 
 router = Router()
@@ -162,3 +164,37 @@ def contact_remove(request, contact_id: str, body: OwnerIn):
 @router.post("/contacts/{contact_id}/main-group/")
 def contact_main_group(request, contact_id: str, body: OwnerIn):
     return dash.main_group_out(Call(body).scope, contact_id)
+
+
+# --- Legacy Distributor tab of the dash Contacts page (apps/members/api_distributors.py) ------------------
+
+class LegacyListBody(OwnerIn):
+    state: str = "all"
+    q: str = ""
+    page: int = 1
+
+
+class LegacyAddBody(OwnerIn, legacy.AddIn):
+    pass
+
+
+class LegacyImportBody(OwnerIn):
+    text: str | None = None
+
+
+@router.post("/members/distributors/")
+def legacy_list(request, body: LegacyListBody):
+    return legacy.list_response(Gate(body, _members_on).site, body.state, body.q, body.page)
+
+
+@router.post("/members/distributors/add/")
+def legacy_add(request, body: LegacyAddBody):
+    g = Gate(body, _members_on)
+    return legacy.add_response(g.site, body.model_dump(exclude=_OWNER_KEYS), via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/members/distributors/import/")
+def legacy_import(request, body: LegacyImportBody):
+    g = Gate(body, _members_on)
+    need(text=body.text)
+    return legacy.import_response(g.site, body.text, via=owner_link.AUDIT_LABEL)
