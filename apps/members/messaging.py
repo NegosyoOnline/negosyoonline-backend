@@ -82,6 +82,10 @@ EMAIL_TEXTS = {  # purpose -> (subject, first line, closing line)
                      _IGNORE),
     "current_proof": _CHANGE,
     "replacement_proof": _CHANGE,
+    "owner_link": ("Link your Santé Dashboard for {name}",
+                   "Your code to link this account to your store owner account is {code}. It expires in 10 minutes.",
+                   "If you did not ask for this, ignore this email and do not share the code. "
+                   "Never share this code with anyone."),
     "alt_email_security": _CHANGE,
     "alt_email": ("Confirm your alternative email for {name}",
                   "Your confirmation code is {code}. It expires in 10 minutes.", _IGNORE),

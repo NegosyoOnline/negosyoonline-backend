@@ -1,6 +1,7 @@
 """The member's Partner HQ view of their referrals (ClickUp z8uq9mnumq, option B). Written for NegosyoOnline.
 
-Prospects are the visits whose first referrer is this member and that have no paid order (never the
+Prospects are the visits whose first referrer is this member (for the linked store owner also the direct
+arrivals since the link) and that have no paid order (never the
 referrer's own visits, matched by mobile); My Team is the members whose `referred_by` is this member and
 who have a paid order. Everything is filtered by the member's own site. A row shows a
 first name and last initial, a stage, the video percent, the last activity and the full mobile as stored
@@ -13,7 +14,7 @@ from django.conf import settings
 from django.db.models import Min, Q
 from django.db.models.functions import Coalesce
 
-from apps.members import referral, types
+from apps.members import owner_link, referral, types
 from apps.members.models import Member
 
 MAX_ROWS = 200
@@ -58,7 +59,14 @@ def _is_own(visit, own):
 def prospects(member):
     from apps.pack.models import PackVisit
 
-    rows = (PackVisit.objects.filter(site=member.site_id, referrer=member)
+    mine = Q(referrer=member)
+    site = member.site
+    if owner_link.is_owner(site, member) and site.owner_member_linked_at is not None:
+        # The linked store owner also gets the direct arrivals since the link (plan section 11): no referrer on
+        # the visit, and no other member's referral on its order. A later ?ref= visit leaves this list by itself.
+        mine |= (Q(referrer__isnull=True, landed_at__gte=site.owner_member_linked_at)
+                 & (Q(order__isnull=True) | Q(order__referred_by__isnull=True) | Q(order__referred_by=member)))
+    rows = (PackVisit.objects.filter(site=member.site_id).filter(mine)
             .filter(Q(order__isnull=True) | Q(order__paid_at__isnull=True, order__verified_at__isnull=True))
             .select_related("order", "order__member").order_by("-last_activity_at", "-pk"))
     own, out = _tail(member.mobile), []
