@@ -14,3 +14,6 @@ htmlcov/
 
 # /handover session state files: local only, removed with the worktree
 docs/session-state/
+
+# parallel test databases
+default_*.sqlite3
