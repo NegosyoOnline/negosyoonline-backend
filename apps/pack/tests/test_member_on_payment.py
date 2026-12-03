@@ -338,15 +338,16 @@ class ReadersHandleNoMember(XenditPackCase):
         self.assertIn("4567", row["mobile_masked"])
         self.assertNotIn("0917123", row["mobile_masked"])
 
-    def test_the_owner_order_list_and_detail_work(self):
-        self.assertEqual(len(api_owner.orders_list(SimpleNamespace(pack_site=self.site), self.site.public_id)["orders"]), 1)
+    def test_the_owner_order_list_leaves_out_the_unpaid_order_and_detail_still_builds(self):
+        # ORDERS-ONLY-PAID (Coach Ed, 2026-12-03): an unpaid Xendit order is not listed for the Subscriber.
+        self.assertEqual(api_owner.orders_list(SimpleNamespace(pack_site=self.site), self.site.public_id)["orders"], [])
         detail = api_owner.detail(self.order)
         self.assertIn("mobile_masked", detail)
 
-    def test_the_journey_lists_the_order_with_no_dashboard_access(self):
-        rows = journey.recent_orders(self.site, None)
-        self.assertEqual(len(rows), 1)
-        self.assertFalse(rows[0]["dashboard_access"])
+    def test_the_journey_recent_list_leaves_out_the_unpaid_order_but_the_funnel_counts_it(self):
+        self.assertEqual(journey.recent_orders(self.site, None), [])
+        placed = next(s for s in journey.stages(self.site, None) if s["key"] == "order_placed")
+        self.assertEqual(placed["count"], 1)
 
     def test_prospects_show_the_kept_contact(self):
         rows = [r for r in prospects.order_rows(self.site) if r["kind"] == "order"]
