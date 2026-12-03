@@ -122,11 +122,8 @@ TWCinc routes carried (negosyoonline_members `urls.py`): `dashboard/account/`, `
 | Route | Extra body | Answer |
 |---|---|---|
 | `member/account/` | | `{member_name, mobile_masked, mobile_state, email_masked, email_state, default_channel, hold_banner}` |
-| `member/account/verify-email/` | | `{step: send\|code\|done, email_masked, message}` |
-| `member/account/verify-email/send/` | | same; `400 already_verified` |
-| `member/account/verify-email/verify/` | `code` | same, `step: done`, `message: "Your email is verified."` |
-| `member/account/change/{mobile\|email}/` | | `{field, current_masked, proof_channel: sms\|email, proof_masked, step: current\|current_code\|replacement\|replacement_code}` |
-| `member/account/change/{mobile\|email}/act/` | `action` = `send_current`, `verify_current` (`code`), `send_replacement` (`new_value`), `verify_replacement` (`code`) | `{state, changed}`; `changed: true` means the contact was replaced and the session is revoked: clear the cookie and show the sign-in page |
+
+The old `member/account/verify-email*` and `member/account/change/{mobile|email}[/act]` routes were removed (ClickUp z8uq9mpty5); the contact change is `member/account/contact/{kind}/...` (`apps/members/contact_gate.py`).
 
 ## Member Dashboard and My Orders (home and orders reads)
 

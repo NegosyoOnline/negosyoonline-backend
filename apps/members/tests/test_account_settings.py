@@ -114,7 +114,6 @@ class AccountReadTests(AccountSettingsBase):
 
     def test_no_session_a_bad_token_and_another_sites_host(self):
         for path in ("account/", "account/profile/", "account/avatar/read/", "account/avatar/delete/",
-                     "account/alt-email/send/", "account/alt-email/verify/",
                      "account/legal/accept/"):
             self.assertEqual(self.call(path, token="").json(), NOT_SIGNED_IN, path)
             self.assertEqual(self.call(path, host=OTHER_HOST).json(), NOT_SIGNED_IN, path)
@@ -234,98 +233,11 @@ class AvatarTests(AccountSettingsBase):
 
 
 class AltEmailTests(AccountSettingsBase):
-    NEW = "maria.alt@buyer.test"
-
-    def send(self, value=None, **extra):
-        return self.call("account/alt-email/send/", alt_email=value or self.NEW, **extra)
-
-    def test_send_verify_then_the_masked_alt_email_shows_and_the_primary_is_told(self):
-        mail.outbox.clear()
-        sent = self.send()
-        self.assertEqual(sent.status_code, 200, sent.content)
-        self.assertNotIn(self.NEW, sent.content.decode())
-        self.assertEqual(mail.outbox[-1].to, [self.NEW])
-        done = self.call("account/alt-email/verify/", code=self.last_code()).json()
-        self.assertEqual((done["alt_email_verified"], self.NEW in str(done)), (True, False))
-        member = Member.objects.get(pk=self.member.pk)
-        self.assertEqual((member.alt_email, member.alt_email_verified_at is not None), (self.NEW, True))
-        self.assertTrue(any(m.to == ["maria@buyer.test"] and "alternative email was added" in m.body
-                            for m in mail.outbox))
-        account = self.call("account/").json()
-        self.assertTrue(account["alt_email_verified"])
-        self.assertNotIn(self.NEW, str(account))
-
-    def test_stored_lowercase(self):
-        self.send("Maria.ALT@Buyer.test")
-        self.call("account/alt-email/verify/", code=self.last_code())
-        self.assertEqual(Member.objects.get(pk=self.member.pk).alt_email, self.NEW)
-
-    def test_refused_for_the_members_own_email_a_bad_address_and_one_in_use(self):
-        r = self.send("maria@buyer.test")
-        self.assertEqual((r.status_code, self.err(r)), (400, "same_contact"))
-        r = self.send("not-an-email")
-        self.assertEqual((r.status_code, self.err(r)), (400, "invalid_request"))
-        r = self.send("ben@buyer.test")  # the other site's member: free here
-        self.assertEqual(r.status_code, 200)
-        other = self.new_member(email="carla@buyer.test", mobile="09175555555", name="Carla")
-        r = self.send("carla@buyer.test")  # another member's email on this site
-        self.assertEqual((r.status_code, self.err(r)), (409, "contact_in_use"))
-        Member.objects.filter(pk=other.pk).update(alt_email="carla.alt@buyer.test")
-        self.age_challenges()
-        r = self.send("carla.alt@buyer.test")  # another member's alt email on this site
-        self.assertEqual((r.status_code, self.err(r)), (409, "contact_in_use"))
+    def test_the_old_ungated_alt_email_routes_are_gone(self):
+        for path in ("account/alt-email/send/", "account/alt-email/verify/", "account/alt-email/remove/"):
+            r = self.call(path, alt_email="maria.alt@buyer.test", code="123456")
+            self.assertIn(r.status_code, (404, 405), path)
         self.assertEqual(Member.objects.get(pk=self.member.pk).alt_email, "")
-
-    def test_the_same_address_may_be_an_alt_email_on_two_sites(self):
-        self.send()
-        self.call("account/alt-email/verify/", code=self.last_code())
-        sent = self.call("account/alt-email/send/", token=self.other_raw, host=OTHER_HOST, alt_email=self.NEW)
-        self.assertEqual(sent.status_code, 200)
-
-    def test_a_wrong_code_then_the_right_one_and_five_wrong_codes_burn_it(self):
-        self.send()
-        wrong = self.call("account/alt-email/verify/", code="000000")
-        self.assertEqual((wrong.status_code, self.err(wrong)), (400, "wrong_code"))
-        self.assertEqual(Member.objects.get(pk=self.member.pk).alt_email, "")
-        code = self.last_code()
-        for _ in range(3):
-            self.call("account/alt-email/verify/", code="000000")
-        burnt = self.call("account/alt-email/verify/", code="000000")
-        self.assertEqual(self.err(burnt), "code_burned")
-        self.assertEqual(self.err(self.call("account/alt-email/verify/", code=code)), "code_burned")
-        self.assertEqual(Member.objects.get(pk=self.member.pk).alt_email, "")
-
-    def test_no_code_open_is_expired(self):
-        self.assertEqual(self.err(self.call("account/alt-email/verify/", code="123456")), "code_expired")
-
-    def test_a_code_does_not_work_from_another_session(self):
-        self.send()
-        _, second = sessions.create_session(self.site, self.member)
-        self.assertEqual(self.err(self.call("account/alt-email/verify/", token=second, code=self.last_code())),
-                         "code_expired")
-
-    def test_send_limits_a_resend_wait_and_three_in_ten_minutes(self):
-        self.assertEqual(self.send().status_code, 200)
-        self.assertEqual(self.send().status_code, 429)  # inside the 60 seconds
-        self.age_challenges()
-        self.assertEqual(self.send().status_code, 200)
-        self.age_challenges()
-        self.assertEqual(self.send().status_code, 200)
-        self.age_challenges()
-        again = self.send()  # the fourth inside ten minutes
-        self.assertEqual((again.status_code, self.err(again)), (429, "rate_limited"))
-
-    def test_signed_in_sends_are_limited_per_member(self):
-        for n in range(10):
-            self.assertEqual(self.send(f"a{n}@buyer.test").status_code, 200, n)
-            self.age_challenges()
-        self.assertEqual(self.send("a11@buyer.test").status_code, 429)
-
-    def test_no_notice_when_the_primary_email_is_not_verified(self):
-        Member.objects.filter(pk=self.member.pk).update(email_state="pending")
-        self.send()
-        self.call("account/alt-email/verify/", code=self.last_code())
-        self.assertFalse(any(m.to == ["maria@buyer.test"] for m in mail.outbox))
 
     def test_the_database_refuses_a_duplicate_alt_email_on_one_site(self):
         from django.db import IntegrityError, transaction

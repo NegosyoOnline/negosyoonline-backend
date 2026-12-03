@@ -138,8 +138,13 @@ def members_search(request, site_id: str, q: str = "", promo_filter: str = Query
     _limit(request.account, SEARCH_LIMIT)
     if promo_filter == "1" and promo.enabled():
         return _json(_promo_page(request.member_site, q, page))
-    found = recovery.search(Member.objects.filter(site=request.member_site), q)[:SEARCH_MAX]
-    return _json({"members": [row(m, _hold(m)) for m in found]})
+    return _json(search_out(request.member_site, q))
+
+
+def search_out(site, q):
+    """The plain member search, shared with the owner's Santé Dashboard (apps/members/api_owner_inbox.py)."""
+    found = recovery.search(Member.objects.filter(site=site), q)[:SEARCH_MAX]
+    return {"members": [row(m, _hold(m)) for m in found]}
 
 
 def _promo_page(site, q, page):
