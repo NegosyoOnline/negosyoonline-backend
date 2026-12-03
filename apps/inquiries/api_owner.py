@@ -181,6 +181,31 @@ def conversations(request, site_id: str, stored_cursor: str | None = None, q: st
                   status: str | None = None, unread: str | None = None,
                   answered: str | None = None, channel: str | None = None):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return conversations_out(request.inquiry_site, stored_cursor, q, status, unread, answered, channel)
+
+
+@router.get("/sites/{site_id}/inquiries/unread/")
+def unread(request, site_id: str, channel: str | None = None):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return unread_out(request.inquiry_site, channel)
+
+
+@router.get("/sites/{site_id}/inquiries/conversations/{ref}/")
+def conversation_thread(request, site_id: str, ref: str):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return thread_out(request.inquiry_site, ref)
+
+
+@router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply/")
+def conversation_reply(request, site_id: str, ref: str, payload: ReplyIn):
+    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return reply_out(request.inquiry_site, request.account, ref, payload.text, payload.idempotency_key)
+
+
+# The work of each working route, shared with the owner's Santé Dashboard (apps/members/api_owner_inbox.py).
+# The throttle and the sign-in step stay with each router.
+
+def conversations_out(site, stored_cursor, q, status, unread, answered, channel):
     if stored_cursor and not stored.STORED_CURSOR_RE.match(stored_cursor):
         raise _invalid("stored_cursor", "That cursor does not look right.")
     query = None
@@ -201,7 +226,6 @@ def conversations(request, site_id: str, stored_cursor: str | None = None, q: st
     channel = _channel(channel)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
-    site = request.inquiry_site
     items, next_cursor = stored.list_items(site, after=stored_cursor or None, query=query, status=status or None,
                                            unread=None if not unread else unread == "1",
                                            answered=None if answered in (None, "", "all") else answered == "answered",
@@ -210,37 +234,31 @@ def conversations(request, site_id: str, stored_cursor: str | None = None, q: st
             "unread_total": stored.unread_count(site, channel=channel)}
 
 
-@router.get("/sites/{site_id}/inquiries/unread/")
-def unread(request, site_id: str, channel: str | None = None):
-    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+def unread_out(site, channel):
     channel = _channel(channel)
-    return {"count": stored.unread_count(request.inquiry_site, channel=channel) if _stored_on() else 0}
+    return {"count": stored.unread_count(site, channel=channel) if _stored_on() else 0}
 
 
-@router.get("/sites/{site_id}/inquiries/conversations/{ref}/")
-def conversation_thread(request, site_id: str, ref: str):
-    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+def thread_out(site, ref):
     _check_ref(ref)
-    data = stored.thread(request.inquiry_site, ref) if stored.is_stored_ref(ref) and _stored_on() else None
+    data = stored.thread(site, ref) if stored.is_stored_ref(ref) and _stored_on() else None
     if data is None:
         raise _not_found()
     return data
 
 
-@router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply/")
-def conversation_reply(request, site_id: str, ref: str, payload: ReplyIn):
-    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+def reply_out(site, account, ref, text, idempotency_key):
     _check_ref(ref)
-    text = payload.text.strip()
+    text = text.strip()
     if not text:
         raise _invalid("text", "Write a reply first.")
     if len(text) > MAX_REPLY:
         raise _invalid("text", f"A reply is at most {MAX_REPLY} characters.")
-    if not KEY_RE.match(payload.idempotency_key):
+    if not KEY_RE.match(idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     if not stored.is_stored_ref(ref) or not _stored_on():
         raise _not_found()
-    code, data = stored.reply(request.inquiry_site, request.account, ref, text, payload.idempotency_key)
+    code, data = stored.reply(site, account, ref, text, idempotency_key)
     if code == stored.CLOSED_CODE:
         raise ApiError("closed", "This conversation is closed. Reopen it to reply.", status=409)
     if code == "idempotency_conflict":
@@ -260,21 +278,22 @@ def _need_sms():
 @router.post("/sites/{site_id}/inquiries/sms/compose/")
 def sms_compose(request, site_id: str, payload: ComposeIn):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return sms_compose_out(request.inquiry_site, request.account, payload)
+
+
+def sms_compose_out(site, account, payload):
+    """`payload` has member_id, contact_id, text, idempotency_key (ComposeIn, or the owner's copy of it)."""
     _need_sms()
     if not KEY_RE.match(payload.idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     if (payload.member_id is None) == (payload.contact_id is None):
         raise _invalid("member_id", "Send either member_id or contact_id.")
     if payload.contact_id is not None:
-        code, data = sms_inbox.compose_contact(
-            request.inquiry_site, request.account, payload.contact_id, payload.text, payload.idempotency_key,
-        )
+        code, data = sms_inbox.compose_contact(site, account, payload.contact_id, payload.text, payload.idempotency_key)
     else:
         if not REF_RE.match(payload.member_id):
             raise _not_found()
-        code, data = sms_inbox.compose(
-            request.inquiry_site, request.account, payload.member_id, payload.text, payload.idempotency_key,
-        )
+        code, data = sms_inbox.compose(site, account, payload.member_id, payload.text, payload.idempotency_key)
     if code == "idempotency_conflict":
         raise ApiError("conflict", "That key was already used for another conversation.", status=409)
     if code != outcomes.OK:
@@ -285,8 +304,12 @@ def sms_compose(request, site_id: str, payload: ComposeIn):
 @router.get("/sites/{site_id}/inquiries/sms/status/")
 def sms_status(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return sms_status_out(request.inquiry_site)
+
+
+def sms_status_out(site):
     _need_sms()
-    return sms_inbox.status(request.inquiry_site)
+    return sms_inbox.status(site)
 
 
 # -- bulk text to the store's own members (STORE-BULK) ------------------------------------------
@@ -305,73 +328,108 @@ def _bulk_key(value):
 @router.get("/sites/{site_id}/inquiries/sms/bulk/status/")
 def bulk_status(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_status_out(request.inquiry_site)
+
+
+def bulk_status_out(site):
     _need_bulk()
-    return store_bulk.status(request.inquiry_site)
+    return store_bulk.status(site)
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/audience/")
 def bulk_audience(request, site_id: str, payload: BulkAudienceIn):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_audience_out(request.inquiry_site, request.account, payload.audience, payload.groups, payload.contacts)
+
+
+def bulk_audience_out(site, account, audience, groups, contacts):
     _need_bulk()
-    return store_bulk.audience(
-        request.inquiry_site, payload.audience, request.account,
-        {"groups": payload.groups, "contacts": payload.contacts},
-    )
+    return store_bulk.audience(site, audience, account, {"groups": groups, "contacts": contacts})
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/preview/")
 def bulk_preview(request, site_id: str, payload: BulkTextIn):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_preview_out(request.inquiry_site, payload.text)
+
+
+def bulk_preview_out(site, text):
     _need_bulk()
-    return store_bulk.preview(request.inquiry_site, payload.text)
+    return store_bulk.preview(site, text)
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/test/")
 def bulk_test(request, site_id: str, payload: BulkTestIn):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_test_out(request.inquiry_site, request.account, payload.text, payload.idempotency_key)
+
+
+def bulk_test_out(site, account, text, idempotency_key):
     _need_bulk()
-    return store_bulk.test_send(request.inquiry_site, request.account, payload.text, _bulk_key(payload.idempotency_key))
+    return store_bulk.test_send(site, account, text, _bulk_key(idempotency_key))
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/batches/", response={200: dict, 201: dict})
 def bulk_confirm(request, site_id: str, payload: BulkConfirmIn):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_confirm_out(request.inquiry_site, request.account, payload.model_dump())
+
+
+def bulk_confirm_out(site, account, data, via=""):
+    """`data`: the BulkConfirmIn fields. `via` is the Santé Dashboard's audit label (the dash passes none)."""
     _need_bulk()
-    data = payload.model_dump()
-    data["idempotency_key"] = _bulk_key(payload.idempotency_key)
-    if payload.expected_count is not None and payload.expected_count < 0:
+    data = dict(data)
+    data["idempotency_key"] = _bulk_key(data["idempotency_key"])
+    expected = data.get("expected_count")
+    if expected is not None and expected < 0:
         raise _invalid("expected_count", "That count does not look right.")
-    batch, created = store_bulk.confirm(request.inquiry_site, request.account, data)
+    batch, created = store_bulk.confirm(site, account, data, via=via)
     return (201 if created else 200), batch
 
 
 @router.get("/sites/{site_id}/inquiries/sms/bulk/batches/")
 def bulk_batches(request, site_id: str, cursor: str | None = None, limit: int | None = None):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_batches_out(request.inquiry_site, cursor, limit)
+
+
+def bulk_batches_out(site, cursor, limit):
     _need_bulk()
-    items, following = store_bulk.list_batches(request.inquiry_site, cursor=cursor or "", limit=limit)
+    items, following = store_bulk.list_batches(site, cursor=cursor or "", limit=limit)
     return {"items": items, "next_cursor": following}
 
 
 @router.get("/sites/{site_id}/inquiries/sms/bulk/batches/{batch_id}/")
 def bulk_batch(request, site_id: str, batch_id: str, cursor: str | None = None, limit: int | None = None):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_batch_out(request.inquiry_site, batch_id, cursor, limit)
+
+
+def bulk_batch_out(site, batch_id, cursor, limit):
     _need_bulk()
-    return store_bulk.open_batch(request.inquiry_site, batch_id, cursor=cursor or "", limit=limit)
+    return store_bulk.open_batch(site, batch_id, cursor=cursor or "", limit=limit)
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/batches/{batch_id}/stop/")
 def bulk_stop(request, site_id: str, batch_id: str):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_stop_out(request.inquiry_site, request.account, batch_id)
+
+
+def bulk_stop_out(site, account, batch_id, via=""):
     _need_bulk()
-    return store_bulk.stop(request.inquiry_site, request.account, batch_id)
+    return store_bulk.stop(site, account, batch_id, via=via)
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/batches/{batch_id}/continue/")
 def bulk_continue(request, site_id: str, batch_id: str):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_continue_out(request.inquiry_site, request.account, batch_id)
+
+
+def bulk_continue_out(site, account, batch_id, via=""):
     _need_bulk()
-    return store_bulk.continue_batch(request.inquiry_site, request.account, batch_id)
+    return store_bulk.continue_batch(site, account, batch_id, via=via)
 
 
 # -- scheduled bulk text (Schedule SMS; apps/inquiries/store_bulk_schedule.py) ----------------
@@ -379,41 +437,62 @@ def bulk_continue(request, site_id: str, batch_id: str):
 @router.post("/sites/{site_id}/inquiries/sms/bulk/scheduled/", response={200: dict, 201: dict})
 def bulk_schedule(request, site_id: str, payload: BulkScheduleIn):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_schedule_out(request.inquiry_site, request.account, payload.model_dump())
+
+
+def bulk_schedule_out(site, account, data, via=""):
     _need_bulk()
-    data = payload.model_dump()
-    data["idempotency_key"] = _bulk_key(payload.idempotency_key)
-    batch, created = store_bulk_schedule.create(request.inquiry_site, request.account, data)
+    data = dict(data)
+    data["idempotency_key"] = _bulk_key(data["idempotency_key"])
+    batch, created = store_bulk_schedule.create(site, account, data, via=via)
     return (201 if created else 200), batch
 
 
 @router.get("/sites/{site_id}/inquiries/sms/bulk/scheduled/")
 def bulk_scheduled(request, site_id: str, cursor: str | None = None, limit: int | None = None):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_scheduled_out(request.inquiry_site, cursor, limit)
+
+
+def bulk_scheduled_out(site, cursor, limit):
     _need_bulk()
-    items, following = store_bulk_schedule.list_scheduled(request.inquiry_site, cursor=cursor or "", limit=limit)
+    items, following = store_bulk_schedule.list_scheduled(site, cursor=cursor or "", limit=limit)
     return {"items": items, "next_cursor": following}
 
 
 @router.get("/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/")
 def bulk_scheduled_one(request, site_id: str, batch_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return bulk_scheduled_one_out(request.inquiry_site, batch_id)
+
+
+def bulk_scheduled_one_out(site, batch_id):
     _need_bulk()
-    return store_bulk_schedule.get(request.inquiry_site, batch_id)
+    return store_bulk_schedule.get(site, batch_id)
 
 
 @router.patch("/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/")
 def bulk_schedule_edit(request, site_id: str, batch_id: str, payload: BulkScheduleEditIn):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_schedule_edit_out(request.inquiry_site, request.account, batch_id, payload.model_dump(exclude_unset=True))
+
+
+def bulk_schedule_edit_out(site, account, batch_id, data, via=""):
+    """`data`: only the fields the caller sent; null text, audience or scheduled_at counts as not sent."""
     _need_bulk()
-    data = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if not (v is None and k in ("text", "audience", "scheduled_at"))}
-    return store_bulk_schedule.edit(request.inquiry_site, request.account, batch_id, data)
+    data = {k: v for k, v in data.items() if not (v is None and k in ("text", "audience", "scheduled_at"))}
+    return store_bulk_schedule.edit(site, account, batch_id, data, via=via)
 
 
 @router.post("/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/cancel/")
 def bulk_schedule_cancel(request, site_id: str, batch_id: str):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_schedule_cancel_out(request.inquiry_site, request.account, batch_id)
+
+
+def bulk_schedule_cancel_out(site, account, batch_id, via=""):
     _need_bulk()
-    return store_bulk_schedule.cancel(request.inquiry_site, request.account, batch_id)
+    return store_bulk_schedule.cancel(site, account, batch_id, via=via)
 
 
 # -- settings, close and reopen, read -----------------------------------------
@@ -432,8 +511,12 @@ def _need_stored():
 @router.get("/sites/{site_id}/inquiries/channels/")
 def channels_detail(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return channels_read(request.inquiry_site)
+
+
+def channels_read(site):
     _need_stored()
-    return _channels_out(request.inquiry_site)
+    return _channels_out(site)
 
 
 @router.put("/sites/{site_id}/inquiries/channels/")
@@ -469,22 +552,28 @@ def _stored_change(code, data):
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/close/")
 def conversation_close(request, site_id: str, ref: str):
     hit("inq-status", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
-    _check_ref(ref)
-    _need_stored()
-    return _stored_change(*stored.set_status(request.inquiry_site, ref, "closed"))
+    return status_out(request.inquiry_site, ref, "closed")
 
 
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/reopen/")
 def conversation_reopen(request, site_id: str, ref: str):
     hit("inq-status", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
-    _check_ref(ref)
-    _need_stored()
-    return _stored_change(*stored.set_status(request.inquiry_site, ref, "open"))
+    return status_out(request.inquiry_site, ref, "open")
 
 
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/read/")
 def conversation_read(request, site_id: str, ref: str):
     hit("inq-mark", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return read_out(request.inquiry_site, ref)
+
+
+def status_out(site, ref, to):
     _check_ref(ref)
     _need_stored()
-    return _stored_change(*stored.mark_read(request.inquiry_site, ref))
+    return _stored_change(*stored.set_status(site, ref, to))
+
+
+def read_out(site, ref):
+    _check_ref(ref)
+    _need_stored()
+    return _stored_change(*stored.mark_read(site, ref))

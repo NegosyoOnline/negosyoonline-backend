@@ -102,27 +102,39 @@ def distributors_page(site, state="all", q="", page=1):
             "page": page, "has_more": len(window) > PAGE_SIZE}
 
 
-@router.get("/sites/{site_id}/members/distributors/")
-def distributors_list(request, site_id: str, state: str = "all", q: str = "", page: int = 1):
-    state = state if state in STATES else "all"
-    response = JsonResponse(distributors_page(request.member_site, state, q, page))
-    response["Cache-Control"] = "no-store"
-    return response
-
-
 def _no_store(payload, status=200):
     response = JsonResponse(payload, status=status)
     response["Cache-Control"] = "no-store"
     return response
 
 
-@router.post("/sites/{site_id}/members/distributors/")
-def distributor_add(request, site_id: str, payload: AddIn):
-    invite = services.add_distributor(request.member_site, payload.dict(), None)
+# Shared with the owner's Santé Dashboard routes (apps/members/api_owner_contacts.py): the same answers.
+
+def list_response(site, state="all", q="", page=1):
+    state = state if state in STATES else "all"
+    return _no_store(distributors_page(site, state, q, page))
+
+
+def add_response(site, data, via=""):
+    invite = services.add_distributor(site, data, None, via=via)
     invite = DistributorInvite.objects.select_related("claimed_member", "site").get(pk=invite.pk)
     return _no_store(_row(invite), 201)
 
 
+def import_response(site, text, via=""):
+    return _no_store(services.import_distributors(site, text, None, via=via), 200)
+
+
+@router.get("/sites/{site_id}/members/distributors/")
+def distributors_list(request, site_id: str, state: str = "all", q: str = "", page: int = 1):
+    return list_response(request.member_site, state, q, page)
+
+
+@router.post("/sites/{site_id}/members/distributors/")
+def distributor_add(request, site_id: str, payload: AddIn):
+    return add_response(request.member_site, payload.dict())
+
+
 @router.post("/sites/{site_id}/members/distributors/import/")
 def distributor_import(request, site_id: str, payload: ImportIn):
-    return _no_store(services.import_distributors(request.member_site, payload.text, None), 200)
+    return import_response(request.member_site, payload.text)

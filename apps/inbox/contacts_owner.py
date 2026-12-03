@@ -105,13 +105,83 @@ def _list_row(row):
     return row
 
 
+# Shared by the dash routes below and the owner's Santé Dashboard routes (apps/members/api_owner_contacts.py):
+# each takes the scope and plain values and gives the answer, so both surfaces answer the same.
+
+def status_out(scope):
+    return {"contacts": True, "count": scope.contacts.count(), "max": scope.max_contacts}
+
+
+def upload_check_out(scope, text, group):
+    answer = contacts.check_upload(scope, text, group)
+    return {"new": answer["new"], "already": answer["existing"], "refused": answer["refused"]}
+
+
+def listing_out(scope, group, q, cursor, limit):
+    rows, following, total = contacts.list_contacts_by_name(
+        scope, group=group or None, query=q, cursor=cursor or "", limit=limit,
+    )
+    return {"results": [_list_row(row) for row in rows], "next": following, "count": total}
+
+
+def add_out(scope, data):
+    return _list_row(contacts.add_contact(scope, data))
+
+
+def open_out(scope, contact_id):
+    row = contacts.open_contact(scope, contact_id)
+    if row is None:
+        raise _not_found()
+    return {**row, "mobile_masked": mask_mobile(row["mobile"]),
+            "main_group": contact_main_group.main_group(scope, row["mobile"])}
+
+
+def edit_out(scope, contact_id, data):
+    """`data` holds only the keys the caller sent (the dash's exclude_unset dump)."""
+    data = dict(data)
+    code = data.pop("main_group", None)
+    for name in ("first_name", "mobile"):
+        if name in data and data[name] is None:
+            raise ApiError(
+                "invalid_request", "Some values are missing or invalid.",
+                fields={name: ["Enter a value."]},
+            )
+    if "last_name" in data and data["last_name"] is None:
+        data["last_name"] = ""
+    invite = None
+    if code is not None:
+        contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+        if contact is None:
+            raise _not_found()
+        invite = contact_main_group.validate(scope, contact.mobile, code)
+    with transaction.atomic():
+        row = contacts.edit_contact(scope, contact_id, data, partial=True, require_first_on_edit=True)
+        if row is None:
+            raise _not_found()
+        if invite is not None:
+            contact_main_group.apply(scope.site, invite.pk, code)
+    return _list_row(row)
+
+
+def main_group_out(scope, contact_id):
+    """The main-group block of one contact, or null. No audit entry (the detail read audits; this is read on select)."""
+    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+    if contact is None:
+        raise _not_found()
+    return {"main_group": contact_main_group.main_group(scope, contact.mobile)}
+
+
+def remove_out(scope, contact_id):
+    if contacts.delete_contact(scope, contact_id) is None:
+        raise _not_found()
+
+
 # Static paths come before the {id} paths, so "groups" and "status" are never read as an id.
 
 
 @router.get("/sites/{site_id}/contacts/status/")
 def status(request, site_id: str):
-    scope = _scope(request)
-    return {"contacts": True, "count": scope.contacts.count(), "max": scope.max_contacts}
+    return status_out(_scope(request))
 
 
 @router.get("/sites/{site_id}/contacts/groups/")
@@ -137,8 +207,7 @@ def groups_remove(request, site_id: str, group_id: str):
 
 @router.post("/sites/{site_id}/contacts/upload/check/")
 def upload_check(request, site_id: str, payload: UploadIn):
-    answer = contacts.check_upload(_scope(request), payload.text, payload.group)
-    return {"new": answer["new"], "already": answer["existing"], "refused": answer["refused"]}
+    return upload_check_out(_scope(request), payload.text, payload.group)
 
 
 @router.post("/sites/{site_id}/contacts/upload/save/", response={201: dict})
@@ -149,68 +218,30 @@ def upload_save(request, site_id: str, payload: UploadSave):
 @router.get("/sites/{site_id}/contacts/")
 def listing(request, site_id: str, group: str | None = None, q: str | None = None,
             cursor: str | None = None, limit: int | None = None):
-    rows, following, total = contacts.list_contacts_by_name(
-        _scope(request), group=group or None, query=q, cursor=cursor or "", limit=limit,
-    )
-    return {"results": [_list_row(row) for row in rows], "next": following, "count": total}
+    return listing_out(_scope(request), group, q, cursor, limit)
 
 
 @router.post("/sites/{site_id}/contacts/", response={201: dict})
 def add(request, site_id: str, payload: ContactIn):
-    row = contacts.add_contact(_scope(request), payload.model_dump())
-    return 201, _list_row(row)
+    return 201, add_out(_scope(request), payload.model_dump())
 
 
 @router.get("/sites/{site_id}/contacts/{contact_id}/")
 def open_one(request, site_id: str, contact_id: str):
-    scope = _scope(request)
-    row = contacts.open_contact(scope, contact_id)
-    if row is None:
-        raise _not_found()
-    return {**row, "mobile_masked": mask_mobile(row["mobile"]),
-            "main_group": contact_main_group.main_group(scope, row["mobile"])}
+    return open_out(_scope(request), contact_id)
 
 
 @router.patch("/sites/{site_id}/contacts/{contact_id}/")
 def edit(request, site_id: str, contact_id: str, payload: ContactPatch):
-    data = payload.model_dump(exclude_unset=True)
-    code = data.pop("main_group", None)
-    for name in ("first_name", "mobile"):
-        if name in data and data[name] is None:
-            raise ApiError(
-                "invalid_request", "Some values are missing or invalid.",
-                fields={name: ["Enter a value."]},
-            )
-    if "last_name" in data and data["last_name"] is None:
-        data["last_name"] = ""
-    scope = _scope(request)
-    invite = None
-    if code is not None:
-        contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
-        if contact is None:
-            raise _not_found()
-        invite = contact_main_group.validate(scope, contact.mobile, code)
-    with transaction.atomic():
-        row = contacts.edit_contact(scope, contact_id, data, partial=True, require_first_on_edit=True)
-        if row is None:
-            raise _not_found()
-        if invite is not None:
-            contact_main_group.apply(scope.site, invite.pk, code)
-    return _list_row(row)
+    return edit_out(_scope(request), contact_id, payload.model_dump(exclude_unset=True))
 
 
 @router.get("/sites/{site_id}/contacts/{contact_id}/main-group/")
 def get_main_group(request, site_id: str, contact_id: str):
-    """The main-group block of one contact, or null. No audit entry (the detail read audits; this is read on select)."""
-    scope = _scope(request)
-    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
-    if contact is None:
-        raise _not_found()
-    return {"main_group": contact_main_group.main_group(scope, contact.mobile)}
+    return main_group_out(_scope(request), contact_id)
 
 
 @router.delete("/sites/{site_id}/contacts/{contact_id}/", response={204: None})
 def remove(request, site_id: str, contact_id: str):
-    if contacts.delete_contact(_scope(request), contact_id) is None:
-        raise _not_found()
+    remove_out(_scope(request), contact_id)
     return 204, None

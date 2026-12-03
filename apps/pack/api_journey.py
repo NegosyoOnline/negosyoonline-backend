@@ -32,15 +32,24 @@ router = Router(tags=["pack-journey"], auth=pack_site)
 
 @router.get("/sites/{site_id}/pack/journey/")
 def journey(request, site_id: str, period: str = read.DEFAULT_PERIOD):
-    if period not in read.PERIODS:
-        raise ApiError("invalid_period", "Period must be 7d, 30d or all.", status=422)
-    return read.journey(request.pack_site, period)
+    return journey_out(request.pack_site, period)
 
 
 @router.get("/sites/{site_id}/pack/journey/prospects/")
 def prospect_list(request, site_id: str, stage: str = "", q: str = "", page: str = "1"):
+    return prospect_list_out(request.pack_site, stage, q, page)
+
+
+# The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_prospects.py).
+def journey_out(site, period):
+    if period not in read.PERIODS:
+        raise ApiError("invalid_period", "Period must be 7d, 30d or all.", status=422)
+    return read.journey(site, period)
+
+
+def prospect_list_out(site, stage, q, page):
     if stage and stage not in people.STAGES:
         raise ApiError("invalid_stage", "Stage is not one of the listed stages.", status=422)
     if not page.isascii() or not page.isdigit() or int(page) < 1:
         raise ApiError("invalid_page", "Page must be a whole number from 1.", status=422)
-    return people.prospects(request.pack_site, stage=stage, q=q[:120], page=int(page))
+    return people.prospects(site, stage=stage, q=q[:120], page=int(page))

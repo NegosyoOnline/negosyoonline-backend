@@ -69,7 +69,7 @@ def _count(site, account, kind, picked, member=None):
     return len(chosen), left
 
 
-def create(site, account, data, now=None, member=None):
+def create(site, account, data, now=None, member=None, via=""):
     """Schedule a batch. Returns (the batch dict, created). `data`: text, audience, scheduled_at,
     idempotency_key, groups, contacts. With `member` (a distributor) the batch is theirs, like `store_bulk.confirm`."""
     now = now or _now()
@@ -92,7 +92,7 @@ def create(site, account, data, now=None, member=None):
                 request_id=key, text=full, audience=kind, picked=picked,
                 size=size, left_out=left, state=StoreBulkBatch.SCHEDULED, scheduled_at=when,
             )
-            _audit(batch, "store_bulk_scheduled", size=size, audience=kind, left_out=left)
+            _audit(batch, "store_bulk_scheduled", via=via, size=size, audience=kind, left_out=left)
     except IntegrityError:
         again = StoreBulkBatch.objects.filter(site=site, request_id=key).first()
         if again:
@@ -112,7 +112,7 @@ def _started():
     return ApiError("already_started", "That text has already started or was cancelled, so it cannot be changed.", status=409)
 
 
-def edit(site, account, public_id, data, now=None, member=None):
+def edit(site, account, public_id, data, now=None, member=None, via=""):
     """Change a scheduled batch (any of text, audience, groups, contacts, scheduled_at), same checks."""
     now = now or _now()
     with transaction.atomic():
@@ -132,11 +132,11 @@ def edit(site, account, public_id, data, now=None, member=None):
             batch.picked = _picked(kind, data.get("groups", old.get("groups")), data.get("contacts", old.get("contacts")))
         batch.size, batch.left_out = _count(site, account, batch.audience, batch.picked, member)
         batch.save(update_fields=["text", "scheduled_at", "audience", "picked", "size", "left_out"])
-        _audit(batch, "store_bulk_schedule_edited", actor=account, size=batch.size, audience=batch.audience, left_out=batch.left_out)
+        _audit(batch, "store_bulk_schedule_edited", actor=account, via=via, size=batch.size, audience=batch.audience, left_out=batch.left_out)
     return batch_out(batch)
 
 
-def cancel(site, account, public_id, now=None, member=None):
+def cancel(site, account, public_id, now=None, member=None, via=""):
     """Cancel a scheduled batch. A second cancel answers the same."""
     now = now or _now()
     with transaction.atomic():
@@ -148,7 +148,7 @@ def cancel(site, account, public_id, now=None, member=None):
         batch.state, batch.end_reason, batch.stopped_at = StoreBulkBatch.CANCELLED, "cancelled", now
         batch.save(update_fields=["state", "end_reason", "stopped_at"])
         batch.refresh_from_db()
-        _audit(batch, "store_bulk_schedule_cancelled", actor=account, size=batch.size)
+        _audit(batch, "store_bulk_schedule_cancelled", actor=account, via=via, size=batch.size)
     return batch_out(batch)
 
 
