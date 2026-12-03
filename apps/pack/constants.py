@@ -56,6 +56,27 @@ CURRENCY = "PHP"
 PAYMENT_METHOD = "direct"  # bank or e-wallet transfer with proof; never COD
 XENDIT = "xendit"  # a Xendit hosted invoice, the site's own key (Coach Ed, 2026-11-18)
 METHODS = (PAYMENT_METHOD, XENDIT)
+CARD_LABEL, EWALLET_LABEL, NOT_RECORDED_LABEL = "Credit / Debit Card", "E-Wallet", "Card / E-wallet (not recorded)"
+# Xendit's payment_channel for an e-wallet -> the name the Subscriber reads.
+EWALLET_NAMES = {"GCASH": "GCash", "PAYMAYA": "Maya", "MAYA": "Maya", "GRABPAY": "GrabPay", "SHOPEEPAY": "ShopeePay"}
+CARD_METHODS = ("CREDIT_CARD", "DEBIT_CARD", "CARD", "CARDS")
+
+
+def payment_channel_label(order):
+    """Where a paid Xendit order was paid from (Coach Ed, 2026-12-03, XENDIT-CHANNEL-SHOWN); "" for a direct order."""
+    if order.payment_method != XENDIT:
+        return ""
+    method, channel = order.xendit_paid_method, order.xendit_paid_channel
+    if not method:
+        return NOT_RECORDED_LABEL if order.payment_status == VERIFIED else ""
+    if method in CARD_METHODS:
+        return CARD_LABEL
+    if method == "EWALLET":
+        name = EWALLET_NAMES.get(channel) or channel.replace("_", " ").title()
+        return f"{EWALLET_LABEL} \u00b7 {name}" if name else EWALLET_LABEL
+    return method.replace("_", " ").title()
+
+
 METHOD_LABELS = {PAYMENT_METHOD: "Bank or e-wallet transfer", XENDIT: "Credit / Debit Card / GCash / Maya"}
 MAX_AMOUNT_CENTAVOS = 9999999  # PHP 99,999.99
 

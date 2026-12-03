@@ -119,6 +119,7 @@ def row(order):
         "id": order.public_id, "order_number": order.order_number, "buyer_name": order.buyer_name,
         "mobile_masked": mask("mobile", order.contact_mobile), "method": order.payment_method,
         "payment_method_label": C.METHOD_LABELS.get(order.payment_method, ""),
+        "payment_channel_label": C.payment_channel_label(order),
         "paid_at": order.paid_at.isoformat() if order.paid_at else None,
         "payment_status": order.payment_status, "created_at": order.created_at.isoformat(),
         "state_version": order.state_version, "price_centavos": order.price_centavos,
