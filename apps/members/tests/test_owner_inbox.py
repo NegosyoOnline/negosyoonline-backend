@@ -13,6 +13,7 @@ from apps.inquiries.models import (
 )
 from apps.inquiries.tests.base import REPLY_TEXT, WC_REF, make_stored
 from apps.inquiries.tests.test_comments import COMMENT, CommentsTestCase
+from apps.inbox.models import Contact
 from apps.inquiries.tests.test_sms_inbox import make_member
 from apps.members import retention as member_retention, sessions
 from apps.members.models import Member
@@ -270,6 +271,26 @@ class WriteTests(OwnerInboxCase):
                                 idempotency_key="key-compose-4").status_code, 404)
         self.assertEqual(self.o(f"inquiries/conversations/{ref}/").json(), self.dash_get(f"inquiries/conversations/{ref}/").json())
 
+    @override_settings(STORE_CONTACTS_ENABLED=True)
+    def test_compose_refuses_another_sites_member_and_contacts_that_are_not_the_stores(self):
+        ben_site, _ = self.ben()
+        ben_member = make_member(ben_site, mobile="+639170000777", name="Ben's member")
+        ben_contact = Contact.objects.create(owner_kind="site", site=ben_site, first_name="Bo", mobile="+639170000778",
+                                             created_by_account=ben_site.account)
+        own_member_contact = Contact.objects.create(owner_kind="member", site=self.site, member=self.owner,
+                                                    first_name="Mel", mobile="+639170000779")
+        mine = Contact.objects.create(owner_kind="site", site=self.site, first_name="Ana", mobile="+639170000780",
+                                      created_by_account=self.site.account)
+        for n, fields in enumerate([{"member_id": ben_member.public_id}, {"contact_id": ben_contact.public_id},
+                                    {"contact_id": own_member_contact.public_id}]):
+            with self.subTest(fields=fields):
+                refused = self.o("inquiries/sms/compose/", text="Hello", idempotency_key=f"key-refuse-{n}", **fields)
+                self.assertEqual(refused.status_code, 404, refused.content)
+        self.assertFalse(InquiryConversation.objects.filter(site=ben_site).exclude(external_id=BEN_REF).exists())
+        self.assertFalse(InquiryReply.objects.filter(idempotency_key__startswith="key-refuse-").exists())
+        ok = self.o("inquiries/sms/compose/", contact_id=mine.public_id, text="Hello", idempotency_key="key-refuse-ok")
+        self.assertEqual(ok.status_code, 200, ok.content)  # the control: the store's own contact is sendable
+
 
 class CommentTests(OwnerInboxCase):
     def test_the_comment_reads_are_the_dash_answers(self):
@@ -297,6 +318,17 @@ class CommentTests(OwnerInboxCase):
         self.assertEqual((again.status_code, again.json()["error"]["code"]), (409, "already_hidden"))
         twice = self.o(f"inquiries/comments/{c.ref}/hide/")
         self.assertEqual((twice.status_code, twice.json()["error"]["code"]), (409, "already_hidden"))
+
+    def test_another_sites_comment_is_never_reached(self):
+        ben_site, ben_token = self.ben()
+        c = self.comment()
+        InquiryComment.objects.filter(pk=c.pk).update(site=ben_site)  # now Ben's comment, not this store's
+        for tail, fields in [("", {}), ("read/", {}), ("hide/", {}), ("reply/", {"text": "Hi", "idempotency_key": "key-xsite-1"}),
+                             ("private-reply/", {"text": "Hi", "idempotency_key": "key-xsite-2"})]:
+            with self.subTest(tail=tail):
+                self.assertEqual(self.o(f"inquiries/comments/{c.ref}/{tail}", **fields).status_code, 404)
+        self.assertEqual(self.o("inquiries/comments/").json()["items"], [])
+        self.assertEqual(self.o(f"inquiries/comments/{c.ref}/", host=BEN_HOST, token=ben_token).status_code, 200)
 
 
 class IsolationTests(OwnerInboxCase):
