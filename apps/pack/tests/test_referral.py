@@ -183,14 +183,14 @@ class MarkRegisteredUsernameTests(RegistrationBase):
         reg.member.refresh_from_db()
         self.assertEqual(reg.member.referral_username, "mariasantos90")
 
-    def test_the_alternate_when_the_desired_is_held_in_the_site(self):
+    def test_a_held_desired_name_is_not_swapped_for_the_alternate(self):  # z8uq9mph5q: exact name or blank
         reg = self.in_registration()
         holder = Member.objects.create(
             site=self.site, full_name="Holder", mobile="+639170009999", email="h@buyer.test",
             referral_username="MariaSantos90")
         self.assertEqual(self.mark(reg).status_code, 200)
         reg.member.refresh_from_db()
-        self.assertEqual(reg.member.referral_username, "msantos1990")
+        self.assertEqual(reg.member.referral_username, "")
         holder.refresh_from_db()
         self.assertEqual(holder.referral_username, "MariaSantos90")
 
