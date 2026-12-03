@@ -83,13 +83,54 @@ def _choice(value, allowed, field):
 @router.get("/sites/{site_id}/inquiries/comments/status/")
 def status(request, site_id: str):
     hit("inq-comment-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
-    return comments.status_out(request.inquiry_site)
+    return status_out(request.inquiry_site)
 
 
 @router.get("/sites/{site_id}/inquiries/comments/")
 def comment_list(request, site_id: str, scope: str | None = None, answered: str | None = None,
                  unread: str | None = None, q: str | None = None, cursor: str | None = None):
     hit("inq-comment-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
+    return list_out(request.inquiry_site, scope, answered, unread, q, cursor)
+
+
+@router.get("/sites/{site_id}/inquiries/comments/{ref}/")
+def comment_detail(request, site_id: str, ref: str):
+    hit("inq-comment-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
+    return detail_out(request.inquiry_site, ref)
+
+
+@router.post("/sites/{site_id}/inquiries/comments/{ref}/read/")
+def comment_read(request, site_id: str, ref: str):
+    hit("inq-mark", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
+    return read_out(request.inquiry_site, ref)
+
+
+@router.post("/sites/{site_id}/inquiries/comments/{ref}/reply/")
+def comment_reply(request, site_id: str, ref: str, payload: ReplyIn):
+    hit("inq-reply", request.account.pk, limit=api_owner.REPLY_LIMIT, window=api_owner.WINDOW)
+    return reply_out(request.inquiry_site, request.account, ref, payload)
+
+
+@router.post("/sites/{site_id}/inquiries/comments/{ref}/private-reply/")
+def comment_private_reply(request, site_id: str, ref: str, payload: ReplyIn):
+    hit("inq-reply", request.account.pk, limit=api_owner.REPLY_LIMIT, window=api_owner.WINDOW)
+    return private_reply_out(request.inquiry_site, request.account, ref, payload)
+
+
+@router.post("/sites/{site_id}/inquiries/comments/{ref}/hide/")
+def comment_hide(request, site_id: str, ref: str):
+    hit("inq-reply", request.account.pk, limit=api_owner.REPLY_LIMIT, window=api_owner.WINDOW)
+    return hide_out(request.inquiry_site, request.account, ref)
+
+
+# The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_inbox.py).
+# The throttle and the sign-in step stay with each router. `payload` has text and idempotency_key.
+
+def status_out(site):
+    return comments.status_out(site)
+
+
+def list_out(site, scope, answered, unread, q, cursor):
     scope = _choice(scope or "all", ("all", "post", "ad"), "scope")
     answered = _choice(answered or "all", ("all", "answered", "unanswered"), "answered")
     unread = _choice(unread or "", ("", "1", "0"), "unread")
@@ -102,7 +143,6 @@ def comment_list(request, site_id: str, scope: str | None = None, answered: str 
     if cursor and not comments.CURSOR_RE.match(cursor):
         message = "That cursor does not look right."
         raise ApiError("invalid_cursor", message, status=422, fields={"cursor": [message]})
-    site = request.inquiry_site
     items, next_cursor = comments.list_items(
         site, scope=scope, answered=answered, unread=None if not unread else unread == "1",
         query=query, cursor=cursor or None,
@@ -110,33 +150,23 @@ def comment_list(request, site_id: str, scope: str | None = None, answered: str 
     return {"items": items, "next_cursor": next_cursor, "unread_total": comments.unread_count(site)}
 
 
-@router.get("/sites/{site_id}/inquiries/comments/{ref}/")
-def comment_detail(request, site_id: str, ref: str):
-    hit("inq-comment-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
-    return _done(lambda: comments.detail(request.inquiry_site, ref))
+def detail_out(site, ref):
+    return _done(lambda: comments.detail(site, ref))
 
 
-@router.post("/sites/{site_id}/inquiries/comments/{ref}/read/")
-def comment_read(request, site_id: str, ref: str):
-    hit("inq-mark", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
-    return _done(lambda: comments.mark_read(request.inquiry_site, ref))
+def read_out(site, ref):
+    return _done(lambda: comments.mark_read(site, ref))
 
 
-@router.post("/sites/{site_id}/inquiries/comments/{ref}/reply/")
-def comment_reply(request, site_id: str, ref: str, payload: ReplyIn):
-    hit("inq-reply", request.account.pk, limit=api_owner.REPLY_LIMIT, window=api_owner.WINDOW)
+def reply_out(site, account, ref, payload):
     text = _text(payload, comments.MAX_PUBLIC)
-    return _done(lambda: comments.public_reply(request.inquiry_site, request.account, ref, text, payload.idempotency_key))
+    return _done(lambda: comments.public_reply(site, account, ref, text, payload.idempotency_key))
 
 
-@router.post("/sites/{site_id}/inquiries/comments/{ref}/private-reply/")
-def comment_private_reply(request, site_id: str, ref: str, payload: ReplyIn):
-    hit("inq-reply", request.account.pk, limit=api_owner.REPLY_LIMIT, window=api_owner.WINDOW)
+def private_reply_out(site, account, ref, payload):
     text = _text(payload, comments.MAX_PRIVATE)
-    return _done(lambda: comments.private_reply(request.inquiry_site, request.account, ref, text, payload.idempotency_key))
+    return _done(lambda: comments.private_reply(site, account, ref, text, payload.idempotency_key))
 
 
-@router.post("/sites/{site_id}/inquiries/comments/{ref}/hide/")
-def comment_hide(request, site_id: str, ref: str):
-    hit("inq-reply", request.account.pk, limit=api_owner.REPLY_LIMIT, window=api_owner.WINDOW)
-    return _done(lambda: comments.hide(request.inquiry_site, request.account, ref))
+def hide_out(site, account, ref):
+    return _done(lambda: comments.hide(site, account, ref))

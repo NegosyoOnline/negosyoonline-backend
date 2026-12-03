@@ -1,0 +1,230 @@
+"""The store owner's Inbox in the Santé Dashboard (ClickUp z8uq9mpu7f, S3), mounted under
+/storefront/v1/member/owner/ next to the S0 owner router and the S1 Orders routes.
+
+Each route is a working route of the dash Inbox (apps/inquiries/api_owner.py, api_comments.py and the member
+search of apps/members/api_owner.py) with the `sites/{site_id}/` part left out, called with POST because the member
+session token travels in the body: the dash query parameters and JSON fields are body fields next to
+{host, token, visitor_ip}. The answers are the dash's own (the same functions build them).
+
+    inquiries/conversations/                  {stored_cursor?, q?, status?, unread?, answered?, channel?}
+    inquiries/unread/                         {channel?}
+    inquiries/conversations/{ref}/            the thread
+    inquiries/conversations/{ref}/reply/      {text, idempotency_key}
+    inquiries/conversations/{ref}/close|reopen|read/
+    inquiries/channels/                       the dash's GET (read only; the PUT is a setting and stays on the dash)
+    inquiries/sms/status/ | inquiries/sms/compose/
+    inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
+    members/                                  {q?}  the plain member search of the New text picker
+
+Not here: the live stream (the Santé Dashboard polls), Messenger connection, comment rules, channel settings and
+the bulk and scheduled texts. The gate is the S0 owner check (404 for anything else), then the dash's own switches
+(404 while off) and its Billing-only rule (403 `billing_only`). Writes run as the site's Account, which is all the
+dash records for an Inbox reply (the author is the Account; there is no label column). A distributor's
+conversations are never reached: the shared functions keep them out as the dash does. Every answer is
+Cache-Control: no-store (the surface wrapper sets it).
+"""
+from django.conf import settings
+from ninja import Router
+
+from apps.common.errors import ApiError
+from apps.common.throttle import hit
+from apps.inquiries import api_comments as comment_routes, api_owner as inbox, messenger
+from apps.inquiries.switch import comment_tables_exist, comments_on, inquiries_on, tables_exist
+
+from . import api_owner as member_routes
+from .api_owner_orders import Gate, need
+from .api_owner_store import OwnerIn
+
+router = Router()
+
+
+def _inbox_on():
+    return inquiries_on() and tables_exist()
+
+
+def _comments_on():
+    return comments_on() and messenger.configured() and comment_tables_exist()
+
+
+def _members_on():
+    return settings.MEMBERS_ENABLED
+
+
+def _throttle(g, scope, limit):
+    """The dash bucket for this route, keyed by the site's Account as the dash keys it."""
+    hit(scope, g.account.pk, limit=limit, window=inbox.WINDOW)
+
+
+# --- Conversations ----------------------------------------------------------------------------
+
+class ListIn(OwnerIn):
+    stored_cursor: str | None = None
+    q: str | None = None
+    status: str | None = None
+    unread: str | None = None
+    answered: str | None = None
+    channel: str | None = None
+
+
+class UnreadIn(OwnerIn):
+    channel: str | None = None
+
+
+class ReplyIn(OwnerIn):
+    text: str | None = None
+    idempotency_key: str | None = None
+
+
+@router.post("/inquiries/conversations/")
+def conversations(request, body: ListIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.conversations_out(
+        g.site, body.stored_cursor, body.q, body.status, body.unread, body.answered, body.channel,
+    )
+
+
+@router.post("/inquiries/unread/")
+def unread(request, body: UnreadIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.unread_out(g.site, body.channel)
+
+
+@router.post("/inquiries/conversations/{ref}/")
+def conversation_thread(request, ref: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.thread_out(g.site, ref)
+
+
+@router.post("/inquiries/conversations/{ref}/reply/")
+def conversation_reply(request, ref: str, body: ReplyIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
+    need(text=body.text, idempotency_key=body.idempotency_key)
+    return inbox.reply_out(g.site, g.account, ref, body.text, body.idempotency_key)
+
+
+@router.post("/inquiries/conversations/{ref}/close/")
+def conversation_close(request, ref: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return inbox.status_out(g.site, ref, "closed")
+
+
+@router.post("/inquiries/conversations/{ref}/reopen/")
+def conversation_reopen(request, ref: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return inbox.status_out(g.site, ref, "open")
+
+
+@router.post("/inquiries/conversations/{ref}/read/")
+def conversation_read(request, ref: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-mark", inbox.READ_LIMIT)
+    return inbox.read_out(g.site, ref)
+
+
+@router.post("/inquiries/channels/")
+def channels(request, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.channels_read(g.site)
+
+
+# --- Texts with the store's members -----------------------------------------------------------
+
+class ComposeIn(OwnerIn):
+    member_id: str | None = None
+    contact_id: str | None = None
+    text: str | None = None
+    idempotency_key: str | None = None
+
+
+@router.post("/inquiries/sms/status/")
+def sms_status(request, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.sms_status_out(g.site)
+
+
+@router.post("/inquiries/sms/compose/")
+def sms_compose(request, body: ComposeIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
+    need(text=body.text, idempotency_key=body.idempotency_key)
+    return inbox.sms_compose_out(g.site, g.account, body)
+
+
+class MembersIn(OwnerIn):
+    q: str = ""
+
+
+@router.post("/members/")
+def members_search(request, body: MembersIn):
+    g = Gate(body, _members_on)
+    hit(member_routes.SEARCH_LIMIT[0], g.account.pk, limit=member_routes.SEARCH_LIMIT[1],
+        window=member_routes.SEARCH_LIMIT[2])
+    return member_routes.search_out(g.site, body.q)
+
+
+# --- Facebook comments ------------------------------------------------------------------------
+
+class CommentListIn(OwnerIn):
+    scope: str | None = None
+    answered: str | None = None
+    unread: str | None = None
+    q: str | None = None
+    cursor: str | None = None
+
+
+def _comment_gate(body, scope, limit):
+    g = Gate(body, _comments_on)
+    _throttle(g, scope, limit)
+    return g
+
+
+@router.post("/inquiries/comments/status/")
+def comments_status(request, body: OwnerIn):
+    g = _comment_gate(body, "inq-comment-read", inbox.READ_LIMIT)
+    return comment_routes.status_out(g.site)
+
+
+@router.post("/inquiries/comments/")
+def comments_list(request, body: CommentListIn):
+    g = _comment_gate(body, "inq-comment-read", inbox.READ_LIMIT)
+    return comment_routes.list_out(g.site, body.scope, body.answered, body.unread, body.q, body.cursor)
+
+
+@router.post("/inquiries/comments/{ref}/")
+def comment_detail(request, ref: str, body: OwnerIn):
+    g = _comment_gate(body, "inq-comment-read", inbox.READ_LIMIT)
+    return comment_routes.detail_out(g.site, ref)
+
+
+@router.post("/inquiries/comments/{ref}/read/")
+def comment_read(request, ref: str, body: OwnerIn):
+    g = _comment_gate(body, "inq-mark", inbox.READ_LIMIT)
+    return comment_routes.read_out(g.site, ref)
+
+
+@router.post("/inquiries/comments/{ref}/reply/")
+def comment_reply(request, ref: str, body: ReplyIn):
+    g = _comment_gate(body, "inq-reply", inbox.REPLY_LIMIT)
+    need(text=body.text, idempotency_key=body.idempotency_key)
+    return comment_routes.reply_out(g.site, g.account, ref, body)
+
+
+@router.post("/inquiries/comments/{ref}/private-reply/")
+def comment_private_reply(request, ref: str, body: ReplyIn):
+    g = _comment_gate(body, "inq-reply", inbox.REPLY_LIMIT)
+    need(text=body.text, idempotency_key=body.idempotency_key)
+    return comment_routes.private_reply_out(g.site, g.account, ref, body)
+
+
+@router.post("/inquiries/comments/{ref}/hide/")
+def comment_hide(request, ref: str, body: OwnerIn):
+    g = _comment_gate(body, "inq-reply", inbox.REPLY_LIMIT)
+    return comment_routes.hide_out(g.site, g.account, ref)
