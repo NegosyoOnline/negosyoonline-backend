@@ -33,6 +33,7 @@ from apps.domains.storefront_api import router as domains_storefront_router
 from apps.inquiries.api_member_sms import router as member_sms_router
 from apps.inquiries.api_storefront import router as inquiries_storefront_router
 from apps.members.api import router as members_router
+from apps.members.api_account import router as member_account_router
 from apps.members.api_content import router as member_content_router
 from apps.members.api_orders import router as member_orders_router
 from apps.members.api_partnership import router as member_partnership_router
@@ -57,6 +58,7 @@ api = NinjaAPI(
 )
 register_error_handlers(api)
 api.add_router("/member/", members_router)
+api.add_router("/member/", member_account_router)  # Account settings (apps/members/api_account.py)
 api.add_router("/member/", member_content_router)  # notices and the bell (apps/members/api_content.py)
 api.add_router("/member/", member_orders_router)  # the Orders log (apps/members/api_orders.py)
 api.add_router("/member/", member_partnership_router)  # Partner HQ referrals (apps/members/api_partnership.py)

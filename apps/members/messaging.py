@@ -80,6 +80,8 @@ EMAIL_TEXTS = {  # purpose -> (subject, first line, closing line)
                      _IGNORE),
     "current_proof": _CHANGE,
     "replacement_proof": _CHANGE,
+    "alt_email": ("Confirm your alternative email for {name}",
+                  "Your confirmation code is {code}. It expires in 10 minutes.", _IGNORE),
     "onboarding": ("Confirm your email for {name}", "Your email confirmation code is {code}. It expires in 10 minutes.",
                    _IGNORE),
     "cod_confirmation": ("Your {name} order confirmation code", "Your order confirmation code is {code}. "
@@ -184,3 +186,24 @@ def send_contact_notice(site, audit, *, kind, prior_verified, field=None, hold_e
             send_store_email(site, to=address, category=category, subject=subject, body=email_body)
         except (EmailNotSent, ValueError):
             logger.warning("member contact notice email not sent, site %s", site.public_id)
+
+
+ALT_EMAIL_NOTICE = {
+    "added": "An alternative email was added to your account.",
+    "changed": "The alternative email on your account was changed.",
+    "removed": "The alternative email was removed from your account.",
+}
+
+
+def send_alt_email_notice(site, member, kind):
+    """To the member's verified email, when there is one: the alternative email was added, changed or
+    removed. It names no address and carries no code or link. A failed notice is logged, never raised:
+    the change is already committed."""
+    if member.email_state != "verified":
+        return
+    try:
+        send_store_email(site, to=member.email, category="member_alt_email_changed",
+                         subject=f"Your {store_name(site)} account was updated",
+                         body=f"{ALT_EMAIL_NOTICE[kind]} If this was not you, contact the store right away.")
+    except (EmailNotSent, ValueError):
+        logger.warning("member alt email notice not sent, site %s", site.public_id)

@@ -90,7 +90,8 @@ class DisposalTests(MembersDisposalTestCase):
     def test_the_audit_entry_names_the_fields_and_never_a_value(self):
         self.dispose()
         entry = OperatorAuditEntry.objects.get(action="account_disposed")
-        self.assertEqual(entry.detail["blanked"]["members"], ["full_name", "mobile", "email", "delivery_address", "referral_username"])
+        self.assertEqual(entry.detail["blanked"]["members"], ["full_name", "mobile", "email", "delivery_address", "referral_username",
+                                                                  "gender", "birth_date", "alt_email", "avatar_key"])
         self.assertEqual(entry.detail["counts"]["members"], 1)
         text = json.dumps(entry.detail)
         for value in (NAME, EMAIL, MOBILE, "203.0.113.9"):
@@ -122,7 +123,7 @@ class ExportTests(MembersDisposalTestCase):
             "site": self.site.public_id, "id": self.member.public_id, "full_name": NAME,
             "mobile": MOBILE, "mobile_verified_at": None, "email": EMAIL,
             "email_verified_at": None, "delivery_address": {"line": "12 Rizal St", "city": "Cebu"},
-            "referral_username": "", "source": "onboarding",
+            "referral_username": "", "gender": "", "birth_date": None, "alt_email": "", "source": "onboarding",
             "created_at": self.member.created_at.isoformat(),
         }])
         self.assertNotIn(THEIR_EMAIL, json.dumps(data))

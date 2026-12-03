@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.billing.tests.base import make_live_subscription
 from apps.common import private_files
 from apps.members.models import (
-    ImmutableRecordError as MemberImmutable, Member, MemberAddressEvent, MemberContactAudit,
+    ImmutableRecordError as MemberImmutable, Member, MemberAddressEvent, MemberContactAudit, MemberLegalAcceptance,
     MemberNotification, MemberOrderLog, MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold,
     MemberSession,
 )
@@ -45,6 +45,7 @@ HANDLED = {
     "meta_ads.MetaOrderContext", "pack.SanteRegistrationEvent", "pack.PackRegisteredNotice",
     "members.MemberSession", "members.MemberOtpChallenge", "members.MemberRecoveryCheck",
     "members.MemberContactAudit", "members.MemberAddressEvent", "members.MemberSecurityHold",
+    "members.MemberLegalAcceptance",
     "members.MemberNotification", "members.MemberOrderLog", "pack.PackOrder", "pack.PackBuyerNotice",
     "training.LessonProgress", "shop.ShopOrder",
 }
@@ -140,6 +141,7 @@ class DeleteTestOrderTests(TestCase):
         )
         MemberAddressEvent.objects.create(site=site, member=member, old={}, new={"city": "Naga"})
         MemberNotification.objects.create(site=site, member=member, kind="notice", title="Hi")
+        MemberLegalAcceptance.objects.create(site=site, member=member, document="terms", version="1")
         MemberOrderLog.objects.create(
             site=site, member=member, order_number="PH-1", ordered_on=now.date(), customer_first_name="Ana",
             city="Manila", payment="cod", total_centavos=10000, status="for_approval",
