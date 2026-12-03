@@ -18,8 +18,8 @@ from apps.common.pagination import DEFAULT_LIMIT, page
 from apps.common.throttle import hit
 from django.http import HttpResponse
 
-from apps.sites import onboarding, seal, services, subdomains, templates
-from apps.sites.models import Site, Subdomain
+from apps.sites import custom_hosts, onboarding, seal, services, subdomains, templates
+from apps.sites.models import Site, SiteCustomHost, Subdomain
 
 router = Router(tags=["sites"], auth=signed_in)
 
@@ -65,6 +65,7 @@ class SiteOut(Schema):
     display_name: str
     subdomain: str
     host: str | None
+    store_host: str | None = None
     business_name: str
     contact_email: str
     contact_mobile: str
@@ -164,16 +165,29 @@ def _subdomain_of(site):
     return ""
 
 
+def _store_host(site):
+    """The site's active custom host, from the prefetched rows when there are any, else the domain claim's."""
+    if custom_hosts._table_ready():
+        for row in site.custom_hosts.all():
+            if row.state == SiteCustomHost.State.ACTIVE:
+                return row.host
+    from apps.domains import hosts as domain_hosts
+
+    return domain_hosts.canonical_host(site) or None
+
+
 def site_out(site):
     subdomain = _subdomain_of(site)
     parent = settings.SITE_PARENT_HOST
+    managed = f"{subdomain}.{parent}" if parent and subdomain else None
     return {
         "id": site.public_id,
         "template": site.template,
         "template_label": templates.TEMPLATES.get(site.template, site.template),
         "display_name": site.display_name,
         "subdomain": subdomain,
-        "host": f"{subdomain}.{parent}" if parent and subdomain else None,
+        "host": managed,
+        "store_host": _store_host(site) or managed,  # where the store answers: its active custom host, else `host`
         "business_name": site.business_profile.business_name,
         "contact_email": site.contact_email,
         "contact_mobile": site.contact_mobile,
@@ -198,7 +212,7 @@ def site_list(request, limit: int = DEFAULT_LIMIT, cursor: str | None = None):
     mine = (
         Site.objects.filter(account=request.account, deleted_at__isnull=True)
         .select_related("business_profile")
-        .prefetch_related("subdomains")
+        .prefetch_related("subdomains", "custom_hosts")
     )
     items, next_cursor = page(mine, limit=limit, cursor=cursor, prefix="site")
     return {"items": [site_out(site) for site in items], "next_cursor": next_cursor}

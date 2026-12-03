@@ -103,8 +103,8 @@ def _shipping_on():
         raise ApiError("not_found", "Not found.", status=404)
 
 
-def _limit(request, scope):
-    hit(scope[0], request.account.pk, limit=scope[1], window=scope[2])
+def _limit(account, scope):
+    hit(scope[0], account.pk, limit=scope[1], window=scope[2])
 
 
 def _order(site, order_id):
@@ -182,30 +182,30 @@ def detail(order):
     }
 
 
-@router.get("/sites/{site_id}/pack/orders/")
-def orders_list(request, site_id: str, filter: str = "all"):
+# The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py):
+# `account` is the Subscriber's Account, `actor_label` the audit label that replaces its email there.
+
+def list_orders(site, filter="all"):
     orders = (
         owner_visible(PackOrder.objects.select_related("member"))
-        .filter(site=request.pack_site, **FILTERS.get(filter, {}))
+        .filter(site=site, **FILTERS.get(filter, {}))
         .order_by("-created_at", "-pk")[:LIST_MAX]
     )
     return {"orders": [row(o) for o in orders]}
 
 
-@router.get("/sites/{site_id}/pack/orders/{order_id}/")
-def order_detail(request, site_id: str, order_id: str):
-    return detail(_order(request.pack_site, order_id))
+def order_out(site, order_id):
+    return detail(_order(site, order_id))
 
 
-@router.get("/sites/{site_id}/pack/orders/{order_id}/proofs/{proof_id}/")
-def order_proof(request, site_id: str, order_id: str, proof_id: str):
+def proof_file(account, site, order_id, proof_id):
     """The file itself, to the Subscriber it belongs to only. The submission is found first, under
     this site and this order, so no file is read for another id."""
-    order = _order(request.pack_site, order_id)
+    order = _order(site, order_id)
     sub = order.submissions.filter(public_id=proof_id).first()
     if sub is None:
         raise ApiError("not_found", "Not found.", status=404, event="object_not_found", reason="missing")
-    _limit(request, LINK_LIMIT)
+    _limit(account, LINK_LIMIT)
     response = HttpResponse(private_files.read(sub.file_key), content_type=sub.content_type)
     response["Cache-Control"] = "private, no-store"
     response["X-Content-Type-Options"] = "nosniff"
@@ -213,61 +213,97 @@ def order_proof(request, site_id: str, order_id: str, proof_id: str):
     return response
 
 
+def approve_order(account, site, order_id, state_version, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.approve(account, site, order.pk, state_version=state_version, actor_label=actor_label)
+    return detail(_order(site, order_id))
+
+
+def reject_order(account, site, order_id, state_version, reason_code, other_text, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.reject(
+        account, site, order.pk, state_version=state_version, reason_code=reason_code,
+        other_text=other_text, actor_label=actor_label,
+    )
+    return detail(_order(site, order_id))
+
+
+def ship_order(account, site, order_id, payload, actor_label=None):
+    _shipping_on()
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    fulfillment.record_shipment(
+        account, site, order.pk, state_version=payload.state_version,
+        courier=payload.courier, courier_other_name=payload.courier_other_name,
+        tracking_number=payload.tracking_number, shipped_on=payload.shipped_on, actor_label=actor_label,
+    )
+    return detail(_order(site, order_id))
+
+
+def correct_order_shipment(account, site, order_id, payload, actor_label=None):
+    _shipping_on()
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    fulfillment.correct_shipment(
+        account, site, order.pk, state_version=payload.state_version,
+        courier=payload.courier, courier_other_name=payload.courier_other_name,
+        tracking_number=payload.tracking_number, shipped_on=payload.shipped_on, actor_label=actor_label,
+    )
+    return detail(_order(site, order_id))
+
+
+def deliver_order(account, site, order_id, state_version, delivered_on, actor_label=None):
+    _shipping_on()
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    fulfillment.confirm_delivery(
+        account, site, order.pk, state_version=state_version, delivered_on=delivered_on, actor_label=actor_label,
+    )
+    return detail(_order(site, order_id))
+
+
+@router.get("/sites/{site_id}/pack/orders/")
+def orders_list(request, site_id: str, filter: str = "all"):
+    return list_orders(request.pack_site, filter)
+
+
+@router.get("/sites/{site_id}/pack/orders/{order_id}/")
+def order_detail(request, site_id: str, order_id: str):
+    return order_out(request.pack_site, order_id)
+
+
+@router.get("/sites/{site_id}/pack/orders/{order_id}/proofs/{proof_id}/")
+def order_proof(request, site_id: str, order_id: str, proof_id: str):
+    return proof_file(request.account, request.pack_site, order_id, proof_id)
+
+
 @router.post("/sites/{site_id}/pack/orders/{order_id}/approve/")
 def order_approve(request, site_id: str, order_id: str, payload: VersionIn):
-    _limit(request, WRITE_LIMIT)
-    order = _order(request.pack_site, order_id)
-    review.approve(request.account, request.pack_site, order.pk, state_version=payload.state_version)
-    return detail(_order(request.pack_site, order_id))
+    return approve_order(request.account, request.pack_site, order_id, payload.state_version)
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/reject/")
 def order_reject(request, site_id: str, order_id: str, payload: RejectIn):
-    _limit(request, WRITE_LIMIT)
-    order = _order(request.pack_site, order_id)
-    review.reject(
-        request.account, request.pack_site, order.pk, state_version=payload.state_version,
-        reason_code=payload.reason_code, other_text=payload.other_text,
+    return reject_order(
+        request.account, request.pack_site, order_id, payload.state_version, payload.reason_code, payload.other_text,
     )
-    return detail(_order(request.pack_site, order_id))
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/shipment/")
 def order_ship(request, site_id: str, order_id: str, payload: ShipmentIn):
-    _shipping_on()
-    _limit(request, WRITE_LIMIT)
-    order = _order(request.pack_site, order_id)
-    fulfillment.record_shipment(
-        request.account, request.pack_site, order.pk, state_version=payload.state_version,
-        courier=payload.courier, courier_other_name=payload.courier_other_name,
-        tracking_number=payload.tracking_number, shipped_on=payload.shipped_on,
-    )
-    return detail(_order(request.pack_site, order_id))
+    return ship_order(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/shipment/correct/")
 def order_correct_shipment(request, site_id: str, order_id: str, payload: ShipmentIn):
-    _shipping_on()
-    _limit(request, WRITE_LIMIT)
-    order = _order(request.pack_site, order_id)
-    fulfillment.correct_shipment(
-        request.account, request.pack_site, order.pk, state_version=payload.state_version,
-        courier=payload.courier, courier_other_name=payload.courier_other_name,
-        tracking_number=payload.tracking_number, shipped_on=payload.shipped_on,
-    )
-    return detail(_order(request.pack_site, order_id))
+    return correct_order_shipment(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")
 def order_deliver(request, site_id: str, order_id: str, payload: DeliveryIn):
-    _shipping_on()
-    _limit(request, WRITE_LIMIT)
-    order = _order(request.pack_site, order_id)
-    fulfillment.confirm_delivery(
-        request.account, request.pack_site, order.pk, state_version=payload.state_version,
-        delivered_on=payload.delivered_on,
-    )
-    return detail(_order(request.pack_site, order_id))
+    return deliver_order(request.account, request.pack_site, order_id, payload.state_version, payload.delivered_on)
 
 
 # --- The Subscriber's Santé registration work (ClickUp z8uq9meyqj) -----------------------------
@@ -344,32 +380,43 @@ def _registration(site, member_id):
     return reg
 
 
-@router.get("/sites/{site_id}/pack/registrations/")
-def registrations_list(request, site_id: str, filter: str = "to_register"):
+def list_registrations(site, filter="to_register"):
     rows = (
         SanteRegistration.objects.select_related("member", "pack_order", "registered_notice")
-        .filter(site=request.pack_site, status__in=REG_FILTERS.get(filter, REG_FILTERS["to_register"]))
+        .filter(site=site, status__in=REG_FILTERS.get(filter, REG_FILTERS["to_register"]))
         .order_by("-status_entered_at", "-pk")[:LIST_MAX]
     )
     return {"registrations": [registration_row(r) for r in rows]}
 
 
+def start_registration(account, site, member_id, state_version, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    registration.start(
+        review.subscriber_actor(account, actor_label), site, member_id, state_version=state_version,
+    )
+    return registration_row(_registration(site, member_id))
+
+
+def finish_registration(account, site, member_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    registration.mark_registered(
+        review.subscriber_actor(account, actor_label), site, member_id,
+        state_version=payload.state_version, sante_member_id=payload.sante_member_id,
+        assigned_username=payload.assigned_username,
+    )
+    return registration_row(_registration(site, member_id))
+
+
+@router.get("/sites/{site_id}/pack/registrations/")
+def registrations_list(request, site_id: str, filter: str = "to_register"):
+    return list_registrations(request.pack_site, filter)
+
+
 @router.post("/sites/{site_id}/pack/registrations/{member_id}/start/")
 def registration_start(request, site_id: str, member_id: str, payload: StartIn):
-    _limit(request, WRITE_LIMIT)
-    registration.start(
-        review.subscriber_actor(request.account), request.pack_site, member_id,
-        state_version=payload.state_version,
-    )
-    return registration_row(_registration(request.pack_site, member_id))
+    return start_registration(request.account, request.pack_site, member_id, payload.state_version)
 
 
 @router.post("/sites/{site_id}/pack/registrations/{member_id}/registered/")
 def registration_registered(request, site_id: str, member_id: str, payload: RegisteredIn):
-    _limit(request, WRITE_LIMIT)
-    registration.mark_registered(
-        review.subscriber_actor(request.account), request.pack_site, member_id,
-        state_version=payload.state_version, sante_member_id=payload.sante_member_id,
-        assigned_username=payload.assigned_username,
-    )
-    return registration_row(_registration(request.pack_site, member_id))
+    return finish_registration(request.account, request.pack_site, member_id, payload)

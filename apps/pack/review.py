@@ -12,8 +12,9 @@ from apps.pack import constants as C, notices, proofs, registration
 from apps.pack.models import PackOrder, PackProofDecision
 
 
-def subscriber_actor(account):
-    return ("subscriber", account.pk, account.email)
+def subscriber_actor(account, actor_label=None):
+    """The audit actor. `actor_label` replaces the account email for the owner's Santé Dashboard calls."""
+    return ("subscriber", account.pk, actor_label or account.email)
 
 
 def _lock(site, order_id, state_version):
@@ -46,8 +47,8 @@ def _auto_groups(order):
         auto_groups.member_changed(order.member)
 
 
-def approve(account, site, order_id, *, state_version):
-    kind, ref, label = subscriber_actor(account)
+def approve(account, site, order_id, *, state_version, actor_label=None):
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         sub = _latest(order)
@@ -83,9 +84,9 @@ def clean_reason(reason_code, other_text):
     return text
 
 
-def reject(account, site, order_id, *, state_version, reason_code, other_text=""):
+def reject(account, site, order_id, *, state_version, reason_code, other_text="", actor_label=None):
     text = clean_reason(reason_code, other_text)
-    kind, ref, label = subscriber_actor(account)
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         sub = _latest(order)

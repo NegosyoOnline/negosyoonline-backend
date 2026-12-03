@@ -80,8 +80,8 @@ class DeliverIn(VersionIn):
     delivered_on: date | None = None
 
 
-def _limit(request, scope):
-    hit(scope[0], request.account.pk, limit=scope[1], window=scope[2])
+def _limit(account, scope):
+    hit(scope[0], account.pk, limit=scope[1], window=scope[2])
 
 
 def _order(site, order_id):
@@ -159,29 +159,29 @@ def detail(order):
     }
 
 
-@router.get("/sites/{site_id}/shop/orders/")
-def orders_list(request, site_id: str, filter: str = "all"):
+# The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py):
+# `account` is the Subscriber's Account, `actor_label` the audit label that replaces its email there.
+
+def list_orders(site, filter="all"):
     orders = (
-        ShopOrder.objects.select_related("member").filter(site=request.shop_site, **FILTERS.get(filter, {}))
+        ShopOrder.objects.select_related("member").filter(site=site, **FILTERS.get(filter, {}))
         .order_by("-created_at", "-pk")[:C.OWNER_LIST_MAX]
     )
     return {"orders": [row(o) for o in orders]}
 
 
-@router.get("/sites/{site_id}/shop/orders/{order_id}/")
-def order_detail(request, site_id: str, order_id: str):
-    return detail(_order(request.shop_site, order_id))
+def order_out(site, order_id):
+    return detail(_order(site, order_id))
 
 
-@router.get("/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/")
-def order_proof(request, site_id: str, order_id: str, proof_id: str):
+def proof_file(account, site, order_id, proof_id):
     """The file itself, to the Subscriber it belongs to only. The proof is found first, under
     this site and this order, so no file is read for another id."""
-    order = _order(request.shop_site, order_id)
+    order = _order(site, order_id)
     proof = getattr(order, "proof", None) if hasattr(order, "proof") else None
     if proof is None or proof.public_id != proof_id or not proof.file_key:
         raise ApiError("not_found", "Not found.", status=404)
-    _limit(request, C.OWNER_LINK_LIMIT)
+    _limit(account, C.OWNER_LINK_LIMIT)
     response = HttpResponse(private_files.read(proof.file_key), content_type=proof.content_type)
     response["Cache-Control"] = "private, no-store"
     response["X-Content-Type-Options"] = "nosniff"
@@ -189,44 +189,75 @@ def order_proof(request, site_id: str, order_id: str, proof_id: str):
     return response
 
 
+def confirm_order(account, site, order_id, state_version, actor_label=None):
+    _limit(account, C.OWNER_WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.confirm_receipt(account, site, order.pk, state_version=state_version, actor_label=actor_label)
+    return detail(_order(site, order_id))
+
+
+def cancel_order(account, site, order_id, state_version, note, actor_label=None):
+    _limit(account, C.OWNER_WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.cancel(account, site, order.pk, state_version=state_version, note=note, actor_label=actor_label)
+    return detail(_order(site, order_id))
+
+
+def ship_order(account, site, order_id, state_version, courier, tracking_no, shipped_on, actor_label=None):
+    _limit(account, C.OWNER_WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.ship(
+        account, site, order.pk, state_version=state_version, courier=courier, tracking_no=tracking_no,
+        shipped_on=shipped_on, actor_label=actor_label,
+    )
+    return detail(_order(site, order_id))
+
+
+def deliver_order(account, site, order_id, state_version, delivered_on, actor_label=None):
+    _limit(account, C.OWNER_WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.deliver(
+        account, site, order.pk, state_version=state_version, delivered_on=delivered_on, actor_label=actor_label,
+    )
+    return detail(_order(site, order_id))
+
+
+@router.get("/sites/{site_id}/shop/orders/")
+def orders_list(request, site_id: str, filter: str = "all"):
+    return list_orders(request.shop_site, filter)
+
+
+@router.get("/sites/{site_id}/shop/orders/{order_id}/")
+def order_detail(request, site_id: str, order_id: str):
+    return order_out(request.shop_site, order_id)
+
+
+@router.get("/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/")
+def order_proof(request, site_id: str, order_id: str, proof_id: str):
+    return proof_file(request.account, request.shop_site, order_id, proof_id)
+
+
 @router.post("/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/")
 def order_confirm(request, site_id: str, order_id: str, payload: VersionIn):
-    _limit(request, C.OWNER_WRITE_LIMIT)
-    order = _order(request.shop_site, order_id)
-    review.confirm_receipt(request.account, request.shop_site, order.pk, state_version=payload.state_version)
-    return detail(_order(request.shop_site, order_id))
+    return confirm_order(request.account, request.shop_site, order_id, payload.state_version)
 
 
 @router.post("/sites/{site_id}/shop/orders/{order_id}/cancel/")
 def order_cancel(request, site_id: str, order_id: str, payload: CancelIn):
-    _limit(request, C.OWNER_WRITE_LIMIT)
-    order = _order(request.shop_site, order_id)
-    review.cancel(
-        request.account, request.shop_site, order.pk, state_version=payload.state_version, note=payload.note
-    )
-    return detail(_order(request.shop_site, order_id))
+    return cancel_order(request.account, request.shop_site, order_id, payload.state_version, payload.note)
 
 
 @router.post("/sites/{site_id}/shop/orders/{order_id}/ship/")
 def order_ship(request, site_id: str, order_id: str, payload: ShipIn):
-    _limit(request, C.OWNER_WRITE_LIMIT)
-    order = _order(request.shop_site, order_id)
-    review.ship(
-        request.account, request.shop_site, order.pk, state_version=payload.state_version,
-        courier=payload.courier, tracking_no=payload.tracking_no, shipped_on=payload.shipped_on,
+    return ship_order(
+        request.account, request.shop_site, order_id, payload.state_version, payload.courier,
+        payload.tracking_no, payload.shipped_on,
     )
-    return detail(_order(request.shop_site, order_id))
 
 
 @router.post("/sites/{site_id}/shop/orders/{order_id}/deliver/")
 def order_deliver(request, site_id: str, order_id: str, payload: DeliverIn):
-    _limit(request, C.OWNER_WRITE_LIMIT)
-    order = _order(request.shop_site, order_id)
-    review.deliver(
-        request.account, request.shop_site, order.pk, state_version=payload.state_version,
-        delivered_on=payload.delivered_on,
-    )
-    return detail(_order(request.shop_site, order_id))
+    return deliver_order(request.account, request.shop_site, order_id, payload.state_version, payload.delivered_on)
 
 
 @router.get("/sites/{site_id}/shop/reviews/")
@@ -236,11 +267,11 @@ def reviews_list(request, site_id: str, product: str = "", hidden: bool | None =
 
 @router.post("/sites/{site_id}/shop/reviews/{review_id}/hide/")
 def review_hide(request, site_id: str, review_id: str):
-    _limit(request, C.OWNER_WRITE_LIMIT)
+    _limit(request.account, C.OWNER_WRITE_LIMIT)
     return product_reviews.owner_out(product_reviews.set_hidden(request.shop_site, review_id, True))
 
 
 @router.post("/sites/{site_id}/shop/reviews/{review_id}/show/")
 def review_show(request, site_id: str, review_id: str):
-    _limit(request, C.OWNER_WRITE_LIMIT)
+    _limit(request.account, C.OWNER_WRITE_LIMIT)
     return product_reviews.owner_out(product_reviews.set_hidden(request.shop_site, review_id, False))

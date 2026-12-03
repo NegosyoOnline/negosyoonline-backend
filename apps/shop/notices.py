@@ -40,12 +40,12 @@ CANCELLED = (
 )
 NEW_ORDER = (
     "New order {no} for {store}",
-    "{who} placed order {no} on {store} (total {total}). Review it in your NegosyoOnline Dashboard "
+    "{who} placed order {no} on {store} (total {total}). Review it in your Santé Dashboard "
     "under Orders.",
 )
 REVIEW = (
     "Payment proof to review: {no}",
-    "{who} sent a payment proof for order {no} on {store}. Review it in your NegosyoOnline Dashboard "
+    "{who} sent a payment proof for order {no} on {store}. Review it in your Santé Dashboard "
     "under Orders.",
 )
 

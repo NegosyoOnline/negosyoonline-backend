@@ -61,9 +61,9 @@ def _snapshot(order):
 
 
 def record_shipment(account, site, order_id, *, state_version, courier, tracking_number,
-                    courier_other_name="", shipped_on=None):
+                    courier_other_name="", shipped_on=None, actor_label=None):
     data = _clean(courier, courier_other_name, tracking_number, shipped_on)
-    kind, ref, label = subscriber_actor(account)
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.payment_status != C.VERIFIED:
@@ -83,8 +83,8 @@ def record_shipment(account, site, order_id, *, state_version, courier, tracking
 
 
 def correct_shipment(account, site, order_id, *, state_version, courier, tracking_number,
-                     courier_other_name="", shipped_on=None):
-    kind, ref, label = subscriber_actor(account)
+                     courier_other_name="", shipped_on=None, actor_label=None):
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.delivery_confirmed_at is not None:
@@ -103,8 +103,8 @@ def correct_shipment(account, site, order_id, *, state_version, courier, trackin
     return order
 
 
-def confirm_delivery(account, site, order_id, *, state_version, delivered_on=None):
-    kind, ref, label = subscriber_actor(account)
+def confirm_delivery(account, site, order_id, *, state_version, delivered_on=None, actor_label=None):
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.shipment_recorded_at is None:
