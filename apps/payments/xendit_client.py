@@ -34,6 +34,8 @@ class InvoiceState:
     amount: Decimal | None
     currency: str
     paid_at: datetime | None = None  # Xendit's own payment time (UTC, aware); None when absent
+    payment_method: str = ""  # Xendit's payment_method, stripped, upper case, 32 characters at most
+    payment_channel: str = ""  # Xendit's payment_channel, the same
 
 
 class _Connection(http.client.HTTPSConnection):
@@ -148,10 +150,15 @@ def parse_paid_at(value):
         return None
 
 
+def _label(value):
+    return value.strip().upper()[:32] if isinstance(value, str) else ""
+
+
 def parse_invoice(doc):
     amount = doc.get("paid_amount") if doc.get("paid_amount") is not None else doc.get("amount")
     return InvoiceState(
         external_id=str(doc.get("external_id") or "")[:64], invoice_id=str(doc.get("id") or "")[:64],
         status=str(doc.get("status") or "").upper()[:16], amount=_money(amount),
         currency=str(doc.get("currency") or "").upper()[:3], paid_at=parse_paid_at(doc.get("paid_at")),
+        payment_method=_label(doc.get("payment_method")), payment_channel=_label(doc.get("payment_channel")),
     )

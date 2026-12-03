@@ -200,6 +200,8 @@ def apply_state(site, state, *, now=None):
             order.add_event(C.EVENT_XENDIT_SUPERSEDED, new={"invoice_id": state.invoice_id, "second_invoice": True})
             _problem(order, "second_invoice")
             return "superseded", order.pk
+        if paid_like and not (order.xendit_paid_method and order.xendit_paid_channel):
+            _fill_channel(order, state)  # a later event of the paid invoice may carry what the first lacked
         return ("duplicate_state" if paid_like else "ignored"), order.pk
     if state.status == "EXPIRED":
         if order.payment_status == C.AWAITING_XENDIT and not other_invoice:
@@ -255,7 +257,10 @@ def apply_state(site, state, *, now=None):
     order.verified_at = now
     order.xendit_invoice_id = state.invoice_id or order.xendit_invoice_id  # the paying invoice id
     order.benefits_active_at = order.benefits_active_at or now
-    _save(order, ["payment_status", "paid_at", "verified_at", "xendit_invoice_id", "benefits_active_at"])
+    order.xendit_paid_method = state.payment_method
+    order.xendit_paid_channel = state.payment_channel
+    _save(order, ["payment_status", "paid_at", "verified_at", "xendit_invoice_id", "benefits_active_at",
+                  "xendit_paid_method", "xendit_paid_channel"])
     order.add_event(C.EVENT_XENDIT_PAID, new={"invoice_id": state.invoice_id})
     registration.activate(order, now)  # T1: the registration starts when the payment is confirmed
     registration.on_payment_verified(order)  # T8
@@ -265,6 +270,17 @@ def apply_state(site, state, *, now=None):
 
         auto_groups.member_changed(order.member)
     return "applied", order.pk
+
+
+def _fill_channel(order, state):
+    """Fill a paid order's method and channel only where they are empty; a stored value is never overwritten."""
+    fields = []
+    for field, value in (("xendit_paid_method", state.payment_method), ("xendit_paid_channel", state.payment_channel)):
+        if value and not getattr(order, field):
+            setattr(order, field, value)
+            fields.append(field)
+    if fields:
+        _save(order, fields)
 
 
 def _hold_for_review(order, detail):

@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.members.models import MemberSession
 from apps.meta_ads.models import MetaDelivery, MetaSettings
 from apps.pack.models import CheckoutToken, PackOrder, PackProofSubmission, SanteRegistration
+from apps.pack.owner_visible import owner_visible
 
 PERIODS = {"7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
 DEFAULT_PERIOD = "30d"
@@ -66,7 +67,7 @@ def stages(site, since):
 
 def recent_orders(site, since):
     orders = list(
-        _in_period(PackOrder.objects.filter(site=site), "created_at", since).order_by("-created_at", "-pk")[:RECENT_MAX]
+        _in_period(owner_visible(PackOrder.objects.filter(site=site)), "created_at", since).order_by("-created_at", "-pk")[:RECENT_MAX]
     )
     statuses = dict(
         SanteRegistration.objects.filter(site=site, pack_order__in=orders).values_list("pack_order_id", "status")
