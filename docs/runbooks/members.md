@@ -23,6 +23,8 @@ All are `POST`, JSON, `Authorization: Bearer <STOREFRONT_SERVER_SECRET>`, answer
 | `member/me/` | `host`, `token` | `{"member"}`; 401 `member_session_invalid` |
 | `member/signout/` | `host`, `token` | `{"status": "signed_out"}`, also for a token that is already gone |
 
+Account settings (z8uq9mpgyw, `apps/members/api_account.py`, logic in `account_settings.py`), all `POST` with `host`, `token`, `visitor_ip`: `member/account/` (extended with profile, alt email, `has_avatar`, `setup`, `legal`, `address`), `account/profile/` (`full_name`, `gender`, `birth_date`), `account/avatar/` (multipart `image`, JPEG/PNG/WebP up to 5 MB, re-encoded to a square JPEG in the private store, key `member-avatars/<site>/<member>/...`), `account/avatar/read/`, `account/avatar/delete/`, `account/alt-email/send|verify|remove/` (OTP to the new address, purpose `alt_email`), `account/legal/accept/` (`document` terms or privacy, `version` = the policy set's `POLICY_VERSION`). Needs migration `members.0010`.
+
 An unknown host, a host that is not a served Santé site, and the switch off all answer `404 {"error": {"code": "not_found", "message": "Not found."}}`.
 
 ## Subscriber recovery routes (ClickUp z8uq9mek5y)

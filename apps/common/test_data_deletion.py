@@ -4,9 +4,10 @@ bypass of the append-only guards, and the member-side cleanup. Used by managemen
 from django.conf import settings
 from django.db.models import Q
 
+from apps.common import private_files
 from apps.members.models import (
-    DistributorInvite, Member, MemberAddressEvent, MemberContactAudit, MemberNotification, MemberOrderLog,
-    MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
+    DistributorInvite, Member, MemberAddressEvent, MemberContactAudit, MemberLegalAcceptance, MemberNotification,
+    MemberOrderLog, MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
 )
 from apps.pack.models import PackBuyerNotice, PackOrder, SanteRegistration
 from apps.shop.models import ShopOrder
@@ -75,6 +76,7 @@ def delete_member(member):
         claimed_member=None, claimed_at=None,
     )
     counts.update(_distributor_sms_rows(member))
+    private_files.discard(member.avatar_key)  # the member's picture (Account settings, z8uq9mpgyw)
     for name, queryset in [
         ("member_security_holds", MemberSecurityHold.objects.filter(Q(member=member) | Q(audit__in=audits))),
         ("member_contact_audits", audits),
@@ -84,6 +86,7 @@ def delete_member(member):
         ("member_notifications", MemberNotification.objects.filter(**by_member)),
         ("member_order_logs", MemberOrderLog.objects.filter(**by_member)),
         ("member_address_events", MemberAddressEvent.objects.filter(**by_member)),
+        ("member_legal_acceptances", MemberLegalAcceptance.objects.filter(**by_member)),
         ("pack_buyer_notices", PackBuyerNotice.objects.filter(**by_member)),
         ("lesson_progress", LessonProgress.objects.filter(**by_member)),
     ]:

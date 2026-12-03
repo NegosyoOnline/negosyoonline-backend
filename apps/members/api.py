@@ -283,7 +283,7 @@ def signout(request, body: SessionIn):
 #    change_mobile, change_email). Every call carries {host, token} (the member session) and, where a
 #    code is sent or checked, `visitor_ip`. The raw session token is the binding of every code.
 
-from apps.members import contact_change, contacts, holds  # noqa: E402
+from apps.members import account_settings, contact_change, contacts, holds  # noqa: E402
 
 
 class AccountIn(Schema):
@@ -305,12 +305,27 @@ class AccountOut(Schema):
     email_state: str
     default_channel: str
     hold_banner: str
+    # the Account settings page (apps/members/account_settings.py)
+    full_name: str
+    gender: str
+    birth_date: str | None
+    alt_email_masked: str
+    alt_email_verified: bool
+    has_avatar: bool
+    membership_type: str
+    member_since: str
+    sante_member_id: str | None
+    setup: dict
+    legal: dict
+    address: dict
 
 
 @router.post("/account/", response=AccountOut)
 def account(request, body: AccountIn):
-    member = _session(_site(body.host), body.token).member
+    site = _site(body.host)
+    member = _session(site, body.token).member
     return {
+        **account_settings.snapshot(site, member), "address": _address_read(member),
         "member_name": member.full_name, "mobile_masked": contacts.mask("mobile", member.mobile),
         "mobile_state": member.mobile_state, "email_masked": contacts.mask("email", member.email),
         "email_state": member.email_state, "default_channel": services.default_channel(member),
@@ -480,10 +495,14 @@ class AddressReadOut(Schema):
 def read_address(request, body: AddressReadIn):
     """The member's own address for the dashboard form: the one the checkout quote uses (saved
     address, else the latest Membership Package order's), plus whether a recovery hold locks edits."""
-    from apps.shop.quote import home_address  # lazy: shop imports members
-
     site = _site(body.host)
     member = _session(site, body.member_token).member
+    return _address_read(member)
+
+
+def _address_read(member):
+    from apps.shop.quote import home_address  # lazy: shop imports members
+
     address = home_address(member)[0] or {}
     return {
         "home_address": {k: address[k] for k in services.ADDRESS_KEYS if k in address},
