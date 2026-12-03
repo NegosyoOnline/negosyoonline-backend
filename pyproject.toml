@@ -16,4 +16,5 @@ dependencies = [
     "boto3>=1.40,<2",
     "uvicorn[standard]>=0.54,<0.55",
     "uvicorn-worker>=0.4,<0.5",
+    "pillow>=13,<14",
 ]
