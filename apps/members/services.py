@@ -353,7 +353,7 @@ _ADD_FIELD_ERRORS = {  # a refused category of distributor_import.clean, as the 
 }
 
 
-def add_distributor(site, data, actor):
+def add_distributor(site, data, actor, via=""):
     """Owner adds one distributor to the list. data: username, mobile, first_name, last_name, type, rank,
     sponsor_username, diamond_username (all text; blank type is a distributor). ApiError 400 invalid_request with field
     errors. Audit holds the invite public_id only."""
@@ -388,11 +388,11 @@ def add_distributor(site, data, actor):
             site=site, username=got["username"], mobile=got["mobile"], full_name=got["full_name"], rank=got["rank"],
             membership_type=got["type"] or DISTRIBUTOR_TYPE, sponsor_username=got["sponsor"], diamond_username=got["diamond"])
         audit.record(actor, "members_distributor_added", target_type="site", target_id=site.public_id,
-                     detail={"invite": invite.public_id})
+                     detail={"invite": invite.public_id, **({"via": via} if via else {})})
     return invite
 
 
-def import_distributors(site, text, actor, shown=200):
+def import_distributors(site, text, actor, shown=200, via=""):
     """Owner uploads a CSV (the file's text) in one atomic call. Returns {counts: {new, updated, unchanged, refused},
     refused: [{line, reason}] (the first `shown`), refused_count}. Audit holds the counts only."""
     from apps.members import distributor_import as di
@@ -410,5 +410,5 @@ def import_distributors(site, text, actor, shown=200):
         answer = {"new": counts["new"], "updated": counts["updated"], "unchanged": counts["unchanged"],
                   "refused": len(refused)}
         audit.record(actor, "members_distributors_imported", target_type="site", target_id=site.public_id,
-                     detail={"counts": answer, "rows": len(rows)})
+                     detail={"counts": answer, "rows": len(rows), **({"via": via} if via else {})})
     return {"counts": answer, "refused": [{"line": n, "reason": r} for n, r in refused[:shown]]}

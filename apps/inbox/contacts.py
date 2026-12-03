@@ -76,6 +76,7 @@ class ContactScope:
     max_contacts: int | None = None  # None: no cap (HQ and stores alike; kept for the status answer)
     nameless: bool = False  # a CSV line may be a number alone (a store's)
     member: object = None  # the distributor member of a "member" scope (DISTRIBUTOR-SMS)
+    via: str = ""  # a site scope reached from the owner's Santé Dashboard: the audit label, added to each entry
 
     @property
     def is_site(self):
@@ -109,15 +110,18 @@ class ContactScope:
         if not self.is_site:
             return False
         fields = dict(detail or {})
+        if self.via:
+            fields["via"] = self.via
         if target_id:
             fields["target"] = target_id
         record_event(self.actor, STORE_EVENTS[action], site=self.site.public_id, **fields)
         return True
 
 
-def site_scope(account, site):
+def site_scope(account, site, via=""):
     """What a store owner's account may reach on `site`, or None while the store-contacts switch
-    is off or the tables are not there. The caller has already found the site as the account's."""
+    is off or the tables are not there. The caller has already found the site as the account's.
+    `via` is the audit label of the Santé Dashboard (the owner's own calls there), "" on the dash."""
     if not store_contacts_on():
         return None
     return ContactScope(
@@ -128,6 +132,7 @@ def site_scope(account, site):
         owner_kind="site",
         site=site,
         nameless=True,
+        via=via,
     )
 
 

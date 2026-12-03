@@ -181,6 +181,31 @@ def conversations(request, site_id: str, stored_cursor: str | None = None, q: st
                   status: str | None = None, unread: str | None = None,
                   answered: str | None = None, channel: str | None = None):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return conversations_out(request.inquiry_site, stored_cursor, q, status, unread, answered, channel)
+
+
+@router.get("/sites/{site_id}/inquiries/unread/")
+def unread(request, site_id: str, channel: str | None = None):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return unread_out(request.inquiry_site, channel)
+
+
+@router.get("/sites/{site_id}/inquiries/conversations/{ref}/")
+def conversation_thread(request, site_id: str, ref: str):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return thread_out(request.inquiry_site, ref)
+
+
+@router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply/")
+def conversation_reply(request, site_id: str, ref: str, payload: ReplyIn):
+    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return reply_out(request.inquiry_site, request.account, ref, payload.text, payload.idempotency_key)
+
+
+# The work of each working route, shared with the owner's Santé Dashboard (apps/members/api_owner_inbox.py).
+# The throttle and the sign-in step stay with each router.
+
+def conversations_out(site, stored_cursor, q, status, unread, answered, channel):
     if stored_cursor and not stored.STORED_CURSOR_RE.match(stored_cursor):
         raise _invalid("stored_cursor", "That cursor does not look right.")
     query = None
@@ -201,7 +226,6 @@ def conversations(request, site_id: str, stored_cursor: str | None = None, q: st
     channel = _channel(channel)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
-    site = request.inquiry_site
     items, next_cursor = stored.list_items(site, after=stored_cursor or None, query=query, status=status or None,
                                            unread=None if not unread else unread == "1",
                                            answered=None if answered in (None, "", "all") else answered == "answered",
@@ -210,37 +234,31 @@ def conversations(request, site_id: str, stored_cursor: str | None = None, q: st
             "unread_total": stored.unread_count(site, channel=channel)}
 
 
-@router.get("/sites/{site_id}/inquiries/unread/")
-def unread(request, site_id: str, channel: str | None = None):
-    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+def unread_out(site, channel):
     channel = _channel(channel)
-    return {"count": stored.unread_count(request.inquiry_site, channel=channel) if _stored_on() else 0}
+    return {"count": stored.unread_count(site, channel=channel) if _stored_on() else 0}
 
 
-@router.get("/sites/{site_id}/inquiries/conversations/{ref}/")
-def conversation_thread(request, site_id: str, ref: str):
-    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+def thread_out(site, ref):
     _check_ref(ref)
-    data = stored.thread(request.inquiry_site, ref) if stored.is_stored_ref(ref) and _stored_on() else None
+    data = stored.thread(site, ref) if stored.is_stored_ref(ref) and _stored_on() else None
     if data is None:
         raise _not_found()
     return data
 
 
-@router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply/")
-def conversation_reply(request, site_id: str, ref: str, payload: ReplyIn):
-    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+def reply_out(site, account, ref, text, idempotency_key):
     _check_ref(ref)
-    text = payload.text.strip()
+    text = text.strip()
     if not text:
         raise _invalid("text", "Write a reply first.")
     if len(text) > MAX_REPLY:
         raise _invalid("text", f"A reply is at most {MAX_REPLY} characters.")
-    if not KEY_RE.match(payload.idempotency_key):
+    if not KEY_RE.match(idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     if not stored.is_stored_ref(ref) or not _stored_on():
         raise _not_found()
-    code, data = stored.reply(request.inquiry_site, request.account, ref, text, payload.idempotency_key)
+    code, data = stored.reply(site, account, ref, text, idempotency_key)
     if code == stored.CLOSED_CODE:
         raise ApiError("closed", "This conversation is closed. Reopen it to reply.", status=409)
     if code == "idempotency_conflict":
@@ -260,21 +278,22 @@ def _need_sms():
 @router.post("/sites/{site_id}/inquiries/sms/compose/")
 def sms_compose(request, site_id: str, payload: ComposeIn):
     hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return sms_compose_out(request.inquiry_site, request.account, payload)
+
+
+def sms_compose_out(site, account, payload):
+    """`payload` has member_id, contact_id, text, idempotency_key (ComposeIn, or the owner's copy of it)."""
     _need_sms()
     if not KEY_RE.match(payload.idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     if (payload.member_id is None) == (payload.contact_id is None):
         raise _invalid("member_id", "Send either member_id or contact_id.")
     if payload.contact_id is not None:
-        code, data = sms_inbox.compose_contact(
-            request.inquiry_site, request.account, payload.contact_id, payload.text, payload.idempotency_key,
-        )
+        code, data = sms_inbox.compose_contact(site, account, payload.contact_id, payload.text, payload.idempotency_key)
     else:
         if not REF_RE.match(payload.member_id):
             raise _not_found()
-        code, data = sms_inbox.compose(
-            request.inquiry_site, request.account, payload.member_id, payload.text, payload.idempotency_key,
-        )
+        code, data = sms_inbox.compose(site, account, payload.member_id, payload.text, payload.idempotency_key)
     if code == "idempotency_conflict":
         raise ApiError("conflict", "That key was already used for another conversation.", status=409)
     if code != outcomes.OK:
@@ -285,8 +304,12 @@ def sms_compose(request, site_id: str, payload: ComposeIn):
 @router.get("/sites/{site_id}/inquiries/sms/status/")
 def sms_status(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return sms_status_out(request.inquiry_site)
+
+
+def sms_status_out(site):
     _need_sms()
-    return sms_inbox.status(request.inquiry_site)
+    return sms_inbox.status(site)
 
 
 # -- bulk text to the store's own members (STORE-BULK) ------------------------------------------
@@ -432,8 +455,12 @@ def _need_stored():
 @router.get("/sites/{site_id}/inquiries/channels/")
 def channels_detail(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return channels_read(request.inquiry_site)
+
+
+def channels_read(site):
     _need_stored()
-    return _channels_out(request.inquiry_site)
+    return _channels_out(site)
 
 
 @router.put("/sites/{site_id}/inquiries/channels/")
@@ -469,22 +496,28 @@ def _stored_change(code, data):
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/close/")
 def conversation_close(request, site_id: str, ref: str):
     hit("inq-status", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
-    _check_ref(ref)
-    _need_stored()
-    return _stored_change(*stored.set_status(request.inquiry_site, ref, "closed"))
+    return status_out(request.inquiry_site, ref, "closed")
 
 
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/reopen/")
 def conversation_reopen(request, site_id: str, ref: str):
     hit("inq-status", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
-    _check_ref(ref)
-    _need_stored()
-    return _stored_change(*stored.set_status(request.inquiry_site, ref, "open"))
+    return status_out(request.inquiry_site, ref, "open")
 
 
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/read/")
 def conversation_read(request, site_id: str, ref: str):
     hit("inq-mark", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return read_out(request.inquiry_site, ref)
+
+
+def status_out(site, ref, to):
     _check_ref(ref)
     _need_stored()
-    return _stored_change(*stored.mark_read(request.inquiry_site, ref))
+    return _stored_change(*stored.set_status(site, ref, to))
+
+
+def read_out(site, ref):
+    _check_ref(ref)
+    _need_stored()
+    return _stored_change(*stored.mark_read(site, ref))
