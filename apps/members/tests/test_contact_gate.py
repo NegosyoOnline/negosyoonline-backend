@@ -330,3 +330,31 @@ class RoutesAndIsolationTests(GateBase):
         self.assertEqual(sent.status_code, 200, sent.content)
         self.assertEqual(mail.outbox[-1].to, ["ben@buyer.test"])
         self.assertEqual(MemberOtpChallenge.objects.filter(site=self.other_site, member=self.member).count(), 0)
+
+
+class CooldownScopeTests(GateBase):
+    """Fix round 1, bug 2: the gate cooldown belongs to the kind and the destination, not the purpose alone."""
+
+    def test_a_gate_for_another_kind_and_destination_sends_a_fresh_code(self):
+        self.set_member(alt_email=ALT, alt_email_verified_at=timezone.now())
+        first = self.call("mobile", "gate/send").json()  # code to the main email
+        self.assertEqual((first["sent"], mail.outbox[-1].to), (True, ["maria@buyer.test"]))
+        second = self.call("email", "gate/send").json()  # code to the alt email, inside 3 minutes
+        self.assertEqual((second["sent"], second["step"]), (True, "gate_code"))
+        self.assertEqual((len(mail.outbox), mail.outbox[-1].to), (2, [ALT]))
+        done = self.call("email", "gate/verify", code=self.last_code())
+        self.assertEqual((done.status_code, done.json()["step"]), (200, "new_value"))
+
+    def test_the_same_kind_inside_three_minutes_is_still_held_back(self):
+        self.call("mobile", "gate/send")
+        again = self.call("mobile", "gate/send").json()
+        self.assertEqual((again["sent"], again["resend_after_seconds"] > 0), (False, True))
+        r = self.call("mobile", "gate/resend")
+        self.assertEqual((r.status_code, r.json()["error"]["retry_after"] > 0), (429, True))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_the_same_kind_to_a_different_destination_sends_again(self):
+        self.call("email", "gate/send")  # no alt: code by SMS to the mobile
+        self.set_member(alt_email=ALT, alt_email_verified_at=timezone.now())  # the order now picks the alt email
+        sent = self.call("email", "gate/send").json()
+        self.assertEqual((sent["sent"], sent["channel"], mail.outbox[-1].to), (True, "email", [ALT]))

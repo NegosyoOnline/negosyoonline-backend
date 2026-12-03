@@ -16,7 +16,12 @@ from apps.notifications.services import send_sms, sms_statuses
 
 logger = logging.getLogger(__name__)
 
-PURPOSES = {"signin": "member_signin_code", "onboarding": "member_mobile_verify", "claim": "member_claim_code"}
+PURPOSES = {
+    "signin": "member_signin_code", "onboarding": "member_mobile_verify", "claim": "member_claim_code",
+    # the Security check and the new-number code of the Contact & Security flows (z8uq9mpqx9)
+    "current_proof": "member_contact_code", "replacement_proof": "member_contact_code",
+    "alt_email_security": "member_contact_code",
+}
 PAUSED_REASONS = frozenset({"paused", "platform_limit"})
 FAILED_STATUSES = frozenset({"failed", "expired"})
 

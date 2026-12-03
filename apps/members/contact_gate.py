@@ -108,12 +108,14 @@ def gate_passed(site, member, session, raw, kind, now):
     return gate_target(member, kind) is None and signed_in_by_code(site, member, session, now)
 
 
-def _cooldown_left(site, member, raw, purpose, channel, now, target=None):
+def _cooldown_left(site, member, raw, purpose, channel, now, target=None, replacement_for=None):
     rows = MemberOtpChallenge.objects.filter(
         site=site, member=member, binding_hash=otp.binding_hash(raw), purpose=purpose, channel=channel,
         created_at__gt=now - COOLDOWN, created_at__lte=now).exclude(delivery__in=("failed", "held"))
     if target is not None:
         rows = rows.filter(target=target)
+    if replacement_for is not None:  # the mobile and email gates share a purpose: the cooldown belongs to the kind
+        rows = rows.filter(replacement_for=replacement_for)
     last = rows.order_by("-created_at", "-pk").first()
     if last is None:
         return 0
@@ -135,7 +137,7 @@ def gate_send(site, member, session, raw, kind, *, ip=None, resend=False, now=No
     channel, value = target
     purpose = GATE_PURPOSE[kind]
     masked = _mask_for(channel, value)
-    left = _cooldown_left(site, member, raw, purpose, channel, now)
+    left = _cooldown_left(site, member, raw, purpose, channel, now, target=value, replacement_for=GATE_FOR[kind])
     if left:
         if resend:
             raise _wait(left)
@@ -203,7 +205,7 @@ def new_send(site, member, session, raw, kind, *, raw_value, ip=None, now=None):
         raise ApiError("same_contact", problem, fields={"value": [problem]})
     channel = "sms" if kind == "mobile" else "email"
     purpose = NEW_PURPOSE[kind]
-    left = _cooldown_left(site, member, raw, purpose, channel, now, target=value)
+    left = _cooldown_left(site, member, raw, purpose, channel, now, target=value, replacement_for=NEW_FOR[kind])
     if left:
         raise _wait(left)
     otp.throttle_signed_in(member, ip)  # the in-use probe spends the member budget like a send
