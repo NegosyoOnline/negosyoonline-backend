@@ -10,7 +10,7 @@ from apps.sites.tests.api_base import OTHER_EMAIL, SitesApiTestCase
 from apps.sites.tests.base import make_site
 
 SITE_KEYS = {
-    "id", "template", "template_label", "display_name", "subdomain", "host", "business_name",
+    "id", "template", "template_label", "display_name", "subdomain", "host", "store_host", "business_name",
     "contact_email", "contact_mobile", "accent_color", "facebook_url",
     "instagram_url", "tiktok_url",
     "held", "created_at",
@@ -252,7 +252,7 @@ class ListTests(SitesApiTestCase):
         )
 
     def test_the_list_runs_a_fixed_number_of_queries(self):
-        with self.assertNumQueries(3):  # session, sites with their profile, subdomains
+        with self.assertNumQueries(4):  # session, sites with their profile, subdomains, custom hosts
             self.get("/v1/sites/")
 
 

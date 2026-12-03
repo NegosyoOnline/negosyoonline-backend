@@ -16,8 +16,9 @@ from apps.shop import constants as C, notices
 from apps.shop.models import ShopOrder
 
 
-def subscriber_actor(account):
-    return ("subscriber", account.pk, account.email)
+def subscriber_actor(account, actor_label=None):
+    """The audit actor. `actor_label` replaces the account email for the owner's Santé Dashboard calls."""
+    return ("subscriber", account.pk, actor_label or account.email)
 
 
 def _lock(site, order_id, state_version):
@@ -51,8 +52,8 @@ def _date(value, field):
     return value
 
 
-def confirm_receipt(account, site, order_id, *, state_version):
-    kind, ref, label = subscriber_actor(account)
+def confirm_receipt(account, site, order_id, *, state_version, actor_label=None):
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.payment_status != C.PENDING_REVIEW:
@@ -64,13 +65,13 @@ def confirm_receipt(account, site, order_id, *, state_version):
     return order
 
 
-def cancel(account, site, order_id, *, state_version, note):
+def cancel(account, site, order_id, *, state_version, note, actor_label=None):
     note = (note or "").strip()
     if not 1 <= len(note) <= C.NOTE_MAX:
         raise ApiError(
             "note_required", C.MSG_NOTE_REQUIRED, status=422, fields={"note": [C.MSG_NOTE_REQUIRED]}
         )
-    kind, ref, label = subscriber_actor(account)
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.payment_status != C.PENDING_REVIEW:  # only before the payment is confirmed
@@ -82,7 +83,7 @@ def cancel(account, site, order_id, *, state_version, note):
     return order
 
 
-def ship(account, site, order_id, *, state_version, courier, tracking_no="", shipped_on=None):
+def ship(account, site, order_id, *, state_version, courier, tracking_no="", shipped_on=None, actor_label=None):
     courier = " ".join((courier or "").split())
     tracking_no = (tracking_no or "").strip()
     if not 1 <= len(courier) <= C.COURIER_MAX:
@@ -94,7 +95,7 @@ def ship(account, site, order_id, *, state_version, courier, tracking_no="", shi
             "invalid_tracking", C.MSG_COURIER, status=422, fields={"tracking_no": ["Tracking number is too long."]}
         )
     shipped_on = _date(shipped_on, "shipped_on")
-    kind, ref, label = subscriber_actor(account)
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.payment_status != C.VERIFIED or order.shipped_on is not None:
@@ -106,9 +107,9 @@ def ship(account, site, order_id, *, state_version, courier, tracking_no="", shi
     return order
 
 
-def deliver(account, site, order_id, *, state_version, delivered_on=None):
+def deliver(account, site, order_id, *, state_version, delivered_on=None, actor_label=None):
     delivered_on = _date(delivered_on, "delivered_on")
-    kind, ref, label = subscriber_actor(account)
+    kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
         if order.shipped_on is None or order.delivered_on is not None:
