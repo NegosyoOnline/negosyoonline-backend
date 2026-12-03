@@ -50,6 +50,6 @@ site has no owner link or the owner is erased, in every mode.
 owner (a row that has since got another referrer is left alone). Rules to know:
 
 - It needs the owner link: after an unlink the owner is unknown, so it refuses. Revert before unlinking.
-- A row also logged by a later run is left to that later run: revert the newest run first.
+- Revert the newest run first: a row also logged by a later run is left to that later run, so reverting an older run first leaves those rows on the owner.
 - A revert does not delete log rows; reverting twice changes 0 rows the second time.
 - To redo after a revert, run `--apply` again (a new run id).
