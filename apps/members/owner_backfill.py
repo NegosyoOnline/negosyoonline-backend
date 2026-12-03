@@ -79,7 +79,7 @@ def apply(site_pk):
     run_id = str(uuid.uuid4())
     changed = {kind: [] for kind in KINDS}
     with transaction.atomic():
-        site = Site.objects.select_for_update().select_related("owner_member").get(pk=site_pk)
+        site = Site.objects.select_for_update(of=("self",)).select_related("owner_member").get(pk=site_pk)
         owner = owner_for(site)
         for kind, ids in _plan(site, owner).items():
             model, field = KINDS[kind]
@@ -99,7 +99,7 @@ def revert(site_pk, run_id):
     a later run. The log is append-only and is kept. Returns {kind: [ids]} reverted."""
     reverted = {kind: [] for kind in KINDS}
     with transaction.atomic():
-        site = Site.objects.select_for_update().select_related("owner_member").get(pk=site_pk)
+        site = Site.objects.select_for_update(of=("self",)).select_related("owner_member").get(pk=site_pk)
         owner = owner_link.owner_of(site)
         if owner is None:
             raise BackfillRefused("This site has no owner link, so rows cannot be matched to the owner; nothing was changed.")
