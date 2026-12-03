@@ -77,7 +77,11 @@ class EveryRouteRefusedTests(SurfaceTestCase):
         return count
 
     def assert_walk_reaches_routes(self):
-        self.assertGreater(self.served_answers(HOST), len(routes()) * 0.6)
+        # The owner routes of the Santé Dashboard (S0 onward) answer the plain 404 to every caller but the linked
+        # owner, so this walk, which has no owner session, cannot tell them from a closed route: the control
+        # counts the other routes. The refusal walk above still covers every route.
+        open_routes = [r for r in routes() if "/member/owner/" not in r[0]]
+        self.assertGreater(self.served_answers(HOST), len(open_routes) * 0.6)
 
     def test_the_walk_reaches_the_routes_on_a_trial(self):
         make_subscription()
