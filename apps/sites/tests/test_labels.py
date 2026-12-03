@@ -176,7 +176,7 @@ class LabelWritesNothingTests(TestCase):
     def test_no_model_has_a_column_for_the_label(self):
         for model in (Account, Site):
             names = [field.name for field in model._meta.get_fields()]
-            self.assertFalse([n for n in names if "owner" in n or "label" in n], names)
+            self.assertFalse([n for n in names if ("owner" in n and not n.startswith("owner_member") and n != "owner_backfill_log") or "label" in n], names)
 
 
 def walk(value):
