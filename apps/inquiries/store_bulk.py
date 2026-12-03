@@ -485,8 +485,11 @@ def batch_out(batch):
     }
 
 
-def _audit(batch, event, actor=None, **counts):
-    """The audit entry of a batch: its id and counts and a reason code, never the text or a number."""
+def _audit(batch, event, actor=None, via="", **counts):
+    """The audit entry of a batch: its id and counts and a reason code, never the text or a number.
+    `via` is the audit label of the Santé Dashboard (the owner's own calls there), "" on the dash."""
+    if via:
+        counts["via"] = via
     who = actor or batch.created_by
     if who is None:  # a distributor's batch: no audit table takes a member as its actor; the batch row is the record
         return
@@ -506,7 +509,7 @@ def make_recipients(batch, kind, chosen):
     )
 
 
-def confirm(site, account, data, member=None):
+def confirm(site, account, data, member=None, via=""):
     """Start a batch. Returns (the batch dict, created). `data`: text, audience,
     idempotency_key, confirm (true), expected_count (optional). With `member` (a distributor) the batch is
     theirs: their contacts only, their own active batch, their key scoped to them."""
@@ -539,7 +542,7 @@ def confirm(site, account, data, member=None):
                 audience=kind, picked=picked, size=len(chosen), left_out=left,
             )
             make_recipients(batch, kind, chosen)
-            _audit(batch, "store_bulk_confirmed", size=batch.size, audience=kind, left_out=left)
+            _audit(batch, "store_bulk_confirmed", via=via, size=batch.size, audience=kind, left_out=left)
     except IntegrityError:
         again = StoreBulkBatch.objects.filter(site=site, request_id=key).first()
         if again:
@@ -605,7 +608,7 @@ def settle(batch):
         _audit(batch, "store_bulk_ended", reason="finished", size=batch.size, sent=batch.sent, failed=batch.failed, not_sent=batch.not_sent)
 
 
-def _end(batch, reason, state, *, actor=None):
+def _end(batch, reason, state, *, actor=None, via=""):
     """Give up the rest of an active batch with `reason`: waiting texts are not sent, texts the
     phone has not taken are taken back. The caller holds the batch's row lock."""
     batch.recipients.filter(state=StoreBulkRecipient.WAITING).update(state=StoreBulkRecipient.NOT_SENT, reason=reason)
@@ -623,7 +626,7 @@ def _end(batch, reason, state, *, actor=None):
     settle(batch)  # counts, and the masking of numbers no text is waiting for any more
     counts = {"size": batch.size, "sent": batch.sent, "failed": batch.failed, "not_sent": batch.not_sent}
     if state == StoreBulkBatch.STOPPED:
-        _audit(batch, "store_bulk_stopped", actor=actor or batch.created_by, **counts)
+        _audit(batch, "store_bulk_stopped", actor=actor or batch.created_by, via=via, **counts)
     else:
         _audit(batch, "store_bulk_ended", reason=reason, **counts)
 
@@ -771,7 +774,7 @@ def _find(site, public_id, *, lock=False, member=None):
     return batch
 
 
-def stop(site, account, public_id, member=None):
+def stop(site, account, public_id, member=None, via=""):
     with transaction.atomic():
         batch = _find(site, public_id, lock=True, member=member)
         if batch.state not in StoreBulkBatch.ACTIVE:
@@ -779,7 +782,7 @@ def stop(site, account, public_id, member=None):
         settle(batch)
         if batch.state not in StoreBulkBatch.ACTIVE:  # it finished while the owner looked
             raise ApiError("not_running", "That batch is not sending.", status=409)
-        _end(batch, "stopped", StoreBulkBatch.STOPPED, actor=account)
+        _end(batch, "stopped", StoreBulkBatch.STOPPED, actor=account, via=via)
     return batch_out(batch)
 
 
@@ -805,7 +808,7 @@ def _current_numbers(site, recipients):
     return found
 
 
-def continue_batch(site, account, public_id):
+def continue_batch(site, account, public_id, via=""):
     """Send the rest of an ENDED batch (STORE-BULK-CONTINUE, Coach Ed 2026-11-27). Only the recipients not
     sent because the batch ended go back to waiting, with their number read again from the contact (or
     member) behind them; the same row becomes active again. The usual per-text checks apply at send time."""
@@ -827,7 +830,7 @@ def continue_batch(site, account, public_id):
         batch.state, batch.end_reason, batch.finished_at = StoreBulkBatch.WAITING, "", None
         batch.save(update_fields=["state", "end_reason", "finished_at"])
         settle(batch)  # the counts, in place
-        _audit(batch, "store_bulk_continued", actor=account, count=len(back), size=batch.size, sent=batch.sent, failed=batch.failed, not_sent=batch.not_sent)
+        _audit(batch, "store_bulk_continued", actor=account, via=via, count=len(back), size=batch.size, sent=batch.sent, failed=batch.failed, not_sent=batch.not_sent)
     return batch_out(batch)
 
 

@@ -40,6 +40,7 @@ from apps.members.api_owner_orders import router as member_owner_orders_router
 from apps.members.api_owner_prospects import router as member_owner_prospects_router
 from apps.members.api_owner_inbox import router as member_owner_inbox_router
 from apps.members.api_owner_contacts import router as member_owner_contacts_router
+from apps.members.api_owner_sms import router as member_owner_sms_router
 from apps.members.api_orders import router as member_orders_router
 from apps.members.api_partnership import router as member_partnership_router
 from apps.meta_ads.api_storefront import router as meta_storefront_router
@@ -72,6 +73,7 @@ api.add_router("/member/owner/", member_owner_prospects_router)  # the owner's S
 # S3 (z8uq9mpu7f): the owner's Inbox there (apps/members/api_owner_inbox.py)
 api.add_router("/member/owner/", member_owner_inbox_router)
 api.add_router("/member/owner/", member_owner_contacts_router)  # the owner's Store Contacts there (apps/members/api_owner_contacts.py)
+api.add_router("/member/owner/", member_owner_sms_router)  # the owner's Store SMS there (apps/members/api_owner_sms.py)
 api.add_router("/member/", member_partnership_router)  # Partner HQ referrals (apps/members/api_partnership.py)
 api.add_router("/member/", member_sms_router)  # a distributor's SMS Marketing (apps/inquiries/api_member_sms.py)
 api.add_router("/member/", training_router)  # courses, lessons, live training (apps/training/api.py)
