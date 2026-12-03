@@ -78,6 +78,10 @@ class PackOrder(models.Model):
     # page, when it expires, and when Xendit says it was paid. Adapted from TWCinc PackOrder.
     xendit_external_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
     xendit_invoice_id = models.CharField(max_length=64, blank=True, default="")
+    # What Xendit reported for a paid order: payment_method (CREDIT_CARD, EWALLET ...) and payment_channel
+    # (GCASH, PAYMAYA, a card brand ...), upper case. "" when unknown or not recorded.
+    xendit_paid_method = models.CharField(max_length=32, blank=True, default="")
+    xendit_paid_channel = models.CharField(max_length=32, blank=True, default="")
     xendit_invoice_url = models.URLField(max_length=500, blank=True, default="")
     xendit_expires_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)

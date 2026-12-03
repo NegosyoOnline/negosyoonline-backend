@@ -58,10 +58,12 @@ def outcome_error(outcome, *, field="contact"):
 
 SMS_SIGNIN = "{name}: your sign-in code is {code}. It expires in 10 minutes. Never share this code with anyone."
 SMS_BODIES = {
-    "current_proof": "{name}: use code {code} to confirm you want to change your mobile number. "
+    "current_proof": "{name}: use code {code} to confirm it is you before changing your contact details. "
                      "It expires in 10 minutes. Never share it.",
     "replacement_proof": "{name}: use code {code} to confirm this number for your account. "
                          "It expires in 10 minutes. Never share it.",
+    "alt_email_security": "{name}: use code {code} to confirm it is you before changing your contact details. "
+                          "It expires in 10 minutes. Never share it.",
     "onboarding": "{name}: your mobile confirmation code is {code}. It expires in 10 minutes. "
                   "Do not share it.",
     "cod_confirmation": "{name}: your order confirmation code is {code}. It expires in 10 minutes. Do not share it.",
@@ -72,8 +74,8 @@ SMS_BODIES = {
 }
 _IGNORE = "If you did not ask for this code, you can ignore this email. Never share this code with anyone."
 EMAIL_SIGNIN = ("Your {name} sign-in code", "Your sign-in code is {code}. It expires in 10 minutes.", _IGNORE)
-_CHANGE = ("Confirm your email change for {name}", "Your confirmation code is {code}. It expires in 10 minutes.",
-           "If you did not ask to change your email, ignore this message and contact the store. "
+_CHANGE = ("Your {name} security code", "Your security code is {code}. It expires in 10 minutes.",
+           "If you did not ask to change your contact details, ignore this message and contact the store. "
            "Never share this code with anyone.")
 EMAIL_TEXTS = {  # purpose -> (subject, first line, closing line)
     "email_verify": ("Verify your email for {name}", "Your verification code is {code}. It expires in 10 minutes.",
@@ -84,6 +86,7 @@ EMAIL_TEXTS = {  # purpose -> (subject, first line, closing line)
                    "Your code to link this account to your store owner account is {code}. It expires in 10 minutes.",
                    "If you did not ask for this, ignore this email and do not share the code. "
                    "Never share this code with anyone."),
+    "alt_email_security": _CHANGE,
     "alt_email": ("Confirm your alternative email for {name}",
                   "Your confirmation code is {code}. It expires in 10 minutes.", _IGNORE),
     "onboarding": ("Confirm your email for {name}", "Your email confirmation code is {code}. It expires in 10 minutes.",
@@ -195,7 +198,6 @@ def send_contact_notice(site, audit, *, kind, prior_verified, field=None, hold_e
 ALT_EMAIL_NOTICE = {
     "added": "An alternative email was added to your account.",
     "changed": "The alternative email on your account was changed.",
-    "removed": "The alternative email was removed from your account.",
 }
 
 

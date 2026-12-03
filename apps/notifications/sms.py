@@ -62,6 +62,9 @@ PURPOSES = {
     # An invited TWC distributor's claim code, texted to the mobile on their invite (no member yet).
     # Its own name so the record says what it was for; counted as any code.
     "member_claim_code": Purpose(category=CODE, priority=Priority.CODE),
+    # A member's Security check or new-number code on Account > Contact & Security (z8uq9mpqx9), texted to the
+    # member's own phone or to the new number they are confirming. Counted as any code.
+    "member_contact_code": Purpose(category=CODE, priority=Priority.CODE),
     "inbox_reply": Purpose(category=INBOX, priority=Priority.REPLY, paced=True),
     "inbox_compose": Purpose(category=INBOX, priority=Priority.REPLY, paced=True),
     # One announcement text of a Bulk SMS batch. MARKETING is the sending class (lowest, paced),
