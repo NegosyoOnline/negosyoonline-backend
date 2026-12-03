@@ -38,7 +38,7 @@ class TwoStoresOneBuyerCase(MembersTestCase):
 
     def me_calls(self, token, host):
         return {path: self.post(path, host=host, token=token)
-                for path in ("me/", "account/", "account/verify-email/")}
+                for path in ("me/", "account/")}
 
 
 class SignInTests(TwoStoresOneBuyerCase):

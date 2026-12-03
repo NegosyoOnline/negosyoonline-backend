@@ -33,6 +33,13 @@ def routes():
     return found
 
 
+def served_routes():
+    """The routes the control expects to answer on a served host. The store owner's Santé Dashboard routes
+    (member/owner/) answer 404 to everyone but the linked owner, so they cannot show that the walk is live;
+    they stay in the refused walk above (apps/members/tests/test_owner_*.py cover them served)."""
+    return [(path, name) for path, name in routes() if "/member/owner/" not in path]
+
+
 @override_settings(
     PACK_ENABLED=True, MEMBERS_ENABLED=True, SHOP_ENABLED=True, META_EVENTS_ENABLED=True,
     SANTE_CATALOG_ENABLED=True, PAYMENT_METHODS_ENABLED=True, SANTE_AGREEMENT_ENABLED=True,
@@ -70,18 +77,14 @@ class EveryRouteRefusedTests(SurfaceTestCase):
         Routes about data the test site does not have (a seal, a member, a product) also answer
         404 there, so the control asks for most routes, not all."""
         count = 0
-        for path, _ in routes():
+        for path, _ in served_routes():
             answers = [self.ask(m, path, host) for m in METHODS]
             if any(r.status_code != 405 and not self.refused(r) for r in answers):
                 count += 1
         return count
 
     def assert_walk_reaches_routes(self):
-        # The owner routes of the Santé Dashboard (S0 onward) answer the plain 404 to every caller but the linked
-        # owner, so this walk, which has no owner session, cannot tell them from a closed route: the control
-        # counts the other routes. The refusal walk above still covers every route.
-        open_routes = [r for r in routes() if "/member/owner/" not in r[0]]
-        self.assertGreater(self.served_answers(HOST), len(open_routes) * 0.6)
+        self.assertGreater(self.served_answers(HOST), len(served_routes()) * 0.6)
 
     def test_the_walk_reaches_the_routes_on_a_trial(self):
         make_subscription()

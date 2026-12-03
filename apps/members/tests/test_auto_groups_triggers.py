@@ -11,7 +11,7 @@ from apps.common import test_data_deletion
 from apps.common.testing import eager_tasks
 from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
-from apps.members import claim as claim_module, contact_change, services
+from apps.members import claim as claim_module, contact_gate, services
 from apps.members.models import DistributorInvite, Member
 from apps.members.tests import test_claim
 from apps.members.tests.base import MembersTestCase
@@ -99,16 +99,15 @@ class ServiceTriggerTests(MembersTestCase):
         self.distributor()
         with self.captureOnCommitCallbacks(execute=True):
             auto_groups.member_changed(self.member)
-        challenge = SimpleNamespace(replacement_for="mobile", target="+639179990003")
+        challenge = SimpleNamespace(replacement_for="mobile", target="+639179990003", member_id=self.member.pk)
         session = SimpleNamespace(pk=1)
-        with mock.patch.object(contact_change.otp, "verify_challenge", return_value=challenge), \
-                mock.patch.object(contact_change, "_recent_current_proof", return_value=object()), \
-                mock.patch.object(contact_change.sessions, "recheck", return_value=True), \
-                mock.patch.object(contact_change.sessions, "revoke_sessions"), \
-                mock.patch.object(contact_change.messaging, "send_contact_notice"), \
+        with mock.patch.object(contact_gate.otp, "verify_challenge", return_value=challenge), \
+                mock.patch.object(contact_gate, "gate_passed", return_value=True), \
+                mock.patch.object(contact_gate.sessions, "recheck", return_value=True), \
+                mock.patch.object(contact_gate.sessions, "revoke_other_sessions", return_value=0), \
+                mock.patch.object(contact_gate.messaging, "send_contact_notice"), \
                 self.captureOnCommitCallbacks(execute=True):
-            contact_change.replacement_confirm(
-                self.site, self.member, session=session, session_raw="raw", field="mobile", code="123456")
+            contact_gate.new_verify(self.site, self.member, session, "raw", "mobile", code="123456")
         self.assertEqual(mobiles(self.groups["distributor"]), {"+639179990003"})
         self.assertTrue(Contact.objects.filter(mobile=old).exists())
 
