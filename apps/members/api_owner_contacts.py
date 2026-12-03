@@ -1,0 +1,164 @@
+"""The store owner's Store Contacts in the Santé Dashboard (ClickUp z8uq9mpu7e, S2), mounted under
+/storefront/v1/member/owner/ next to the S0 and S1 owner routers.
+
+Each route is a dash route of apps/inbox/contacts_owner.py with the `sites/{site_id}/` part left out, called
+with POST because the member session token travels in the body: the dash query parameters and JSON fields are
+body fields next to {host, token, visitor_ip}. The dash's GET list and POST create share one path, and its
+PATCH and DELETE carry no body-token, so here the verbs are distinct sub-paths. The answers are the dash's
+own (the same functions in contacts_owner.py build them), so a JSON shape or status code (201, 204) never
+differs from the dash route.
+
+    contacts/status/                                         -> {contacts, count, max}
+    contacts/groups/            | groups/add/ {name} 201 | groups/{id}/update/ {name} | groups/{id}/delete/ 204
+    contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
+    contacts/ {group?, q?, cursor?, limit?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
+    contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
+
+The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own switches
+(STORE_CONTACTS_ENABLED, INQUIRIES_ENABLED and the tables answer 404 while off) and its Billing-only rule
+(403 `billing_only`). Only the store's own contacts (owner_kind=site) are reachable, never the owner's own
+distributor contacts. Writes run as the site's Account and the store audit entries carry `via` "(Santé
+Dashboard)" (no name, no number). Unknown body keys answer 400 invalid_request. Every answer is
+Cache-Control: no-store (the surface wrapper sets it).
+"""
+from ninja import Router
+
+from apps.common.errors import ApiError
+from apps.inbox import contacts, contacts_owner as dash
+from apps.inbox.switch import store_contacts_on
+from apps.inquiries.switch import inquiries_on, tables_exist
+
+from . import owner_link
+from .api_owner_orders import Gate, need
+from .api_owner_store import OwnerIn
+
+router = Router()
+
+_OWNER_KEYS = {"host", "token", "visitor_ip"}
+
+
+def _on():
+    return store_contacts_on() and inquiries_on() and tables_exist()
+
+
+class Call:
+    """The owner's call, past the gate: the dash's ContactScope for this store, labelled for the audit."""
+
+    def __init__(self, body):
+        self.gate = Gate(body, _on)
+        self.scope = contacts.site_scope(self.gate.account, self.gate.site, via=owner_link.AUDIT_LABEL)
+        if self.scope is None:  # switched off between the check and here
+            raise ApiError("not_found", "Not found.", status=404)
+
+
+class GroupBody(OwnerIn):
+    name: str | None = None
+
+
+class UploadBody(OwnerIn):
+    text: str | None = None
+    group: str | None = None
+
+
+class UploadSaveBody(UploadBody):
+    expected_new: int | None = None
+
+
+class ListBody(OwnerIn):
+    group: str | None = None
+    q: str | None = None
+    cursor: str | None = None
+    limit: int | None = None
+
+
+class AddBody(OwnerIn):
+    first_name: str | None = None
+    last_name: str | None = None
+    mobile: str | None = None
+    groups: list[str] | None = None
+
+
+class PatchBody(OwnerIn, dash.ContactPatch):
+    pass
+
+
+# Static paths come before the {id} paths, so "groups", "status", "upload" and "add" are never read as an id.
+
+
+@router.post("/contacts/status/")
+def contacts_status(request, body: OwnerIn):
+    return dash.status_out(Call(body).scope)
+
+
+@router.post("/contacts/groups/")
+def groups_list(request, body: OwnerIn):
+    return contacts.list_groups(Call(body).scope)
+
+
+@router.post("/contacts/groups/add/", response={201: dict})
+def groups_add(request, body: GroupBody):
+    c = Call(body)
+    need(name=body.name)
+    return 201, contacts.add_group(c.scope, {"name": body.name})
+
+
+@router.post("/contacts/groups/{group_id}/update/")
+def groups_rename(request, group_id: str, body: GroupBody):
+    c = Call(body)
+    need(name=body.name)
+    return contacts.rename_group(c.scope, group_id, {"name": body.name})
+
+
+@router.post("/contacts/groups/{group_id}/delete/", response={204: None})
+def groups_remove(request, group_id: str, body: OwnerIn):
+    contacts.remove_group(Call(body).scope, group_id)
+    return 204, None
+
+
+@router.post("/contacts/upload/check/")
+def upload_check(request, body: UploadBody):
+    c = Call(body)
+    need(text=body.text)
+    return dash.upload_check_out(c.scope, body.text, body.group)
+
+
+@router.post("/contacts/upload/save/", response={201: dict})
+def upload_save(request, body: UploadSaveBody):
+    c = Call(body)
+    need(text=body.text, expected_new=body.expected_new)
+    return 201, contacts.save_upload(c.scope, body.text, body.group, body.expected_new)
+
+
+@router.post("/contacts/")
+def contacts_list(request, body: ListBody):
+    return dash.listing_out(Call(body).scope, body.group, body.q, body.cursor, body.limit)
+
+
+@router.post("/contacts/add/", response={201: dict})
+def contacts_add(request, body: AddBody):
+    c = Call(body)
+    need(first_name=body.first_name, mobile=body.mobile)
+    data = body.model_dump(exclude=_OWNER_KEYS)
+    return 201, dash.add_out(c.scope, data)
+
+
+@router.post("/contacts/{contact_id}/")
+def contact_open(request, contact_id: str, body: OwnerIn):
+    return dash.open_out(Call(body).scope, contact_id)
+
+
+@router.post("/contacts/{contact_id}/update/")
+def contact_edit(request, contact_id: str, body: PatchBody):
+    c = Call(body)
+    return dash.edit_out(c.scope, contact_id, body.model_dump(exclude_unset=True, exclude=_OWNER_KEYS))
+
+
+@router.post("/contacts/{contact_id}/delete/", response={204: None})
+def contact_remove(request, contact_id: str, body: OwnerIn):
+    dash.remove_out(Call(body).scope, contact_id)
+    return 204, None
+
+
+@router.post("/contacts/{contact_id}/main-group/")
+def contact_main_group(request, contact_id: str, body: OwnerIn):
+    return dash.main_group_out(Call(body).scope, contact_id)

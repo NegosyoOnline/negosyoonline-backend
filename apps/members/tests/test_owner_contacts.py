@@ -1,0 +1,351 @@
+"""S2 (ClickUp z8uq9mpu7e): the store owner's Store Contacts routes of the Santé Dashboard,
+/storefront/v1/member/owner/contacts/... They must give the dash's answers (JSON and 201/204), behind the S0
+owner gate, for the store's own contacts only, with the audit label "(Santé Dashboard)". Every name and number
+is made up."""
+import json
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.test import override_settings
+
+from apps.accounts.models import AccountAuditEvent
+from apps.inbox import auto_groups
+from apps.inbox.models import Contact, ContactGroup
+from apps.inquiries.tests.base import switched_on
+from apps.members import retention as member_retention, sessions
+from apps.members.tests.base import NOT_FOUND
+from apps.members.tests.test_owner_link import link
+from apps.members.tests.test_owner_routes import new_member
+from apps.pack.tests.owner_base import OwnerTestCase
+from apps.sites.models import Site
+from apps.storefront.tests.base import SECRET
+
+HOST = "anas-store.negosyotest.com"
+BEN_HOST = "bens-store.negosyotest.com"
+BASE = "/storefront/v1/member/owner/"
+ANA = {"first_name": "Ana", "last_name": "Sample", "mobile": "0917 000 0201"}
+BEN = {"first_name": "Ben", "last_name": "Example", "mobile": "+639170000202"}
+CSV = "Cora,Dela Cruz,09170000203\nDan,Reyes,09170000204\nbad line"
+VIA = "(Santé Dashboard)"
+
+
+@switched_on
+@override_settings(
+    STORE_CONTACTS_ENABLED=True, BILLING_ENABLED=True, MEMBERS_ENABLED=True, STOREFRONT_ENABLED=True,
+    STOREFRONT_SERVER_SECRET=SECRET, SMS_GATEWAY_ENABLED=False,
+)
+class OwnerContactsCase(OwnerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.owner = new_member(self.site, name="Olive Owner", email="olive@buyer.test")
+        self.buyer = new_member(self.site, name="Bea Buyer", email="bea@buyer.test")
+        link(self.site, self.owner)
+        self.token = sessions.create_session(self.site, self.owner)[1]
+        self.buyer_token = sessions.create_session(self.site, self.buyer)[1]
+        self.dash_base = f"/v1/sites/{self.site_id}/contacts/"
+
+    def o(self, tail, token=None, host=HOST, **fields):
+        body = {"host": host, "token": self.token if token is None else token, **fields}
+        return self.client.post(BASE + "contacts/" + tail, body, content_type="application/json", secure=True,
+                                HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+
+    def dash_get(self, tail=""):
+        return self.get(self.dash_base + tail)
+
+    def dash_post(self, tail, data):
+        return self.post(self.dash_base + tail, data)
+
+    def add_via_owner(self, data=None):
+        response = self.o("add/", **(data or ANA))
+        self.assertEqual(response.status_code, 201, response.content)
+        return response.json()
+
+    def ben(self):
+        """Ben's own store with its own linked owner and one contact."""
+        ben_client = self.other_client()
+        site_id = self.create_site(client=ben_client, subdomain="bens-store")["id"]
+        site = Site.objects.get(public_id=site_id)
+        member = new_member(site, name="Ben Owner", email="benowner@buyer.test")
+        link(site, member)
+        token = sessions.create_session(site, member)[1]
+        Contact.objects.create(owner_kind="site", site=site, first_name="Zed", mobile="+639170000299",
+                               created_by_account=site.account)
+        return site, token
+
+
+class GateTests(OwnerContactsCase):
+    def routes(self):
+        mine = self.add_via_owner(BEN)
+        group = self.o("groups/add/", name="Regulars").json()
+        cid, gid = mine["id"], group["id"]
+        return [
+            ("status/", {}), ("groups/", {}), ("groups/add/", {"name": "X"}),
+            (f"groups/{gid}/update/", {"name": "Y"}), (f"groups/{gid}/delete/", {}),
+            ("upload/check/", {"text": CSV}), ("upload/save/", {"text": CSV, "expected_new": 2}),
+            ("", {}), ("add/", dict(ANA)), (f"{cid}/", {}), (f"{cid}/update/", {"first_name": "Q"}),
+            (f"{cid}/delete/", {}), (f"{cid}/main-group/", {}),
+        ]
+
+    def assert_closed(self, response, label):
+        self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), label)
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def counts(self):
+        return Contact.objects.filter(site=self.site).count(), ContactGroup.objects.filter(site=self.site).count()
+
+    def test_every_route_is_404_for_everyone_but_the_linked_owner(self):
+        routes = self.routes()
+        before = self.counts()
+        ben_site, ben_token = self.ben()
+        cases = {
+            "signed out": {"token": ""}, "garbage token": {"token": "nope"},
+            "non-owner member": {"token": self.buyer_token},
+            "another site's owner": {"token": ben_token},
+            "unknown host": {"host": "nowhere.negosyotest.com"},
+        }
+        for label, kwargs in cases.items():
+            for tail, fields in routes:
+                with self.subTest(case=label, route=tail):
+                    self.assert_closed(self.o(tail, **kwargs, **fields), f"{label} {tail}")
+        link(self.site, None)
+        for tail, fields in routes:
+            with self.subTest(case="unlinked", route=tail):
+                self.assert_closed(self.o(tail, **fields), f"unlinked {tail}")
+        link(self.site, self.owner)
+        member_retention.blank_members([self.site], only_member=self.owner, ignore_switch=True)
+        for tail, fields in routes:
+            with self.subTest(case="erased", route=tail):
+                self.assert_closed(self.o(tail, **fields), f"erased {tail}")
+        self.assertEqual(before, self.counts())  # nothing a stranger sent changed anything
+
+    def test_the_server_credential_is_required(self):
+        response = self.client.post(BASE + "contacts/status/", {"host": HOST, "token": self.token},
+                                    content_type="application/json", secure=True)
+        self.assertEqual(response.status_code, 401)
+
+    def test_a_missing_required_field_is_the_dash_400_for_the_owner_only(self):
+        for tail, field in (("add/", "first_name"), ("groups/add/", "name"), ("upload/check/", "text")):
+            mine = self.o(tail)
+            self.assertEqual((mine.status_code, mine.json()["error"]["code"]), (400, "invalid_request"), tail)
+            self.assertIn(field, mine.json()["error"]["fields"])
+            self.assert_closed(self.o(tail, token="nope"), f"stranger {tail}")
+        both = self.o("upload/save/", text="x")
+        self.assertEqual(list(both.json()["error"]["fields"]), ["expected_new"])
+
+    def test_unknown_body_keys_are_refused_on_every_route(self):
+        for tail, fields in self.routes():
+            with self.subTest(route=tail):
+                response = self.o(tail, surprise="x", **fields)
+                self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"), tail)
+
+    def test_a_switch_that_is_off_answers_404_and_billing_only_403(self):
+        with override_settings(STORE_CONTACTS_ENABLED=False):
+            for tail in ("status/", "", "groups/"):
+                self.assertEqual(self.o(tail).status_code, 404, tail)
+            self.assertEqual(self.dash_get("status/").status_code, 404)
+        with override_settings(INQUIRIES_ENABLED=False):
+            self.assertEqual(self.o("status/").status_code, 404)
+        self.assertEqual(self.o("status/").status_code, 200)
+        position = mock.Mock(billing_only=True)
+        with mock.patch("apps.members.api_owner_orders.billing.position", return_value=position):
+            for tail, fields in (("status/", {}), ("add/", dict(ANA))):
+                response = self.o(tail, **fields)
+                self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "billing_only"), tail)
+            self.assertEqual(self.o("status/", token="nope").status_code, 404)  # the gate comes first
+        self.assertEqual(Contact.objects.filter(site=self.site).count(), 0)
+
+
+class ParityTests(OwnerContactsCase):
+    def test_status_groups_and_list_are_the_dash_answers(self):
+        self.dash_post("", ANA)
+        self.dash_post("groups/", {"name": "Regulars"})
+        for owner, dash in (("status/", "status/"), ("groups/", "groups/"), ("", "")):
+            with self.subTest(route=owner):
+                mine = self.o(owner)
+                self.assertEqual((mine.status_code, mine.json()), (200, self.dash_get(dash).json()))
+                self.assertEqual(mine["Cache-Control"], "no-store")
+        self.assertEqual(self.o("status/").json()["count"], 1)
+
+    def test_list_filters_search_and_paging_match_the_dash(self):
+        group = self.dash_post("groups/", {"name": "Regulars"}).json()
+        for i in range(5):
+            self.dash_post("", {"first_name": f"Pat{i}", "mobile": f"+63917000030{i}",
+                                "groups": [group["id"]] if i < 3 else []})
+        self.assertEqual(self.o("", group=group["id"]).json(), self.dash_get(f"?group={group['id']}").json())
+        self.assertEqual(self.o("", q="pat1").json(), self.dash_get("?q=pat1").json())
+        first = self.o("", limit=2).json()
+        self.assertEqual(first, self.dash_get("?limit=2").json())
+        self.assertEqual(len(first["results"]), 2)
+        self.assertEqual(self.o("", limit=2, cursor=first["next"]).json(),
+                         self.dash_get(f"?limit=2&cursor={first['next']}").json())
+        short = self.o("", q="x")
+        self.assertEqual((short.status_code, short.json()), (self.dash_get("?q=x").status_code, self.dash_get("?q=x").json()))
+
+    def test_add_is_201_with_the_dash_row_and_the_dash_refusals(self):
+        mine = self.o("add/", **ANA)
+        self.assertEqual(mine.status_code, 201)
+        dash = self.dash_post("", {**ANA, "mobile": "0917 000 0299"})
+        self.assertEqual(dash.status_code, 201)
+        shape = lambda row: sorted(row)
+        self.assertEqual(shape(mine.json()), shape(dash.json()))
+        self.assertEqual({k: v for k, v in mine.json().items() if k in ("first_name", "last_name", "groups", "opted_out")},
+                         {k: v for k, v in dash.json().items() if k in ("first_name", "last_name", "groups", "opted_out")})
+        again, dash_again = self.o("add/", **ANA), self.dash_post("", ANA)  # the same number again
+        self.assertEqual((again.status_code, again.json()), (dash_again.status_code, dash_again.json()))
+        bad, dash_bad = self.o("add/", first_name="Zed", mobile="123"), self.dash_post("", {"first_name": "Zed", "mobile": "123"})
+        self.assertEqual((bad.status_code, bad.json()), (dash_bad.status_code, dash_bad.json()))
+
+    def test_detail_edit_main_group_and_delete_match_the_dash(self):
+        row = self.add_via_owner()
+        cid = row["id"]
+        self.assertEqual(self.o(f"{cid}/").json(), self.dash_get(f"{cid}/").json())
+        self.assertIn("main_group", self.o(f"{cid}/").json())
+        self.assertEqual(self.o(f"{cid}/main-group/").json(), self.dash_get(f"{cid}/main-group/").json())
+        edited = self.o(f"{cid}/update/", first_name="Anna", groups=[])
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.json()["first_name"], "Anna")
+        self.assertEqual(edited.json()["last_name"], "Sample")  # only what was sent changes
+        self.assertEqual(self.o(f"{cid}/").json()["first_name"], "Anna")
+        bad = self.o(f"{cid}/update/", first_name=None)
+        dash_bad = self.send("patch", self.dash_base + f"{cid}/", {"first_name": None})
+        self.assertEqual((bad.status_code, bad.json()), (dash_bad.status_code, dash_bad.json()))
+        gone = self.o(f"{cid}/delete/")
+        self.assertEqual((gone.status_code, gone.content), (204, b""))
+        self.assertEqual(gone["Cache-Control"], "no-store")
+        for tail in (f"{cid}/", f"{cid}/main-group/", f"{cid}/update/", f"{cid}/delete/", "cont_missing/"):
+            self.assertEqual(self.o(tail).status_code, 404, tail)
+
+    def test_groups_add_rename_delete_match_the_dash(self):
+        made = self.o("groups/add/", name="Regulars")
+        self.assertEqual((made.status_code, made.json()["name"]), (201, "Regulars"))
+        taken, dash_taken = self.o("groups/add/", name="Regulars"), self.dash_post("groups/", {"name": "Regulars"})
+        self.assertEqual((taken.status_code, taken.json()), (dash_taken.status_code, dash_taken.json()))
+        gid = made.json()["id"]
+        contact = self.add_via_owner()
+        self.o(f"{contact['id']}/update/", groups=[gid])
+        renamed = self.o(f"groups/{gid}/update/", name="VIPs")
+        self.assertEqual((renamed.status_code, renamed.json()["name"]), (200, "VIPs"))
+        self.assertEqual(self.o("groups/").json(), self.dash_get("groups/").json())
+        gone = self.o(f"groups/{gid}/delete/")
+        self.assertEqual((gone.status_code, gone.content), (204, b""))
+        self.assertEqual(self.o(f"groups/{gid}/delete/").status_code, 404)
+        self.assertTrue(Contact.objects.filter(public_id=contact["id"]).exists())  # the contacts stay
+
+    @override_settings(SANTE_AUTO_GROUPS_ENABLED=True)
+    def test_built_in_groups_are_refused_as_on_the_dash(self):
+        auto_groups.ensure_builtin(self.site)
+        groups = self.o("groups/").json()
+        self.assertEqual(groups, self.dash_get("groups/").json())
+        builtin = next(g for g in groups if g.get("builtin"))
+        for tail, fields in ((f"groups/{builtin['id']}/update/", {"name": "Nope"}), (f"groups/{builtin['id']}/delete/", {})):
+            response = self.o(tail, **fields)
+            self.assertEqual(response.status_code, 400, tail)
+            self.assertEqual(response.json()["error"]["code"], "auto_group")
+
+    def test_upload_check_and_save_match_the_dash(self):
+        check, dash = self.o("upload/check/", text=CSV), self.dash_post("upload/check/", {"text": CSV})
+        self.assertEqual((check.status_code, check.json()), (200, dash.json()))
+        self.assertEqual((check.json()["new"], len(check.json()["refused"])), (2, 1))
+        self.assertEqual(Contact.objects.filter(site=self.site).count(), 0)  # a check saves nothing
+        wrong = self.o("upload/save/", text=CSV, expected_new=5)
+        dash_wrong = self.dash_post("upload/save/", {"text": CSV, "expected_new": 5})
+        self.assertEqual((wrong.status_code, wrong.json()), (dash_wrong.status_code, dash_wrong.json()))
+        saved = self.o("upload/save/", text=CSV, expected_new=2)
+        self.assertEqual(saved.status_code, 201)
+        self.assertEqual(Contact.objects.filter(site=self.site, owner_kind="site").count(), 2)
+        again = self.o("upload/check/", text=CSV).json()
+        self.assertEqual((again["new"], again["already"]), (0, 2))
+        self.assertEqual(again, self.dash_post("upload/check/", {"text": CSV}).json())
+
+    def test_an_oversized_upload_is_refused_as_on_the_dash(self):
+        big = "\n".join(f"P{i},X,09{i:09d}" for i in range(60000))
+        mine, dash = self.o("upload/check/", text=big), self.dash_post("upload/check/", {"text": big})
+        self.assertEqual((mine.status_code, mine.json()), (dash.status_code, dash.json()))
+
+
+class AuditTests(OwnerContactsCase):
+    def events(self):
+        return list(AccountAuditEvent.objects.filter(event__startswith="store_").order_by("pk"))
+
+    def test_the_owner_calls_write_the_store_audit_with_the_label_and_the_dash_calls_do_not(self):
+        row = self.add_via_owner()
+        cid = row["id"]
+        self.o(f"{cid}/")
+        self.o(f"{cid}/update/", first_name="Anna")
+        self.o("upload/save/", text=CSV, expected_new=2)
+        gid = self.o("groups/add/", name="Regulars").json()["id"]
+        self.o(f"groups/{gid}/update/", name="VIPs")
+        self.o(f"groups/{gid}/delete/")
+        self.o(f"{cid}/delete/")
+        mine = self.events()
+        self.assertEqual([e.event for e in mine], [
+            "store_contact_added", "store_contact_opened", "store_contact_edited", "store_contact_uploaded",
+            "store_group_added", "store_group_renamed", "store_group_removed", "store_contact_deleted",
+        ])
+        for e in mine:
+            self.assertEqual((e.account_id, e.detail.get("via"), e.detail.get("site")),
+                             (self.site.account_id, VIA, self.site.public_id))
+        text = json.dumps([e.detail for e in mine])
+        for probe in ("Ana", "Sample", "Anna", "Olive", "0917", "9170000201", "Regulars", "VIPs", "Cora"):
+            self.assertNotIn(probe, text)
+        AccountAuditEvent.objects.filter(event__startswith="store_").delete()
+        dash_row = self.dash_post("", BEN).json()
+        self.dash_get(f"{dash_row['id']}/")
+        dash_events = self.events()
+        self.assertEqual([e.event for e in dash_events], ["store_contact_added", "store_contact_opened"])
+        for e in dash_events:
+            self.assertNotIn("via", e.detail)
+
+    def test_a_search_by_number_is_audited_with_the_label(self):
+        self.add_via_owner()
+        self.o("", q="09170000201")
+        found = [e for e in self.events() if e.event == "store_contact_found"]
+        self.assertEqual([e.detail.get("via") for e in found], [VIA])
+
+    def test_an_owner_write_is_attributed_to_the_sites_account(self):
+        row = self.add_via_owner()
+        contact = Contact.objects.get(public_id=row["id"])
+        self.assertEqual((contact.owner_kind, contact.site_id, contact.created_by_account_id),
+                         ("site", self.site.pk, self.site.account_id))
+
+
+class IsolationTests(OwnerContactsCase):
+    def test_only_this_stores_contacts_are_reachable(self):
+        mine = self.add_via_owner()
+        ben_site, ben_token = self.ben()
+        theirs = Contact.objects.get(site=ben_site)
+        staff = get_user_model().objects.create_user("hqstaff", password="pw", is_staff=True)
+        member_contact = Contact.objects.create(owner_kind="member", site=self.site, member=self.owner,
+                                                first_name="Mel", mobile="+639170000250")
+        hq_contact = Contact.objects.create(owner_kind="hq", first_name="Hq", mobile="+639170000251", created_by=staff)
+        listed = self.o("").json()
+        self.assertEqual([r["id"] for r in listed["results"]], [mine["id"]])
+        self.assertEqual(self.o("status/").json()["count"], 1)
+        for other in (theirs, member_contact, hq_contact):
+            for tail in (f"{other.public_id}/", f"{other.public_id}/main-group/", f"{other.public_id}/update/",
+                         f"{other.public_id}/delete/"):
+                with self.subTest(contact=other.owner_kind, route=tail):
+                    self.assertEqual(self.o(tail, first_name="X").status_code if tail.endswith("update/")
+                                     else self.o(tail).status_code, 404)
+            other.refresh_from_db()  # still there, untouched
+            self.assertNotEqual(other.first_name, "X")
+        # a number the owner holds as a distributor contact is still free to add to the store
+        self.assertEqual(self.o("add/", first_name="Mel", mobile="+639170000250").status_code, 201)
+        self.o("upload/save/", text=CSV, expected_new=2)
+        self.assertEqual(Contact.objects.filter(site=ben_site, owner_kind="site").count(), 1)
+        ben_list = self.o("", host=BEN_HOST, token=ben_token).json()
+        self.assertEqual([r["id"] for r in ben_list["results"]], [theirs.public_id])
+
+    def test_another_stores_group_id_is_not_usable(self):
+        ben_site, _ = self.ben()
+        group = ContactGroup.objects.create(owner_kind="site", site=ben_site, name="BenOnly")
+        for tail, fields in ((f"groups/{group.public_id}/update/", {"name": "Mine"}), (f"groups/{group.public_id}/delete/", {})):
+            self.assertEqual(self.o(tail, **fields).status_code, 404, tail)
+        group.refresh_from_db()
+        self.assertEqual(group.name, "BenOnly")
+        row = self.add_via_owner()
+        refused = self.o(f"{row['id']}/update/", groups=[group.public_id])
+        self.assertGreaterEqual(refused.status_code, 400)
+        added = self.o("add/", first_name="Q", mobile="+639170000260", groups=[group.public_id])
+        self.assertEqual(added.status_code, refused.status_code)
+        self.assertEqual(group.contacts.count(), 0)

@@ -37,6 +37,7 @@ from apps.members.api_account import router as member_account_router
 from apps.members.api_content import router as member_content_router
 from apps.members.api_owner_store import router as member_owner_router
 from apps.members.api_owner_orders import router as member_owner_orders_router
+from apps.members.api_owner_contacts import router as member_owner_contacts_router
 from apps.members.api_orders import router as member_orders_router
 from apps.members.api_partnership import router as member_partnership_router
 from apps.meta_ads.api_storefront import router as meta_storefront_router
@@ -65,6 +66,7 @@ api.add_router("/member/", member_content_router)  # notices and the bell (apps/
 api.add_router("/member/", member_orders_router)  # the Orders log (apps/members/api_orders.py)
 api.add_router("/member/owner/", member_owner_router)  # the store owner's Santé Dashboard (apps/members/api_owner_store.py)
 api.add_router("/member/owner/", member_owner_orders_router)  # the owner's Orders there (apps/members/api_owner_orders.py)
+api.add_router("/member/owner/", member_owner_contacts_router)  # the owner's Store Contacts there (apps/members/api_owner_contacts.py)
 api.add_router("/member/", member_partnership_router)  # Partner HQ referrals (apps/members/api_partnership.py)
 api.add_router("/member/", member_sms_router)  # a distributor's SMS Marketing (apps/inquiries/api_member_sms.py)
 api.add_router("/member/", training_router)  # courses, lessons, live training (apps/training/api.py)
