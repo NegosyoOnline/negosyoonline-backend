@@ -9,7 +9,7 @@ from ninja.files import UploadedFile
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.members import account_settings as settings_
-from apps.members import contact_gate, contacts
+from apps.members import contact_gate
 
 from .api import AccountIn, _ip, _session, _site
 
@@ -75,44 +75,6 @@ def delete_avatar(request, body: AccountIn):
     member = _session(site, body.token).member
     settings_.delete_avatar(site, member)
     return {"has_avatar": False}
-
-
-class AltEmailIn(AccountIn):
-    alt_email: str = ""
-
-
-class AltEmailCodeIn(AccountIn):
-    code: str = ""
-
-
-class AltEmailOut(Schema):
-    alt_email_masked: str
-    alt_email_verified: bool
-    pending_masked: str
-
-
-def _alt_out(member, pending=""):
-    return {"alt_email_masked": contacts.mask("email", member.alt_email) if member.alt_email else "",
-            "alt_email_verified": bool(member.alt_email) and member.alt_email_verified_at is not None,
-            "pending_masked": contacts.mask("email", pending) if pending else ""}
-
-
-@router.post("/account/alt-email/send/", response=AltEmailOut)
-def alt_email_send(request, body: AltEmailIn):
-    site = _site(body.host)
-    member = _session(site, body.token).member
-    value = settings_.alt_email_send(site, member, session_raw=body.token, raw_value=body.alt_email,
-                                     ip=_ip(body.visitor_ip))
-    return _alt_out(member, pending=value)
-
-
-@router.post("/account/alt-email/verify/", response=AltEmailOut)
-def alt_email_verify(request, body: AltEmailCodeIn):
-    site = _site(body.host)
-    member = _session(site, body.token).member
-    member = settings_.alt_email_verify(site, member, session_raw=body.token, code=body.code,
-                                        ip=_ip(body.visitor_ip))
-    return _alt_out(member)
 
 
 class LegalIn(AccountIn):
