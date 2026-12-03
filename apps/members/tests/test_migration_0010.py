@@ -47,8 +47,8 @@ class Migration0010Tests(TransactionTestCase):
                 "INSERT INTO members_member (public_id, site_id, full_name, mobile, mobile_state, email, "
                 "email_state, delivery_address, source, membership_type, promo_sms_ok, promo_sms_version, referral_username, "
                 "created_at, updated_at) VALUES ('mem_old', %s, 'Old Code', '+639171234567', 'pending', "
-                "'old@buyer.test', 'pending', '{}', 'onboarding', 'member', 0, '', '', "
-                "'2026-12-03 00:00:00', '2026-12-03 00:00:00')", [site.pk])
+                "'old@buyer.test', 'pending', '{}', 'onboarding', 'member', %s, '', '', "
+                "'2026-12-03 00:00:00', '2026-12-03 00:00:00')", [site.pk, False])
         from apps.members.models import Member
 
         member = Member.objects.get(public_id="mem_old")
