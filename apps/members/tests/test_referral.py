@@ -128,15 +128,65 @@ class EnsureUsernameTests(MembersTestCase):
         self.member.refresh_from_db()
         self.assertEqual(self.member.referral_username, "TWC_Dist1")
 
-    def test_an_invite_username_takes_it_from_a_member_who_held_it(self):
+    def test_an_invite_username_never_takes_it_from_a_member_who_holds_it(self):
         holder = self.new_member(email="h@b.test", mobile="09170000013")
         Member.objects.filter(pk=holder.pk).update(referral_username="twc_dist1")
         DistributorInvite.objects.create(
             site=self.site, username="TWC_Dist1", mobile=self.member.mobile, claimed_at=timezone.now(),
             claimed_member=self.member)
-        self.assertEqual(referral.ensure_username(self.member), "TWC_Dist1")
+        with self.assertLogs("apps.members.referral", "WARNING") as logs:
+            self.assertEqual(referral.ensure_username(self.member), "")
         holder.refresh_from_db()
-        self.assertEqual(holder.referral_username, "")
+        self.assertEqual(holder.referral_username, "twc_dist1")
+        text = "\n".join(logs.output).lower()
+        self.assertIn(holder.public_id, text)
+        for secret in ("twc_dist1", self.member.mobile, holder.mobile):
+            self.assertNotIn(secret.lower(), text)
+
+    def test_an_invite_username_held_in_another_site_is_no_conflict(self):
+        ben = self.new_member(self.other_site, email="ben@buyer.test", mobile="09175550120", name="Ben Cruz")
+        Member.objects.filter(pk=ben.pk).update(referral_username="TWC_Dist1")
+        DistributorInvite.objects.create(
+            site=self.site, username="TWC_Dist1", mobile=self.member.mobile, claimed_at=timezone.now(),
+            claimed_member=self.member)
+        self.assertEqual(referral.ensure_username(self.member), "TWC_Dist1")
+
+
+class AssignChosenTests(MembersTestCase):
+    def test_exactly_the_chosen_name_even_when_it_is_the_alternate(self):
+        make_registration(self.member, "first1", "second1")
+        self.assertEqual(referral.assign_chosen(self.member, "second1"), "second1")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "second1")
+
+    def test_a_name_held_by_another_member_leaves_it_blank_and_logs_ids_only(self):
+        make_registration(self.member, "taken1", "free1")
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="TAKEN1")
+        with self.assertLogs("apps.members.referral", "WARNING") as logs:
+            self.assertEqual(referral.assign_chosen(self.member, "taken1"), "")  # not the free alternate
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "")
+        text = "\n".join(logs.output).lower()
+        self.assertIn(self.member.public_id, text)
+        self.assertIn(holder.public_id, text)
+        for secret in ("taken1", self.member.mobile, holder.mobile):
+            self.assertNotIn(secret.lower(), text)
+
+    def test_another_site_holding_the_name_is_no_conflict(self):
+        ben = self.new_member(self.other_site, email="ben@buyer.test", mobile="09175550120", name="Ben Cruz")
+        Member.objects.filter(pk=ben.pk).update(referral_username="mine1")
+        self.assertEqual(referral.assign_chosen(self.member, "mine1"), "mine1")
+
+    def test_an_unclaimed_invite_naming_it_does_not_block_the_exact_name(self):
+        DistributorInvite.objects.create(site=self.site, username="Dist_Name", mobile="+639170000050")
+        self.assertEqual(referral.assign_chosen(self.member, "dist_name"), "dist_name")
+
+    def test_the_lazy_fill_without_a_choice_is_unchanged(self):
+        make_registration(self.member, "taken1", "free1")
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="taken1")
+        self.assertEqual(referral.ensure_username(self.member), "free1")
 
 
 class PartnershipRouteTests(MembersTestCase):
