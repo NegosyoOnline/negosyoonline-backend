@@ -95,6 +95,11 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
+    # the owner link to the Santé member (ClickUp z8uq9mpr5g)
+    ("GET", "/sites/{site_id}/owner-link/"): 200,
+    ("POST", "/sites/{site_id}/owner-link/send/"): 200,
+    ("POST", "/sites/{site_id}/owner-link/verify/"): 400,  # a code never asked for: wrong_code
+    ("POST", "/sites/{site_id}/owner-link/unlink/"): 200,
     # member notices (the Subscriber's announcements and promos for their members)
     ("GET", "/sites/{site_id}/member-notices/"): 200,
     ("POST", "/sites/{site_id}/member-notices/"): 201,
@@ -735,6 +740,12 @@ class TwoOwnersTestCase(SitesApiTestCase):
             if method == "PATCH":
                 return {"first_name": "Changed"}
             return {"first_name": "Fixture", "mobile": number} if method == "POST" else None
+        if template.endswith("/owner-link/send/"):
+            return {"email": "nobody@buyer.test"}
+        if template.endswith("/owner-link/verify/"):
+            return {"email": "nobody@buyer.test", "code": "000000"}
+        if template.endswith("/owner-link/unlink/"):
+            return {}
         if template.endswith("/business-profile/"):
             return PROFILE_BODY
         if template == "/sites/{site_id}/":

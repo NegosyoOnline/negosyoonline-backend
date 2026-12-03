@@ -2,6 +2,7 @@
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from apps.common.ids import new_public_id
 from apps.sites import templates
@@ -23,11 +24,33 @@ class Site(models.Model):
     instagram_url = models.URLField(max_length=200, blank=True)
     tiktok_url = models.URLField(max_length=200, blank=True)
     operator_hold = models.BooleanField(default=False)
+    # The Santé member who is this store's owner (ClickUp z8uq9mpr5g). Set only by the verified link in
+    # apps/members/owner_link.py (never by matching emails); the member must belong to this same site.
+    owner_member = models.OneToOneField(
+        "members.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="owned_site")
+    owner_member_linked_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return self.display_name
+
+
+class OwnerAttributionBackfill(models.Model):
+    """Append-only log of the rows a one-off owner backfill changed (plan section 12): one row per changed
+    visit, order or member, so a run can be reverted by its `run_id`. Schema only here; the command comes later.
+    Ids only, never a name, email or mobile."""
+
+    KINDS = [("visit", "Visit"), ("order", "Order"), ("member", "Member")]
+
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="owner_backfill_log")
+    kind = models.CharField(max_length=8, choices=KINDS)
+    object_id = models.PositiveBigIntegerField()
+    run_id = models.CharField(max_length=36)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        indexes = [models.Index(fields=["site", "run_id"], name="sites_ownerbackfill_run")]
 
 
 class Subdomain(models.Model):

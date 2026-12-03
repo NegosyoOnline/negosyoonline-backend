@@ -21,6 +21,7 @@ from apps.education.api_owner import router as education_owner_router
 from apps.members.api_distributors import router as member_distributors_router
 from apps.members.api_notices import router as member_notices_router
 from apps.members.api_owner import router as member_recovery_router
+from apps.members.api_owner_link import router as member_owner_link_router
 from apps.pack.api_journey import router as pack_journey_router
 from apps.pack.api_owner import router as pack_owner_router
 from apps.notifications.api_owner import router as sms_line_router
@@ -59,6 +60,7 @@ api.add_router("", pack_owner_router)
 api.add_router("", pack_journey_router)
 api.add_router("", member_distributors_router)
 api.add_router("", member_recovery_router)
+api.add_router("", member_owner_link_router)
 api.add_router("", member_notices_router)
 api.add_router("", training_owner_router)
 api.add_router("", education_owner_router)

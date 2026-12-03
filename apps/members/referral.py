@@ -157,6 +157,19 @@ def ensure_username(member, log_conflict=False):
     return member.referral_username
 
 
+def direct_owner(order):
+    """The store owner member a direct order (no valid referrer) falls back to (plan section 11), or None:
+    there is no link, the owner is erased, or the owner is the buyer. Never overwrites an existing referrer."""
+    from apps.members import owner_link
+
+    if order.referred_by_id is not None:
+        return None
+    owner = owner_link.owner_of(order.site)
+    if owner is None or not owner.full_name or is_self(owner, member=order.member, mobile=order.buyer_mobile):
+        return None
+    return owner
+
+
 def attach_referrer(order):
     """After an order is placed with a visit: the visit's referrer becomes the order's `referred_by`, and
     the order's member takes it too. Never raises (the order is already placed); returns the referrer or None."""
@@ -166,6 +179,8 @@ def attach_referrer(order):
         "referrer").first()
     referrer = visit.referrer if visit is not None else order.referred_by
     if referrer is None or referrer.site_id != order.site_id or not referrer.full_name:
+        referrer = direct_owner(order)  # no valid referrer: a direct arrival goes to the linked store owner
+    if referrer is None:
         return None
     member = order.member
     if is_self(referrer, member=member, mobile=order.buyer_mobile):
