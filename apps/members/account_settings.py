@@ -30,7 +30,6 @@ GENDER_KEYS = tuple(key for key, _ in GENDERS)
 ALT_SAME_AS_EMAIL = "This is already your email."
 ALT_SAME = "This is already your alternative email."
 ALT_IN_USE = "This email is already used by another member."
-ALT_NONE = "You have no alternative email."
 
 
 def _invalid(field, message, code="invalid_request"):
@@ -277,17 +276,6 @@ def alt_email_verify(site, member, *, session_raw, code, ip=None):
     except IntegrityError:
         raise _in_use() from None
     messaging.send_alt_email_notice(site, m, "changed" if had else "added")
-    return m
-
-
-def alt_email_remove(site, member):
-    if not member.alt_email:
-        raise ApiError("no_alt_email", ALT_NONE, status=409)
-    with transaction.atomic():
-        m = Member.objects.select_for_update().get(pk=member.pk, site=site)
-        m.alt_email, m.alt_email_verified_at = "", None
-        m.save(update_fields=["alt_email", "alt_email_verified_at", "updated_at"])
-    messaging.send_alt_email_notice(site, m, "removed")
     return m
 
 

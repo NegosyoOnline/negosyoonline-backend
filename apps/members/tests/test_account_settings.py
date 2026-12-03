@@ -114,7 +114,7 @@ class AccountReadTests(AccountSettingsBase):
 
     def test_no_session_a_bad_token_and_another_sites_host(self):
         for path in ("account/", "account/profile/", "account/avatar/read/", "account/avatar/delete/",
-                     "account/alt-email/send/", "account/alt-email/verify/", "account/alt-email/remove/",
+                     "account/alt-email/send/", "account/alt-email/verify/",
                      "account/legal/accept/"):
             self.assertEqual(self.call(path, token="").json(), NOT_SIGNED_IN, path)
             self.assertEqual(self.call(path, host=OTHER_HOST).json(), NOT_SIGNED_IN, path)
@@ -320,18 +320,6 @@ class AltEmailTests(AccountSettingsBase):
             self.assertEqual(self.send(f"a{n}@buyer.test").status_code, 200, n)
             self.age_challenges()
         self.assertEqual(self.send("a11@buyer.test").status_code, 429)
-
-    def test_remove_clears_it_and_tells_the_primary_email(self):
-        self.send()
-        self.call("account/alt-email/verify/", code=self.last_code())
-        mail.outbox.clear()
-        body = self.call("account/alt-email/remove/").json()
-        self.assertEqual((body["alt_email_masked"], body["alt_email_verified"]), ("", False))
-        member = Member.objects.get(pk=self.member.pk)
-        self.assertEqual((member.alt_email, member.alt_email_verified_at), ("", None))
-        self.assertTrue(any("removed" in m.body for m in mail.outbox))
-        again = self.call("account/alt-email/remove/")
-        self.assertEqual((again.status_code, self.err(again)), (409, "no_alt_email"))
 
     def test_no_notice_when_the_primary_email_is_not_verified(self):
         Member.objects.filter(pk=self.member.pk).update(email_state="pending")
