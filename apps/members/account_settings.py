@@ -7,14 +7,13 @@ import io
 import logging
 from datetime import date
 
-from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from apps.common import private_files
 from apps.common.errors import ApiError
 
-from . import contacts, messaging, otp
+from . import contacts
 from .models import GENDERS, LEGAL_DOCUMENTS, Member, MemberLegalAcceptance
 
 logger = logging.getLogger(__name__)
@@ -27,9 +26,6 @@ AVATAR_MAX_PIXELS = 40_000_000  # refused before decoding; a decompression-bomb 
 AVATAR_TYPES = ("image/jpeg", "image/png", "image/webp")
 DOCUMENTS = tuple(key for key, _ in LEGAL_DOCUMENTS)
 GENDER_KEYS = tuple(key for key, _ in GENDERS)
-ALT_SAME_AS_EMAIL = "This is already your email."
-ALT_SAME = "This is already your alternative email."
-ALT_IN_USE = "This email is already used by another member."
 
 
 def _invalid(field, message, code="invalid_request"):
@@ -234,49 +230,6 @@ def delete_avatar(site, member):
 def _alt_taken(site, member, value):
     return (Member.objects.filter(site=site).filter(Q(email=value) | Q(alt_email=value))
             .exclude(pk=member.pk).exists())
-
-
-def _in_use():
-    return ApiError("contact_in_use", ALT_IN_USE, status=409, fields={"alt_email": [ALT_IN_USE]})
-
-
-def alt_email_send(site, member, *, session_raw, raw_value, ip=None):
-    value = contacts.clean_email(raw_value, "alt_email")
-    if value == member.email:
-        raise _invalid("alt_email", ALT_SAME_AS_EMAIL, "same_contact")
-    if value == member.alt_email and member.alt_email_verified_at is not None:
-        raise _invalid("alt_email", ALT_SAME, "same_contact")
-    otp.throttle_signed_in(member, ip)  # the in-use probe spends the member budget like a send
-    if _alt_taken(site, member, value):
-        raise _in_use()
-    ch, code = otp.open_challenge(site, purpose="alt_email", channel="email", target=value,
-                                  binding_raw=session_raw, member=member)
-    if code is None:  # the delivery-target cap turned it into a decoy: answer as a limit
-        raise otp.rate_limited()
-    err = messaging.outcome_error(messaging.deliver_code(ch, code))
-    if err is not None:
-        raise err
-    return value
-
-
-def alt_email_verify(site, member, *, session_raw, code, ip=None):
-    otp.throttle_verify(ip)
-    ch = otp.verify_challenge(site, purpose="alt_email", binding_raw=session_raw, code=code)
-    if ch.member_id != member.pk:
-        raise otp.error("expired")
-    now = timezone.now()
-    try:
-        with transaction.atomic():
-            m = Member.objects.select_for_update().get(pk=member.pk, site=site)
-            if ch.target == m.email or _alt_taken(site, m, ch.target):
-                raise _in_use()
-            had = bool(m.alt_email)
-            m.alt_email, m.alt_email_verified_at = ch.target, now
-            m.save(update_fields=["alt_email", "alt_email_verified_at", "updated_at"])
-    except IntegrityError:
-        raise _in_use() from None
-    messaging.send_alt_email_notice(site, m, "changed" if had else "added")
-    return m
 
 
 # -- legal acceptance ---------------------------------------------------------------------------
