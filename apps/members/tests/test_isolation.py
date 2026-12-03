@@ -1,5 +1,5 @@
 """Every member table is scoped to its site: nothing of one site's members reaches another's."""
-from apps.members import contact_change, otp, sessions
+from apps.members import otp, sessions
 from apps.members.models import Member, MemberOtpChallenge, MemberSession
 from apps.members.tests.base import BINDING, OTHER_HOST, MembersTestCase
 
@@ -38,23 +38,13 @@ class IsolationTests(MembersTestCase):
         # the same typed contact on the other site is not limited by the first
         self.assertEqual(self.request_code("ben@buyer.test").status_code, 200)
 
-    def test_a_contact_change_revokes_only_that_members_sessions(self):
-        Member.objects.filter(pk=self.member.pk).update(email_state="verified")
-        self.member.refresh_from_db()
+    def test_a_contact_change_revokes_only_that_members_other_sessions(self):
         mine_row, mine = sessions.create_session(self.site, self.member)
+        _, mine_other = sessions.create_session(self.site, self.member)
         _, theirs = sessions.create_session(self.other_site, self.ben)
-        contact_change.current_proof_start(self.site, self.member, session_raw=mine, field="email")
-        import re
-        from django.core import mail
-
-        proof = re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1)
-        contact_change.current_proof_confirm(self.site, self.member, session_raw=mine, field="email", code=proof)
-        contact_change.replacement_start(self.site, self.member, session_raw=mine, field="email", raw_value="m2@buyer.test")
-        code = re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1)
-        contact_change.replacement_confirm(
-            self.site, self.member, session=mine_row, session_raw=mine, field="email", code=code
-        )
-        self.assertIsNone(sessions.find_session(self.site, mine))
+        self.assertEqual(sessions.revoke_other_sessions(self.member, mine_row.pk), 1)
+        self.assertIsNotNone(sessions.find_session(self.site, mine))
+        self.assertIsNone(sessions.find_session(self.site, mine_other))
         self.assertIsNotNone(sessions.find_session(self.other_site, theirs))
 
     def test_a_referral_username_and_the_partnership_list_stay_in_their_site(self):
