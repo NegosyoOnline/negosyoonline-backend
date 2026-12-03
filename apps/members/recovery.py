@@ -111,7 +111,7 @@ def saved_message(hold, member=None):
             f"{holds.display(hold.ends_at)}. {sentences[0] if sentences else NEXT_SIGN_IN}")
 
 
-def recover_contact(account, site, member_id, *, check_id, new_mobile=None, new_email=None, ip=None):
+def recover_contact(account, site, member_id, *, check_id, new_mobile=None, new_email=None, ip=None, actor_label=None):
     """(member, hold), or None when the member is not this site's."""
     wanted = {}
     if new_mobile:
@@ -154,7 +154,7 @@ def recover_contact(account, site, member_id, *, check_id, new_mobile=None, new_
         audits = [MemberContactAudit.objects.create(
             site=site, member=m, kind="subscriber_recovery", field=field, old_masked=contacts.mask(field, olds[field]),
             new_masked=contacts.mask(field, wanted[field]), actor_type="subscriber", actor_ref=account.pk,
-            actor_label=mask_email(account.email), recovery_check=check, ip_advisory=(ip or "")[:45])
+            actor_label=actor_label or mask_email(account.email), recovery_check=check, ip_advisory=(ip or "")[:45])
             for field in wanted]
         hold = holds.start_recovery_hold(m, audits[0], now=now)
         sessions.revoke_sessions(m, "recovery", now=now)

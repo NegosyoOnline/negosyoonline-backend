@@ -71,8 +71,8 @@ def _json(data, status=200):
     return response
 
 
-def _limit(request, scope):
-    hit(scope[0], request.account.pk, limit=scope[1], window=scope[2])
+def _limit(account, scope):
+    hit(scope[0], account.pk, limit=scope[1], window=scope[2])
 
 
 def _member(site, member_id):
@@ -135,7 +135,7 @@ def _detail(member):
 
 @router.get("/sites/{site_id}/members/")
 def members_search(request, site_id: str, q: str = "", promo_filter: str = Query("", alias="promo"), page: int = 1):
-    _limit(request, SEARCH_LIMIT)
+    _limit(request.account, SEARCH_LIMIT)
     if promo_filter == "1" and promo.enabled():
         return _json(_promo_page(request.member_site, q, page))
     found = recovery.search(Member.objects.filter(site=request.member_site), q)[:SEARCH_MAX]
@@ -154,50 +154,67 @@ def _promo_page(site, q, page):
             "has_more": len(found) > SEARCH_MAX}
 
 
-@router.get("/sites/{site_id}/members/by-order/")
-def members_by_order(request, site_id: str, ids: str = ""):
+# The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py).
+
+def by_order(site, ids=""):
     """The member of each Membership Package order named in `ids`, so the Pack orders list can show
     the recovery action or the running hold per row. Orders of another site are left out."""
     from apps.pack.models import PackOrder
     from apps.pack.owner_visible import owner_visible
 
     wanted = [i for i in dict.fromkeys(x.strip() for x in ids.split(",")) if i][:BY_ORDER_MAX]
-    orders = owner_visible(PackOrder.objects.select_related("member")).filter(
-        site=request.member_site, public_id__in=wanted)
+    orders = owner_visible(PackOrder.objects.select_related("member")).filter(site=site, public_id__in=wanted)
     # An order with no member yet (a Xendit order not paid) has no recovery action: left out, like another site's.
-    return _json({"members": {o.public_id: row(o.member, _hold(o.member)) for o in orders if o.member_id}})
+    return {"members": {o.public_id: row(o.member, _hold(o.member)) for o in orders if o.member_id}}
 
 
-@router.get("/sites/{site_id}/members/{member_id}/recovery/")
-def recovery_detail(request, site_id: str, member_id: str):
-    return _json(_detail(_member(request.member_site, member_id)))
+def recovery_out(site, member_id):
+    return _detail(_member(site, member_id))
 
 
-@router.post("/sites/{site_id}/members/{member_id}/recovery/check/")
-def recovery_check(request, site_id: str, member_id: str, payload: CheckIn):
-    _limit(request, CHECK_LIMIT)
-    member = _member(request.member_site, member_id)
+def check_out(account, site, member_id, answers):
+    _limit(account, CHECK_LIMIT)
+    member = _member(site, member_id)
     recovery.assert_open(member)
-    check = recovery.record_checklist(request.account, request.member_site, member, payload.answers)
-    return _json({"check_id": str(check.pk), "passed": check.passed, "expires_at": check.expires_at.isoformat()})
+    check = recovery.record_checklist(account, site, member, answers)
+    return {"check_id": str(check.pk), "passed": check.passed, "expires_at": check.expires_at.isoformat()}
 
 
-@router.post("/sites/{site_id}/members/{member_id}/recovery/")
-def recovery_save(request, site_id: str, member_id: str, payload: RecoverIn):
-    _limit(request, RECOVER_LIMIT)
-    member = _member(request.member_site, member_id)
+def save_recovery(account, site, member_id, payload, ip="", actor_label=None):
+    _limit(account, RECOVER_LIMIT)
+    member = _member(site, member_id)
     if not sms.available() and not payload.new_email.strip():
         raise ApiError("email_required", EMAIL_REQUIRED, status=422, fields={"new_email": [EMAIL_REQUIRED]})
     if not payload.check_id.isdigit():
         raise ApiError("recovery_check_invalid",
                        "Complete the recovery checklist again before changing a contact.", status=409)
     result = recovery.recover_contact(
-        request.account, request.member_site, member.pk, check_id=int(payload.check_id),
+        account, site, member.pk, check_id=int(payload.check_id),
         new_mobile=payload.new_mobile.strip() or None, new_email=payload.new_email.strip() or None,
-        ip=client_ip(request))
+        ip=ip, actor_label=actor_label)
     if result is None:
         raise ApiError("not_found", "Not found.", status=404)
     member, hold = result
-    return _json({"saved_message": recovery.saved_message(hold, member), "hold_ends_at": hold.ends_at.isoformat(),
-                  "hold_ends_display": holds.display(hold.ends_at), "email_masked": contacts.mask("email", member.email),
-                  "mobile_masked": contacts.mask("mobile", member.mobile)})
+    return {"saved_message": recovery.saved_message(hold, member), "hold_ends_at": hold.ends_at.isoformat(),
+            "hold_ends_display": holds.display(hold.ends_at), "email_masked": contacts.mask("email", member.email),
+            "mobile_masked": contacts.mask("mobile", member.mobile)}
+
+
+@router.get("/sites/{site_id}/members/by-order/")
+def members_by_order(request, site_id: str, ids: str = ""):
+    return _json(by_order(request.member_site, ids))
+
+
+@router.get("/sites/{site_id}/members/{member_id}/recovery/")
+def recovery_detail(request, site_id: str, member_id: str):
+    return _json(recovery_out(request.member_site, member_id))
+
+
+@router.post("/sites/{site_id}/members/{member_id}/recovery/check/")
+def recovery_check(request, site_id: str, member_id: str, payload: CheckIn):
+    return _json(check_out(request.account, request.member_site, member_id, payload.answers))
+
+
+@router.post("/sites/{site_id}/members/{member_id}/recovery/")
+def recovery_save(request, site_id: str, member_id: str, payload: RecoverIn):
+    return _json(save_recovery(request.account, request.member_site, member_id, payload, ip=client_ip(request)))

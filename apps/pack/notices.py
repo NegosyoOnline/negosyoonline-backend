@@ -54,7 +54,7 @@ ACCESS_EMAIL = (
 ACCESS_LINK_NOTE = "\n(This secure link works once and expires in 7 days.)"
 REVIEW = (
     "New payment proof to review: {no} ({store})",
-    "{who} submitted a payment proof for Membership Pack order {no} on {store}. Review it in your NegosyoOnline "
+    "{who} submitted a payment proof for Membership Pack order {no} on {store}. Review it in your Santé "
     "Dashboard under Orders.",
 )
 
