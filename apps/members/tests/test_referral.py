@@ -134,8 +134,10 @@ class EnsureUsernameTests(MembersTestCase):
         DistributorInvite.objects.create(
             site=self.site, username="TWC_Dist1", mobile=self.member.mobile, claimed_at=timezone.now(),
             claimed_member=self.member)
-        with self.assertLogs("apps.members.referral", "WARNING") as logs:
+        with self.assertNoLogs("apps.members.referral", "WARNING"):  # a plain Partner HQ load never logs
             self.assertEqual(referral.ensure_username(self.member), "")
+        with self.assertLogs("apps.members.referral", "WARNING") as logs:  # the claim does
+            self.assertEqual(referral.ensure_username(self.member, log_conflict=True), "")
         holder.refresh_from_db()
         self.assertEqual(holder.referral_username, "twc_dist1")
         text = "\n".join(logs.output).lower()
@@ -181,6 +183,42 @@ class AssignChosenTests(MembersTestCase):
     def test_an_unclaimed_invite_naming_it_does_not_block_the_exact_name(self):
         DistributorInvite.objects.create(site=self.site, username="Dist_Name", mobile="+639170000050")
         self.assertEqual(referral.assign_chosen(self.member, "dist_name"), "dist_name")
+
+    def _marked(self, code, desired="taken1", alternate="free1"):
+        """A member registered after the choice was recorded: a T11+ event with the choice's reason_code."""
+        from apps.pack.models import SanteRegistrationEvent
+
+        reg = make_registration(self.member, desired, alternate)
+        SanteRegistrationEvent.objects.create(
+            site=self.site, registration=reg, edge="T11+", from_status="in_registration", to_status="registered",
+            reason_code=code, actor_type="subscriber")
+        return reg
+
+    def test_a_chosen_name_conflict_stays_blank_on_every_load_and_is_not_swapped(self):
+        self._marked("assigned_desired")
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="taken1")
+        with self.assertNoLogs("apps.members.referral", "WARNING"):
+            for _ in range(2):
+                self.assertEqual(referral.ensure_username(self.member), "")  # not the free alternate
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "")
+
+    def test_the_exact_chosen_name_comes_when_the_holder_lets_go(self):
+        self._marked("assigned_alternate")
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="FREE1")
+        self.assertEqual(referral.ensure_username(self.member), "")
+        Member.objects.filter(pk=holder.pk).update(referral_username="")
+        self.assertEqual(referral.ensure_username(self.member), "free1")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "free1")
+
+    def test_a_member_registered_before_the_choice_was_recorded_keeps_the_fallback(self):
+        self._marked("")  # a T11+ event with no assigned_* code
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        Member.objects.filter(pk=holder.pk).update(referral_username="taken1")
+        self.assertEqual(referral.ensure_username(self.member), "free1")
 
     def test_the_lazy_fill_without_a_choice_is_unchanged(self):
         make_registration(self.member, "taken1", "free1")

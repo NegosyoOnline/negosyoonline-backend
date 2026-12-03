@@ -398,7 +398,7 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
             )
         now = timezone.now()
         reg.sante_member_id, reg.registered_at = sid, now
-        _transition(reg, "T11+", actor=actor, now=now)
+        _transition(reg, "T11+", actor=actor, now=now, reason_code=f"assigned_{assigned_username}")
         referral.assign_chosen(reg.member, chosen)  # the referral link handle (z8uq9mnumq, z8uq9mph5q)
         notice, created = PackRegisteredNotice.objects.get_or_create(registration=reg, defaults={"site": site})
         if created:

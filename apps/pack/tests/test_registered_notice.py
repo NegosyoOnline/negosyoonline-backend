@@ -347,6 +347,22 @@ class AssignedUsernameTests(RegistrationBase):
         self.assertEqual(self.mark(reg2, assigned_username="alternate").status_code, 200)
         self.assertEqual(self.handle(reg2), "msantos1990")
 
+    def test_the_choice_is_recorded_on_the_event_and_a_later_load_keeps_it(self):
+        from apps.members import referral
+
+        for choice in ("desired", "alternate"):
+            reg = self.in_registration()
+            self.mark(reg, assigned_username=choice)
+            event = SanteRegistrationEvent.objects.get(registration=reg, edge="T11+")
+            self.assertEqual(event.reason_code, f"assigned_{choice}")
+        Member.objects.update(referral_username="")
+        reg = self.in_registration()
+        holder = self.in_registration()
+        Member.objects.filter(pk=holder.member.pk).update(referral_username="mariasantos90")
+        self.mark(reg)  # desired is held: blank, still registered
+        reg.member.refresh_from_db()
+        self.assertEqual(referral.ensure_username(reg.member), "")  # a Partner HQ load does not swap it
+
     def test_alternate_is_exact_even_when_the_desired_is_free(self):
         reg = self.in_registration()
         self.mark(reg, assigned_username="alternate")

@@ -91,7 +91,7 @@ def assign_chosen(member, name):
     is left blank and the conflict is logged; Mark registered itself still succeeds. A claimed invite names the
     handle instead (`ensure_username`). Returns the handle, or "" when there is none."""
     if DistributorInvite.objects.filter(site=member.site_id, claimed_member=member, claimed_at__isnull=False).exists():
-        return ensure_username(member)
+        return ensure_username(member, log_conflict=True)
     name = clean(name)
     if not name:
         return member.referral_username
@@ -105,9 +105,26 @@ def assign_chosen(member, name):
     return member.referral_username
 
 
-def ensure_username(member):
+ASSIGNED = {"assigned_desired": "desired_username", "assigned_alternate": "alternate_username"}
+
+
+def _assigned_name(member, reg):
+    """The registration username the Subscriber chose at Mark registered (recorded as the T11+ event's
+    reason_code), or None for a member registered before the choice was recorded."""
+    from apps.pack.models import SanteRegistrationEvent
+
+    code = SanteRegistrationEvent.objects.filter(
+        site=member.site_id, registration=reg, edge="T11+", reason_code__in=list(ASSIGNED)).order_by(
+        "-created_at", "-pk").values_list("reason_code", flat=True).first()
+    return None if code is None else clean(getattr(reg, ASSIGNED[code]))
+
+
+def ensure_username(member, log_conflict=False):
     """The member's referral username, set now when it can be. Returns it, or "" when there is none (yet).
-    Never raises over a taken name."""
+    Never raises over a taken name. A conflict is logged only when `log_conflict` (the claim), never on a
+    plain Partner HQ load. A member whose Mark registered recorded a choice can only ever get that exact
+    name (blank while another member holds it); the desired-else-alternate fill is for members registered
+    before the choice was recorded."""
     invite = DistributorInvite.objects.filter(
         site=member.site_id, claimed_member=member, claimed_at__isnull=False).first()
     if invite is not None:  # a claimed invite (distributor, or member type) names the handle
@@ -117,7 +134,8 @@ def ensure_username(member):
                 pk=member.pk).first()
             if holder is not None:
                 # A member already holds this handle: they keep it, the invite gives this one none.
-                _log_conflict(member, holder)
+                if log_conflict:
+                    _log_conflict(member, holder)
             else:
                 _store(member, name)
         return member.referral_username
@@ -126,6 +144,12 @@ def ensure_username(member):
     reg = _registration(member)
     if reg is None:
         return ""
+    chosen = _assigned_name(member, reg)
+    if chosen is not None:  # Santé's own choice: that exact name or none, never another
+        if chosen and not Member.objects.filter(site=member.site_id, referral_username__iexact=chosen).exclude(
+                pk=member.pk).exists():
+            _store(member, chosen)
+        return member.referral_username
     for name in (reg.desired_username, reg.alternate_username):
         name = clean(name)
         if name and not _taken(member.site_id, name, member) and _store(member, name):
