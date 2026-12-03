@@ -26,7 +26,7 @@ class BulkPurposeTests(SmsTestCase):
         self.assertIn("inbox_bulk", services.STAFF_PURPOSES)
         self.assertEqual(
             sorted(sms.PURPOSES), sorted([
-                "mobile_verify", "member_signin_code", "member_mobile_verify", "member_claim_code",
+                "mobile_verify", "member_signin_code", "member_mobile_verify", "member_claim_code", "member_contact_code",
                 "inbox_reply", "inbox_compose", "inbox_bulk", "order_status", "store_reply", "store_compose", "store_bulk",
                 "distributor_compose", "distributor_reply",
             ])

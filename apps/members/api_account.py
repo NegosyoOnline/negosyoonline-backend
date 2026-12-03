@@ -9,7 +9,7 @@ from ninja.files import UploadedFile
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.members import account_settings as settings_
-from apps.members import contacts
+from apps.members import contact_gate, contacts
 
 from .api import AccountIn, _ip, _session, _site
 
@@ -115,13 +115,6 @@ def alt_email_verify(request, body: AltEmailCodeIn):
     return _alt_out(member)
 
 
-@router.post("/account/alt-email/remove/", response=AltEmailOut)
-def alt_email_remove(request, body: AccountIn):
-    site = _site(body.host)
-    member = _session(site, body.token).member
-    return _alt_out(settings_.alt_email_remove(site, member))
-
-
 class LegalIn(AccountIn):
     document: str = ""  # terms | privacy
     version: str = ""
@@ -139,3 +132,71 @@ def legal_accept(request, body: LegalIn):
     settings_.accept_legal(site, member, document=body.document, version=body.version)
     legal = settings_.legal_status(site, member)
     return {"legal": legal, "setup": settings_.setup(member, legal)}
+
+
+# -- Contact & Security (z8uq9mpqx9): the Security check gate and the new value for mobile, email and
+#    alt_email. Contract: CONTRACT-acct-contact-twc-2026-12-03.md. -----------------------------------
+
+
+class GateOut(Schema):
+    kind: str
+    step: str  # gate_code | new_value | new_code
+    channel: str  # sms | email | ""
+    masked_destination: str
+    resend_after_seconds: int
+    no_code_needed: bool
+    sent: bool
+
+
+class ContactCodeIn(AccountIn):
+    code: str = ""
+
+
+class ContactValueIn(AccountIn):
+    value: str = ""
+
+
+class ContactDoneOut(Schema):
+    kind: str
+    changed: bool
+    masked_value: str
+    verified: bool
+    other_sessions_signed_out: int
+
+
+@router.post("/account/contact/{kind}/gate/send/", response=GateOut)
+def contact_gate_send(request, kind: str, body: AccountIn):
+    site, kind = _site(body.host), contact_gate.check_kind(kind)
+    session = _session(site, body.token)
+    return contact_gate.gate_send(site, session.member, session, body.token, kind, ip=_ip(body.visitor_ip))
+
+
+@router.post("/account/contact/{kind}/gate/resend/", response=GateOut)
+def contact_gate_resend(request, kind: str, body: AccountIn):
+    site, kind = _site(body.host), contact_gate.check_kind(kind)
+    session = _session(site, body.token)
+    return contact_gate.gate_send(site, session.member, session, body.token, kind, ip=_ip(body.visitor_ip),
+                                  resend=True)
+
+
+@router.post("/account/contact/{kind}/gate/verify/", response=GateOut)
+def contact_gate_verify(request, kind: str, body: ContactCodeIn):
+    site, kind = _site(body.host), contact_gate.check_kind(kind)
+    session = _session(site, body.token)
+    return contact_gate.gate_verify(site, session.member, body.token, kind, code=body.code, ip=_ip(body.visitor_ip))
+
+
+@router.post("/account/contact/{kind}/new/send/", response=GateOut)
+def contact_new_send(request, kind: str, body: ContactValueIn):
+    site, kind = _site(body.host), contact_gate.check_kind(kind)
+    session = _session(site, body.token)
+    return contact_gate.new_send(site, session.member, session, body.token, kind, raw_value=body.value,
+                                 ip=_ip(body.visitor_ip))
+
+
+@router.post("/account/contact/{kind}/new/verify/", response=ContactDoneOut)
+def contact_new_verify(request, kind: str, body: ContactCodeIn):
+    site, kind = _site(body.host), contact_gate.check_kind(kind)
+    session = _session(site, body.token)
+    return contact_gate.new_verify(site, session.member, session, body.token, kind, code=body.code,
+                                   ip=_ip(body.visitor_ip))

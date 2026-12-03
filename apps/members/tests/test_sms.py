@@ -245,3 +245,46 @@ class EndToEndTests(MemberSmsTestCase):
         right = self.post("signin/verify/", code=code)
         self.assertEqual(right.status_code, 200, right.content)
         self.assertIn("token", right.json())
+
+
+class ContactFlowSmsTests(MemberSmsTestCase):
+    """Fix round 1, bug 1: every purpose the contact flows can text must be deliverable."""
+
+    def contact_session(self):
+        from apps.members import sessions
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified")
+        return sessions.create_session(self.site, self.member)[1]
+
+    def test_every_purpose_the_contact_flows_text_has_a_declared_sms_purpose(self):
+        from apps.members import contact_gate
+        texted = {contact_gate.GATE_PURPOSE[k] for k in contact_gate.KINDS}
+        texted |= {contact_gate.NEW_PURPOSE["mobile"], "current_proof", "replacement_proof"}  # contact_change too
+        for purpose in texted:
+            with self.subTest(purpose=purpose):
+                self.assertIn(purpose, member_sms.PURPOSES)
+                self.assertIn(member_sms.PURPOSES[purpose], sms.PURPOSES)
+                self.assertIn(purpose, messaging.SMS_BODIES)
+
+    def test_the_new_mobile_code_goes_out_through_the_real_send_path(self):
+        import re
+        from datetime import timedelta
+        from django.utils import timezone
+        raw = self.contact_session()
+        path = "account/contact/mobile/%s/"
+        self.assertEqual(self.post(path % "gate/send", token=raw).status_code, 200)
+        code = re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1)
+        self.assertEqual(self.post(path % "gate/verify", token=raw, code=code).status_code, 200)
+        MemberOtpChallenge.objects.update(created_at=timezone.now() - timedelta(minutes=5))
+        sent = self.post(path % "new/send", token=raw, value="09181234567")
+        self.assertEqual((sent.status_code, sent.json()["channel"]), (200, "sms"), sent.content)
+        message = SmsMessage.objects.get()
+        self.assertEqual((message.purpose, message.category, message.recipient, message.status),
+                         ("member_contact_code", "code", "+639181234567", "queued"))
+        ch = MemberOtpChallenge.objects.get(purpose="replacement_proof")
+        self.assertEqual(ch.sms_message_id, message.pk)
+
+    def test_the_sms_gate_for_an_email_change_goes_out_through_the_real_send_path(self):
+        raw = self.contact_session()
+        sent = self.post("account/contact/email/gate/send/", token=raw)  # no alt email: the code is texted
+        self.assertEqual((sent.status_code, sent.json()["channel"]), (200, "sms"), sent.content)
+        self.assertEqual(SmsMessage.objects.get().purpose, "member_contact_code")

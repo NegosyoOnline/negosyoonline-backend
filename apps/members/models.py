@@ -28,6 +28,7 @@ OTP_PURPOSES = [
     ("onboarding", "Onboarding"), ("cod_confirmation", "COD confirmation"),
     ("withdrawal", "Withdrawal confirmation"), ("payout_destination", "Payout account confirmation"),
     ("claim", "Distributor claim"), ("alt_email", "Alternative email"),
+    ("alt_email_security", "Alternative email security check"),
 ]
 SMS, EMAIL = "sms", "email"
 OTP_CHANNELS = [(SMS, "SMS"), (EMAIL, "Email")]

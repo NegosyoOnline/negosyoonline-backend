@@ -71,3 +71,10 @@ def revoke_sessions(member, reason=CONTACT_CHANGE, *, now=None):
     return MemberSession.objects.filter(member=member, revoked_at__isnull=True).update(
         revoked_at=now or timezone.now(), revoke_reason=reason
     )
+
+
+def revoke_other_sessions(member, keep_session_pk, reason=CONTACT_CHANGE, *, now=None):
+    """Revoke every live session of the member except one (the device making the change). Returns how many."""
+    return MemberSession.objects.filter(member=member, revoked_at__isnull=True).exclude(pk=keep_session_pk).update(
+        revoked_at=now or timezone.now(), revoke_reason=reason
+    )
