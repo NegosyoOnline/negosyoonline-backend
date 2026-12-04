@@ -78,8 +78,15 @@ def load_alts(catalog):
     rows = list(m.PicMedia.objects.filter(catalog=catalog, kind=m.PicMedia.IMAGE).values_list("key", "alt", "pk"))
     _ALTS.set({key: alt for key, alt, _ in rows if alt})
     _IDS.set({key: pk for key, _, pk in rows})
-    _VIDEOS.set({key: {"url": url, "name": name} for key, url, name in
-                 m.PicMedia.objects.filter(catalog=catalog, kind=m.PicMedia.VIDEO).values_list("key", "url", "name")})
+    from apps.training.video import bunny_embed_url
+
+    videos = {}
+    for key, url, name in m.PicMedia.objects.filter(catalog=catalog, kind=m.PicMedia.VIDEO).values_list(
+            "key", "url", "name"):
+        embed = bunny_embed_url(url)  # Bunny Stream only; any other link is never sent to a member
+        if embed:
+            videos[key] = {"url": embed, "name": name}
+    _VIDEOS.set(videos)
 
 
 def catalog_of(site):

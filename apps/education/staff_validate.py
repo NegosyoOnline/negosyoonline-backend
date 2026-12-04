@@ -148,6 +148,20 @@ def external_url(value, field):
     return value
 
 
+def bunny_video_url(value, field):
+    """A PIC video is a Bunny Stream video only (ruling BUNNY-ONLY-VIDEO): the same link the Academy
+    accepts, https://iframe.mediadelivery.net/embed/<library id>/<video guid>. Stored in the
+    Academy's canonical embed form. Anything else (YouTube, Vimeo, other hosts, http) is a 400."""
+    from apps.training import video
+
+    if value in (None, ""):
+        return ""
+    url = video.bunny_embed_url(value) if isinstance(value, str) else None
+    if url is None:
+        raise bad("Use a Bunny Stream link: https://iframe.mediadelivery.net/embed/<library id>/<video id>.", field)
+    return url
+
+
 def order_url(value, field):
     if value in (None, ""):
         return ""

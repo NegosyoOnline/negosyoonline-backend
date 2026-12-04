@@ -744,7 +744,7 @@ class MediaLibraryTests(PimBase):
         self.assertIn("inline", got["Content-Disposition"])
         with mock.patch("apps.catalog.media._read_public", side_effect=OSError):
             self.refused(self.get(f"media/{row['id']}/file/"), 503, "file_unavailable")
-        video = self.ok(self.api("POST", "media/", {"kind": "video", "url": "https://youtu.be/abc", "name": "V"}), 201)
+        video = self.ok(self.api("POST", "media/", {"kind": "video", "url": "https://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000", "name": "V"}), 201)
         self.refused(self.get(f"media/{video['id']}/file/"), 404, "not_found")
         self.refused(self.get("media/999/file/"), 404, "not_found")
         self.refused(self.api("POST", f"media/{row['id']}/file/"), 404, "not_found")
@@ -761,10 +761,10 @@ class MediaLibraryTests(PimBase):
                      "duplicate", "key")
         self.refused(self.api("POST", "media/", {"kind": "image", "key": "https://evil.example/a.png", "name": "x"}), 400,
                      "invalid_request", "key")
-        video = self.ok(self.api("POST", "media/", {"kind": "video", "url": "https://youtu.be/abc", "name": "Intro",
+        video = self.ok(self.api("POST", "media/", {"kind": "video", "url": "https://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000", "name": "Intro",
                                                      "alt": "How to mix"}), 201)
         self.assertEqual((video["kind"], video["url"], video["size"], video["alt"]),
-                         ("video", "https://youtu.be/abc", None, "How to mix"))
+                         ("video", "https://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000", None, "How to mix"))
         self.refused(self.api("POST", "media/", {"kind": "video", "url": "javascript:alert(1)", "name": "x"}), 400,
                      "invalid_request", "url")
         self.refused(self.api("POST", "media/", {"kind": "movie", "name": "x"}), 400, "invalid_request", "kind")
@@ -773,7 +773,7 @@ class MediaLibraryTests(PimBase):
 
     def test_list_filters(self):
         self.api("POST", "media/", {"kind": "image", "key": "products/b-200.png", "name": "Canister", "alt": "pack"})
-        self.api("POST", "media/", {"kind": "video", "url": "https://youtu.be/abc", "name": "Intro"})
+        self.api("POST", "media/", {"kind": "video", "url": "https://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000", "name": "Intro"})
         self.assertEqual(len(self.ok(self.get("media/"))["rows"]), 2)
         self.assertEqual([r["name"] for r in self.ok(self.get("media/?kind=video"))["rows"]], ["Intro"])
         self.assertEqual([r["name"] for r in self.ok(self.get("media/?q=pack"))["rows"]], ["Canister"])

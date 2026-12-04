@@ -334,9 +334,9 @@ def media_create(request, body, user):
     kind = body.get("kind")
     name, alt = v.text(200, required=True)(body.get("name"), "name"), v.text(300)(body.get("alt"), "alt")
     if kind == m.PicMedia.VIDEO:
-        url = v.external_url(body.get("url"), "url")
+        url = v.bunny_video_url(body.get("url"), "url")
         if not url:
-            raise v.bad("Give the video link.", "url")
+            raise v.bad("Give the Bunny Stream video link.", "url")
         row = m.PicMedia.objects.create(catalog=catalog(), key=f"video/{secrets.token_hex(12)}", name=name,
                                         alt=alt, kind=kind, url=url, created_by=user)
     elif kind in (m.PicMedia.IMAGE, m.PicMedia.DOCUMENT):

@@ -101,6 +101,19 @@ def parse_bunny_link(url):
     return (int(found.group(1)), found.group(2).lower()) if found else None
 
 
+def bunny_embed_url(url):
+    """The Bunny Stream embed URL (/play/ links become /embed/, digits kept as typed) of a Bunny-only link, else
+    None. Accepts only what the Academy's own checks accept for Bunny: https on iframe.mediadelivery.net,
+    /embed/<library id>/<guid> (or /play/), no port, user info or fragment (services.video_url_ok), and a
+    parseable library id and guid (parse_bunny_link). YouTube, Vimeo and every other host give None."""
+    from . import services
+
+    if not services.video_url_ok(url):
+        return None
+    found = parse_bunny_link(url)
+    return url.strip().replace("/play/", "/embed/", 1) if found else None
+
+
 def link_kind(url):
     """How a legacy video_url reads: bunny-embed-link, youtube, vimeo, other-link or none."""
     if not url:

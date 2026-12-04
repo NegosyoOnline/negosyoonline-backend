@@ -12,7 +12,15 @@ from apps.education.tests.test_staff_pim import PimBase
 from apps.members.tests.base import MembersTestCase
 
 
+BUNNY = "https://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000"  # clearly fake sample
+
+
 class FamilyContentTests(PimBase):
+    def setUp(self):
+        super().setUp()
+        m.PicMedia.objects.create(catalog=self.catalog, key="video/abc", name="Sample video (development sample)",
+                                  kind="video", url=BUNNY)
+
     SECTIONS = {
         "benefits": [{"title": "Daily support", "text": "Plain text.", "icon": "leaf", "enabled": True}],
         "videos": [{"key": "video/abc", "title": "Intro", "description": "d", "poster_key": "img/p.png",
@@ -71,7 +79,7 @@ class FamilyContentTests(PimBase):
         _, fam, var = self.tree()
         self.ok(self.api("POST", "media/", {"kind": "image", "key": "products/second.png", "name": "Second"}), 201)
         self.ok(self.api("POST", "media/", {"kind": "image", "key": "products/b-200.png", "name": "Pri"}), 201)
-        video = self.ok(self.api("POST", "media/", {"kind": "video", "url": "https://videos.example.test/a",
+        video = self.ok(self.api("POST", "media/", {"kind": "video", "url": BUNNY,
                                                      "name": "Intro film"}), 201)
         content = {**self.SECTIONS, "videos": [{"key": video["key"], "title": "Intro", "description": "d"}],
                    "featured_video": video["key"],
@@ -84,13 +92,13 @@ class FamilyContentTests(PimBase):
         got = self.ok(self.get(f"variants/{var['id']}/preview/"))
         self.assertEqual([(g["kind"], g["key"]) for g in got["gallery"]],
                          [("primary", "products/b-200.png"), ("photo", "products/second.png"), ("video", video["key"])])
-        self.assertEqual(got["gallery"][2]["url"], "https://videos.example.test/a")
+        self.assertEqual(got["gallery"][2]["url"], BUNNY)
         self.assertEqual(got["benefits"], [{"title": "Daily support", "text": "Plain text.", "icon": "leaf"}])
         self.assertEqual([(v["title"], v["url"], v["featured"]) for v in got["videos"]],
-                         [("Intro", "https://videos.example.test/a", True)])
+                         [("Intro", BUNNY, True)])
         self.assertEqual(got["seo"], {"title": "Barley | Santé", "description": "About barley."})
         self.assertEqual((got["sachets"], got["servings"]), (10, 10))
-        self.assertEqual(got["usage"]["steps"][0]["video"]["url"], "https://videos.example.test/a")
+        self.assertEqual(got["usage"]["steps"][0]["video"]["url"], BUNNY)
         self.assertNotIn("video", got["usage"]["steps"][1])
         self.assertEqual(got["distributor_education"], {
             "talking_points": ["Say this"], "customer_questions": [{"question": "Every day?",
@@ -375,3 +383,53 @@ class MemberNewKeysTests(PicBase):
         self.assertNotIn("Say this", str(detail))
         self.make_distributor()
         self.assertEqual(self.detail().json()["distributor_education"]["talking_points"], ["Say this"])
+
+
+class BunnyOnlyVideoTests(PimBase):
+    def post_video(self, url):
+        return self.api("POST", "media/", {"kind": "video", "url": url, "name": "V"})
+
+    def test_only_the_academy_bunny_embed_link_is_accepted(self):
+        for url in ("https://www.youtube.com/embed/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ",
+                    "https://player.vimeo.com/video/12345", "https://vimeo.com/12345",
+                    "http://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000",
+                    "https://iframe.mediadelivery.net.evil.example/embed/000000/00000000-0000-0000-0000-000000000000",
+                    "https://evil-mediadelivery.net/embed/000000/00000000-0000-0000-0000-000000000000",
+                    "https://iframe.mediadelivery.net:8443/embed/000000/00000000-0000-0000-0000-000000000000",
+                    "https://iframe.mediadelivery.net/embed/000000/not-a-guid!",
+                    "https://iframe.mediadelivery.net/embed/abc/00000000-0000-0000-0000-000000000000",
+                    "https://iframe.mediadelivery.net/other/000000/00000000-0000-0000-0000-000000000000",
+                    "https://example.com/video.mp4", "javascript:alert(1)"):
+            with self.subTest(url=url):
+                self.refused(self.post_video(url), 400, "invalid_request", "url")
+        self.refused(self.post_video(""), 400, "invalid_request", "url")
+        self.assertFalse(m.PicMedia.objects.exists())
+
+    def test_a_bunny_link_is_accepted_and_stored_in_the_academy_embed_form(self):
+        row = self.ok(self.post_video(BUNNY), 201)
+        self.assertEqual(row["url"], BUNNY)
+        row = self.ok(self.post_video(BUNNY.replace("/embed/", "/play/")), 201)
+        self.assertEqual(row["url"], BUNNY)  # a /play/ link is stored as the embed link the player uses
+
+    def test_a_non_bunny_row_is_never_sent_to_members(self):
+        _, fam, var = self.tree()
+        m.PicMedia.objects.create(catalog=self.catalog, key="video/old", name="Old", kind="video",
+                                  url="https://www.youtube.com/embed/dQw4w9WgXcQ")
+        self.ok(self.api("PATCH", f"families/{fam['id']}/", {"content": {
+            "videos": [{"key": "video/old", "title": "Old"}]}}))
+        self.assertEqual(self.ok(self.get(f"variants/{var['id']}/preview/"))["videos"], [])
+
+    def test_a_video_key_must_name_a_video_row(self):
+        _, fam, var = self.tree()
+        self.ok(self.api("POST", "media/", {"kind": "image", "key": "products/x.png", "name": "X"}), 201)
+        for content, field in (({"videos": [{"key": "video/missing"}]}, "content.videos[0].key"),
+                               ({"featured_video": "products/x.png"}, "content.featured_video"),
+                               ({"usage": {"steps": [{"video_key": "video/none"}]}}, "content.usage.steps[0].video_key")):
+            with self.subTest(field=field):
+                self.refused(self.api("PATCH", f"families/{fam['id']}/", {"content": content}), 400,
+                             "invalid_request", field)
+        self.refused(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {
+            "videos": [{"key": "video/missing"}]}}), 400, "invalid_request", "overrides.videos[0].key")
+        self.refused(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {
+            "gallery": [{"key": "video/missing", "kind": "video"}]}}), 400, "invalid_request",
+            "overrides.gallery[0].key")

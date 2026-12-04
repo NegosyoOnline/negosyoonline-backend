@@ -139,12 +139,44 @@ def ref(kind_name, row):
 
 # special writes -------------------------------------------------------------------------------
 
+def _video_keys(sections):
+    """[(path, key)] of every video media key a content or override section holds."""
+    found = []
+    for section, value in (sections or {}).items():
+        if section == "videos" and isinstance(value, list):
+            found += [(f"{section}[{i}].key", r["key"]) for i, r in enumerate(value) if r.get("key")]
+        elif section == "featured_video" and value:
+            found.append((section, value))
+        elif section == "usage" and isinstance(value, dict):
+            found += [(f"usage.steps[{i}].video_key", r["video_key"])
+                      for i, r in enumerate(value.get("steps") or []) if r.get("video_key")]
+        elif section == "gallery" and isinstance(value, list):
+            found += [(f"gallery[{i}].key", r["key"]) for i, r in enumerate(value)
+                      if r.get("kind") == "video" and r.get("key")]
+    return found
+
+
+def _assert_video_rows(sections, prefix):
+    """A video key must name a video row of the media library (a Bunny Stream link): a missing row or
+    a row of another kind is a 400 on that field."""
+    wanted = _video_keys(sections)
+    have = set(m.PicMedia.objects.filter(catalog=catalog(), kind=m.PicMedia.VIDEO,
+                                         key__in=[k for _, k in wanted]).values_list("key", flat=True))
+    for path, key in wanted:
+        if key not in have:
+            raise v.bad("Choose a video from the media library.", f"{prefix}.{path}")
+
+
 def _content(row, value, field, attrs):
-    return {"content": v.content_patch(row.content if row else {}, value)}
+    patch = v.content_patch(row.content if row else {}, value)
+    _assert_video_rows({k: patch[k] for k in value if k in patch}, "content")
+    return {"content": patch}
 
 
 def _overrides(row, value, field, attrs):
-    return {"overrides": v.overrides_patch(row.overrides if row else {}, value)}
+    patch = v.overrides_patch(row.overrides if row else {}, value)
+    _assert_video_rows({k: patch["set"][k] for k in value if k in patch["set"]}, "overrides")
+    return {"overrides": patch}
 
 
 def _sku(row, value, field, attrs):
