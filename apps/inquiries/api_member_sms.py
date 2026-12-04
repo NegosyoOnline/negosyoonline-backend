@@ -343,6 +343,25 @@ def conversation_reply(request, ref: str, body: ReplyIn):
     return data
 
 
+@router.post("/sms/conversations/{ref}/close/", response=dict)
+def conversation_close(request, ref: str, body: SessionIn):
+    return _set_status(ref, body, "closed")
+
+
+@router.post("/sms/conversations/{ref}/reopen/", response=dict)
+def conversation_reopen(request, ref: str, body: SessionIn):
+    return _set_status(ref, body, "open")
+
+
+def _set_status(ref, body, to):
+    _, member = _gate(body, "write")
+    _sms_ready()
+    data = distributor_sms.set_status(member, _ref(ref), to)
+    if data is None:
+        raise _not_found()
+    return data
+
+
 @router.post("/sms/conversations/{ref}/read/", response=dict)
 def conversation_read(request, ref: str, body: SessionIn):
     _, member = _gate(body, "write")

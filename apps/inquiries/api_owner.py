@@ -42,12 +42,15 @@ import re
 from datetime import datetime, timezone as dt_timezone
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.utils import timezone
 from ninja import Router, Schema
 from pydantic import ConfigDict
 
 from apps.accounts.api import signed_in
 from apps.common.errors import ApiError
+from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
 from apps.inquiries import outcomes, sms_inbox, store_bulk, store_bulk_schedule, stored
 from apps.inquiries.models import InquirySmsSettings
@@ -205,7 +208,24 @@ def conversation_reply(request, site_id: str, ref: str, payload: ReplyIn):
 # The work of each working route, shared with the owner's Santé Dashboard (apps/members/api_owner_inbox.py).
 # The throttle and the sign-in step stay with each router.
 
-def conversations_out(site, stored_cursor, q, status, unread, answered, channel):
+def _contact_filters(contact_mobile, contact_email):
+    """The owner Prospects drawer's exact-match filters: a Philippine mobile (+639..., 09... or 9...) and an email."""
+    mobile = email = None
+    if contact_mobile not in (None, ""):
+        try:
+            mobile = normalise_ph_mobile(contact_mobile)
+        except ValueError:
+            raise _invalid("contact_mobile", "Enter a valid Philippine mobile number.") from None
+    if contact_email not in (None, ""):
+        email = str(contact_email).strip().lower()
+        try:
+            validate_email(email)
+        except ValidationError:
+            raise _invalid("contact_email", "Enter a valid email address.") from None
+    return mobile, email
+
+
+def conversations_out(site, stored_cursor, q, status, unread, answered, channel, contact_mobile=None, contact_email=None):
     if stored_cursor and not stored.STORED_CURSOR_RE.match(stored_cursor):
         raise _invalid("stored_cursor", "That cursor does not look right.")
     query = None
@@ -224,12 +244,13 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel)
         message = "Answered must be all, answered or unanswered."
         raise ApiError("invalid_answered", message, status=422, fields={"answered": [message]})
     channel = _channel(channel)
+    mobile, email = _contact_filters(contact_mobile, contact_email)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
     items, next_cursor = stored.list_items(site, after=stored_cursor or None, query=query, status=status or None,
                                            unread=None if not unread else unread == "1",
                                            answered=None if answered in (None, "", "all") else answered == "answered",
-                                           channel=channel)
+                                           channel=channel, contact_mobile=mobile, contact_email=email)
     return {"items": items, "stored_next_cursor": next_cursor,
             "unread_total": stored.unread_count(site, channel=channel)}
 
@@ -522,6 +543,11 @@ def channels_read(site):
 @router.put("/sites/{site_id}/inquiries/channels/")
 def channels_update(request, site_id: str, payload: ChannelsIn):
     hit("inq-write", request.account.pk, limit=WRITE_LIMIT, window=WINDOW)
+    return channels_update_out(request.inquiry_site, payload)
+
+
+def channels_update_out(site, payload):
+    """The channel switches, one call for the dash PUT and the owner's Santé Dashboard route."""
     _need_stored()
     if payload.sms_enabled is not None and not sms_ready():
         raise _not_found()  # the text switch is off, or its tables are not there yet
@@ -533,12 +559,12 @@ def channels_update(request, site_id: str, payload: ChannelsIn):
         if until <= now or until > now + stored.MAX_PAUSE:
             raise _invalid("paused_until", "Pick a time in the future, within 90 days.")
     stored.update_settings(
-        request.inquiry_site, webchat_enabled=payload.webchat_enabled, email_enabled=payload.email_enabled,
+        site, webchat_enabled=payload.webchat_enabled, email_enabled=payload.email_enabled,
         paused_until=until, set_pause=set_pause,
     )
     if payload.sms_enabled is not None:
-        InquirySmsSettings.objects.update_or_create(site=request.inquiry_site, defaults={"enabled": payload.sms_enabled})
-    return _channels_out(request.inquiry_site)
+        InquirySmsSettings.objects.update_or_create(site=site, defaults={"enabled": payload.sms_enabled})
+    return _channels_out(site)
 
 
 def _stored_change(code, data):

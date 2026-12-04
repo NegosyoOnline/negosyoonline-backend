@@ -46,25 +46,31 @@ def _limit(rule, key):
     throttle.hit(scope, key, limit=limit, window=window)
 
 
-def begin(site, ref, *, ip, referrer=""):
+def begin(site, ref, *, ip, referrer="", funnel=""):
     """The visit this ref names on this site, or a new one with a ref made here. Returns the ref.
     `referrer` is the ?ref= username (z8uq9mnumq): the first valid one is kept on the visit and never
-    replaced; an unknown, other-site or erased one is ignored."""
+    replaced; an unknown, other-site or erased one is ignored. `funnel` is the optional funnel key the client
+    sends (`pack_page` or `upgrade_sale`; missing or unknown is `pack_page`); a visit that arrived by the
+    Pack page and now comes through the Upgrade Sale becomes `upgrade_sale`, never the other way."""
     now = timezone.now()
     if ip:
         _limit(C.VISIT_IP_LIMIT, ip)
     owner = referral.resolve(site, referrer) if referrer else None
+    funnel = C.funnel_of(funnel)
     if isinstance(ref, str) and REF_RE.match(ref):
         if PackVisit.objects.filter(site=site, visitor_ref=ref).update(last_activity_at=now):
             if owner is not None:
                 PackVisit.objects.filter(site=site, visitor_ref=ref, referrer__isnull=True).update(referrer=owner)
+            if funnel == C.FUNNEL_SALE:
+                PackVisit.objects.filter(site=site, visitor_ref=ref, funnel=C.FUNNEL_PAGE).update(funnel=funnel)
             return ref
     while True:
         new = secrets.token_urlsafe(16)
         if not PackVisit.objects.filter(site=site, visitor_ref=new).exists():
             break
     PackVisit.objects.create(
-        site=site, visitor_ref=new, landed_at=now, last_activity_at=now, created_at=now, referrer=owner)
+        site=site, visitor_ref=new, landed_at=now, last_activity_at=now, created_at=now, referrer=owner,
+        funnel=funnel)
     return new
 
 

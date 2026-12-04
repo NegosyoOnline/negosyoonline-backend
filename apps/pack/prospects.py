@@ -15,9 +15,10 @@ from django.db.models import Max
 
 from apps.inquiries.models import InquiryConversation
 from apps.members.models import MemberSession
+from apps.pack.constants import SALE_PACKAGES
 from apps.pack.models import CheckoutToken, PackOrder, PackProofSubmission, PackVisit, SanteRegistration
 
-PAGE_SIZE = 25
+PAGE_SIZE = 10
 # Six stages, in funnel order (Coach Ed, 2026-11-21, ruling 1100430000601591). A row reports the furthest
 # it reached. A visit with no order is Landing Page, Start Watching or Done Watching by the video, but
 # a visit that opened the checkout page is Checked Out (Coach Ed, 2026-11-21 correction); an
@@ -32,6 +33,7 @@ CHANNEL_KEYS = {
     InquiryConversation.MESSENGER: "messenger",
 }
 NO_ORDER = {"placed_at": None, "payment_status": None, "price_centavos": None, "currency": None}
+UPGRADE_SALE = "upgrade_sale"  # a pack-page order of Upgrade Sale package A or B
 PAGE_SOURCE = "pack_page"  # the Membership Pack page: an order or a visit
 
 
@@ -42,7 +44,7 @@ def _latest(*values, default=None):
 def order_rows(site):
     orders = list(PackOrder.objects.filter(site=site).values(
         "pk", "public_id", "order_number", "buyer_name", "member_id", "created_at", "verified_at",
-        "payment_status", "payment_method", "paid_at", "price_centavos", "currency", "member__mobile", "member__email", "buyer_mobile", "buyer_email"))
+        "payment_status", "payment_method", "paid_at", "package", "price_centavos", "currency", "member__mobile", "member__email", "buyer_mobile", "buyer_email"))
     pks = [o["pk"] for o in orders]
     proofs = dict(
         PackProofSubmission.objects.filter(site=site, order_id__in=pks).values_list("order_id")
@@ -58,6 +60,8 @@ def order_rows(site):
         .values_list("order_ref", flat=True))
     video = dict(
         PackVisit.objects.filter(site=site, order_id__in=pks).values_list("order_id").annotate(p=Max("video_percent")))
+    sale_visits = set(
+        PackVisit.objects.filter(site=site, order_id__in=pks, funnel=UPGRADE_SALE).values_list("order_id", flat=True))
     rows = []
     for o in orders:
         stage, last, status = "checked_out", o["created_at"], None
@@ -80,7 +84,8 @@ def order_rows(site):
             stage = "activated"
         rows.append({
             "kind": "order", "name": o["buyer_name"], "order_number": o["order_number"], "order_id": o["public_id"],
-            "source": PAGE_SOURCE, "stage": stage, "registration_status": status, "last_activity": last,
+            "source": UPGRADE_SALE if o["package"] in SALE_PACKAGES or o["pk"] in sale_visits else PAGE_SOURCE,
+            "stage": stage, "registration_status": status, "last_activity": last,
             "video_percent": video.get(o["pk"]),  # None: no linked visit, unknown
             "mobile": o["member__mobile"] or o["buyer_mobile"], "email": o["member__email"] or o["buyer_email"], "placed_at": o["created_at"].isoformat(),
             "payment_status": o["payment_status"], "price_centavos": o["price_centavos"], "currency": o["currency"],
@@ -103,10 +108,11 @@ def visit_rows(site):
     rows = []
     for v in PackVisit.objects.filter(site=site, order__isnull=True).values(
             "contact_name", "contact_mobile", "contact_email", "video_percent", "started_watching_at",
-            "done_watching_at", "checkout_started_at", "contact_saved_at", "last_activity_at"):
+            "done_watching_at", "checkout_started_at", "contact_saved_at", "last_activity_at", "funnel"):
         rows.append({
             "kind": "visit", "name": v["contact_name"], "order_number": None, "order_id": None,
-            "source": PAGE_SOURCE, "stage": visit_stage(v), "registration_status": None,
+            "source": UPGRADE_SALE if v["funnel"] == UPGRADE_SALE else PAGE_SOURCE,
+            "stage": visit_stage(v), "registration_status": None,
             "last_activity": v["last_activity_at"], "video_percent": v["video_percent"],
             "mobile": v["contact_mobile"], "email": v["contact_email"], **NO_ORDER,
         })

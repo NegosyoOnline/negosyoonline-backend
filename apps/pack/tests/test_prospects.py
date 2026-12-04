@@ -111,6 +111,22 @@ class ProspectTests(OwnerTestCase):
         row = self.by_number(bare)
         self.assertEqual((row["last_activity"], row["stage"]), ((old + timedelta(days=3)).isoformat(), "activated"))
 
+    def test_an_upgrade_sale_order_says_upgrade_sale_and_the_others_pack_page(self):
+        sale = self.bare_order("SMP80002")
+        PackOrder.objects.filter(pk=sale.pk).update(package=C.SALE_A, price_centavos=C.price_of(C.SALE_A))
+        regular = self.bare_order("SMP80003")
+        self.assertEqual(self.by_number(sale)["source"], "upgrade_sale")
+        self.assertEqual(self.by_number(regular)["source"], "pack_page")
+
+    def test_a_visit_row_and_an_order_row_follow_the_visit_funnel(self):
+        PackVisit.objects.create(site=self.site, visitor_ref="s" * 16, funnel="upgrade_sale", contact_name="Sale Visitor")
+        PackVisit.objects.create(site=self.site, visitor_ref="t" * 16, contact_name="Page Visitor")
+        by_name = {r["name"]: r["source"] for r in self.rows() if r["kind"] == "visit"}
+        self.assertEqual(by_name, {"Sale Visitor": "upgrade_sale", "Page Visitor": "pack_page"})
+        order = self.bare_order("SMP80004")
+        PackVisit.objects.create(site=self.site, visitor_ref="u" * 16, funnel="upgrade_sale", order=order)
+        self.assertEqual(self.by_number(order)["source"], "upgrade_sale")
+
     def test_inquiry_rows(self):
         t = timezone.now() - timedelta(days=1)
         inquiry(self.site, "webchat", "Chat Person", t)
@@ -173,11 +189,11 @@ class ProspectTests(OwnerTestCase):
         for i in range(27):
             inquiry(self.site, "webchat", f"P{i:02d}", base - timedelta(minutes=i))
         one = self.get(self.path()).json()
-        self.assertEqual((one["page"], one["pages"], one["total"], len(one["results"])), (1, 2, 27, 25))
+        self.assertEqual((one["page"], one["pages"], one["total"], len(one["results"]), one["page_size"]), (1, 3, 27, 10, 10))
         self.assertEqual(one["results"][0]["name"], "P00")
-        two = self.get(self.path("?page=2")).json()
-        self.assertEqual([r["name"] for r in two["results"]], ["P25", "P26"])
-        self.assertEqual(self.get(self.path("?page=9")).json()["page"], 2)
+        three = self.get(self.path("?page=3")).json()
+        self.assertEqual([r["name"] for r in three["results"]], ["P20", "P21", "P22", "P23", "P24", "P25", "P26"])
+        self.assertEqual(self.get(self.path("?page=9")).json()["page"], 3)
 
     def test_bad_stage_and_page_are_422(self):
         self.error(self.get(self.path("?stage=nope")), 422, "invalid_stage")

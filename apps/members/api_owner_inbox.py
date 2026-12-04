@@ -11,7 +11,8 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/conversations/{ref}/            the thread
     inquiries/conversations/{ref}/reply/      {text, idempotency_key}
     inquiries/conversations/{ref}/close|reopen|read/
-    inquiries/channels/                       the dash's GET (read only; the PUT is a setting and stays on the dash)
+    inquiries/channels/                       the dash's GET: the channel switches, SMS included (sms_available, sms_enabled)
+    inquiries/channels/update/                {webchat_enabled?, email_enabled?, sms_enabled?, paused_until?}  the dash's PUT
     inquiries/sms/status/ | inquiries/sms/compose/
     inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
     members/                                  {q?}  the plain member search of the New text picker
@@ -23,6 +24,8 @@ dash records for an Inbox reply (the author is the Account; there is no label co
 conversations are never reached: the shared functions keep them out as the dash does. Every answer is
 Cache-Control: no-store (the surface wrapper sets it).
 """
+from datetime import datetime
+
 from django.conf import settings
 from ninja import Router
 
@@ -64,6 +67,8 @@ class ListIn(OwnerIn):
     unread: str | None = None
     answered: str | None = None
     channel: str | None = None
+    contact_mobile: str | None = None
+    contact_email: str | None = None
 
 
 class UnreadIn(OwnerIn):
@@ -81,6 +86,7 @@ def conversations(request, body: ListIn):
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return inbox.conversations_out(
         g.site, body.stored_cursor, body.q, body.status, body.unread, body.answered, body.channel,
+        body.contact_mobile, body.contact_email,
     )
 
 
@@ -132,6 +138,20 @@ def channels(request, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return inbox.channels_read(g.site)
+
+
+class ChannelsUpdateIn(OwnerIn):
+    webchat_enabled: bool | None = None
+    email_enabled: bool | None = None
+    sms_enabled: bool | None = None
+    paused_until: datetime | None = None
+
+
+@router.post("/inquiries/channels/update/")
+def channels_update(request, body: ChannelsUpdateIn):
+    g = Gate(body, _inbox_on)
+    hit("inq-write", g.account.pk, limit=inbox.WRITE_LIMIT, window=inbox.WINDOW)
+    return inbox.channels_update_out(g.site, body)
 
 
 # --- Texts with the store's members -----------------------------------------------------------

@@ -14,7 +14,7 @@ from apps.billing.tests.base import make_live_subscription
 from apps.common import private_files
 from apps.members.models import (
     ImmutableRecordError as MemberImmutable, Member, MemberAddressEvent, MemberContactAudit, MemberLegalAcceptance,
-    MemberNotification, MemberOrderLog, MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold,
+    MemberNotification, MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold,
     MemberSession,
 )
 from apps.meta_ads.models import MetaDelivery, MetaOrderContext
@@ -46,7 +46,7 @@ HANDLED = {
     "members.MemberSession", "members.MemberOtpChallenge", "members.MemberRecoveryCheck",
     "members.MemberContactAudit", "members.MemberAddressEvent", "members.MemberSecurityHold",
     "members.MemberLegalAcceptance",
-    "members.MemberNotification", "members.MemberOrderLog", "pack.PackOrder", "pack.PackBuyerNotice",
+    "members.MemberNotification", "pack.PackOrder", "pack.PackBuyerNotice",
     "training.LessonProgress", "shop.ShopOrder",
 }
 APPEND_ONLY = [
@@ -144,10 +144,6 @@ class DeleteTestOrderTests(TestCase):
         MemberAddressEvent.objects.create(site=site, member=member, old={}, new={"city": "Naga"})
         MemberNotification.objects.create(site=site, member=member, kind="notice", title="Hi")
         MemberLegalAcceptance.objects.create(site=site, member=member, document="terms", version="1")
-        MemberOrderLog.objects.create(
-            site=site, member=member, order_number="PH-1", ordered_on=now.date(), customer_first_name="Ana",
-            city="Manila", payment="cod", total_centavos=10000, status="for_approval",
-        )
         PackBuyerNotice.objects.create(site=site, member=member, deletion_due_at=now)
         course = Course.objects.create(site=site, title=f"C{order.pk}", slug=f"c{order.pk}")
         module = Module.objects.create(course=course, title="M")
@@ -220,7 +216,7 @@ class DeleteTestOrderTests(TestCase):
             "pack_enrollment_authorizations", "sante_registration_events", "pack_registered_notices",
             "sante_registrations", "checkout_tokens", "pack_visits", "meta_order_contexts",
             "member_security_holds", "member_contact_audits", "member_recovery_checks", "member_sessions",
-            "member_otp_challenges", "member_notifications", "member_order_logs", "member_address_events",
+            "member_otp_challenges", "member_notifications", "member_address_events",
             "pack_buyer_notices", "lesson_progress",
         ):
             self.assertEqual(counts[key], 1, key)

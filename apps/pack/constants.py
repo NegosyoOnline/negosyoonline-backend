@@ -19,6 +19,14 @@ PACKAGES = {
     SALE_B: (168800, "Package B · 1 Canister with Stevia", 280000),
 }
 SALE_PACKAGES = (SALE_A, SALE_B)
+# The funnel a visit came through, and so a prospect's source (PARTNER-UI-UPDATE-1-FIX-1).
+FUNNEL_PAGE, FUNNEL_SALE = "pack_page", "upgrade_sale"
+FUNNEL_CHOICES = [(FUNNEL_PAGE, "Membership Pack page"), (FUNNEL_SALE, "Upgrade Sale")]
+
+
+def funnel_of(value):
+    """A funnel key from a client: a known one, else the Pack page (an old client never fails)."""
+    return value if value in (FUNNEL_PAGE, FUNNEL_SALE) else FUNNEL_PAGE
 PACKAGE_CHOICES = [(REGULAR, "Regular"), (SALE_A, "Upgrade Sale, Package A"), (SALE_B, "Upgrade Sale, Package B")]
 MSG_SALE_ENDED = "The Upgrade Sale ended on December 10. The Membership Pack is ₱1,488."
 MSG_UNKNOWN_PACKAGE = "Choose a package."

@@ -9,11 +9,12 @@ from django.contrib.auth import get_user_model
 from django.test import override_settings
 
 from apps.accounts.models import AccountAuditEvent
+from apps.common.masking import mask_mobile
 from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
 from apps.inquiries.tests.base import switched_on
 from apps.members import retention as member_retention, sessions
-from apps.members.models import DistributorInvite
+from apps.members.models import DistributorInvite, Member
 from apps.members.tests.base import NOT_FOUND
 from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_routes import new_member
@@ -162,6 +163,13 @@ class GateTests(OwnerContactsCase):
         self.assertEqual(Contact.objects.filter(site=self.site).count(), 0)
 
 
+def bare(body):
+    """The owner list rows carry the full `mobile` the dash rows lack (MY-TEAM-CONTACTS-COLUMNS); drop it to compare."""
+    if isinstance(body, dict) and "results" in body:
+        body = {**body, "results": [{k: v for k, v in row.items() if k not in ("mobile", "rank", "rank_label")} for row in body["results"]]}
+    return body
+
+
 class ParityTests(OwnerContactsCase):
     def test_status_groups_and_list_are_the_dash_answers(self):
         self.dash_post("", ANA)
@@ -169,7 +177,10 @@ class ParityTests(OwnerContactsCase):
         for owner, dash in (("status/", "status/"), ("groups/", "groups/"), ("", "")):
             with self.subTest(route=owner):
                 mine = self.o(owner)
-                self.assertEqual((mine.status_code, mine.json()), (200, self.dash_get(dash).json()))
+                body = bare(mine.json())
+                if owner == "status/":
+                    self.assertEqual(body.pop("referrals"), 0)  # the one owner-only count (My referrals)
+                self.assertEqual((mine.status_code, body), (200, self.dash_get(dash).json()))
                 self.assertEqual(mine["Cache-Control"], "no-store")
         self.assertEqual(self.o("status/").json()["count"], 1)
 
@@ -178,12 +189,12 @@ class ParityTests(OwnerContactsCase):
         for i in range(5):
             self.dash_post("", {"first_name": f"Pat{i}", "mobile": f"+63917000030{i}",
                                 "groups": [group["id"]] if i < 3 else []})
-        self.assertEqual(self.o("", group=group["id"]).json(), self.dash_get(f"?group={group['id']}").json())
-        self.assertEqual(self.o("", q="pat1").json(), self.dash_get("?q=pat1").json())
-        first = self.o("", limit=2).json()
+        self.assertEqual(bare(self.o("", group=group["id"]).json()), self.dash_get(f"?group={group['id']}").json())
+        self.assertEqual(bare(self.o("", q="pat1").json()), self.dash_get("?q=pat1").json())
+        first = bare(self.o("", limit=2).json())
         self.assertEqual(first, self.dash_get("?limit=2").json())
         self.assertEqual(len(first["results"]), 2)
-        self.assertEqual(self.o("", limit=2, cursor=first["next"]).json(),
+        self.assertEqual(bare(self.o("", limit=2, cursor=first["next"]).json()),
                          self.dash_get(f"?limit=2&cursor={first['next']}").json())
         short = self.o("", q="x")
         self.assertEqual((short.status_code, short.json()), (self.dash_get("?q=x").status_code, self.dash_get("?q=x").json()))
@@ -270,6 +281,32 @@ class ParityTests(OwnerContactsCase):
         self.assertEqual((mine.status_code, mine.json()), (dash.status_code, dash.json()))
 
 
+class ReferralsFilterTests(OwnerContactsCase):
+    def test_the_filter_keeps_only_contacts_who_are_members_the_owner_referred(self):
+        mine = new_member(self.site, name="Rita Referred", email="rita@buyer.test", referred_by=self.owner)
+        other = new_member(self.site, name="Olga Other", email="olga@buyer.test", referred_by=self.buyer)
+        for member in (mine, other, self.buyer):
+            Contact.objects.create(owner_kind="site", site=self.site, first_name=member.full_name.split()[0],
+                                   mobile=member.mobile, created_by_account=self.site.account)
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Typed", mobile="+639170000777",
+                               created_by_account=self.site.account)
+        every = self.o("").json()
+        self.assertEqual(every["count"], 4)
+        filtered = self.o("", referrals=True).json()
+        self.assertEqual((filtered["count"], [r["first_name"] for r in filtered["results"]]), (1, ["Rita"]))
+        self.assertEqual(self.o("", referrals=False).json()["count"], 4)
+        status = self.o("status/").json()
+        self.assertEqual((status["count"], status["referrals"]), (4, 1))
+
+    def test_another_stores_referrals_never_show(self):
+        ben_site, ben_token = self.ben()
+        theirs = new_member(ben_site, name="Rita Referred", email="ritab@buyer.test")
+        Contact.objects.create(owner_kind="site", site=ben_site, first_name="Rita", mobile=theirs.mobile,
+                               created_by_account=ben_site.account)
+        self.assertEqual(self.o("", referrals=True).json()["count"], 0)
+        self.assertEqual(self.o("status/").json()["referrals"], 0)
+
+
 class AuditTests(OwnerContactsCase):
     def events(self):
         return list(AccountAuditEvent.objects.filter(event__startswith="store_").order_by("pk"))
@@ -314,6 +351,27 @@ class AuditTests(OwnerContactsCase):
         contact = Contact.objects.get(public_id=row["id"])
         self.assertEqual((contact.owner_kind, contact.site_id, contact.created_by_account_id),
                          ("site", self.site.pk, self.site.account_id))
+
+
+class FullMobileTests(OwnerContactsCase):
+    def test_the_owner_list_shows_the_full_mobile_and_the_dash_list_stays_masked(self):
+        self.dash_post("", ANA)
+        row = self.o("").json()["results"][0]
+        self.assertEqual(row["mobile"], "+639170000201")
+        self.assertEqual(row["mobile_masked"], mask_mobile("+639170000201"))
+        self.assertNotEqual(row["mobile"], row["mobile_masked"])
+        dash_row = self.dash_get().json()["results"][0]
+        self.assertNotIn("mobile", dash_row)
+        self.assertEqual(dash_row["mobile_masked"], row["mobile_masked"])
+
+    def test_another_stores_owner_cannot_see_these_numbers(self):
+        self.add_via_owner()
+        ben_site, ben_token = self.ben()
+        theirs = self.o("", host=BEN_HOST, token=ben_token).json()
+        self.assertEqual([r["mobile"] for r in theirs["results"]], ["+639170000299"])
+        self.assertNotIn("0201", str(theirs))
+        self.assertEqual(self.o("", token=ben_token).status_code, 404)  # their token on this store's host
+        self.assertEqual(self.o("", token=self.buyer_token).status_code, 404)  # a non-owner member
 
 
 class IsolationTests(OwnerContactsCase):
@@ -413,3 +471,94 @@ class LegacyTabTests(OwnerContactsCase):
         names = [r["username"] for r in self.o("members/distributors/").json()["distributors"]]
         self.assertNotIn("benleg", names)
         self.assertEqual(self.o("members/distributors/", host=BEN_HOST, token=ben_token).json()["counts"]["invited"], 1)
+
+
+class RankFilterTests(OwnerContactsCase):
+    """CONTACTS-FILTER-BAR-2: `kind` and `rank` on the owner list, ANDed with group, referrals and the search."""
+
+    def person(self, first, mobile, rank=None, kind="distributor", site=None, **extra):
+        site = site or self.site
+        DistributorInvite.objects.create(site=site, username=f"u{mobile[-4:]}", mobile=mobile, full_name=first,
+                                         rank=rank, membership_type=kind)
+        return Contact.objects.create(owner_kind="site", site=site, first_name=first, mobile=mobile,
+                                      created_by_account=site.account, **extra)
+
+    def names(self, **fields):
+        response = self.o("", **fields)
+        self.assertEqual(response.status_code, 200, response.content)
+        return sorted(r["first_name"] for r in response.json()["results"])
+
+    def setUp(self):
+        super().setUp()
+        self.person("Mia", "+639170001001", kind="member")
+        self.person("Dan", "+639170001002")
+        self.person("Dora", "+639170001003", rank="director")
+        self.person("Sid", "+639170001004", rank="senior_director")
+        self.person("Eli", "+639170001005", rank="executive_director")
+        self.person("Dee", "+639170001006", rank="diamond_ed")
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Plain", mobile="+639170001007",
+                               created_by_account=self.site.account)
+
+    def test_kind_member_and_distributor(self):
+        self.assertEqual(len(self.names()), 7)
+        self.assertEqual(self.names(kind="member"), ["Mia"])
+        self.assertEqual(self.names(kind="distributor"), ["Dan", "Dee", "Dora", "Eli", "Sid"])  # every rank above Member
+
+    def test_rows_carry_rank_and_rank_label(self):  # RANKS-CHIP-ACTUAL-RANK
+        rows = {r["first_name"]: r for r in self.o("").json()["results"]}
+        self.assertEqual((rows["Dora"]["rank"], rows["Dora"]["rank_label"]), ("director", "Director"))
+        self.assertEqual((rows["Eli"]["rank"], rows["Eli"]["rank_label"]), ("executive_director", "Executive Director"))
+        self.assertEqual((rows["Dan"]["rank"], rows["Dan"]["rank_label"]), ("distributor", "Distributor"))
+        self.assertEqual((rows["Mia"]["rank"], rows["Mia"]["rank_label"]), ("member", "Member"))
+        self.assertEqual((rows["Plain"]["rank"], rows["Plain"]["rank_label"]), ("", ""))  # no status: blank
+        dash = self.dash_get("").json()["results"][0]
+        self.assertNotIn("rank", dash)  # the dash route is unchanged
+        self.assertNotIn("rank_label", dash)
+
+    def test_rank_lookup_does_not_grow_with_the_rows(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as few:
+            self.o("", limit=2)
+        with CaptureQueriesContext(connection) as many:
+            self.o("", limit=7)
+        self.assertEqual(len(few), len(many))
+
+    def test_one_rank(self):
+        self.assertEqual(self.names(rank="director"), ["Dora"])
+        self.assertEqual(self.names(rank="distributor"), ["Dan"])
+        self.assertEqual(self.names(rank="gold_ed"), [])
+
+    def test_filters_combine_with_and(self):
+        self.assertEqual(self.names(kind="distributor", rank="director"), ["Dora"])
+        self.assertEqual(self.names(kind="member", rank="director"), [])
+        self.assertEqual(self.names(kind="distributor", q="Di"), [])
+        self.assertEqual(self.names(kind="distributor", q="Do"), ["Dora"])
+        group = self.o("groups/add/", name="Regulars").json()
+        Dora = Contact.objects.get(first_name="Dora")
+        self.assertEqual(self.o(f"{Dora.public_id}/update/", groups=[group["id"]]).status_code, 200)
+        self.assertEqual(self.names(kind="distributor", group=group["id"]), ["Dora"])
+        self.assertEqual(self.names(rank="diamond_ed", group=group["id"]), [])
+
+    def test_with_referrals(self):
+        referred = new_member(self.site, name="Dora Ref", email="doraref@buyer.test", referred_by=self.owner)
+        Contact.objects.filter(first_name="Dora").update(mobile=referred.mobile)
+        DistributorInvite.objects.filter(username="u1003").update(mobile=referred.mobile)
+        self.assertEqual(self.names(referrals=True, rank="director"), ["Dora"])
+        self.assertEqual(self.names(referrals=True, rank="diamond_ed"), [])
+
+    def test_paging_counts_the_filtered_total(self):
+        body = self.o("", kind="distributor", limit=2).json()
+        self.assertEqual((body["count"], len(body["results"]), bool(body["next"])), (5, 2, True))
+
+    def test_an_unknown_code_is_400_and_the_dash_ignores_the_params(self):
+        for fields in ({"kind": "boss"}, {"rank": "king"}):
+            self.assertEqual(self.o("", **fields).status_code, 400)
+        self.assertEqual(self.dash_get("?rank=director").json()["count"], 7)
+
+    def test_another_stores_people_never_match(self):
+        ben_site, ben_token = self.ben()
+        self.person("Bob", "+639170002001", rank="director", site=ben_site)
+        self.assertNotIn("Bob", self.names(rank="director"))
+        theirs = self.o("", host=BEN_HOST, token=ben_token, rank="director").json()
+        self.assertEqual([r["first_name"] for r in theirs["results"]], ["Bob"])

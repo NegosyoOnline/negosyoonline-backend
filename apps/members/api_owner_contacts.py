@@ -8,10 +8,10 @@ PATCH and DELETE carry no body-token, so here the verbs are distinct sub-paths. 
 own (the same functions in contacts_owner.py build them), so a JSON shape or status code (201, 204) never
 differs from the dash route.
 
-    contacts/status/                                         -> {contacts, count, max}
+    contacts/status/                                         -> {contacts, count, max, referrals}
     contacts/groups/            | groups/add/ {name} 201 | groups/{id}/update/ {name} | groups/{id}/delete/ 204
     contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
-    contacts/ {group?, q?, cursor?, limit?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
+    contacts/ {group?, q?, cursor?, limit?, referrals?, kind?, rank?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash)
@@ -20,17 +20,23 @@ The gate is the S0 owner check (404 for anything else, see api_owner_store.py); 
 (STORE_CONTACTS_ENABLED, INQUIRIES_ENABLED and the tables answer 404 while off) and its Billing-only rule
 (403 `billing_only`). Only the store's own contacts (owner_kind=site) are reachable, never the owner's own
 distributor contacts. Writes run as the site's Account and the store audit entries carry `via` "(Santé
-Dashboard)" (no name, no number). Unknown body keys answer 400 invalid_request. Every answer is
+Dashboard)" (no name, no number). The list rows here also carry the contact's full `mobile` next to `mobile_masked` (Coach Ed, 2026-12-04,
+MY-TEAM-CONTACTS-COLUMNS: the My Team table shows the full number, as the prospects list does). The list also takes
+`kind` (member | distributor = every rank above Member) and `rank` (one Santé rank code), ANDed with group, referrals and
+the search (CONTACTS-FILTER-BAR-2; the status is read from the Legacy invite or the member, no new data); the dash list
+stays masked. No new audit entry, as for the prospects list: the existing contact_find entry on a number search
+and contact_open on a single contact remain. Unknown body keys answer 400 invalid_request. Every answer is
 Cache-Control: no-store (the surface wrapper sets it).
 """
 from ninja import Router
 
 from apps.common.errors import ApiError
-from apps.inbox import contacts, contacts_owner as dash
+from apps.inbox import contact_main_group as main_groups, contacts, contacts_owner as dash
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
 from . import api_distributors as legacy, owner_link
+from .models import Member
 from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
 
@@ -48,9 +54,16 @@ class Call:
 
     def __init__(self, body):
         self.gate = Gate(body, _on)
+        self.owner = self.gate.member
         self.scope = contacts.site_scope(self.gate.account, self.gate.site, via=owner_link.AUDIT_LABEL)
         if self.scope is None:  # switched off between the check and here
             raise ApiError("not_found", "Not found.", status=404)
+
+
+def _referred_mobiles(call):
+    """The numbers of the members this owner referred on this store (Member.referred_by = the owner's member).
+    A contact is the same person when its number is the member's (the AUTO-GROUPS link)."""
+    return Member.objects.filter(site=call.gate.site, referred_by=call.owner).values("mobile")
 
 
 class GroupBody(OwnerIn):
@@ -71,6 +84,9 @@ class ListBody(OwnerIn):
     q: str | None = None
     cursor: str | None = None
     limit: int | None = None
+    kind: str | None = None  # "member" or "distributor" (Distributor and every higher rank); ANDed with the rest
+    rank: str | None = None  # one Santé rank code (member, distributor, director, senior_director, executive_director, gold_ed, platinum_ed, diamond_ed)
+    referrals: bool | None = None  # true: only the contacts who are members the owner referred ("My referrals")
 
 
 class AddBody(OwnerIn):
@@ -89,7 +105,8 @@ class PatchBody(OwnerIn, dash.ContactPatch):
 
 @router.post("/contacts/status/")
 def contacts_status(request, body: OwnerIn):
-    return dash.status_out(Call(body).scope)
+    c = Call(body)
+    return {**dash.status_out(c.scope), "referrals": c.scope.contacts.filter(mobile__in=_referred_mobiles(c)).count()}
 
 
 @router.post("/contacts/groups/")
@@ -133,7 +150,12 @@ def upload_save(request, body: UploadSaveBody):
 
 @router.post("/contacts/")
 def contacts_list(request, body: ListBody):
-    return dash.listing_out(Call(body).scope, body.group, body.q, body.cursor, body.limit)
+    c = Call(body)
+    mobiles = _referred_mobiles(c) if body.referrals else None
+    if body.kind or body.rank:  # the Rank filters: ANDed with referrals, the group and the search
+        ranked = set(main_groups.mobiles_matching(c.gate.site, body.kind or None, body.rank or None))
+        mobiles = ranked if mobiles is None else ranked & {m["mobile"] for m in mobiles}
+    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True)
 
 
 @router.post("/contacts/add/", response={201: dict})

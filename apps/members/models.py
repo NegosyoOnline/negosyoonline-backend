@@ -83,6 +83,9 @@ class Member(models.Model):
     alt_email = models.EmailField(max_length=254, blank=True, default="", db_default="")  # lowercase; "" = none
     alt_email_verified_at = models.DateTimeField(null=True, blank=True)
     avatar_key = models.CharField(max_length=120, blank=True, default="", db_default="")  # private Blob key
+    # The member's own Santé referral code (the random alphanumeric Santé issues, e.g. MjE5Njc0), asked for in
+    # Settings; the "Order on Santé Official Website" button appends it as ref=. "" = not added.
+    sante_ref_code = models.CharField(max_length=64, blank=True, default="", db_default="")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -376,44 +379,9 @@ class MemberNotification(models.Model):
         return self.public_id
 
 
-ORDER_PAYMENTS = [("cod", "COD"), ("prepaid", "Prepaid")]
-ORDER_STATUSES = [
-    ("for_approval", "For approval"), ("for_booking", "For booking"), ("for_pickup", "For pickup"),
-    ("shipping", "Shipping"), ("delivered", "Delivered"), ("closed", "Closed/other"),
-]
-
-
 def new_order_log_id():
+    # Kept only because the old migration members.0004 names it as a field default; the model is gone.
     return new_public_id("mol")
-
-
-class MemberOrderLog(models.Model):
-    """One line in a member's own notebook of the Santé app orders they placed (ClickUp z8uq9meze0).
-    Display only: no web order is made from it and no money moves. Only these fields are stored,
-    never an address, phone, tracking number or note. Write it through apps/members/order_log.py."""
-
-    public_id = models.CharField(max_length=40, unique=True, default=new_order_log_id, editable=False)
-    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="member_order_logs")
-    member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name="order_logs")
-    order_number = models.CharField(max_length=32)
-    ordered_on = models.DateField()
-    customer_first_name = models.CharField(max_length=60)
-    city = models.CharField(max_length=80)
-    payment = models.CharField(max_length=8, choices=ORDER_PAYMENTS)
-    total_centavos = models.BigIntegerField()
-    status = models.CharField(max_length=12, choices=ORDER_STATUSES)
-    created_at = models.DateTimeField(default=timezone.now, editable=False)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["-ordered_on", "-created_at", "-pk"]
-        constraints = [
-            models.UniqueConstraint(fields=["member", "order_number"], name="members_orderlog_member_number"),
-        ]
-        indexes = [models.Index(fields=["member", "-ordered_on"], name="members_orderlog_member_date")]
-
-    def __str__(self):
-        return self.public_id
 
 
 def new_invite_id():
