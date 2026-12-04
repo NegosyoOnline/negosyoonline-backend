@@ -42,6 +42,22 @@ class AvatarOut(Schema):
     has_avatar: bool
 
 
+class SanteRefIn(AccountIn):
+    sante_ref_code: str = ""  # the bare code or a pasted Santé link; "" clears
+
+
+class SanteRefOut(Schema):
+    sante_ref_code: str
+
+
+@router.post("/account/sante-ref/", response=SanteRefOut)
+def save_sante_ref(request, body: SanteRefIn):
+    site = _site(body.host)
+    member = _session(site, body.token).member
+    member = settings_.save_sante_ref(site, member, value=body.sante_ref_code)
+    return {"sante_ref_code": member.sante_ref_code}
+
+
 @router.post("/account/avatar/", response=AvatarOut)
 def save_avatar(request, body: Form[AccountIn], image: File[UploadedFile] = None):
     """Multipart: `host`, `token`, `visitor_ip` and the file `image` (JPEG, PNG or WebP, at most 5 MB).

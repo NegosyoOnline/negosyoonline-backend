@@ -287,7 +287,7 @@ class VerifyTests(MembersTestCase):
         self.assertEqual(body["member"], {
             "id": self.member.public_id, "full_name": "Maria Santos", "email": EMAIL,
             "mobile": "+639171234567", "email_verified": True, "mobile_verified": False,
-            "membership_type": "member", "rank": None, "capabilities": {"sms_marketing": False, "store_owner": False},
+            "membership_type": "member", "rank": None, "sante_ref_code": "", "capabilities": {"sms_marketing": False, "store_owner": False},
         })
         self.assertEqual(response["Cache-Control"], "no-store")
 
@@ -544,7 +544,6 @@ class HeldStoreTests(MembersTestCase):
         self.assertEqual(self.request_code().status_code, 200)
         self.assertEqual(len(mail.outbox), before + 1)
         self.assertEqual(self.post("me/", token=token).status_code, 200)
-        self.assertEqual(self.post("order-log/", token=token).status_code, 200)
 
     def test_the_public_lookup_stays_404_and_a_removed_store_is_404_for_members(self):
         Site.objects.filter(pk=self.site.pk).update(operator_hold=True)

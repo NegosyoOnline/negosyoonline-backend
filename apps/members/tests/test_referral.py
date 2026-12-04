@@ -245,6 +245,25 @@ class PartnershipRouteTests(MembersTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json(), {"referral_username": "MariaS", "prospects": [], "team": []})
 
+    def test_a_visit_funnel_is_the_source_when_the_order_is_not_a_sale_package(self):
+        make_visit(self.site, "p", referrer=self.member, funnel="pack_page")
+        make_visit(self.site, "q", referrer=self.member, funnel="upgrade_sale")
+        sources = sorted(r["source"] for r in self.overview().json()["prospects"])
+        self.assertEqual(sources, ["pack_page", "upgrade_sale"])
+
+    def test_a_prospect_whose_order_is_an_upgrade_sale_package_says_upgrade_sale(self):
+        price = {pkg: C.price_of(pkg) for pkg in (C.REGULAR, C.SALE_A, C.SALE_B)}
+        for n, package in enumerate((C.REGULAR, C.SALE_A, C.SALE_B)):
+            buyer = Member.objects.create(site=self.site, full_name=f"Buyer {n}", mobile=f"+63917000010{n}",
+                                          email=f"buyer{n}@buyer.test")
+            order = PackOrder.objects.create(
+                site=self.site, member=buyer, order_number=f"SMP7000{n}", price_centavos=price[package],
+                package=package, buyer_name=f"Buyer {n}", idempotency_key=f"pk-{n}")
+            make_visit(self.site, str(n), referrer=self.member, order=order, video_percent=10)
+        make_visit(self.site, "z", referrer=self.member, video_percent=0)  # no order
+        sources = sorted(r["source"] for r in self.overview().json()["prospects"])
+        self.assertEqual(sources, ["pack_page", "pack_page", "upgrade_sale", "upgrade_sale"])
+
     def test_a_prospect_shows_a_short_name_the_stage_and_the_full_mobile_only(self):
         landed = make_visit(self.site, "a", referrer=self.member, contact_name="Ana Maria Reyes",
                             contact_mobile="+639171230099", contact_email="ana@secret.test", video_percent=0)
@@ -261,7 +280,7 @@ class PartnershipRouteTests(MembersTestCase):
         first = rows[0]
         self.assertEqual(first["name"], "Ana R.")
         self.assertEqual(first["mobile"], "+639171230099")
-        self.assertEqual(first["source"], "Referral link")
+        self.assertEqual(first["source"], "pack_page")
         self.assertEqual(set(first), {"id", "name", "source", "video_percent", "stage", "last_activity", "mobile"})
         self.assertEqual({r["name"] for r in rows[1:]}, {"Visitor"})
         text = response.content.decode()

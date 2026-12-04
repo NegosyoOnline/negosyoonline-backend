@@ -232,6 +232,8 @@ class PackVisit(models.Model):
     # The member whose referral link (?ref=) first brought this visitor; set once, never overwritten.
     referrer = models.ForeignKey(
         "members.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="referred_visits")
+    # The funnel the visitor came through (PARTNER-UI-UPDATE-1-FIX-1): the Membership Pack page or the Upgrade Sale.
+    funnel = models.CharField(max_length=12, choices=C.FUNNEL_CHOICES, default=C.FUNNEL_PAGE)
     last_activity_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 

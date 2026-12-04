@@ -7,7 +7,7 @@ from django.db.models import Q
 from apps.common import private_files
 from apps.members.models import (
     DistributorInvite, Member, MemberAddressEvent, MemberContactAudit, MemberLegalAcceptance, MemberNotification,
-    MemberOrderLog, MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
+    MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
 )
 from apps.pack.models import PackBuyerNotice, PackOrder, SanteRegistration
 from apps.shop.models import ShopOrder
@@ -84,7 +84,6 @@ def delete_member(member):
         ("member_sessions", MemberSession.objects.filter(**by_member)),
         ("member_otp_challenges", MemberOtpChallenge.objects.filter(**by_member)),
         ("member_notifications", MemberNotification.objects.filter(**by_member)),
-        ("member_order_logs", MemberOrderLog.objects.filter(**by_member)),
         ("member_address_events", MemberAddressEvent.objects.filter(**by_member)),
         ("member_legal_acceptances", MemberLegalAcceptance.objects.filter(**by_member)),
         ("pack_buyer_notices", PackBuyerNotice.objects.filter(**by_member)),

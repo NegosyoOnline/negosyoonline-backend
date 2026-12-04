@@ -55,6 +55,7 @@ class MemberOut(Schema):
     mobile_verified: bool
     membership_type: str
     rank: str | None = None
+    sante_ref_code: str = ""
     capabilities: dict
 
 
@@ -75,6 +76,7 @@ def _member_out(member):
         "mobile_verified": member.mobile_state == "verified",
         "membership_type": member.membership_type,
         "rank": services.distributor_rank(member),
+        "sante_ref_code": member.sante_ref_code,
         "capabilities": capabilities(member),
     }
 
@@ -317,6 +319,8 @@ class AccountOut(Schema):
     membership_type: str
     member_since: str
     sante_member_id: str | None
+    sante_ref_code: str = ""
+    referral_username: str = ""
     setup: dict
     legal: dict
     address: dict

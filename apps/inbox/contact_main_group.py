@@ -61,6 +61,44 @@ def block(invite):
     return data
 
 
+def mobiles_by_choice(site):
+    """{mobile: choice code} for every person of a Santé store that has a status: the same answer as `main_group` for each
+    number (a claimed verified member's invite first, else an unclaimed invite, else a pack-only Member), read in a few
+    queries for the My Team Rank filter (MY-TEAM filters, Coach Ed, 2026-12-04). {} when the screen is not on."""
+    if not _on(site):
+        return {}
+    found = {}
+    invites = list(DistributorInvite.objects.filter(site=site).select_related("claimed_member").order_by("pk"))
+    for invite in invites:
+        if invite.claimed_member_id is None and invite.mobile:
+            found.setdefault(invite.mobile, choice_of(invite))
+    for invite in invites:
+        member = invite.claimed_member
+        if member is not None and member.mobile_state == "verified" and member.mobile:
+            found[member.mobile] = choice_of(invite)
+    for mobile, _name, status in status_map.statuses_for_site(site).values():
+        if status == status_map.MEMBER and mobile and mobile not in found:
+            found[mobile] = "member"
+    return found
+
+
+def mobiles_matching(site, kind=None, rank=None):
+    """The numbers whose choice is `rank` (one of LABELS), and/or whose `kind` is "member" (choice member) or
+    "distributor" (every other choice). Raises 400 for a code that is not listed."""
+    if kind is not None and kind not in ("member", "distributor"):
+        raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"kind": ["Choose member or distributor."]})
+    if rank is not None and rank not in LABELS:
+        raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"rank": ["Choose one of the listed ranks."]})
+    out = []
+    for mobile, code in mobiles_by_choice(site).items():
+        if rank is not None and code != rank:
+            continue
+        if kind == "member" and code != "member" or kind == "distributor" and code == "member":
+            continue
+        out.append(mobile)
+    return out
+
+
 def _pack_only_member(site, mobile):
     member = Member.objects.filter(site=site, mobile=mobile, mobile_state="verified").first()
     if member is None or member.membership_type == DISTRIBUTOR_TYPE or not status_map.has_verified_pack(member):
