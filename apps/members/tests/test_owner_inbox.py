@@ -371,3 +371,43 @@ class IsolationTests(OwnerInboxCase):
         self.assertEqual(self.o(f"inquiries/conversations/{WC_REF}/", host=BEN_HOST, token=ben_token).status_code, 404)
         self.assertEqual(InquiryConversation.objects.get(external_id=BEN_REF).status, "open")
         self.assertEqual(InquiryComment.objects.filter(site=ben_site).count(), 0)
+
+
+class ContactFilterTests(OwnerInboxCase):
+    """FIX-2 F6 item 7: the Prospects drawer's exact contact_mobile / contact_email filters."""
+
+    def setUp(self):
+        super().setUp()
+        self.sms_ref = "sms_" + "cd" * 12
+        InquiryConversation.objects.create(
+            site=self.site, provider=InquiryConversation.SMS, external_id=self.sms_ref, stores_history=True,
+            display_name="Rizal", contact_mobile="+639171112222", contact_email="rizal@buyer.test",
+            last_message_at=timezone.now(),
+        )
+        make_stored(self.site, ref=BEN_REF, name="Mail only", email="rizal@buyer.test")
+
+    def refs(self, **fields):
+        r = self.o("inquiries/conversations/", **fields)
+        self.assertEqual(r.status_code, 200, r.content)
+        return {i["ref"] for i in r.json()["items"]}
+
+    def test_mobile_forms_are_normalised_and_exact(self):
+        for form in ("+639171112222", "09171112222", "9171112222", "0917 111 2222"):
+            self.assertEqual(self.refs(contact_mobile=form), {self.sms_ref}, form)
+        self.assertEqual(self.refs(contact_mobile="09179999999"), set())
+
+    def test_email_is_exact_and_case_insensitive_and_combines_with_channel(self):
+        self.assertEqual(self.refs(contact_email="Rizal@Buyer.test"), {self.sms_ref, BEN_REF})
+        self.assertEqual(self.refs(contact_email="rizal@buyer.test", channel="sms"), {self.sms_ref})
+        self.assertEqual(self.refs(contact_email="rizal@buyer.test", contact_mobile="09171112222"), {self.sms_ref})
+        self.assertEqual(self.refs(contact_email="riza@buyer.test"), set())
+
+    def test_bad_values_are_422_and_no_filter_is_the_old_answer(self):
+        for fields in ({"contact_mobile": "12345"}, {"contact_email": "not-an-email"}):
+            r = self.o("inquiries/conversations/", **fields)
+            self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid"))
+        self.assertIn(self.sms_ref, self.refs())
+        self.assertIn(self.conv.external_id, self.refs(contact_mobile=""))
+
+    def test_a_non_owner_still_gets_404(self):
+        self.assertEqual(self.o("inquiries/conversations/", token=self.buyer_token, contact_mobile="09171112222").status_code, 404)

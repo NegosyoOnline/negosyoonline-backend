@@ -167,6 +167,7 @@ def every_route(c):
         ("compose/", {"contact_id": cid, "text": "Hi", "idempotency_key": "key-12345678"}),
         ("conversations/", {}), (f"conversations/{ref}/", {}),
         (f"conversations/{ref}/reply/", {"text": "Hi", "idempotency_key": "key-12345678"}), (f"conversations/{ref}/read/", {}),
+        (f"conversations/{ref}/close/", {}), (f"conversations/{ref}/reopen/", {}),
         ("bulk/audience/", {"audience": "all"}), ("bulk/preview/", {"text": "Hi"}),
         ("bulk/test/", {"text": "Hi", "idempotency_key": "key-12345678"}),
         ("bulk/batches/create/", {"text": "Hi", "audience": "all", "idempotency_key": "key-12345678", "confirm": True}),
@@ -661,3 +662,21 @@ class ScheduleTests(DistCase):
         response = self.a("bulk/scheduled/create/", text=TEXT, audience="all", scheduled_at=LATER, idempotency_key="key-sched-0099")
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "schedule_limit"))
         self.make(who="b", key="key-sched-bob1")
+
+
+    def test_close_reopen_are_the_dash_answers_scoped_to_the_distributors_own(self):
+        row = self.contact(self.bob, n(7), "Rey")
+        self.assertEqual(self.compose(row, who="b").status_code, 200)
+        ref = InquiryConversation.objects.get(member=self.bob).external_id
+        self.assertEqual(self.b(f"conversations/{ref}/").json()["status"], "open")
+        self.assertEqual(self.a(f"conversations/{ref}/close/").status_code, 404)  # Alice cannot close Bob's
+        self.assertEqual(self.call(f"conversations/{ref}/close/", self.member_token).status_code, 403)
+        r = self.b(f"conversations/{ref}/close/")
+        self.assertEqual((r.status_code, r.json()), (200, {"ref": ref, "status": "closed", "unread": False}))
+        self.assertEqual(self.b(f"conversations/{ref}/").json()["status"], "closed")
+        self.assertEqual(self.b(f"conversations/{ref}/close/").json()["status"], "closed")  # idempotent
+        r = self.b(f"conversations/{ref}/reopen/")
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "open"))
+        self.assertEqual(self.b("conversations/sms_" + "00" * 12 + "/close/").status_code, 404)
+        self.assertEqual(self.b("conversations/bad ref/close/").status_code, 404)
+        self.assertEqual(stored.find(self.site, ref), None)  # still never in the store's own inbox

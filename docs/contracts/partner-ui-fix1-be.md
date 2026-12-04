@@ -51,3 +51,38 @@ Channel rows (`webchat`, `email`, `messenger`) keep their provider key. The fiel
   Same function and validation as the dash PUT. Rate limit: the dash write bucket (20 per hour per account).
 
 There is no forwarding-phone setting per store in the model (`InquirySmsSettings` holds `enabled` only), so none is exposed.
+
+## F6 (FIX-2). SMS Marketing parity with the subscriber dash
+
+Ruling PARTNER-UI-UPDATE-1-FIX-2 (Coach Ed, 2026-12-04). Same service functions, validation, rate limits and audit as the
+dash routes; no migration, no new model field. Every route is a POST with `{host, token, visitor_ip?}`; unknown keys 422/400
+as the neighbouring routes.
+
+**1. Distributor close/reopen** (`/storefront/v1/member/sms/`, distributor gate, `write` bucket)
+
+* `conversations/{ref}/close/` and `conversations/{ref}/reopen/`, body `{}` -> `{ref, status: "closed"|"open", unread}`
+  (the dash's answer). Only the distributor's own conversation; anyone else's, the store's, a bad ref: 404 `not_found`.
+  Idempotent. No live-stream event (the store stream never carries a distributor's conversations).
+* `conversations/{ref}/` (thread) now also answers `status` (`"open"|"closed"`).
+
+**2-5. Owner SMS gateway** (`/storefront/v1/member/owner/`, owner gate: 404 for anyone but the linked owner; 404 while the
+gateway/site-line switches are off or the store has no line; 403 `billing_only`). Body `{host, token}`.
+
+| route | extra body | answer |
+|---|---|---|
+| `sms-gateway/` | | `{server_address, device \| null, step_up: {channels: ["email","mobile"?], email_masked, mobile_masked}}` (`mobile_masked` is `""` without a verified mobile; `channels` is `[]` while ACCOUNT_EMAIL_CHANGE_HARDENED is off) |
+| `sms-gateway/register/` | | 201 `{server_address, device, token}`; 409 `phone_exists` |
+| `sms-gateway/rotate/` | `step_up_code` | `{server_address, device, token}`; `step_up_required` without a good code; 409 `phone_disabled` / `no_phone` |
+| `sms-gateway/disable/` | | `{server_address, device}`; 409 `no_phone` |
+
+429 `rate_limited` on the write routes (the dash bucket `sms-line-write`, 20 per hour per Account). The token is only in the
+register/rotate answer, never logged or audited. Every answer is `Cache-Control: no-store`.
+
+**6. Step-up for rotate** `sms-gateway/step-up/` `{channel: "email"|"mobile", purpose: "sms_line_rotate"}` -> `{sent: true}`.
+Same `send_step_up` as the dash, for the store's own Account (the Account the owner routes already act as, bound to the
+linked owner by the S0 link): the code goes to that Account's email or verified mobile. Only the purpose `sms_line_rotate`
+is accepted here (400 `invalid_request` otherwise); `step_up_channel_unavailable` and the dash's resend limits apply.
+
+**7. Prospects drawer lookup** `inquiries/conversations/` body gains `contact_mobile?` (E.164, `09xxxxxxxxx` or `9xxxxxxxxx`,
+normalised by `normalise_ph_mobile`) and `contact_email?` (exact, case-insensitive). Combinable with `channel`, `q`, `status`...;
+bad values 422 `invalid` with `fields`; empty or missing is no filter. Same answer shape.

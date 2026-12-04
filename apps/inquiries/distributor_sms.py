@@ -204,11 +204,25 @@ def thread(member, ref):
         "display_name": conv.contact_name or conv.display_name or _name_of(member, conv.contact_mobile) or sms_inbox.CUSTOMER,
         "contact_mobile": mask_mobile(conv.contact_mobile),
         "unread": conv.unread,
+        "status": conv.status,
         "messages": messages,
         "opted_out": out_of,
         "max_length": sms.MAX_LENGTH,
         "reply": {"open": not reason, "reason": reason},
     }
+
+
+def set_status(member, ref, status):
+    """Close or reopen this distributor's own conversation (the dash's `stored.set_status`, scoped to theirs).
+    Returns the dash summary {ref, status, unread}, or None when it is not theirs. No live event: the store's
+    stream never carries a distributor's conversations."""
+    conv = _find(member, ref)
+    if conv is None:
+        return None
+    if conv.status != status:
+        conv.status = status
+        conv.save(update_fields=["status"])
+    return {"ref": conv.external_id, "status": conv.status, "unread": conv.unread}
 
 
 def mark_read(member, ref):

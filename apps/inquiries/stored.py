@@ -185,7 +185,7 @@ def _with_answered(rows):
 
 
 def list_items(site, limit=LIST_LIMIT, after=None, query=None, status=None, unread=None, answered=None,
-               channel=None):
+               channel=None, contact_mobile=None, contact_email=None):
     """(items, next_cursor): the site's stored conversations, latest first, in the shape the owner's
     list uses. `after` is a previous call's next_cursor; next_cursor is None on the last page.
     `query` (already validated, see valid_query) keeps only the conversations that match it;
@@ -196,6 +196,10 @@ def list_items(site, limit=LIST_LIMIT, after=None, query=None, status=None, unre
         site=site, provider__in=providers(), stores_history=True, member__isnull=True,  # a distributor's are theirs
     ).order_by(F("last_message_at").desc(nulls_last=True), "-pk")
     rows = by_channel(rows, channel)  # `channel`: "sms", "nosms" or None (see by_channel)
+    if contact_mobile:  # exact match on the stored number (+639...), already normalised by the caller
+        rows = rows.filter(contact_mobile=contact_mobile)
+    if contact_email:  # exact match, lower-cased by the caller
+        rows = rows.filter(contact_email__iexact=contact_email)
     rows = _with_answered(rows)
     if status:
         rows = rows.filter(status=status)

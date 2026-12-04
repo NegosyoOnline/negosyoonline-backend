@@ -67,6 +67,8 @@ class ListIn(OwnerIn):
     unread: str | None = None
     answered: str | None = None
     channel: str | None = None
+    contact_mobile: str | None = None
+    contact_email: str | None = None
 
 
 class UnreadIn(OwnerIn):
@@ -84,6 +86,7 @@ def conversations(request, body: ListIn):
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return inbox.conversations_out(
         g.site, body.stored_cursor, body.q, body.status, body.unread, body.answered, body.channel,
+        body.contact_mobile, body.contact_email,
     )
 
 
