@@ -166,8 +166,10 @@ def order_url(value, field):
     if value in (None, ""):
         return ""
     value = text(500)(value, field)
+    if order_link.has_ref_param(value):
+        raise bad("Leave out ref=. Each member's own referral code is added automatically.", field)
     if not order_link.is_valid_order_url(value):
-        raise bad("Use the official https://partner.mysante.com link, with no ref or cart parameter.", field)
+        raise bad("Use the official https://partner.mysante.com link, with no cart parameter.", field)
     return value
 
 

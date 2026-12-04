@@ -18,7 +18,7 @@ from apps.members.types import is_distributor
 
 from . import models as m
 from . import restricted
-from .order_link import order_out
+from .order_link import member_ref_code, order_out
 
 PAGE_SIZE = 10
 SORTS = ("featured", "name_asc", "name_desc", "recent")
@@ -465,12 +465,13 @@ def _store_articles(site, product_id):
 
 def detail_out(site, member, slug):
     catalog = catalog_of(site)
-    return build_detail(catalog, _lookup(catalog, slug), site=site, distributor=is_distributor(member))
+    return build_detail(catalog, _lookup(catalog, slug), site=site, distributor=is_distributor(member),
+                        ref_code=member_ref_code(member))
 
 
-def build_detail(catalog, row, *, site, distributor):
+def build_detail(catalog, row, *, site, distributor, ref_code=""):
     """The member detail shape of one variant row (reads its snapshot). `site` None (the staff
-    preview) shows no store articles."""
+    preview) shows no store articles. `ref_code` is the signed-in member's own Santé code (never shared across members)."""
     load_alts(catalog)
     fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
     name = _product_name(var)
@@ -492,7 +493,7 @@ def build_detail(catalog, row, *, site, distributor):
         "is_sample": row.is_sample,
         "category": {"slug": cat["slug"], "name": cat["name"]},
         "gallery": _gallery(fam, var), "highlights": highlights, "quick_facts": _quick_facts(fam, var, cat),
-        "order": order_out(var["order_url"]), "about": _about(fam, var),
+        "order": order_out(var["order_url"], ref_code), "about": _about(fam, var),
         "health": _health_out(fam, var, row.family_id),
         "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),
         "quality": _quality_out(fam, var, row.family_id, catalog), "research": research,

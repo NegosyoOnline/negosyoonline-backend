@@ -1,15 +1,20 @@
 """The official order link of a product (PIC). Orders happen on the official Santé website
 (partner.mysante.com, ruling PIC-ORDER-DOMAIN, Coach Ed 2026-12-04), never in our checkout.
 A link is shown only when it is https on an allowed host, with no userinfo and no port, and
-carries no referral or cart parameter (`ref`, `cart`: no referral id is invented, a cart is never
-filled). A variant's own URL that fails falls back to ORDER_URL_GLOBAL, so the button is enabled
+carries no referral or cart parameter (`ref`, `cart`: the base URL is member-neutral, a cart is never
+filled). The member's own Santé referral code (ruling SANTE-REF-PER-MEMBER, Coach Ed 2026-12-04) is
+added server-side by `order_out`: base params minus country, then `ref=<code>`, then `country=PH`. A variant's own URL that fails falls back to ORDER_URL_GLOBAL, so the button is enabled
 by default. Staff validation (BE-2) uses `is_valid_order_url`."""
-from urllib.parse import parse_qsl, urlsplit
+import re
+from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
 ORDER_URL_ALLOWED_HOSTS: frozenset[str] = frozenset({"partner.mysante.com"})
 ORDER_URL_GLOBAL = "https://partner.mysante.com/?country=PH"
 REFUSED_PARAMS = frozenset({"ref", "cart"})
 STOREFRONT_URL = "https://partner.mysante.com/p/storefront-{code}?country=PH"
+
+REF_RE = re.compile(r"[A-Za-z0-9_=-]{1,64}")
+COUNTRY = "PH"
 
 NOTE_ENABLED = "Orders are processed through the official Santé website."
 NOTE_DISABLED = "Ordering link coming soon. Orders are processed through the official Santé website."
@@ -38,11 +43,47 @@ def safe_url(value):
     return value
 
 
+def has_ref_param(value):
+    """True when the URL carries a `ref` parameter in any case, even with an empty value."""
+    try:
+        return any(k.lower() == "ref" for k, _ in parse_qsl(urlsplit(value).query, keep_blank_values=True))
+    except ValueError:
+        return False
+
+
 def is_valid_order_url(value):
     return safe_url(value) is not None
 
 
-def order_out(variant_url):
-    """{url, enabled, note}: the variant's own URL, else the global one, each validated."""
-    url = safe_url(variant_url) or safe_url(ORDER_URL_GLOBAL)
-    return {"url": url, "enabled": url is not None, "note": NOTE_ENABLED if url else NOTE_DISABLED}
+def member_ref_code(member):
+    """The signed-in member's own Santé referral code, "" when there is none.
+    TODO(PIC BE-4): the SANTE Supervisor owns the stored field `sante_ref_code` (not built yet; exact
+    model and accessor still to be confirmed). Until then this reads that attribute defensively
+    from the member and gives "" when it does not exist."""
+    return getattr(member, "sante_ref_code", "") or ""
+
+
+def valid_ref_code(code):
+    """The code when it is 1-64 characters of [A-Za-z0-9_=-], else ""."""
+    return code if isinstance(code, str) and REF_RE.fullmatch(code) else ""
+
+
+def with_ref(url, code):
+    """`url` with its own params minus country, then ref=<url-encoded code>, then country=PH."""
+    parts = urlsplit(url)
+    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() != "country"]
+    if code:
+        pairs.append(("ref", code))
+    pairs.append(("country", COUNTRY))
+    query = "&".join(f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in pairs)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+
+
+def order_out(variant_url, ref_code=""):
+    """{url, enabled, note, ref_applied}: the variant's own URL, else the global one, each validated,
+    with the member's code added when it is valid."""
+    base = safe_url(variant_url) or safe_url(ORDER_URL_GLOBAL)
+    if base is None:
+        return {"url": None, "enabled": False, "note": NOTE_DISABLED, "ref_applied": False}
+    code = valid_ref_code(ref_code)
+    return {"url": with_ref(base, code), "enabled": True, "note": NOTE_ENABLED, "ref_applied": bool(code)}

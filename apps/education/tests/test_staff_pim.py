@@ -343,7 +343,8 @@ class PreviewTests(PimBase):
         self.assertEqual([f["label"] for f in got["quick_facts"]][-1], "Servings")
         self.assertEqual([s["title"] for s in got["usage"]["steps"]], ["Mix"])
         self.assertEqual(got["order"], {"url": GLOBAL, "enabled": True,
-                                        "note": "Orders are processed through the official Santé website."})
+                                        "note": "Orders are processed through the official Santé website.",
+                                        "ref_applied": False})
         self.assertEqual(got["distributor"], None)  # nothing to show tiles for yet
         self.assertEqual(got["category"], {"slug": "barley", "name": "Barley"})
         for model in (m.ProductCategory, m.ProductFamily, m.ProductVariant):
@@ -508,6 +509,12 @@ class ValidationTests(PimBase):
                     "https://user@partner.mysante.com/"):
             with self.subTest(url):
                 self.refused(self.api("PATCH", path, {"order_url": url}), 400, "invalid_request", "order_url")
+        ref_msg = "Leave out ref=. Each member's own referral code is added automatically."
+        for url in ("https://partner.mysante.com/?ref=abc", "https://partner.mysante.com/?REF=", "https://partner.mysante.com/?country=PH&ref"):
+            error = self.refused(self.api("PATCH", path, {"order_url": url}), 400, "invalid_request", "order_url")
+            self.assertEqual((error["message"], error["fields"]), (ref_msg, {"order_url": [ref_msg]}), url)
+        error = self.refused(self.api("PATCH", path, {"order_url": "https://partner.mysante.com/?cart=1"}), 400, "invalid_request", "order_url")
+        self.assertNotIn("ref=", error["message"])
         good = "https://partner.mysante.com/p/storefront-b-200?country=PH"
         self.assertEqual(self.ok(self.api("PATCH", path, {"order_url": good}))["order_url"], good)
         self.assertEqual(self.ok(self.api("PATCH", path, {"order_url": ""}))["order_url"], "")

@@ -349,12 +349,12 @@ class OrderLinkTests(PicBase):
         return self.detail().json()["order"]
 
     def test_no_own_url_uses_the_global_link(self):
-        self.assertEqual(self.order(""), {"url": GLOBAL, "enabled": True, "note": ENABLED_NOTE})
+        self.assertEqual(self.order(""), {"url": GLOBAL, "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
 
     def test_variant_storefront_url(self):
         url = order_link.storefront_url("SPHN01005")
         self.assertEqual(url, "https://partner.mysante.com/p/storefront-sphn01005?country=PH")
-        self.assertEqual(self.order(url), {"url": url, "enabled": True, "note": ENABLED_NOTE})
+        self.assertEqual(self.order(url), {"url": url, "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
 
     def test_invalid_variant_url_falls_back_to_global(self):
         self.assertEqual(self.order("https://partner.mysante.com/p/storefront-x?ref=MjE5Njc0&country=PH")["url"], GLOBAL)
@@ -375,9 +375,77 @@ class OrderLinkTests(PicBase):
     def test_with_no_valid_global_the_button_is_disabled(self):
         with mock.patch.object(order_link, "ORDER_URL_GLOBAL", ""):
             self.assertEqual(order_link.order_out("https://evil.example.test/"),
-                             {"url": None, "enabled": False, "note": DISABLED_NOTE})
+                             {"url": None, "enabled": False, "note": DISABLED_NOTE, "ref_applied": False})
         with mock.patch.object(order_link, "ORDER_URL_ALLOWED_HOSTS", frozenset()):
             self.assertFalse(self.order("https://partner.mysante.com/")["enabled"])
+
+
+    # per-member referral (PIC BE-4, ruling SANTE-REF-PER-MEMBER)
+    STORE = "https://partner.mysante.com/p/storefront-sphv01023"
+
+    def test_code_adds_ref_before_country_url_encoded(self):
+        self.assertEqual(order_link.order_out(self.STORE + "?country=PH", "MjE5Njc0"),
+                         {"url": self.STORE + "?ref=MjE5Njc0&country=PH", "enabled": True, "note": ENABLED_NOTE,
+                          "ref_applied": True})
+        self.assertEqual(order_link.order_out(self.STORE, "a_b=-9")["url"], self.STORE + "?ref=a_b%3D-9&country=PH")
+
+    def test_base_params_kept_and_own_country_replaced_not_duplicated(self):
+        out = order_link.order_out(self.STORE + "?country=US&x=1&COUNTRY=SG&y=a%20b", "abc")
+        self.assertEqual(out["url"], self.STORE + "?x=1&y=a%20b&ref=abc&country=PH")
+        self.assertEqual(out["url"].lower().count("country="), 1)
+        self.assertNotIn("cart", out["url"])
+
+    def test_no_code_or_bad_code_means_no_ref(self):
+        for bad in ("", None, "a" * 65, "ab cd", "ab&cart=premium", "ab%41", "é", "a/b", 12345, "ref=1\n"):
+            out = order_link.order_out(self.STORE, bad)
+            self.assertEqual(out["url"], self.STORE + "?country=PH", repr(bad))
+            self.assertFalse(out["ref_applied"], repr(bad))
+        self.assertTrue(order_link.order_out(self.STORE, "a" * 64)["ref_applied"])
+
+    def test_sample_order_urls_carry_no_ref(self):
+        url = order_link.storefront_url("SPHV01023")
+        self.assertEqual(url, "https://partner.mysante.com/p/storefront-sphv01023?country=PH")
+        self.assertFalse(order_link.has_ref_param(url))
+        self.assertTrue(order_link.is_valid_order_url(url))
+
+    def test_member_ref_code_reads_defensively(self):
+        class Plain:
+            pass
+        has = Plain()
+        has.sante_ref_code = "MjE5Njc0"
+        none = Plain()
+        none.sante_ref_code = None
+        self.assertEqual(order_link.member_ref_code(has), "MjE5Njc0")
+        self.assertEqual(order_link.member_ref_code(none), "")
+        self.assertEqual(order_link.member_ref_code(Plain()), "")
+        self.assertEqual(order_link.member_ref_code(self.member), "")  # field not built yet
+
+    def test_staff_validation_still_refuses_ref_and_cart(self):
+        for url in (self.STORE + "?ref=MjE5Njc0&country=PH", self.STORE + "?country=PH&cart=premium"):
+            self.assertFalse(order_link.is_valid_order_url(url), url)
+
+    def test_two_members_get_different_urls_no_shared_cache(self):
+        self.variant(self.family(self.category()), order_url=self.STORE + "?country=PH")
+        other = self.new_member(email="ben2@buyer.test", mobile="09179876543", name="Ben Cruz")
+        other_token = self.sign_in(email="ben2@buyer.test")
+        codes = {self.member.pk: "MjE5Njc0", other.pk: "QUJDRA=="}
+        with mock.patch.object(pic, "member_ref_code", side_effect=lambda mem: codes.get(mem.pk, "")):
+            first = self.detail()
+            second = self.detail(token=other_token)
+            again = self.detail()
+        self.assertEqual(first.json()["order"]["url"], self.STORE + "?ref=MjE5Njc0&country=PH")
+        self.assertEqual(second.json()["order"]["url"], self.STORE + "?ref=QUJDRA%3D%3D&country=PH")
+        self.assertEqual(again.json()["order"], first.json()["order"])
+        self.assertTrue(first.json()["order"]["ref_applied"] and second.json()["order"]["ref_applied"])
+        for response in (first, second):
+            self.assertEqual(response["Cache-Control"], "no-store")
+        # a member with no code gets none, even right after others were served
+        codes.clear()
+        with mock.patch.object(pic, "member_ref_code", side_effect=lambda mem: codes.get(mem.pk, "")):
+            plain = self.detail().json()["order"]
+        self.assertEqual((plain["url"], plain["ref_applied"]), (self.STORE + "?country=PH", False))
+        # the stored snapshot (shared) never carries a member's code
+        self.assertNotIn("MjE5Njc0", str(m.ProductVariant.objects.get(slug="canister").published_data))
 
 
 class CatalogEndpointTests(PicBase):
@@ -494,7 +562,7 @@ class SampleCommandTests(MembersTestCase):
         self.assertEqual(len(body["health"]["topics"]), 2)
         self.assertEqual(body["research"]["count"], 1)
         self.assertEqual(len(body["related"]), 2)
-        self.assertEqual(body["order"], {"url": "https://partner.mysante.com/p/storefront-sphn01005?country=PH", "enabled": True, "note": ENABLED_NOTE})
+        self.assertEqual(body["order"], {"url": "https://partner.mysante.com/p/storefront-sphn01005?country=PH", "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
         sparse = self.post("pic/products/daily-c/", token=token).json()
         self.assertEqual(sparse["order"]["url"], "https://partner.mysante.com/p/storefront-sphn03003?country=PH")
         self.assertTrue(sparse["is_sample"])
