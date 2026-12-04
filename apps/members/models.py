@@ -376,6 +376,11 @@ class MemberNotification(models.Model):
         return self.public_id
 
 
+def new_order_log_id():
+    # Kept only because the old migration members.0004 names it as a field default; the model is gone.
+    return new_public_id("mol")
+
+
 def new_invite_id():
     return new_public_id("dsi")
 
