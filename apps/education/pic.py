@@ -1,0 +1,485 @@
+"""The Product Information Center read side: the resolver and the member responses.
+
+Everything here reads `published_data` snapshots only (never the editable columns). Content is
+master content of the site's Catalog; the site only decides WHICH catalog (catalog_key_for) and
+which store articles are shown. No prices, stock, cart or order controls are ever returned.
+"""
+from apps.catalog import media
+from apps.catalog.models import Catalog
+from apps.catalog.services import catalog_key_for
+from apps.common.errors import ApiError
+from apps.members.types import is_distributor
+
+from . import models as m
+from .order_link import order_out
+
+PAGE_SIZE = 10
+SORTS = ("featured", "name_asc", "name_desc", "recent")
+MODULES = ("qa", "guide", "research", "marketing", "claims")
+SCOPES = {"finished_product", "ingredient", "nutrient", "plant_source", "different_formulation", "general"}
+
+# Keys a variant may override (value from `set`) or intentionally hide (listed in `hidden`).
+FAMILY_TOP = {"tagline", "short_description"}
+
+
+def not_found():
+    return ApiError("not_found", "Not found.", status=404, event="object_not_found", reason="missing")
+
+
+def forbidden():
+    return ApiError("forbidden", "Not allowed.", status=403)
+
+
+# resolver -----------------------------------------------------------------------------------
+
+def resolve(family, variant, key):
+    """(value, source) of one inheritable key. `family` and `variant` are published snapshots.
+    source: "variant" (override set), "hidden" (intentionally hidden, value None) or "family"."""
+    overrides = variant.get("overrides") or {}
+    if key in (overrides.get("hidden") or []):
+        return None, "hidden"
+    values = overrides.get("set") or {}
+    if key in values:
+        return values[key], "variant"
+    return (family.get(key) if key in FAMILY_TOP else (family.get("content") or {}).get(key)), "family"
+
+
+def is_hidden(variant, key):
+    return key in ((variant.get("overrides") or {}).get("hidden") or [])
+
+
+def _val(family, variant, key):
+    value, _ = resolve(family, variant, key)
+    return value
+
+
+# helpers ------------------------------------------------------------------------------------
+
+def live(queryset):
+    return queryset.filter(published_at__isnull=False).exclude(status=m.PIC_ARCHIVED)
+
+
+def catalog_of(site):
+    key = catalog_key_for(site)
+    catalog = Catalog.objects.filter(template_key=key).first() if key else None
+    if catalog is None:
+        raise not_found()
+    return catalog
+
+
+def image(key, alt=""):
+    url = media.url_for(key)
+    return {"url": url, "alt": alt} if url else None
+
+
+def _txt(value):
+    return value if isinstance(value, str) else ""
+
+
+def live_variants(catalog):
+    return live(m.ProductVariant.objects.filter(catalog=catalog, product__is_active=True)).filter(
+        family__published_at__isnull=False, family__category__published_at__isnull=False,
+    ).exclude(family__status=m.PIC_ARCHIVED).exclude(family__category__status=m.PIC_ARCHIVED).select_related(
+        "family", "family__category", "product")
+
+
+def _lookup(catalog, slug):
+    row = live_variants(catalog).filter(slug=slug).first() if isinstance(slug, str) else None
+    if row is None:
+        raise not_found()
+    return row
+
+
+def _product_name(variant_snap):
+    return variant_snap["product"]["name"]
+
+
+def _card(row):
+    fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
+    first = (var["product"]["image_keys"] or [""])[0]
+    name = _product_name(var)
+    short = _val(fam, var, "short_description") or var["product"].get("short_description") or ""
+    return {
+        "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
+        "short_description": _txt(short), "image": image(first, name),
+        "badge": "featured" if var["featured"] else ("new" if var["is_new"] else None),
+        "category": cat["slug"], "is_sample": row.is_sample,
+    }
+
+
+# 1. catalog ---------------------------------------------------------------------------------
+
+def catalog_out(site, *, category=None, q=None, sort=None):
+    catalog = catalog_of(site)
+    if sort not in (None, "") and sort not in SORTS:
+        raise ApiError("invalid_request", "Unknown sort.", fields={"sort": ["Unknown sort."]})
+    rows = list(live_variants(catalog))
+    cats = {}
+    for row in rows:
+        cats.setdefault(row.family.category_id, [row.family.category, 0])[1] += 1
+    categories = [{"slug": "all", "name": "All Products", "icon": "leaf", "count": len(rows)}]
+    for cat, count in sorted(cats.values(), key=lambda pair: (pair[0].order, pair[0].pk)):
+        snap = cat.published_data
+        categories.append({"slug": snap["slug"], "name": snap["name"], "icon": snap["icon"], "count": count})
+    selected = category or "all"
+    banner = None
+    if selected != "all":
+        match = next((c for c, _ in cats.values() if c.published_data["slug"] == selected), None)
+        if match is None:
+            raise not_found()
+        snap = match.published_data
+        banner = {"title": snap["name"], "description": snap["description"],
+                  "image": image(snap["banner_key"], snap["name"]), "icon": snap["icon"]}
+        rows = [r for r in rows if r.family.category_id == match.pk]
+    needle = (q or "").strip().lower()
+    if needle:
+        ingredient_slugs = set(live(m.Ingredient.objects.filter(catalog=catalog, name__icontains=needle))
+                               .values_list("slug", flat=True))
+        rows = [r for r in rows if _matches(r, needle, ingredient_slugs)]
+    sort = sort or "featured"
+    if sort == "name_asc":
+        rows.sort(key=lambda r: _product_name(r.published_data).lower())
+    elif sort == "name_desc":
+        rows.sort(key=lambda r: _product_name(r.published_data).lower(), reverse=True)
+    elif sort == "recent":
+        rows.sort(key=lambda r: (r.created_at, r.pk), reverse=True)
+    else:
+        rows.sort(key=lambda r: (r.order, r.pk))
+    return {"categories": categories, "selected": selected, "banner": banner,
+            "products": [_card(r) for r in rows], "total": len(rows)}
+
+
+def _matches(row, needle, ingredient_slugs):
+    fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
+    haystack = [_product_name(var), fam["name"], cat["name"], var["variant_label"], var["packaging"],
+                *[str(k) for k in fam.get("keywords") or []]]
+    if any(needle in h.lower() for h in haystack if h):
+        return True
+    return bool(ingredient_slugs & set(fam.get("ingredient_slugs") or []))
+
+
+# 2. detail ----------------------------------------------------------------------------------
+
+def _blocks(value):
+    return value if isinstance(value, list) else []
+
+
+def _about(fam, var):
+    about = _val(fam, var, "about")
+    if not about or not _blocks(about.get("blocks")):
+        return None
+    return {"blocks": about["blocks"], "image": image(about.get("image_key", ""), _product_name(var))}
+
+
+def _quick_facts(fam, var, cat):
+    if is_hidden(var, "quick_facts"):
+        return []
+    rows = [{"label": "Category", "value": cat["name"], "icon": "info"}]
+    if var["variant_label"]:
+        rows.append({"label": "Variant", "value": var["variant_label"], "icon": "info"})
+    if var["packaging"]:
+        rows.append({"label": "Packaging", "value": var["packaging"], "icon": "info"})
+    for item in _blocks(_val(fam, var, "quick_facts")):
+        if isinstance(item, dict) and item.get("label") and item.get("value"):
+            rows.append({"label": item["label"], "value": str(item["value"]), "icon": item.get("icon") or "info"})
+    return rows
+
+
+def _gallery(fam, var):
+    name = _product_name(var)
+    if is_hidden(var, "gallery"):
+        return []
+    custom = (var.get("overrides") or {}).get("set", {}).get("gallery")
+    if custom is None:
+        custom = [{"key": k, "alt": name, "kind": "primary" if i == 0 else "photo"}
+                  for i, k in enumerate(var["product"]["image_keys"])]
+    out = []
+    for item in custom:
+        url = media.url_for(item.get("key"))
+        if url:
+            out.append({"url": url, "alt": item.get("alt") or name, "kind": item.get("kind") or "photo"})
+    return out
+
+
+def _ingredient_card(snap):
+    return {"slug": snap["slug"], "name": snap["name"], "image": image(snap["image_key"], snap["name"]),
+            "short": snap["short"], "detail_blocks": snap["detail_blocks"], "role": snap["role"],
+            "precautions": snap["precautions"]}
+
+
+def _ingredients_out(fam, var, catalog):
+    if is_hidden(var, "ingredients"):
+        return None
+    slugs = fam.get("ingredient_slugs") or []
+    by_slug = {}
+    if slugs:
+        by_slug = {r.published_data["slug"]: r.published_data
+                   for r in live(m.Ingredient.objects.filter(catalog=catalog, slug__in=slugs))}
+    cards = [_ingredient_card(by_slug[s]) for s in slugs if s in by_slug]
+    nutrition = _val(fam, var, "nutrition")
+    if nutrition:
+        nutrition = {"serving_size": nutrition.get("serving_size", ""), "servings": nutrition.get("servings", ""),
+                     "rows": nutrition.get("rows") or [],
+                     "label_image": image(nutrition.get("label_image_key", ""), "Nutrition label")}
+    full_list = _txt(_val(fam, var, "full_list"))
+    dietary = [d for d in (_val(fam, var, "dietary") or []) if isinstance(d, str)]
+    if not (cards or nutrition or full_list or dietary):
+        return None
+    return {"cards": cards, "full_list": full_list, "nutrition": nutrition or None, "dietary": dietary}
+
+
+def _usage_out(fam, var):
+    usage = _val(fam, var, "usage")
+    if not usage:
+        return None
+    steps = [{"n": i, "title": s.get("title", ""), "text": s.get("text", ""),
+              "image": image(s.get("image_key", ""), s.get("title", ""))}
+             for i, s in enumerate(usage.get("steps") or [], start=1)]
+    out = {"steps": steps, "recommended": _txt(usage.get("recommended")), "storage": _txt(usage.get("storage")),
+           "precautions": list(usage.get("precautions") or [])}
+    return out if (steps or out["recommended"] or out["storage"] or out["precautions"]) else None
+
+
+def _certs(family_id, catalog):
+    rows = live(m.Certification.objects.filter(catalog=catalog, families=family_id))
+    return [{"name": s["name"], "issuer": s["issuer"], "number": s["number"], "issued": s["issued"],
+             "expires": s["expires"], "verify_url": s["verify_url"], "logo": image(s["logo_key"], s["name"]),
+             "scope": s["scope"]} for s in (r.published_data for r in rows)]
+
+
+def _quality_out(fam, var, family_id, catalog):
+    quality = _val(fam, var, "quality")
+    blocks = _blocks((quality or {}).get("blocks"))
+    certs = [] if is_hidden(var, "certifications") else _certs(family_id, catalog)
+    return {"blocks": blocks, "certifications": certs} if (blocks or certs) else None
+
+
+def card_out(row):
+    """ResearchCard from a published publication row."""
+    s = row.published_data
+    links = {
+        "doi": f"https://doi.org/{s['doi']}" if s["doi"] else None,
+        "pubmed": f"https://pubmed.ncbi.nlm.nih.gov/{s['pubmed_id']}/" if s["pubmed_id"] else None,
+        "url": s["url"] or None, "document": media.url_for(s["document_key"]),
+    }
+    return {"id": row.pk, "title": s["title"], "year": s["year"], "authors": s["authors"], "journal": s["journal"],
+            "study_type": s["study_type"], "scope": s["scope"], "subject": s["subject"], "topics": s["topics"],
+            "summary": s["summary"], "findings": s["findings"], "limitations": s["limitations"], "links": links}
+
+
+def family_publications(catalog, family_id):
+    return live(m.ResearchPublication.objects.filter(catalog=catalog, product_links__family_id=family_id)
+                ).order_by("product_links__order", "pk")
+
+
+def _health_out(fam, var, family_id):
+    if is_hidden(var, "health"):
+        return None
+    links = live(m.ProductTopic.objects.filter(family_id=family_id, topic__published_at__isnull=False)
+                 .exclude(topic__status=m.PIC_ARCHIVED)).select_related("topic")
+    topics = [{"slug": t.topic.published_data["slug"], "name": t.topic.published_data["name"],
+               "icon": t.topic.published_data["icon"], "summary": t.published_data["summary"]
+               or t.topic.published_data["short_description"], "reviewed": bool(t.published_data["reviewed"])}
+              for t in links]
+    return {"intro": _txt(_val(fam, var, "health_intro")), "topics": topics} if topics else None
+
+
+def _faqs_out(var, family_id):
+    if is_hidden(var, "faqs"):
+        return []
+    return [{"q": s["question"], "a_blocks": s["answer_blocks"], "category": s["category"] or None}
+            for s in (r.published_data for r in live(m.ProductFaq.objects.filter(family_id=family_id)))]
+
+
+def _distributor_tiles(family_id, catalog, has_research):
+    kinds = set(live(m.DistributorItem.objects.filter(family_id=family_id)).values_list("kind", flat=True))
+    has_marketing = live(m.MarketingResource.objects.filter(catalog=catalog, families=family_id)).exists()
+    present = {"qa": "qa" in kinds, "guide": "guide" in kinds, "research": has_research,
+               "marketing": has_marketing, "claims": "claims" in kinds}
+    tiles = [t for t in MODULES if present[t]]
+    return {"tiles": tiles} if tiles else None
+
+
+def _downloads(family_id, catalog):
+    out = []
+    for row in live(m.MarketingResource.objects.filter(catalog=catalog, families=family_id, member_visible=True)):
+        s, url = row.published_data, media.url_for(row.published_data["file_key"])
+        if url:
+            out.append({"title": s["title"], "type": s["type"], "size_bytes": s["size_bytes"], "url": url})
+    return out
+
+
+def _related(row, fam, var, catalog):
+    wanted = [s for s in (_val(fam, var, "related") or []) if isinstance(s, str) and s != var["slug"]]
+    pool = live_variants(catalog).exclude(pk=row.pk)
+    if wanted:
+        picked = {r.published_data["slug"]: r for r in pool.filter(slug__in=wanted)}
+        rows = [picked[s] for s in wanted if s in picked]
+    else:
+        rows = list(pool.filter(family_id=row.family_id).order_by("order", "pk")[:6])
+        if len(rows) < 4:
+            more = pool.filter(family__category_id=row.family.category_id).exclude(family_id=row.family_id)
+            rows += list(more.order_by("order", "pk")[:6 - len(rows)])
+    out = []
+    for r in rows:
+        s = r.published_data
+        out.append({"slug": s["slug"], "name": _product_name(s), "variant_label": s["variant_label"],
+                    "packaging": s["packaging"], "image": image((s["product"]["image_keys"] or [""])[0],
+                                                                _product_name(s))})
+    return out
+
+
+def _store_articles(site, product_id):
+    from .models import PUBLISHED, ProductArticle
+
+    rows = ProductArticle.objects.filter(site=site, product_id=product_id, status=PUBLISHED)
+    return [{"id": a.public_id, "title": a.title, "summary": a.summary, "cover_url": media.url_for(a.cover_key)}
+            for a in rows]
+
+
+def detail_out(site, member, slug):
+    catalog = catalog_of(site)
+    row = _lookup(catalog, slug)
+    fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
+    name = _product_name(var)
+    pubs = family_publications(catalog, row.family_id)
+    pub_total = pubs.count()
+    pub_cards = [] if is_hidden(var, "research") else [card_out(p) for p in pubs[:PAGE_SIZE]]
+    research = None
+    if pub_total and not is_hidden(var, "research"):
+        research = {"summary": _txt(_val(fam, var, "research_summary")), "count": pub_total,
+                    "publications": pub_cards}
+    highlights = [h for h in (_val(fam, var, "highlights") or []) if isinstance(h, str)][:5]
+    return {
+        "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
+        "tagline": _txt(_val(fam, var, "tagline")),
+        "short_description": _txt(_val(fam, var, "short_description") or var["product"].get("short_description")),
+        "is_sample": row.is_sample,
+        "category": {"slug": cat["slug"], "name": cat["name"]},
+        "gallery": _gallery(fam, var), "highlights": highlights, "quick_facts": _quick_facts(fam, var, cat),
+        "order": order_out(var["order_url"]), "about": _about(fam, var),
+        "health": _health_out(fam, var, row.family_id),
+        "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),
+        "quality": _quality_out(fam, var, row.family_id, catalog), "research": research,
+        "faqs": _faqs_out(var, row.family_id),
+        "distributor": _distributor_tiles(row.family_id, catalog, bool(pub_total)) if is_distributor(member) else None,
+        "downloads": _downloads(row.family_id, catalog), "related": _related(row, fam, var, catalog),
+        "store_articles": _store_articles(site, row.product_id),
+    }
+
+
+# 3. health topic in product context ----------------------------------------------------------
+
+def topic_out(site, member, slug, topic_slug):
+    catalog = catalog_of(site)
+    row = _lookup(catalog, slug)
+    link = live(m.ProductTopic.objects.filter(family_id=row.family_id, topic__catalog=catalog,
+                                              topic__slug=topic_slug, topic__published_at__isnull=False)
+                ).exclude(topic__status=m.PIC_ARCHIVED).select_related("topic").first()
+    if link is None or is_hidden(row.published_data, "health"):
+        raise not_found()
+    t, p = link.topic.published_data, link.published_data
+    var, cat = row.published_data, row.family.category.published_data
+    name = _product_name(var)
+    refs = live(m.ResearchPublication.objects.filter(pk__in=p["publication_ids"], catalog=catalog)).order_by("pk")
+    related = live(m.HealthTopic.objects.filter(catalog=catalog, slug__in=t["related_topics"])) if t["related_topics"] else []
+    distributor = is_distributor(member)
+    return {
+        "product": {"slug": var["slug"], "name": name, "category": {"slug": cat["slug"], "name": cat["name"]}},
+        "topic": {"slug": t["slug"], "name": t["name"], "icon": t["icon"]},
+        "intro": t["intro"], "why_it_matters": t["why_it_matters"], "nutrients": p["nutrients"],
+        "research_says": p["research_says"],
+        "evidence": {"types": (p["evidence"] or {}).get("types", []),
+                     "limitations": (p["evidence"] or {}).get("limitations", ""),
+                     "establishes_product_benefit": bool((p["evidence"] or {}).get("establishes_product_benefit"))},
+        "practical": p["practical"],
+        "talking_guide": p["talking_guide"] if distributor else None,
+        "precautions": [*t["general_precautions"], *p["precautions"]],
+        "claims_to_avoid": p["claims_to_avoid"] if distributor else None,
+        "references": [card_out(r) for r in refs],
+        "related_topics": [{"slug": r.published_data["slug"], "name": r.published_data["name"],
+                            "icon": r.published_data["icon"]} for r in related],
+    }
+
+
+# 4. research --------------------------------------------------------------------------------
+
+def _product_ref(row):
+    return {"slug": row.published_data["slug"], "name": _product_name(row.published_data)}
+
+
+def research_out(site, slug, *, topic=None, ingredient=None, year=None, study_type=None, scope=None, page=1):
+    catalog = catalog_of(site)
+    row = _lookup(catalog, slug)
+    product = _product_ref(row)
+    if is_hidden(row.published_data, "research"):
+        return {"product": product, "publications": [], "total": 0, "page": 1, "filters": _empty_filters()}
+    base = family_publications(catalog, row.family_id)
+    qs = base
+    if topic:
+        qs = qs.filter(topics__slug=topic, topics__published_at__isnull=False)
+    if ingredient:
+        qs = qs.filter(ingredients__slug=ingredient)
+    if year:
+        qs = qs.filter(year=year)
+    if study_type:
+        qs = qs.filter(study_type=study_type)
+    if scope:
+        qs = qs.filter(scope=scope)
+    qs = qs.distinct()
+    total = qs.count()
+    page = max(1, int(page or 1))
+    cards = [card_out(r) for r in qs[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]]
+    ids = base.values("pk")
+    filters = {
+        "topics": [{"slug": t.published_data["slug"], "name": t.published_data["name"]}
+                   for t in live(m.HealthTopic.objects.filter(publications__in=ids)).distinct()],
+        "ingredients": [{"slug": i.published_data["slug"], "name": i.published_data["name"]}
+                        for i in live(m.Ingredient.objects.filter(publications__in=ids)).distinct()],
+        "years": sorted({y for y in base.values_list("year", flat=True) if y}, reverse=True),
+        "study_types": sorted({s for s in base.values_list("study_type", flat=True) if s}),
+        "scopes": sorted({s for s in base.values_list("scope", flat=True) if s}),
+    }
+    return {"product": product, "publications": cards, "total": total, "page": page, "filters": filters}
+
+
+def _empty_filters():
+    return {"topics": [], "ingredients": [], "years": [], "study_types": [], "scopes": []}
+
+
+# 5. distributor's corner --------------------------------------------------------------------
+
+def distributor_out(site, member, slug, module, page=1):
+    catalog = catalog_of(site)
+    row = _lookup(catalog, slug)  # an unknown or unpublished product is 404 before any 403
+    if module not in MODULES:
+        raise not_found()
+    if not is_distributor(member):
+        raise forbidden()
+    if module == "research":
+        return research_out(site, slug, page=page)
+    product = _product_ref(row)
+    if module == "marketing":
+        items = []
+        for r in live(m.MarketingResource.objects.filter(catalog=catalog, families=row.family_id)):
+            s = r.published_data
+            items.append({"title": s["title"], "type": s["type"], "thumb": media.url_for(s["thumb_key"]),
+                          "description": s["description"], "size_bytes": s["size_bytes"],
+                          "preview_url": media.url_for(s["preview_key"]), "download_url": media.url_for(s["file_key"]),
+                          "copy_text": s["copy_text"] or None})
+        return {"product": product, "items": items}
+    rows = [r.published_data["data"] for r in live(m.DistributorItem.objects.filter(
+        family_id=row.family_id, kind=module))]
+    if module == "qa":
+        return {"product": product, "items": [
+            {"question": d.get("question", ""), "response": d.get("response", ""),
+             "explanation": d.get("explanation", ""), "topic": d.get("topic", ""),
+             "source": d.get("source", "")} for d in rows]}
+    if module == "guide":
+        return {"product": product, "sections": [
+            {"title": d.get("title", ""), "blocks": d.get("blocks", [])} for d in rows]}
+    out = {"approved": [], "recommended": [], "needs_context": [], "avoid": [], "disclaimers": []}
+    for d in rows:
+        for key, values in out.items():
+            values.extend(d.get(key) or [])
+    return {"product": product, **out}

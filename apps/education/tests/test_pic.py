@@ -1,0 +1,479 @@
+"""The Product Information Center: snapshots, resolver, order link, member API, samples."""
+from io import StringIO
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+
+from apps.catalog.models import Catalog
+from apps.catalog.tests.base import MEDIA, make_product, switched_on
+from apps.common.errors import ApiError
+from apps.education import editorial, order_link, pic
+from apps.education import models as m
+from apps.education.models import ProductArticle
+from apps.members.models import DISTRIBUTOR_TYPE
+from apps.members.tests.base import NOT_FOUND, NOT_SIGNED_IN, MembersTestCase
+
+CAT = "pic/catalog/"
+OVERRIDE_HIDDEN = "hidden"
+
+
+@switched_on
+@override_settings(**MEDIA)
+class PicBase(MembersTestCase):
+    def setUp(self):
+        super().setUp()
+        users = get_user_model().objects
+        self.staff = users.create_user("hq-editor", "e@example.test", "pw", is_staff=True)
+        self.catalog = Catalog.objects.get_or_create(template_key="sante")[0]
+        self.token = self.sign_in()
+
+    # builders: rows are made as drafts, then taken through the real review steps
+    def go(self, row):
+        return editorial.publish_now(row, self.staff)
+
+    def category(self, slug="santebarley", **kw):
+        return self.go(m.ProductCategory.objects.create(
+            catalog=self.catalog, code=kw.pop("code", slug), slug=slug, name=kw.pop("name", "Santé Barley"),
+            icon="leaf", **kw))
+
+    def family(self, category, slug="barley", **kw):
+        kw.setdefault("name", "Barley Stevia")
+        row = m.ProductFamily.objects.create(catalog=self.catalog, category=category, slug=slug, **kw)
+        return self.go(row)
+
+    def variant(self, family, code="B-200", slug="canister", name="Santé Barley Canister", **kw):
+        product = make_product(code=code, name=name)
+        product.image_key = f"products/{code}.png"
+        product.save()
+        row = m.ProductVariant.objects.create(catalog=self.catalog, family=family, product=product, slug=slug, **kw)
+        return self.go(row)
+
+    def detail(self, slug="canister", token=None):
+        return self.post(f"pic/products/{slug}/", token=token or self.token)
+
+    def make_distributor(self):
+        m_ = self.member
+        m_.membership_type = DISTRIBUTOR_TYPE
+        m_.save(update_fields=["membership_type"])
+
+
+class WorkflowTests(PicBase):
+    def test_review_before_publish_and_audit_fields(self):
+        cat = m.ProductCategory.objects.create(catalog=self.catalog, code="b", slug="b", name="B")
+        with self.assertRaises(ApiError):
+            editorial.publish(cat, self.staff)  # not reviewed
+        editorial.submit(cat, self.staff)
+        with self.assertRaises(ApiError):
+            editorial.publish(cat, self.staff)  # pending, not approved
+        editorial.approve(cat, self.staff)
+        row = editorial.publish(cat, self.staff)
+        self.assertEqual((row.status, row.reviewed_by, row.published_by), ("published", self.staff, self.staff))
+        self.assertIsNotNone(row.reviewed_at)
+        self.assertIsNotNone(row.published_at)
+        self.assertEqual(row.published_data["slug"], "b")
+
+    def test_only_staff(self):
+        cat = m.ProductCategory.objects.create(catalog=self.catalog, code="b", slug="b", name="B")
+        plain = get_user_model().objects.create_user("plain", "p@example.test", "pw")
+        for call in (editorial.submit, editorial.approve, editorial.publish, editorial.archive):
+            with self.assertRaises(ApiError) as caught:
+                call(cat, plain)
+            self.assertEqual(caught.exception.status, 403)
+
+    def test_no_html(self):
+        cat = m.ProductCategory.objects.create(catalog=self.catalog, code="b", slug="b", name="B",
+                                               description="<script>alert(1)</script>")
+        with self.assertRaises(ApiError) as caught:
+            editorial.publish_now(cat, self.staff)
+        self.assertEqual(caught.exception.status, 400)
+
+    def test_editing_a_published_row_keeps_the_live_version_and_archive_removes_it(self):
+        cat = self.category()
+        fam = self.family(cat, short_description="Live text")
+        self.variant(fam)
+        fam.short_description = "Draft text"
+        fam.save()
+        editorial.mark_edited(fam, self.staff)
+        fam.refresh_from_db()
+        self.assertEqual(fam.status, "draft")
+        self.assertEqual(self.detail().json()["short_description"], "Live text")
+        editorial.archive(fam, self.staff)
+        self.assertEqual(self.detail().status_code, 404)
+
+
+class VisibilityTests(PicBase):
+    def test_unpublished_never_appears(self):
+        cat = self.category()
+        fam = self.family(cat)
+        draft_product = make_product(code="D-1", name="Draft Product")
+        m.ProductVariant.objects.create(catalog=self.catalog, family=fam, product=draft_product, slug="draft")
+        self.variant(fam)
+        self.assertEqual([p["slug"] for p in self.post(CAT, token=self.token).json()["products"]], ["canister"])
+        self.assertEqual(self.detail("draft").status_code, 404)
+        self.assertEqual(self.detail("draft").json(), NOT_FOUND)
+
+    def test_variant_of_unpublished_family_or_category_is_hidden(self):
+        cat = m.ProductCategory.objects.create(catalog=self.catalog, code="b", slug="b", name="B")
+        fam = m.ProductFamily.objects.create(catalog=self.catalog, category=cat, slug="f", name="F")
+        product = make_product()
+        variant = m.ProductVariant.objects.create(catalog=self.catalog, family=fam, product=product, slug="v")
+        with self.assertRaises(ApiError):
+            editorial.publish_now(variant, self.staff)  # the family is not published
+        self.assertEqual(self.post(CAT, token=self.token).json()["total"], 0)
+
+    def test_gates(self):
+        self.assertEqual(self.post(CAT, token="nope").json(), NOT_SIGNED_IN)
+        self.assertEqual(self.post(CAT, token=self.token, host="unknown.example.test").status_code, 404)
+        self.assertEqual(self.post(CAT, token="x", secret=None).status_code, 401)
+
+    def test_catalog_isolation(self):
+        other = Catalog.objects.create(template_key="other")
+        cat = m.ProductCategory.objects.create(catalog=other, code="x", slug="x", name="X")
+        editorial.publish_now(cat, self.staff)
+        fam = editorial.publish_now(m.ProductFamily.objects.create(catalog=other, category=cat, slug="f", name="F"), self.staff)
+        product = make_product(code="O-1", name="Other", key="other")
+        editorial.publish_now(m.ProductVariant.objects.create(catalog=other, family=fam, product=product, slug="o"), self.staff)
+        body = self.post(CAT, token=self.token).json()
+        self.assertEqual(body["total"], 0)
+        self.assertEqual(self.detail("o").status_code, 404)
+
+    def test_master_content_has_no_site_column(self):
+        # Content belongs to the Catalog, so every Santé site reads the same published rows.
+        for model in (m.ProductCategory, m.ProductFamily, m.ProductVariant, m.Ingredient, m.HealthTopic,
+                      m.ResearchPublication, m.MarketingResource, m.Certification):
+            self.assertFalse(any(f.name == "site" for f in model._meta.get_fields()), model)
+
+    def test_store_articles_are_this_sites_published_rows(self):
+        var = self.variant(self.family(self.category()))
+        mine = ProductArticle.objects.create(site=self.site, product=var.product, title="Mine", status="published")
+        ProductArticle.objects.create(site=self.site, product=var.product, title="Draft", status="draft")
+        ProductArticle.objects.create(site=self.other_site, product=var.product, title="Theirs", status="published")
+        rows = self.detail().json()["store_articles"]
+        self.assertEqual([r["id"] for r in rows], [mine.public_id])
+
+
+class ResolverTests(PicBase):
+    def test_inherit_override_hidden(self):
+        family = {"tagline": "T", "short_description": "S", "content": {"highlights": ["a"], "usage": {"x": 1}}}
+        variant = {"overrides": {"set": {"highlights": ["b"]}, "hidden": ["usage"]}}
+        self.assertEqual(pic.resolve(family, variant, "tagline"), ("T", "family"))
+        self.assertEqual(pic.resolve(family, variant, "highlights"), (["b"], "variant"))
+        self.assertEqual(pic.resolve(family, variant, "usage"), (None, "hidden"))
+        self.assertEqual(pic.resolve(family, {}, "usage"), ({"x": 1}, "family"))
+        self.assertEqual(pic.resolve(family, {}, "about"), (None, "family"))  # unset is not hidden
+
+    def test_in_api(self):
+        steps = {"steps": [{"title": "Mix", "text": "Mix it"}], "recommended": "r", "storage": "", "precautions": []}
+        fam = self.family(self.category(), tagline="Family tag",
+                          content={"highlights": ["f1", "f2"], "usage": steps})
+        self.variant(fam, slug="canister", overrides={"set": {"highlights": ["v1"], "tagline": "Own tag"}})
+        self.variant(fam, code="B-30", slug="box", name="Box", overrides={"hidden": ["usage"]})
+        a, b = self.detail("canister").json(), self.detail("box").json()
+        self.assertEqual((a["highlights"], a["tagline"]), (["v1"], "Own tag"))
+        self.assertEqual(a["usage"]["steps"][0], {"n": 1, "title": "Mix", "text": "Mix it", "image": None})
+        self.assertEqual((b["highlights"], b["tagline"]), (["f1", "f2"], "Family tag"))
+        self.assertIsNone(b["usage"])
+
+
+class OptionalSectionTests(PicBase):
+    def test_sparse_product_has_null_sections(self):
+        self.variant(self.family(self.category()))
+        body = self.detail().json()
+        for key in ("about", "health", "ingredients", "usage", "quality", "research", "distributor"):
+            self.assertIsNone(body[key], key)
+        for key in ("highlights", "faqs", "downloads"):
+            self.assertEqual(body[key], [], key)
+        self.assertEqual([f["label"] for f in body["quick_facts"]], ["Category"])
+        self.assertNotIn("breadcrumbs", body)
+        self.assertEqual(body["gallery"][0]["url"], "https://media.example.test/products/B-200.png")
+        for forbidden in ("price", "stock", "cart", "srp"):
+            self.assertNotIn(forbidden, str(body).lower().replace("store_articles", ""))
+
+    def test_full_sections(self):
+        cat = self.category()
+        ing = self.go(m.Ingredient.objects.create(catalog=self.catalog, slug="bg", name="Barley grass", short="s"))
+        fam = self.family(cat, content={
+            "about": {"blocks": [{"type": "p", "text": "About"}]}, "highlights": list("abcdefg"),
+            "quick_facts": [{"label": "Form", "value": "Powder"}, {"label": "Empty", "value": ""}],
+            "nutrition": {"serving_size": "5g", "servings": "40", "rows": [{"label": "Energy", "amount": "20", "unit": "kcal", "dv": ""}]},
+            "usage": {"steps": [], "recommended": "Daily", "storage": "", "precautions": []},
+            "quality": {"blocks": [{"type": "p", "text": "Q"}]}})
+        m.FamilyIngredient.objects.create(family=fam, ingredient=ing)
+        self.go(fam)
+        self.variant(fam)
+        faq = m.ProductFaq.objects.create(family=fam, question="Q?", answer_blocks=[{"type": "p", "text": "A"}])
+        self.go(faq)
+        cert = m.Certification.objects.create(catalog=self.catalog, name="Cert", scope="facility")
+        cert.families.add(fam)
+        self.go(cert)
+        body = self.detail().json()
+        self.assertEqual(len(body["highlights"]), 5)
+        self.assertEqual([f["label"] for f in body["quick_facts"]], ["Category", "Form"])
+        self.assertEqual(body["ingredients"]["cards"][0]["name"], "Barley grass")
+        self.assertEqual(body["ingredients"]["nutrition"]["servings"], "40")
+        self.assertEqual(body["usage"]["recommended"], "Daily")
+        self.assertEqual(body["quality"]["certifications"][0]["scope"], "facility")
+        self.assertEqual(body["faqs"], [{"q": "Q?", "a_blocks": [{"type": "p", "text": "A"}], "category": None}])
+
+
+class TopicResearchTests(PicBase):
+    def setUp(self):
+        super().setUp()
+        self.fam = self.family(self.category())
+        self.variant(self.fam)
+        self.topic = self.go(m.HealthTopic.objects.create(catalog=self.catalog, slug="gut", name="Gut", icon="gut",
+                                                          intro="General intro", general_precautions=["See a doctor"],
+                                                          short_description="short"))
+        self.other_topic = self.go(m.HealthTopic.objects.create(catalog=self.catalog, slug="heart", name="Heart"))
+        self.pub = m.ResearchPublication.objects.create(catalog=self.catalog, title="Study A", year=2022,
+                                                       study_type="rct", scope="ingredient", doi="10.1/x")
+        self.pub.topics.add(self.topic)
+        self.go(self.pub)
+        self.link = m.ProductTopic.objects.create(
+            family=self.fam, topic=self.topic, summary="For this product",
+            talking_guide=[{"q": "q", "a": "a"}], claims_to_avoid=["no cure"], precautions=["p"])
+        self.link.publications.add(self.pub)
+        self.go(self.link)
+        m.ProductResearchLink.objects.create(family=self.fam, publication=self.pub)
+
+    def test_detail_lists_only_published_product_topic_links(self):
+        m.ProductTopic.objects.create(family=self.fam, topic=self.other_topic, summary="draft link")  # not published
+        topics = self.detail().json()["health"]["topics"]
+        self.assertEqual([t["slug"] for t in topics], ["gut"])
+        self.assertTrue(topics[0]["reviewed"])
+        self.assertEqual(topics[0]["summary"], "For this product")
+
+    def test_topic_in_product_context(self):
+        body = self.post("pic/products/canister/topics/gut/", token=self.token).json()
+        self.assertEqual(body["topic"], {"slug": "gut", "name": "Gut", "icon": "gut"})
+        self.assertEqual(body["product"], {"slug": "canister", "name": "Santé Barley Canister",
+                                           "category": {"slug": "santebarley", "name": "Santé Barley"}})
+        self.assertNotIn("breadcrumbs", body)
+        self.assertEqual(body["intro"], "General intro")
+        self.assertEqual(body["precautions"], ["See a doctor", "p"])
+        self.assertIsNone(body["talking_guide"])
+        self.assertIsNone(body["claims_to_avoid"])
+        self.assertEqual(body["references"][0]["title"], "Study A")
+        self.assertEqual(body["references"][0]["links"]["doi"], "https://doi.org/10.1/x")
+        self.assertEqual(self.post("pic/products/canister/topics/heart/", token=self.token).status_code, 404)
+
+    def test_topic_gives_distributors_the_talking_guide(self):
+        self.make_distributor()
+        body = self.post("pic/products/canister/topics/gut/", token=self.token).json()
+        self.assertEqual(body["talking_guide"], [{"q": "q", "a": "a"}])
+        self.assertEqual(body["claims_to_avoid"], ["no cure"])
+
+    def test_research_endpoint_and_filters(self):
+        other = m.ResearchPublication.objects.create(catalog=self.catalog, title="Study B", year=2020, study_type="animal", scope="general")
+        self.go(other)
+        m.ProductResearchLink.objects.create(family=self.fam, publication=other, order=2)
+        unpublished = m.ResearchPublication.objects.create(catalog=self.catalog, title="Hidden draft")
+        m.ProductResearchLink.objects.create(family=self.fam, publication=unpublished, order=3)
+        body = self.post("pic/products/canister/research/", token=self.token).json()
+        self.assertEqual([p["title"] for p in body["publications"]], ["Study A", "Study B"])
+        self.assertEqual(body["total"], 2)
+        self.assertEqual(body["product"], {"slug": "canister", "name": "Santé Barley Canister"})
+        self.assertEqual(body["filters"]["years"], [2022, 2020])
+        self.assertEqual([t["slug"] for t in body["filters"]["topics"]], ["gut"])
+        for filt, expected in (({"topic": "gut"}, ["Study A"]), ({"year": 2020}, ["Study B"]),
+                               ({"study_type": "rct"}, ["Study A"]), ({"scope": "general"}, ["Study B"])):
+            titles = [p["title"] for p in self.post("pic/products/canister/research/", token=self.token, **filt).json()["publications"]]
+            self.assertEqual(titles, expected, filt)
+        self.assertEqual(self.detail().json()["research"]["count"], 2)
+
+
+class DistributorTests(PicBase):
+    def setUp(self):
+        super().setUp()
+        self.fam = self.family(self.category())
+        self.variant(self.fam)
+        self.go(m.DistributorItem.objects.create(family=self.fam, kind="qa", data={
+            "question": "Q?", "response": "R", "explanation": "E", "topic": "t", "source": "s", "internal_notes": "SECRET"}))
+        self.go(m.DistributorItem.objects.create(family=self.fam, kind="guide", data={"title": "Intro", "blocks": []}))
+        self.go(m.DistributorItem.objects.create(family=self.fam, kind="claims", data={"approved": ["a"], "avoid": ["x"]}))
+        res = m.MarketingResource.objects.create(catalog=self.catalog, title="Sheet", file_key="files/a.pdf", size_bytes=10, member_visible=True)
+        res.families.add(self.fam)
+        self.go(res)
+
+    def test_member_gets_403_on_every_module_and_no_tiles(self):
+        self.assertIsNone(self.detail().json()["distributor"])
+        for module in pic.MODULES:
+            response = self.post(f"pic/products/canister/distributor/{module}/", token=self.token)
+            self.assertEqual(response.status_code, 403, module)
+
+    def test_unknown_product_is_404_before_403(self):
+        for module in ("qa", "research"):
+            self.assertEqual(self.post(f"pic/products/missing/distributor/{module}/", token=self.token).status_code, 404)
+        self.make_distributor()
+        self.assertEqual(self.post("pic/products/missing/distributor/qa/", token=self.token).status_code, 404)
+
+    def test_distributor_modules(self):
+        self.make_distributor()
+        self.assertEqual(self.detail().json()["distributor"], {"tiles": ["qa", "guide", "marketing", "claims"]})
+        qa = self.post("pic/products/canister/distributor/qa/", token=self.token)
+        self.assertEqual(qa.json()["items"][0]["response"], "R")
+        self.assertNotIn("SECRET", qa.content.decode())
+        self.assertEqual(self.post("pic/products/canister/distributor/guide/", token=self.token).json()["sections"][0]["title"], "Intro")
+        self.assertEqual(self.post("pic/products/canister/distributor/claims/", token=self.token).json()["avoid"], ["x"])
+        marketing = self.post("pic/products/canister/distributor/marketing/", token=self.token).json()["items"][0]
+        self.assertEqual(marketing["download_url"], "https://media.example.test/files/a.pdf")
+        self.assertEqual(self.post("pic/products/canister/distributor/nope/", token=self.token).status_code, 404)
+        want = {"slug": "canister", "name": "Santé Barley Canister"}
+        for module in pic.MODULES:
+            self.assertEqual(self.post(f"pic/products/canister/distributor/{module}/", token=self.token).json()["product"], want, module)
+
+    def test_downloads_are_member_visible_resources_only(self):
+        hidden = m.MarketingResource.objects.create(catalog=self.catalog, title="Dist only", file_key="files/b.pdf", member_visible=False)
+        hidden.families.add(self.fam)
+        self.go(hidden)
+        self.assertEqual([d["title"] for d in self.detail().json()["downloads"]], ["Sheet"])
+
+
+class OrderLinkTests(PicBase):
+    def test_empty_allow_list_disables(self):
+        self.variant(self.family(self.category()), order_url="https://shop.example.test/p")
+        self.assertEqual(self.detail().json()["order"], {"url": None, "enabled": False, "note": (
+            "Ordering link coming soon. Orders are processed through the official Santé website.")})
+
+    def test_allowed_host_enables(self):
+        self.variant(self.family(self.category()), order_url="https://shop.example.test/p?ref=1")
+        with mock.patch.object(order_link, "ORDER_URL_ALLOWED_HOSTS", frozenset({"shop.example.test"})):
+            order = self.detail().json()["order"]
+        self.assertEqual(order, {"url": "https://shop.example.test/p?ref=1", "enabled": True,
+                                 "note": "Orders are processed through the official Santé website."})
+
+    def test_validation(self):
+        hosts = frozenset({"shop.example.test"})
+        with mock.patch.object(order_link, "ORDER_URL_ALLOWED_HOSTS", hosts):
+            for bad in ("http://shop.example.test/p", "https://evil.example.test/p", "https://user:pw@shop.example.test/",
+                        "javascript:alert(1)", "https://shop.example.test.evil.test/", "", "//shop.example.test/p"):
+                self.assertFalse(order_link.order_out(bad)["enabled"], bad)
+            with mock.patch.object(order_link, "GLOBAL_ORDER_URL", "https://shop.example.test/home"):
+                self.assertEqual(order_link.order_out("https://evil.example.test/")["url"], "https://shop.example.test/home")
+        self.assertIsNone(order_link.order_out("https://shop.example.test/p")["url"])
+
+
+class CatalogEndpointTests(PicBase):
+    def setUp(self):
+        super().setUp()
+        self.cat = self.category(name="Santé Barley", description="Plant-based")
+        self.drinks = self.category(slug="drinks", code="drinks", name="Coffee & Beverages")
+        self.fam = self.family(self.cat, keywords=["grass"])
+        self.fam2 = self.family(self.drinks, slug="coffee", name="Coffee Family")
+        self.variant(self.fam, code="A", slug="a", name="Zeta Barley", order=2, featured=True)
+        self.variant(self.fam, code="B", slug="b", name="Alpha Barley", order=1, variant_label="With Stevia", packaging="200g")
+        self.variant(self.fam2, code="C", slug="c", name="Mocha", order=3, is_new=True)
+
+    def names(self, **kw):
+        return [p["name"] for p in self.post(CAT, token=self.token, **kw).json()["products"]]
+
+    def test_categories_counts_banner_sort(self):
+        body = self.post(CAT, token=self.token).json()
+        self.assertEqual([(c["slug"], c["count"]) for c in body["categories"]], [("all", 3), ("santebarley", 2), ("drinks", 1)])
+        self.assertEqual((body["selected"], body["banner"], body["total"]), ("all", None, 3))
+        self.assertEqual(self.names(), ["Alpha Barley", "Zeta Barley", "Mocha"])
+        self.assertEqual(self.names(sort="name_desc"), ["Zeta Barley", "Mocha", "Alpha Barley"])
+        self.assertEqual(self.names(sort="recent")[0], "Mocha")
+        picked = self.post(CAT, token=self.token, category="santebarley").json()
+        self.assertEqual(picked["banner"]["title"], "Santé Barley")
+        self.assertEqual(picked["total"], 2)
+        self.assertEqual(self.post(CAT, token=self.token, category="nope").status_code, 404)
+        self.assertEqual(self.post(CAT, token=self.token, sort="bogus").status_code, 400)
+
+    def test_card_shape_and_badges(self):
+        cards = {p["slug"]: p for p in self.post(CAT, token=self.token).json()["products"]}
+        self.assertEqual(set(cards["b"]), {"slug", "name", "variant_label", "packaging", "short_description", "image",
+                                           "badge", "category", "is_sample"})
+        self.assertEqual((cards["a"]["badge"], cards["c"]["badge"], cards["b"]["badge"]), ("featured", "new", None))
+        self.assertEqual(cards["b"]["image"], {"url": "https://media.example.test/products/B.png", "alt": "Alpha Barley"})
+
+    def test_search(self):
+        self.assertEqual(self.names(q="200g"), ["Alpha Barley"])  # packaging
+        self.assertEqual(self.names(q="coffee"), ["Mocha"])  # family name and category name
+        self.assertEqual(self.names(q="grass"), ["Alpha Barley", "Zeta Barley"])  # keyword
+        self.assertEqual(self.names(q="nothing-here"), [])
+        ing = self.go(m.Ingredient.objects.create(catalog=self.catalog, slug="bg", name="Barley grass leaf"))
+        m.FamilyIngredient.objects.create(family=self.fam2, ingredient=ing)
+        self.go(self.fam2)
+        self.assertEqual(self.names(q="leaf"), ["Mocha"])  # ingredient name
+
+    def test_inactive_catalog_product_is_hidden(self):
+        from apps.catalog.models import CatalogProduct
+        CatalogProduct.objects.filter(code="C").update(is_active=False)
+        self.assertEqual(self.post(CAT, token=self.token).json()["total"], 2)
+
+
+class QueryCountTests(PicBase):
+    def count(self, slug):
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(self.detail(slug).status_code, 200)
+        return len(ctx)
+
+    def populate(self, n, fam, prefix):
+        for i in range(n):
+            ing = self.go(m.Ingredient.objects.create(catalog=self.catalog, slug=f"{prefix}i{i}", name=f"I{i}"))
+            m.FamilyIngredient.objects.get_or_create(family=fam, ingredient=ing, defaults={"order": i})
+            topic = self.go(m.HealthTopic.objects.create(catalog=self.catalog, slug=f"{prefix}t{i}", name=f"T{i}"))
+            link = self.go(m.ProductTopic.objects.create(family=fam, topic=topic, summary="s"))
+            pub = m.ResearchPublication.objects.create(catalog=self.catalog, title=f"P{i}")
+            pub.topics.add(topic)
+            self.go(pub)
+            m.ProductResearchLink.objects.create(family=fam, publication=pub, order=i)
+            self.go(m.ProductFaq.objects.create(family=fam, question=f"Q{i}"))
+            link.publications.add(pub)
+        self.go(fam)
+
+    def test_detail_and_catalog_do_not_grow_with_rows(self):
+        cat = self.category()
+        small, big = self.family(cat, slug="s", name="S"), self.family(cat, slug="b", name="B")
+        self.variant(small, code="S-1", slug="small", name="Small")
+        for i in range(4):
+            self.variant(big, code=f"B-{i}", slug=f"big{i}", name=f"Big {i}")
+        self.populate(1, small, "s")
+        self.populate(6, big, "b")
+        self.assertEqual(self.count("small"), self.count("big0"))
+        with CaptureQueriesContext(connection) as few:
+            self.post(CAT, token=self.token)
+        m.ProductVariant.objects.filter(slug="big3").update(published_at=None)
+        with CaptureQueriesContext(connection) as fewer:
+            self.post(CAT, token=self.token)
+        self.assertEqual(len(few), len(fewer))
+        self.assertLessEqual(len(few), 14)
+
+
+class SampleCommandTests(MembersTestCase):
+    def test_refuses_without_debug(self):
+        with override_settings(DEBUG=False), self.assertRaises(CommandError):
+            call_command("pic_samples", stdout=StringIO())
+        self.assertEqual(m.ProductFamily.objects.count(), 0)
+
+    @switched_on
+    @override_settings(DEBUG=True, **MEDIA)
+    def test_builds_samples_in_debug(self):
+        catalog = Catalog.objects.get_or_create(template_key="sante")[0]
+        from apps.catalog.models import CatalogProduct
+        for code, name in (("SPHN01005", "Santé Barley Canister (200g) with Stevia"), ("SPHN01001", "Santé Barley Powder (10 sachets)"),
+                           ("SPHN01003", "Santé Barley Powder (30 sachets)"), ("SPHN03003", "Daily-C")):
+            make_product(code=code, name=name)
+        self.assertEqual(CatalogProduct.objects.filter(catalog=catalog).count(), 4)
+        call_command("pic_samples", stdout=StringIO())
+        call_command("pic_samples", stdout=StringIO())  # runs again without duplicates
+        self.assertFalse(m.ProductFamily.objects.filter(is_sample=False).exists())
+        self.assertEqual(m.ProductFamily.objects.count(), 2)
+        token = MembersTestCase.sign_in(self)
+        body = self.post("pic/products/sante-barley-canister/", token=token).json()
+        self.assertEqual(body["name"], "Santé Barley Canister (200g) with Stevia")
+        self.assertTrue(body["is_sample"])
+        self.assertEqual(len(body["health"]["topics"]), 2)
+        self.assertEqual(body["research"]["count"], 1)
+        self.assertEqual(len(body["related"]), 2)
+        self.assertEqual(body["order"]["enabled"], False)
+        sparse = self.post("pic/products/daily-c/", token=token).json()
+        self.assertTrue(sparse["is_sample"])
+        for key in ("about", "health", "ingredients", "usage", "research", "quality"):
+            self.assertIsNone(sparse[key], key)
