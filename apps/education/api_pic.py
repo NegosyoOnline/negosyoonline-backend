@@ -5,6 +5,7 @@
     POST /storefront/v1/member/pic/products/{slug}/topics/{topic_slug}/
     POST /storefront/v1/member/pic/products/{slug}/research/
     POST /storefront/v1/member/pic/products/{slug}/distributor/{module}/    (distributors only: 403)
+    POST /storefront/v1/member/pic/files/{resource_id}/{download|preview}/  (a restricted file's bytes)
 
 Same gates as apps/education/api.py: the storefronts server's credential, MEMBERS_ENABLED, a served
 Santé host (404), a live member session of that host's site (401 member_session_invalid). Content
@@ -77,3 +78,10 @@ def research(request, slug: str, body: ResearchIn):
 def distributor(request, slug: str, module: str, body: PageIn):
     site, member = _who(body)
     return pic.distributor_out(site, member, slug, module, page=body.page)
+
+
+@router.post("/files/{resource_id}/{part}/")
+def resource_file(request, resource_id: int, part: str, body: SessionIn):
+    """A restricted marketing file (D2): part is `download` or `preview`. Streams the bytes."""
+    site, member = _who(body)
+    return pic.resource_file(site, member, resource_id, part)

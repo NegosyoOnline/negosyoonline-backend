@@ -4,13 +4,20 @@ Everything here reads `published_data` snapshots only (never the editable column
 master content of the site's Catalog; the site only decides WHICH catalog (catalog_key_for) and
 which store articles are shown. No prices, stock, cart or order controls are ever returned.
 """
+from contextvars import ContextVar
+
+from django.http import HttpResponse
+from django.utils.text import slugify
+
 from apps.catalog import media
 from apps.catalog.models import Catalog
 from apps.catalog.services import catalog_key_for
+from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.members.types import is_distributor
 
 from . import models as m
+from . import restricted
 from .order_link import order_out
 
 PAGE_SIZE = 10
@@ -59,21 +66,50 @@ def live(queryset):
     return queryset.filter(published_at__isnull=False).exclude(status=m.PIC_ARCHIVED)
 
 
+_ALTS = ContextVar("pic_media_alts", default=None)
+_IDS = ContextVar("pic_media_ids", default=None)
+PREVIEW = ContextVar("pic_preview", default=False)  # the staff preview only: images also carry id and key
+
+
+def load_alts(catalog):
+    """The alt text of the catalog's media rows, read once per member call: an image shows its
+    media row's alt unless the field overrides it (gallery items do)."""
+    rows = list(m.PicMedia.objects.filter(catalog=catalog, kind=m.PicMedia.IMAGE).values_list("key", "alt", "pk"))
+    _ALTS.set({key: alt for key, alt, _ in rows if alt})
+    _IDS.set({key: pk for key, _, pk in rows})
+
+
 def catalog_of(site):
     key = catalog_key_for(site)
     catalog = Catalog.objects.filter(template_key=key).first() if key else None
     if catalog is None:
         raise not_found()
+    load_alts(catalog)
     return catalog
 
 
 def image(key, alt=""):
     url = media.url_for(key)
-    return {"url": url, "alt": alt} if url else None
+    if not url:
+        return None
+    out = {"url": url, "alt": (_ALTS.get() or {}).get(key) or alt}
+    if PREVIEW.get():
+        out.update(id=(_IDS.get() or {}).get(key), key=key)
+    return out
 
 
 def _txt(value):
     return value if isinstance(value, str) else ""
+
+
+def _on(rows):
+    """Repeatable rows the editor has not switched off (`enabled` false)."""
+    rows = rows if isinstance(rows, list) else []
+    return [r for r in rows if not (isinstance(r, dict) and r.get("enabled") is False)]
+
+
+def _highlight(item):
+    return item if isinstance(item, str) else (item.get("text") if isinstance(item, dict) else None)
 
 
 def live_variants(catalog):
@@ -179,7 +215,7 @@ def _quick_facts(fam, var, cat):
         rows.append({"label": "Variant", "value": var["variant_label"], "icon": "info"})
     if var["packaging"]:
         rows.append({"label": "Packaging", "value": var["packaging"], "icon": "info"})
-    for item in _blocks(_val(fam, var, "quick_facts")):
+    for item in _on(_blocks(_val(fam, var, "quick_facts"))):
         if isinstance(item, dict) and item.get("label") and item.get("value"):
             rows.append({"label": item["label"], "value": str(item["value"]), "icon": item.get("icon") or "info"})
     return rows
@@ -191,13 +227,17 @@ def _gallery(fam, var):
         return []
     custom = (var.get("overrides") or {}).get("set", {}).get("gallery")
     if custom is None:
-        custom = [{"key": k, "alt": name, "kind": "primary" if i == 0 else "photo"}
+        custom = [{"key": k, "kind": "primary" if i == 0 else "photo"}
                   for i, k in enumerate(var["product"]["image_keys"])]
     out = []
     for item in custom:
         url = media.url_for(item.get("key"))
         if url:
-            out.append({"url": url, "alt": item.get("alt") or name, "kind": item.get("kind") or "photo"})
+            entry = {"url": url, "alt": item.get("alt") or (_ALTS.get() or {}).get(item.get("key")) or name,
+                     "kind": item.get("kind") or "photo"}
+            if PREVIEW.get():
+                entry.update(id=(_IDS.get() or {}).get(item.get("key")), key=item.get("key"))
+            out.append(entry)
     return out
 
 
@@ -219,7 +259,8 @@ def _ingredients_out(fam, var, catalog):
     nutrition = _val(fam, var, "nutrition")
     if nutrition:
         nutrition = {"serving_size": nutrition.get("serving_size", ""), "servings": nutrition.get("servings", ""),
-                     "rows": nutrition.get("rows") or [],
+                     "rows": [{k: v for k, v in r.items() if k != "enabled"} if isinstance(r, dict) else r
+                              for r in _on(nutrition.get("rows") or [])],
                      "label_image": image(nutrition.get("label_image_key", ""), "Nutrition label")}
     full_list = _txt(_val(fam, var, "full_list"))
     dietary = [d for d in (_val(fam, var, "dietary") or []) if isinstance(d, str)]
@@ -234,7 +275,7 @@ def _usage_out(fam, var):
         return None
     steps = [{"n": i, "title": s.get("title", ""), "text": s.get("text", ""),
               "image": image(s.get("image_key", ""), s.get("title", ""))}
-             for i, s in enumerate(usage.get("steps") or [], start=1)]
+             for i, s in enumerate(_on(usage.get("steps") or []), start=1)]
     out = {"steps": steps, "recommended": _txt(usage.get("recommended")), "storage": _txt(usage.get("storage")),
            "precautions": list(usage.get("precautions") or [])}
     return out if (steps or out["recommended"] or out["storage"] or out["precautions"]) else None
@@ -254,8 +295,9 @@ def _quality_out(fam, var, family_id, catalog):
     return {"blocks": blocks, "certifications": certs} if (blocks or certs) else None
 
 
-def card_out(row):
-    """ResearchCard from a published publication row."""
+def card_out(row, relevance=None):
+    """ResearchCard from a published publication row. `relevance` is the family's relevance_map:
+    product_relevance is its entry for this study, null when the family has no published link."""
     s = row.published_data
     links = {
         "doi": f"https://doi.org/{s['doi']}" if s["doi"] else None,
@@ -264,12 +306,24 @@ def card_out(row):
     }
     return {"id": row.pk, "title": s["title"], "year": s["year"], "authors": s["authors"], "journal": s["journal"],
             "study_type": s["study_type"], "scope": s["scope"], "subject": s["subject"], "topics": s["topics"],
-            "summary": s["summary"], "findings": s["findings"], "limitations": s["limitations"], "links": links}
+            "summary": s["summary"], "findings": s["findings"], "limitations": s["limitations"], "links": links,
+            "product_relevance": (relevance or {}).get(row.pk)}
 
 
 def family_publications(catalog, family_id):
-    return live(m.ResearchPublication.objects.filter(catalog=catalog, product_links__family_id=family_id)
+    """Publications of a family: linked by a PUBLISHED product-research link, in link order."""
+    links = live(m.ProductResearchLink.objects.filter(family_id=family_id))
+    return live(m.ResearchPublication.objects.filter(catalog=catalog, product_links__in=links)
                 ).order_by("product_links__order", "pk")
+
+
+def relevance_map(family_id):
+    """{publication id: product_relevance} from the family's published links (additive field of a
+    ResearchCard in product context)."""
+    return {link.publication_id: {"interpretation": link.published_data["interpretation"],
+                                  "evidence_scope": link.published_data["evidence_scope"],
+                                  "limitations": link.published_data["limitations"]}
+            for link in live(m.ProductResearchLink.objects.filter(family_id=family_id))}
 
 
 def _health_out(fam, var, family_id):
@@ -303,7 +357,8 @@ def _distributor_tiles(family_id, catalog, has_research):
 def _downloads(family_id, catalog):
     out = []
     for row in live(m.MarketingResource.objects.filter(catalog=catalog, families=family_id, member_visible=True)):
-        s, url = row.published_data, media.url_for(row.published_data["file_key"])
+        s = row.published_data
+        url = restricted.url_for(row.pk, restricted.FILE, s["file_key"])
         if url:
             out.append({"title": s["title"], "type": s["type"], "size_bytes": s["size_bytes"], "url": url})
     return out
@@ -339,17 +394,25 @@ def _store_articles(site, product_id):
 
 def detail_out(site, member, slug):
     catalog = catalog_of(site)
-    row = _lookup(catalog, slug)
+    return build_detail(catalog, _lookup(catalog, slug), site=site, distributor=is_distributor(member))
+
+
+def build_detail(catalog, row, *, site, distributor):
+    """The member detail shape of one variant row (reads its snapshot). `site` None (the staff
+    preview) shows no store articles."""
+    load_alts(catalog)
     fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
     name = _product_name(var)
     pubs = family_publications(catalog, row.family_id)
     pub_total = pubs.count()
-    pub_cards = [] if is_hidden(var, "research") else [card_out(p) for p in pubs[:PAGE_SIZE]]
+    relevance = relevance_map(row.family_id)
+    pub_cards = [] if is_hidden(var, "research") else [card_out(p, relevance) for p in pubs[:PAGE_SIZE]]
     research = None
     if pub_total and not is_hidden(var, "research"):
         research = {"summary": _txt(_val(fam, var, "research_summary")), "count": pub_total,
                     "publications": pub_cards}
-    highlights = [h for h in (_val(fam, var, "highlights") or []) if isinstance(h, str)][:5]
+    highlights = [h for h in (_highlight(i) for i in _on(_val(fam, var, "highlights") or []))
+                  if isinstance(h, str) and h][:5]
     return {
         "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
         "tagline": _txt(_val(fam, var, "tagline")),
@@ -362,9 +425,9 @@ def detail_out(site, member, slug):
         "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),
         "quality": _quality_out(fam, var, row.family_id, catalog), "research": research,
         "faqs": _faqs_out(var, row.family_id),
-        "distributor": _distributor_tiles(row.family_id, catalog, bool(pub_total)) if is_distributor(member) else None,
+        "distributor": _distributor_tiles(row.family_id, catalog, bool(pub_total)) if distributor else None,
         "downloads": _downloads(row.family_id, catalog), "related": _related(row, fam, var, catalog),
-        "store_articles": _store_articles(site, row.product_id),
+        "store_articles": _store_articles(site, row.product_id) if site is not None else [],
     }
 
 
@@ -396,7 +459,7 @@ def topic_out(site, member, slug, topic_slug):
         "talking_guide": p["talking_guide"] if distributor else None,
         "precautions": [*t["general_precautions"], *p["precautions"]],
         "claims_to_avoid": p["claims_to_avoid"] if distributor else None,
-        "references": [card_out(r) for r in refs],
+        "references": [card_out(r, relevance_map(row.family_id)) for r in refs],
         "related_topics": [{"slug": r.published_data["slug"], "name": r.published_data["name"],
                             "icon": r.published_data["icon"]} for r in related],
     }
@@ -429,7 +492,8 @@ def research_out(site, slug, *, topic=None, ingredient=None, year=None, study_ty
     qs = qs.distinct()
     total = qs.count()
     page = max(1, int(page or 1))
-    cards = [card_out(r) for r in qs[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]]
+    relevance = relevance_map(row.family_id)
+    cards = [card_out(r, relevance) for r in qs[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]]
     ids = base.values("pk")
     filters = {
         "topics": [{"slug": t.published_data["slug"], "name": t.published_data["name"]}
@@ -465,7 +529,8 @@ def distributor_out(site, member, slug, module, page=1):
             s = r.published_data
             items.append({"title": s["title"], "type": s["type"], "thumb": media.url_for(s["thumb_key"]),
                           "description": s["description"], "size_bytes": s["size_bytes"],
-                          "preview_url": media.url_for(s["preview_key"]), "download_url": media.url_for(s["file_key"]),
+                          "preview_url": restricted.url_for(r.pk, restricted.PREVIEW, s["preview_key"]),
+                          "download_url": restricted.url_for(r.pk, restricted.FILE, s["file_key"]),
                           "copy_text": s["copy_text"] or None})
         return {"product": product, "items": items}
     rows = [r.published_data["data"] for r in live(m.DistributorItem.objects.filter(
@@ -483,3 +548,30 @@ def distributor_out(site, member, slug, module, page=1):
         for key, values in out.items():
             values.extend(d.get(key) or [])
     return {"product": product, **out}
+
+
+# 6. restricted files (D2) ---------------------------------------------------------------------
+
+def resource_file(site, member, resource_id, part):
+    """The bytes of a restricted marketing file, for the member-gated route. 404 for anything
+    that is not a published restricted file of this catalog (checked before the 403); a file that
+    is not member-visible is for distributors only."""
+    catalog = catalog_of(site)
+    kind = restricted.URL_KIND.get(part)
+    row = live(m.MarketingResource.objects.filter(catalog=catalog, pk=resource_id)).first() if kind else None
+    key = ((row.published_data or {}).get(f"{kind}_key") if row else "") or ""
+    if row is None or not restricted.is_private(key):
+        raise not_found()
+    if not row.published_data.get("member_visible") and not is_distributor(member):
+        raise forbidden()
+    try:
+        data = private_files.read(key)
+    except Exception:  # noqa: BLE001 - a missing or unreachable object reads as unavailable
+        raise ApiError("file_unavailable", "The file is not available right now.", status=503) from None
+    content_type = private_files.sniff(data[:16]) or "application/octet-stream"
+    name = f"{slugify(row.published_data.get('title', '')) or 'resource'}{private_files.EXT.get(content_type, '')}"
+    response = HttpResponse(data, content_type=content_type)
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Disposition"] = f'attachment; filename="{name}"' if kind == restricted.FILE else f'inline; filename="{name}"'
+    return response

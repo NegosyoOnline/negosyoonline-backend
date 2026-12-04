@@ -239,7 +239,7 @@ class TopicResearchTests(PicBase):
             talking_guide=[{"q": "q", "a": "a"}], claims_to_avoid=["no cure"], precautions=["p"])
         self.link.publications.add(self.pub)
         self.go(self.link)
-        m.ProductResearchLink.objects.create(family=self.fam, publication=self.pub)
+        self.go(m.ProductResearchLink.objects.create(family=self.fam, publication=self.pub, interpretation=[{"type": "p", "text": "Reading"}], evidence_scope="ingredient", limitations="Small"))
 
     def test_detail_lists_only_published_product_topic_links(self):
         m.ProductTopic.objects.create(family=self.fam, topic=self.other_topic, summary="draft link")  # not published
@@ -271,12 +271,16 @@ class TopicResearchTests(PicBase):
     def test_research_endpoint_and_filters(self):
         other = m.ResearchPublication.objects.create(catalog=self.catalog, title="Study B", year=2020, study_type="animal", scope="general")
         self.go(other)
-        m.ProductResearchLink.objects.create(family=self.fam, publication=other, order=2)
+        self.go(m.ProductResearchLink.objects.create(family=self.fam, publication=other, order=2))
         unpublished = m.ResearchPublication.objects.create(catalog=self.catalog, title="Hidden draft")
         m.ProductResearchLink.objects.create(family=self.fam, publication=unpublished, order=3)
         body = self.post("pic/products/canister/research/", token=self.token).json()
         self.assertEqual([p["title"] for p in body["publications"]], ["Study A", "Study B"])
         self.assertEqual(body["total"], 2)
+        self.assertEqual(body["publications"][0]["product_relevance"], {
+            "interpretation": [{"type": "p", "text": "Reading"}], "evidence_scope": "ingredient", "limitations": "Small"})
+        self.assertEqual(body["publications"][1]["product_relevance"],
+                         {"interpretation": [], "evidence_scope": "general", "limitations": ""})
         self.assertEqual(body["product"], {"slug": "canister", "name": "Santé Barley Canister"})
         self.assertEqual(body["filters"]["years"], [2022, 2020])
         self.assertEqual([t["slug"] for t in body["filters"]["topics"]], ["gut"])
@@ -441,7 +445,7 @@ class QueryCountTests(PicBase):
             pub = m.ResearchPublication.objects.create(catalog=self.catalog, title=f"P{i}")
             pub.topics.add(topic)
             self.go(pub)
-            m.ProductResearchLink.objects.create(family=fam, publication=pub, order=i)
+            self.go(m.ProductResearchLink.objects.create(family=fam, publication=pub, order=i))
             self.go(m.ProductFaq.objects.create(family=fam, question=f"Q{i}"))
             link.publications.add(pub)
         self.go(fam)
@@ -496,3 +500,41 @@ class SampleCommandTests(MembersTestCase):
         self.assertTrue(sparse["is_sample"])
         for key in ("about", "health", "ingredients", "usage", "research", "quality"):
             self.assertIsNone(sparse[key], key)
+
+    @switched_on
+    @override_settings(DEBUG=True, **MEDIA)
+    def test_samples_carry_images_files_and_product_relevance(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from apps.common import private_files
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        for name in ("store", "available"):
+            patcher = mock.patch.object(private_files, name, (lambda: private_files.LocalStore(directory)) if name == "store" else (lambda: True))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for code, name in (("SPHN01005", "Santé Barley Canister"), ("SPHN01001", "Santé Barley Powder (10)"),
+                           ("SPHN01003", "Santé Barley Powder (30)"), ("SPHN03003", "Daily-C")):
+            product = make_product(code=code, name=name)
+            product.image_key, product.image_key_2 = f"products/{code}.png", f"products/{code}-2.png"
+            product.save()
+        call_command("pic_samples", stdout=StringIO())
+        call_command("pic_samples", stdout=StringIO())
+        token = MembersTestCase.sign_in(self)
+        body = self.post("pic/products/sante-barley-canister/", token=token).json()
+        self.assertEqual(len(body["gallery"]), 3)
+        self.assertEqual(body["gallery"][0]["url"], "https://media.example.test/products/SPHN01005.png")
+        self.assertEqual(body["gallery"][0]["alt"], "Santé Barley Canister (development sample)")
+        self.assertTrue(all(c["image"] for c in body["ingredients"]["cards"]))
+        self.assertEqual(body["research"]["publications"][0]["product_relevance"]["evidence_scope"], "ingredient")
+        self.assertEqual([d["title"] for d in body["downloads"]], ["Sample product sheet"])
+        self.assertTrue(body["downloads"][0]["url"].startswith("/member/pic/files/"))
+        catalog = self.post("pic/catalog/", token=token, category="santebarley").json()
+        self.assertTrue(catalog["banner"]["image"]["url"])
+        self.assertEqual(self.post(body["downloads"][0]["url"].replace("/member/", ""), token=token).status_code, 200)
+        self.assertEqual(m.PicMedia.objects.count(), 8)
+        self.assertEqual(m.MarketingResource.objects.filter(file_key__startswith="pic/resources/").count(), 2)
+        self.assertEqual(len(list(Path(directory).rglob("*.pdf"))), 2)  # kept on the second run

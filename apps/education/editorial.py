@@ -124,7 +124,14 @@ def _product_topic(row):
             "talking_guide": row.talking_guide or [], "precautions": row.precautions or [],
             "claims_to_avoid": row.claims_to_avoid or [], "featured": row.featured, "order": row.order,
             "publication_ids": list(row.publications.values_list("pk", flat=True)),
+            "ingredient_ids": list(row.ingredients.values_list("pk", flat=True)),
             "reviewed": row.reviewed_by_id is not None}
+
+
+def _research_link(row):
+    return {"publication_id": row.publication_id, "interpretation": row.interpretation or [],
+            "evidence_scope": row.evidence_scope, "limitations": row.limitations, "featured": row.featured,
+            "order": row.order}
 
 
 def _faq(row):
@@ -156,7 +163,7 @@ SNAPSHOTS = {
     m.ProductCategory: _category, m.ProductFamily: _family, m.ProductVariant: _variant,
     m.Ingredient: _ingredient, m.HealthTopic: _topic, m.ResearchPublication: _publication,
     m.ProductTopic: _product_topic, m.ProductFaq: _faq, m.DistributorItem: _distributor,
-    m.MarketingResource: _resource, m.Certification: _certification,
+    m.MarketingResource: _resource, m.Certification: _certification, m.ProductResearchLink: _research_link,
 }
 
 
@@ -221,6 +228,11 @@ def approve(row, user):
 def _check_parents(row):
     if isinstance(row, m.ProductFamily) and not _is_live(row.category):
         raise _invalid("Publish the category first.")
+    if isinstance(row, m.ProductResearchLink):
+        if not _is_live(row.family):
+            raise _invalid("Publish the family first.")
+        if not _is_live(row.publication):
+            raise _invalid("Publish the publication first.")
     if isinstance(row, m.ProductVariant):
         if not _is_live(row.family):
             raise _invalid("Publish the family first.")

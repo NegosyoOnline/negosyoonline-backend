@@ -50,6 +50,8 @@ PIC_DRAFT, PIC_PENDING, PIC_APPROVED, PIC_PUBLISHED, PIC_ARCHIVED = (
     "draft", "pending_review", "approved", "published", "archived")
 PIC_STATUSES = [(PIC_DRAFT, "Draft"), (PIC_PENDING, "Pending review"), (PIC_APPROVED, "Approved"),
                 (PIC_PUBLISHED, "Published"), (PIC_ARCHIVED, "Archived")]
+PIC_STUDY_TYPES = ["systematic_review", "meta_analysis", "randomized_controlled_trial", "human_clinical",
+                   "observational", "animal", "laboratory", "narrative_review", "other"]
 PIC_ICONS = ["leaf", "sparkle", "cup", "heart", "info", "shield", "drop", "kidney", "pulse", "gut",
              "microscope", "chat", "board", "image", "shield-check"]
 
@@ -220,6 +222,7 @@ class ProductTopic(EditorialRow):
     precautions = models.JSONField(default=list, blank=True)
     claims_to_avoid = models.JSONField(default=list, blank=True)  # distributors only
     publications = models.ManyToManyField(ResearchPublication, blank=True, related_name="topic_links")
+    ingredients = models.ManyToManyField(Ingredient, blank=True, related_name="topic_links")
     featured = models.BooleanField(default=False)
     order = models.PositiveIntegerField(default=1)
 
@@ -228,10 +231,17 @@ class ProductTopic(EditorialRow):
         constraints = [models.UniqueConstraint(fields=["family", "topic"], name="pic_product_topic_uniq")]
 
 
-class ProductResearchLink(models.Model):
+class ProductResearchLink(EditorialRow):
+    """A shared publication linked to a family, with the product-specific reading of it kept
+    apart from the study summary (spec 23). An editorial row: a link is shown to members only
+    when it is published (review before publish)."""
     family = models.ForeignKey(ProductFamily, on_delete=models.CASCADE, related_name="research_links")
     publication = models.ForeignKey(ResearchPublication, on_delete=models.PROTECT, related_name="product_links")
     order = models.PositiveIntegerField(default=1)
+    interpretation = models.JSONField(default=list, blank=True)  # blocks: what it means for this product
+    evidence_scope = models.CharField(max_length=30, blank=True, default="general")
+    limitations = models.TextField(blank=True, default="")
+    featured = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["order", "pk"]
@@ -298,3 +308,25 @@ class Certification(EditorialRow):
 
     class Meta:
         ordering = ["order", "pk"]
+
+
+class PicMedia(models.Model):
+    """A file or video the editor can pick (the media library of the PIC editor). Image fields
+    elsewhere store `key`; the alt text comes from here unless a field overrides it. A restricted
+    file lives in the private store (apps/common/private_files.py) and has no public URL."""
+    IMAGE, DOCUMENT, VIDEO = "image", "document", "video"
+    KINDS = [(IMAGE, "Image"), (DOCUMENT, "Document"), (VIDEO, "Video")]
+    catalog = models.ForeignKey("catalog.Catalog", on_delete=models.PROTECT, related_name="pic_media")
+    key = models.CharField(max_length=200)
+    name = models.CharField(max_length=200)
+    alt = models.CharField(max_length=300, blank=True, default="")
+    kind = models.CharField(max_length=10, choices=KINDS)
+    size = models.PositiveBigIntegerField(null=True, blank=True)
+    restricted = models.BooleanField(default=False)
+    url = models.URLField(max_length=500, blank=True, default="")  # a video row only
+    created_by = _staff_fk()
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["catalog", "key"], name="pic_media_key_uniq")]

@@ -6,14 +6,19 @@ Refuses unless settings.DEBUG. Builds, from the real catalog products already in
 (never created here), the Santé Barley Canister family in full (three packagings, one with the
 canister image set) and one sparse product, every row is_sample=True and published through the
 normal review steps by a local staff user. All text is marked as a development sample and holds
-no health claim or study. Never run on staging or production. Safe to run again (updates in place).
+no health claim or study. Images are the Santé catalog's own product photos already loaded locally
+(catalog_seed_sante --images-dir), registered as PIC media rows; with none loaded the images stay null.
+Two sample files (a member download and a distributor resource) go to the local private store, so the
+member-gated file route can be seen; without a private store they are skipped. Never run on staging or
+production. Safe to run again (updates in place).
 """
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.catalog.models import Catalog, CatalogProduct
-from apps.education import editorial
+from apps.common import private_files
+from apps.education import editorial, restricted
 from apps.education import models as m
 from apps.education.order_link import storefront_url
 
@@ -28,6 +33,10 @@ ON_SANTE_SITE = {"SPHB01001", "SPHB01002", "SPHB03001", "SPHK06001", "SPHN01001"
 
 def order_url_for(code):
     return storefront_url(code) if code in ON_SANTE_SITE else ""
+
+
+SAMPLE_PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+              b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF")
 
 
 def _blocks(*texts):
@@ -62,14 +71,53 @@ class Command(BaseCommand):
         row.refresh_from_db()
         return editorial.publish_now(row, self.user)
 
+    def image_keys(self, products):
+        """The product photo keys the seeded catalog already holds (barley first), in a stable order."""
+        ordered = [products[code] for code in (*BARLEY_CODES.values(), SPARSE_CODE) if code in products]
+        ordered += [p for code, p in sorted(products.items()) if p not in ordered]
+        keys = []
+        for product in ordered:
+            for key in (product.image_key, product.image_key_2, product.image_key_3, product.image_key_4,
+                        product.image_key_5):
+                if key and key not in keys:
+                    keys.append(key)
+        return keys
+
+    def register_media(self, products, keys):
+        owner = {}
+        for product in products.values():
+            for key in (product.image_key, product.image_key_2, product.image_key_3, product.image_key_4,
+                        product.image_key_5):
+                owner.setdefault(key, product)
+        for key in keys:
+            m.PicMedia.objects.update_or_create(
+                catalog=self.catalog, key=key,
+                defaults={"name": f"{owner[key].name} photo", "alt": f"{owner[key].name} (development sample)",
+                          "kind": m.PicMedia.IMAGE, "created_by": self.user})
+
+    def sample_file(self, resource):
+        """A tiny sample PDF in the private store for a resource (kept on a re-run); None without a store."""
+        if restricted.is_private(resource.file_key):
+            return resource.file_key
+        if not private_files.available():
+            self.stdout.write("No private file store here (set PRIVATE_FILES_DIR): sample files skipped.")
+            return None
+        return private_files.save(restricted.FOLDER, SAMPLE_PDF, "application/pdf")
+
     def build(self, products):
         c = self.catalog
+        keys = self.image_keys(products)
+        primary = keys[0] if keys else ""
+        self.register_media(products, keys)
         barley = self.put(m.ProductCategory, {"catalog": c, "slug": "santebarley"}, code="barley", name="Santé Barley",
-                          icon="leaf", description="Plant-based nutrition for your daily wellness routine. " + SAMPLE, order=1)
+                          icon="leaf", description="Plant-based nutrition for your daily wellness routine. " + SAMPLE, order=1,
+                          banner_key=primary)
         essentials = self.put(m.ProductCategory, {"catalog": c, "slug": "essentials"}, code="essentials",
-                              name="Daily Wellness", icon="sparkle", description=SAMPLE, order=2)
+                              name="Daily Wellness", icon="sparkle", description=SAMPLE, order=2,
+                              banner_key=keys[1] if len(keys) > 1 else primary)
         barley_grass = self.put(m.Ingredient, {"catalog": c, "slug": "barley-grass-sample"}, name="Barley grass (sample)",
-                                short=SAMPLE, detail_blocks=_blocks(SAMPLE), role="Sample role", precautions=[SAMPLE])
+                                short=SAMPLE, detail_blocks=_blocks(SAMPLE), role="Sample role", precautions=[SAMPLE],
+                                image_key=keys[1] if len(keys) > 1 else primary)
         topic = self.put(m.HealthTopic, {"catalog": c, "slug": "daily-wellness-sample"}, name="Daily Wellness (sample)",
                          icon="leaf", short_description=SAMPLE, intro=SAMPLE, why_it_matters=SAMPLE,
                          general_precautions=["Consult a healthcare professional. " + SAMPLE], order=1)
@@ -117,7 +165,10 @@ class Command(BaseCommand):
             self.put(m.ProductVariant, {"catalog": c, "product": product}, family=family,
                      slug=f"sante-barley-{key.replace('_', '-')}", variant_label=label, packaging=pack, order=order,
                      featured=(key == "canister"), is_new=False, order_url=order_url_for(product.code),
-                     overrides={"set": {"highlights": ["Canister sample highlight"]} if key == "canister" else {},
+                     overrides={"set": ({"highlights": ["Canister sample highlight"],
+                                         **({"gallery": [{"key": k, "kind": "primary" if i == 0 else "photo"}
+                                                         for i, k in enumerate(keys[:3])]} if keys else {})}
+                                        if key == "canister" else {}),
                                 "hidden": ["usage"] if key == "sachets_30" else []})
 
         for n, tp in enumerate((topic, topic2), start=1):
@@ -131,7 +182,8 @@ class Command(BaseCommand):
                             claims_to_avoid=["Any claim to treat, cure or prevent a disease."])
             link.publications.set([pub])
             self.again(link)
-        m.ProductResearchLink.objects.get_or_create(family=family, publication=pub, defaults={"order": 1})
+        self.put(m.ProductResearchLink, {"family": family, "publication": pub}, order=1,
+                 interpretation=_blocks(SAMPLE), evidence_scope="ingredient", limitations=SAMPLE)
         self.put(m.ProductFaq, {"family": family, "question": "Sample question?"}, answer_blocks=_blocks(SAMPLE),
                  category="General", order=1)
         self.put(m.DistributorItem, {"family": family, "kind": "qa", "order": 1},
@@ -144,9 +196,24 @@ class Command(BaseCommand):
                  data={"approved": [SAMPLE], "recommended": [SAMPLE], "needs_context": [SAMPLE],
                        "avoid": ["Unsupported disease claims"], "disclaimers": ["Not a medicine."]})
         res = self.put(m.MarketingResource, {"catalog": c, "title": "Sample caption sheet"}, type="caption",
-                       description=SAMPLE, copy_text="Sample caption text.", member_visible=False, order=1)
+                       description=SAMPLE, copy_text="Sample caption text.", member_visible=False, order=1,
+                       thumb_key=primary)
         res.families.set([family])
+        res.refresh_from_db()
+        key = self.sample_file(res)  # a distributor-only file: private store, served by the gated route
+        if key:
+            res.file_key, res.preview_key, res.size_bytes = key, key, len(SAMPLE_PDF)
+            res.save(update_fields=["file_key", "preview_key", "size_bytes"])
         self.again(res)
+        download = self.put(m.MarketingResource, {"catalog": c, "title": "Sample product sheet"}, type="pdf",
+                            description=SAMPLE, member_visible=True, order=2, thumb_key=primary)
+        download.families.set([family])
+        download.refresh_from_db()
+        key = self.sample_file(download)  # an approved member download
+        if key:
+            download.file_key, download.size_bytes = key, len(SAMPLE_PDF)
+            download.save(update_fields=["file_key", "size_bytes"])
+        self.again(download)
         cert = self.put(m.Certification, {"catalog": c, "name": "Sample certification (not real)"}, scope="facility",
                         issuer="Sample issuer", order=1)
         cert.families.set([family])
