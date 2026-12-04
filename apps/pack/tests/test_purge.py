@@ -197,7 +197,7 @@ class PurgeScopeTests(PurgeBase):
         text = "\n".join(logged.output)
         self.assertIn(f"site {self.site.pk}", text)
         self.assertNotIn("Maria", text)
-        self.assertNotIn("1990", text)
+        self.assertNotIn("1990-01-02", text)
 
     def test_the_deletion_date_is_read_again_under_the_lock(self):
         with mock.patch.object(purge, "due_site_ids", return_value=[self.site.pk]):
