@@ -522,6 +522,11 @@ def channels_read(site):
 @router.put("/sites/{site_id}/inquiries/channels/")
 def channels_update(request, site_id: str, payload: ChannelsIn):
     hit("inq-write", request.account.pk, limit=WRITE_LIMIT, window=WINDOW)
+    return channels_update_out(request.inquiry_site, payload)
+
+
+def channels_update_out(site, payload):
+    """The channel switches, one call for the dash PUT and the owner's Santé Dashboard route."""
     _need_stored()
     if payload.sms_enabled is not None and not sms_ready():
         raise _not_found()  # the text switch is off, or its tables are not there yet
@@ -533,12 +538,12 @@ def channels_update(request, site_id: str, payload: ChannelsIn):
         if until <= now or until > now + stored.MAX_PAUSE:
             raise _invalid("paused_until", "Pick a time in the future, within 90 days.")
     stored.update_settings(
-        request.inquiry_site, webchat_enabled=payload.webchat_enabled, email_enabled=payload.email_enabled,
+        site, webchat_enabled=payload.webchat_enabled, email_enabled=payload.email_enabled,
         paused_until=until, set_pause=set_pause,
     )
     if payload.sms_enabled is not None:
-        InquirySmsSettings.objects.update_or_create(site=request.inquiry_site, defaults={"enabled": payload.sms_enabled})
-    return _channels_out(request.inquiry_site)
+        InquirySmsSettings.objects.update_or_create(site=site, defaults={"enabled": payload.sms_enabled})
+    return _channels_out(site)
 
 
 def _stored_change(code, data):

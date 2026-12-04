@@ -100,7 +100,8 @@ class GateTests(OwnerInboxCase):
             ("inquiries/conversations/", {}), ("inquiries/unread/", {}), (f"inquiries/conversations/{ref}/", {}),
             (f"inquiries/conversations/{ref}/reply/", k), (f"inquiries/conversations/{ref}/close/", {}),
             (f"inquiries/conversations/{ref}/reopen/", {}), (f"inquiries/conversations/{ref}/read/", {}),
-            ("inquiries/channels/", {}), ("inquiries/sms/status/", {}),
+            ("inquiries/channels/", {}), ("inquiries/channels/update/", {"sms_enabled": True}),
+            ("inquiries/sms/status/", {}),
             ("inquiries/sms/compose/", {"member_id": "mem_x", **k}),
             ("inquiries/comments/status/", {}), ("inquiries/comments/", {}), (f"inquiries/comments/{cref}/", {}),
             (f"inquiries/comments/{cref}/read/", {}), (f"inquiries/comments/{cref}/reply/", k),
@@ -190,6 +191,20 @@ class ReadParityTests(OwnerInboxCase):
                          self.dash_get(f"inquiries/conversations/{WC_REF}/").json())
         self.assertEqual(self.o("inquiries/channels/").json(), self.dash_get("inquiries/channels/").json())
         self.assertEqual(self.o("inquiries/sms/status/").json(), self.dash_get("inquiries/sms/status/").json())
+
+    def test_the_sms_only_list_and_the_channel_switches_are_the_dashs(self):
+        only = self.o("inquiries/conversations/", channel="sms")
+        self.assertEqual((only.status_code, only.json()), (200, self.dash_get("inquiries/conversations/?channel=sms").json()))
+        self.assertEqual(only.json()["items"], [])  # the stored web chat is not a text
+        mine = self.o("inquiries/channels/update/", sms_enabled=False)
+        self.assertEqual((mine.status_code, mine.json()["sms_enabled"]), (200, False))
+        self.assertFalse(InquirySmsSettings.objects.get(site=self.site).enabled)
+        self.assertEqual(self.o("inquiries/channels/").json()["sms_enabled"], False)
+        self.assertEqual(self.o("inquiries/channels/update/", sms_enabled=True).json()["sms_enabled"], True)
+        refused = self.o("inquiries/channels/update/", paused_until="2020-01-01T00:00:00Z")
+        self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (422, "invalid"))
+        stranger = self.o("inquiries/channels/update/", token="nope", sms_enabled=False)
+        self.assertEqual((stranger.status_code, stranger.json()), (404, NOT_FOUND))
 
     def test_the_dash_refusals_pass_through(self):
         for fields, code in [({"q": "a"}, "invalid_query"), ({"status": "x"}, "invalid_status"),
