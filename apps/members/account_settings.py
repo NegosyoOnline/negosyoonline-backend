@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.common import private_files
 from apps.common.errors import ApiError
 
-from . import contacts, sante_ref
+from . import contacts, referral, sante_ref
 from .models import GENDERS, LEGAL_DOCUMENTS, Member, MemberLegalAcceptance
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,7 @@ def snapshot(site, member):
         "member_since": member.created_at.isoformat(),
         "sante_member_id": sante_member_id(site, member),
         "sante_ref_code": member.sante_ref_code,
+        "referral_username": referral.ensure_username(member),  # read-only, as Partner HQ shows it
         "setup": setup(member, legal),
         "legal": legal,
     }

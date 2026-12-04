@@ -62,3 +62,13 @@ class SanteRefRouteTests(AccountSettingsBase):
         self.call("account/sante-ref/", sante_ref_code="MjE5Njc0")
         self.assertEqual(self.call("me/").json()["member"]["sante_ref_code"], "MjE5Njc0")
         self.assertEqual(self.call("account/").json()["sante_ref_code"], "MjE5Njc0")
+
+
+class AccountReferralUsernameTests(AccountSettingsBase):
+    def test_the_account_answer_carries_the_referral_username_read_only(self):
+        self.assertEqual(self.call("account/").json()["referral_username"], "")
+        Member.objects.filter(pk=self.member.pk).update(referral_username="twc_maria")
+        self.assertEqual(self.call("account/").json()["referral_username"], "twc_maria")
+        self.assertEqual(self.call("account/").json()["sante_ref_code"], "")
+        self.call("account/profile/", full_name="Maria", gender="", birth_date="")
+        self.assertEqual(Member.objects.get(pk=self.member.pk).referral_username, "twc_maria")

@@ -320,6 +320,7 @@ class AccountOut(Schema):
     member_since: str
     sante_member_id: str | None
     sante_ref_code: str = ""
+    referral_username: str = ""
     setup: dict
     legal: dict
     address: dict
