@@ -40,7 +40,7 @@ class Migration0010Tests(TransactionTestCase):
         self.assertEqual(apps.get_model("members", "MemberLegalAcceptance").objects.count(), 0)
 
     def test_a_row_written_by_old_code_gets_the_database_defaults(self):
-        self.migrate(AFTER)
+        apps = self.migrate(AFTER)
         site = make_subscription().site
         with connection.cursor() as cursor:  # the pre-0010 column list, as old code inserts it
             cursor.execute(
@@ -49,7 +49,7 @@ class Migration0010Tests(TransactionTestCase):
                 "created_at, updated_at) VALUES ('mem_old', %s, 'Old Code', '+639171234567', 'pending', "
                 "'old@buyer.test', 'pending', '{}', 'onboarding', 'member', %s, '', '', "
                 "'2026-12-03 00:00:00', '2026-12-03 00:00:00')", [site.pk, False])
-        from apps.members.models import Member
+        Member = apps.get_model("members", "Member")  # the 0010 state: later columns do not exist yet
 
         member = Member.objects.get(public_id="mem_old")
         self.assertEqual((member.gender, member.alt_email, member.avatar_key), ("", "", ""))

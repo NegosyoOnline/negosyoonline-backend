@@ -83,6 +83,9 @@ class Member(models.Model):
     alt_email = models.EmailField(max_length=254, blank=True, default="", db_default="")  # lowercase; "" = none
     alt_email_verified_at = models.DateTimeField(null=True, blank=True)
     avatar_key = models.CharField(max_length=120, blank=True, default="", db_default="")  # private Blob key
+    # The member's own Santé referral code (the random alphanumeric Santé issues, e.g. MjE5Njc0), asked for in
+    # Settings; the "Order on Santé Official Website" button appends it as ref=. "" = not added.
+    sante_ref_code = models.CharField(max_length=64, blank=True, default="", db_default="")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 

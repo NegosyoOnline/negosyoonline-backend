@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.common import private_files
 from apps.common.errors import ApiError
 
-from . import contacts
+from . import contacts, sante_ref
 from .models import GENDERS, LEGAL_DOCUMENTS, Member, MemberLegalAcceptance
 
 logger = logging.getLogger(__name__)
@@ -101,6 +101,7 @@ def snapshot(site, member):
         "membership_type": member.membership_type,
         "member_since": member.created_at.isoformat(),
         "sante_member_id": sante_member_id(site, member),
+        "sante_ref_code": member.sante_ref_code,
         "setup": setup(member, legal),
         "legal": legal,
     }
@@ -136,6 +137,17 @@ def save_profile(site, member, *, full_name, gender, birth_date):
     born = _birth_date(birth_date)
     Member.objects.filter(pk=member.pk, site=site).update(
         full_name=name, gender=gender, birth_date=born, updated_at=timezone.now())
+    member.refresh_from_db()
+    return member
+
+
+def save_sante_ref(site, member, *, value):
+    """Store the member's own Santé referral code (a bare code or a pasted Santé link; "" clears)."""
+    try:
+        code = sante_ref.clean_sante_ref(value)
+    except ValueError as error:
+        raise _invalid("sante_ref_code", str(error)) from None
+    Member.objects.filter(pk=member.pk, site=site).update(sante_ref_code=code, updated_at=timezone.now())
     member.refresh_from_db()
     return member
 
