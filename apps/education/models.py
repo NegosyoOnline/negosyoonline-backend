@@ -135,6 +135,8 @@ class ProductVariant(EditorialRow):
     order = models.PositiveIntegerField(default=1)
     featured = models.BooleanField(default=False)
     is_new = models.BooleanField(default=False)
+    sachets = models.PositiveSmallIntegerField(null=True, blank=True)  # packaging count (spec 19.2)
+    servings = models.PositiveSmallIntegerField(null=True, blank=True)  # servings per pack (spec 19.2)
 
     class Meta:
         ordering = ["order", "pk"]
@@ -150,9 +152,10 @@ class Ingredient(EditorialRow):
     detail_blocks = models.JSONField(default=list, blank=True)
     role = models.CharField(max_length=200, blank=True, default="")
     precautions = models.JSONField(default=list, blank=True)
+    order = models.PositiveIntegerField(default=1)  # display order (spec 22)
 
     class Meta:
-        ordering = ["name", "pk"]
+        ordering = ["order", "name", "pk"]
         constraints = [models.UniqueConstraint(fields=["catalog", "slug"], name="pic_ingredient_slug_uniq")]
 
 
@@ -178,6 +181,7 @@ class HealthTopic(EditorialRow):
     why_it_matters = models.TextField(blank=True, default="")
     general_precautions = models.JSONField(default=list, blank=True)
     related_topics = models.JSONField(default=list, blank=True)  # slugs
+    nutritional_concepts = models.JSONField(default=list, blank=True)  # [{name, note}] (spec 22)
     order = models.PositiveIntegerField(default=1)
 
     class Meta:
@@ -189,7 +193,8 @@ class ResearchPublication(EditorialRow):
     catalog = models.ForeignKey("catalog.Catalog", on_delete=models.PROTECT, related_name="pic_publications")
     title = models.CharField(max_length=300)
     authors = models.CharField(max_length=300, blank=True, default="")
-    year = models.PositiveSmallIntegerField(null=True, blank=True)
+    year = models.PositiveSmallIntegerField(null=True, blank=True)  # derived from published_on when that is set
+    published_on = models.DateField(null=True, blank=True)  # full publication date (spec 23)
     journal = models.CharField(max_length=200, blank=True, default="")
     doi = models.CharField(max_length=120, blank=True, default="")
     pubmed_id = models.CharField(max_length=20, blank=True, default="")
@@ -201,11 +206,14 @@ class ResearchPublication(EditorialRow):
     summary = models.TextField(blank=True, default="")
     findings = models.TextField(blank=True, default="")
     limitations = models.TextField(blank=True, default="")
+    population = models.CharField(max_length=300, blank=True, default="")  # population / sample (spec 23)
+    formulation_studied = models.CharField(max_length=200, blank=True, default="")  # ingredient/formulation studied
+    order = models.PositiveIntegerField(default=1)  # display order; ties keep newest year first
     topics = models.ManyToManyField(HealthTopic, blank=True, related_name="publications")
     ingredients = models.ManyToManyField(Ingredient, blank=True, related_name="publications")
 
     class Meta:
-        ordering = ["-year", "pk"]
+        ordering = ["order", "-year", "pk"]
 
 
 class ProductTopic(EditorialRow):
@@ -303,7 +311,7 @@ class Certification(EditorialRow):
     verify_url = models.URLField(max_length=500, blank=True, default="")
     logo_key = models.CharField(max_length=200, blank=True, default="")
     document_key = models.CharField(max_length=200, blank=True, default="")
-    scope = models.CharField(max_length=10, default="product")  # product | facility
+    scope = models.CharField(max_length=10, default="product")  # product | facility | company
     order = models.PositiveIntegerField(default=1)
 
     class Meta:

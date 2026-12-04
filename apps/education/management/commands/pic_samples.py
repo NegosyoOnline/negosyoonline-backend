@@ -138,7 +138,8 @@ class Command(BaseCommand):
             keywords=["barley", "powdered drink"], order=1,
             content={
                 "about": {"blocks": _blocks(SAMPLE, "This text stands in for the verified product description.")},
-                "highlights": ["Sample highlight one", "Sample highlight two", "Sample highlight three"],
+                "highlights": [{"text": t, "icon": "leaf", "enabled": True} for t in
+                               ("Sample highlight one", "Sample highlight two", "Sample highlight three")],
                 "quick_facts": [{"label": "Form", "value": "Powder", "icon": "info"},
                                 {"label": "Flavor", "value": "With stevia (sample)", "icon": "info"}],
                 "health_intro": "Explore the nutritional properties of this product and its relevance to different areas of "
@@ -165,7 +166,7 @@ class Command(BaseCommand):
             self.put(m.ProductVariant, {"catalog": c, "product": product}, family=family,
                      slug=f"sante-barley-{key.replace('_', '-')}", variant_label=label, packaging=pack, order=order,
                      featured=(key == "canister"), is_new=False, order_url=order_url_for(product.code),
-                     overrides={"set": ({"highlights": ["Canister sample highlight"],
+                     overrides={"set": ({"highlights": [{"text": "Canister sample highlight", "icon": "leaf", "enabled": True}],
                                          **({"gallery": [{"key": k, "kind": "primary" if i == 0 else "photo"}
                                                          for i, k in enumerate(keys[:3])]} if keys else {})}
                                         if key == "canister" else {}),

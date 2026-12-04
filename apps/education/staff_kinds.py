@@ -3,6 +3,7 @@ labels and how they are read (BE-2). Data, not behaviour: staff_pim.py does the 
 saving, staff_validate.py checks every value.
 """
 from django.db import transaction
+from django.db.models import Count
 
 from apps.catalog.models import Catalog, CatalogProduct
 from apps.common import private_files
@@ -13,9 +14,12 @@ from . import models as m
 from . import staff_validate as v
 
 CATALOG_KEY = "sante"
+CERT_SCOPES = ("product", "facility", "company")
 ROW_READONLY = {"id", "label", "status", "is_sample", "live", "created_at", "updated_at", "reviewed_at",
                 "published_at", "created_by", "updated_by", "reviewed_by", "published_by", "fields",
-                "inherited", "has_unpublished_changes", "product", "sku_label", "topic_id", "research_id", "file_restricted", "preview_restricted"}
+                "inherited", "has_unpublished_changes", "product", "sku_label", "topic_id", "research_id", "file_restricted", "preview_restricted",
+                "reviewer", "last_reviewed", "variant_count", "family_count", "category_name", "category", "faqs",
+                "distributor_items", "doi_url", "pubmed_url", "families"}
 
 
 def catalog():
@@ -49,6 +53,9 @@ class Kind:
         self.select = config.get("select", ())
         self.search = config.get("search", ())
         self.filters = config.get("filters", {})
+        self.text_filters = config.get("text_filters", {})  # name -> (lookup, check)
+        self.annotate = config.get("annotate", {})          # name -> aggregate, counted into list rows
+        self.reviewed_many = set(config.get("reviewed_many", ()))  # links kept on the other row: it is re-reviewed
         self.check = config.get("check")              # fn(state) before the row is saved
         self.after = config.get("after")              # fn(state, row) after it is saved
         self.through = config.get("through", {})      # name -> (through model, fk to row, fk to target)
@@ -240,6 +247,8 @@ def _variant_extra(data, row, full):
     data["sku"] = product.code
     data["product"] = {"id": product.public_id, "code": product.code, "name": product.name}
     data["overrides"] = v.overrides_out(row.overrides)
+    data["category"] = ref("categories", row.family.category)
+    data["category_name"] = row.family.category.name
     if not full:
         data.pop("overrides")
         return
@@ -256,6 +265,42 @@ def pic_family(family):
     """The family as the resolver reads it: its top fields and `content`."""
     return {"tagline": family.tagline, "short_description": family.short_description,
             "content": family.content or {}}
+
+
+def _count(row, annotated, relation):
+    value = getattr(row, annotated, None)
+    return value if value is not None else getattr(row, relation).count()
+
+
+def _category_extra(data, row, full):
+    data["family_count"] = _count(row, "n_families", "families")
+
+
+def _family_extra(data, row, full):
+    data["variant_count"] = _count(row, "n_variants", "variants")
+    if full:  # owned by the family, written through their own kinds (family_id) or bulk-assign
+        data["faqs"] = [ref("faqs", f) for f in row.faqs.all()]
+        data["distributor_items"] = [ref("distributor-items", d) for d in row.distributor_items.all()]
+
+
+def _research_extra(data, row, full):
+    data["doi_url"] = f"https://doi.org/{row.doi}" if row.doi else None
+    data["pubmed_url"] = f"https://pubmed.ncbi.nlm.nih.gov/{row.pubmed_id}/" if row.pubmed_id else None
+    if full:
+        families = m.ProductFamily.objects.filter(research_links__publication=row).exclude(
+            research_links__status=m.PIC_ARCHIVED).distinct()
+        data["families"] = [ref("families", f) for f in families]
+
+
+def _check_research(state):
+    """The year follows the full publication date; a year that disagrees with it is refused."""
+    row, attrs = state["row"], state["attrs"]
+    day = attrs["published_on"] if "published_on" in attrs else (row.published_on if row else None)
+    if day is None:
+        return
+    if "year" in attrs and attrs["year"] != day.year:
+        raise v.bad("The year must match the publication date.", "year")
+    attrs["year"] = day.year
 
 
 def _topic_extra(data, row, full):
@@ -318,6 +363,7 @@ def out(kind, row, *, full=True):
         "reviewed_at": stamp(row.reviewed_at), "published_at": stamp(row.published_at),
         "created_by": name_of(row.created_by), "updated_by": name_of(row.updated_by),
         "reviewed_by": name_of(row.reviewed_by), "published_by": name_of(row.published_by),
+        "reviewer": name_of(row.reviewed_by), "last_reviewed": stamp(row.reviewed_at),
     }
     for name in kind.plain:
         if full or name not in kind.heavy:
@@ -351,42 +397,59 @@ def _define():
     add("categories", m.ProductCategory, required=("code", "slug", "name"), create_only=("code",),
         plain={"code": v.slug(20), "slug": v.slug(60), "name": text(80, required=True), "icon": v.icon,
                "banner_key": media, "description": text(300), "order": order},
-        unique=(("slug",), ("code",)), search=("name", "slug", "code"))
+        unique=(("slug",), ("code",)), search=("name", "slug", "code"), extra=_category_extra,
+        annotate={"n_families": Count("families", distinct=True)})
     add("families", m.ProductFamily, required=("category", "slug", "name"),
         plain={"slug": v.slug(80), "name": text(120, required=True), "tagline": text(200),
                "short_description": text(2000), "keywords": v.strings(20, 60), "order": order},
         special={"content": _content}, fks={"category": ("categories", True)},
-        many={"ingredients": "ingredients"},
+        many={"ingredients": "ingredients", "resources": ("marketing-resources", "resources"),
+              "certifications": ("certifications", "certifications")},
         through={"ingredients": (m.FamilyIngredient, "family", "ingredient")},
+        reviewed_many=("resources", "certifications"), extra=_family_extra,
+        annotate={"n_variants": Count("variants", distinct=True)},
         heavy=("short_description",), unique=(("slug",),), select=("category",),
-        search=("name", "slug", "tagline"), filters={"category": "category_id"})
+        search=("name", "slug", "tagline"),
+        filters={"category": "category_id", "ingredient": "ingredient_links__ingredient_id"})
     add("variants", m.ProductVariant, required=("family", "slug", "sku"),
         plain={"slug": v.slug(80), "variant_label": text(120), "packaging": text(80),
-               "order_url": v.order_url, "order": order, "featured": boolean, "is_new": boolean},
+               "order_url": v.order_url, "order": order, "featured": boolean, "is_new": boolean,
+               "sachets": integer(0, 1000, null=True), "servings": integer(0, 1000, null=True)},
         special={"overrides": _overrides, "sku": _sku}, fks={"family": ("families", True)},
         locked_fks=("family",), unique=(("slug",),), extra=_variant_extra,
-        select=("family", "product"), search=("slug", "variant_label", "product__name", "product__code",
+        select=("family", "product", "family__category"),
+        search=("slug", "variant_label", "product__name", "product__code",
                                               "family__name"),
         filters={"category": "family__category_id", "family": "family_id"})
     add("ingredients", m.Ingredient, required=("slug", "name"),
         plain={"slug": v.slug(80), "name": text(120, required=True), "image_key": media, "short": text(300),
-               "detail_blocks": v.blocks, "role": text(200), "precautions": v.strings(20, 300)},
-        heavy=("detail_blocks", "precautions"), unique=(("slug",),), search=("name", "slug"))
+               "detail_blocks": v.blocks, "role": text(200), "precautions": v.strings(20, 300), "order": order},
+        heavy=("detail_blocks", "precautions"), unique=(("slug",),), search=("name", "slug"),
+        filters={"family": "family_links__family_id"})
     add("topics", m.HealthTopic, required=("slug", "name"),
         plain={"slug": v.slug(80), "name": text(120, required=True), "icon": v.icon, "image_key": media,
                "short_description": text(300), "intro": text(5000), "why_it_matters": text(5000),
-               "general_precautions": v.strings(20, 300), "order": order},
-        special={"related_topics": _related_topics}, heavy=("intro", "why_it_matters", "general_precautions"),
-        unique=(("slug",),), extra=_topic_extra, search=("name", "slug"))
+               "general_precautions": v.strings(20, 300), "order": order,
+               "nutritional_concepts": v.rows({"name": text(120, required=True), "note": text(500)}, 30)},
+        special={"related_topics": _related_topics}, many={"reference_ids": ("research", "publications")},
+        reviewed_many=("reference_ids",),
+        heavy=("intro", "why_it_matters", "general_precautions", "nutritional_concepts"),
+        unique=(("slug",),), extra=_topic_extra, search=("name", "slug"),
+        filters={"family": "product_links__family_id"})
     add("research", m.ResearchPublication, required=("title",),
         plain={"title": text(300, required=True), "authors": text(300),
-               "year": integer(1800, 2100, null=True), "journal": text(200),
+               "year": integer(1800, 2100, null=True), "published_on": v.iso_date, "journal": text(200),
                "doi": lambda value, field: _doi(value, field), "pubmed_id": lambda x, f: _pubmed(x, f),
                "url": v.external_url, "document_key": media, "study_type": v.choice(m.PIC_STUDY_TYPES, blank=True),
                "scope": v.choice(v.SCOPES), "subject": text(200), "summary": text(5000),
-               "findings": text(5000), "limitations": text(5000)},
-        many={"topics": "topics", "ingredients": "ingredients"},
-        heavy=("summary", "findings", "limitations"), search=("title", "authors", "journal", "doi"))
+               "findings": text(5000), "limitations": text(5000), "population": text(300),
+               "formulation_studied": text(200), "order": order},
+        many={"topics": "topics", "ingredients": "ingredients"}, check=_check_research, extra=_research_extra,
+        heavy=("summary", "findings", "limitations"), search=("title", "authors", "journal", "doi", "pubmed_id"),
+        filters={"topic": "topics__pk", "ingredient": "ingredients__pk", "year": "year",
+                 "family": "product_links__family_id"},
+        text_filters={"study_type": ("study_type", v.choice(m.PIC_STUDY_TYPES)),
+                      "scope": ("scope", v.choice(v.SCOPES))})
     add("product-topics", m.ProductTopic, required=("family", "topic"),
         plain={"featured": boolean, "nutrients": v.rows({"name": text(120, required=True), "note": text(300)}, 30),
                "research_says": v.rows({"text": text(1000, required=True), "scope": v.choice(v.SCOPES)}, 30),
@@ -415,12 +478,15 @@ def _define():
         plain={"question": text(300, required=True), "answer_blocks": v.blocks, "category": text(30),
                "order": order},
         fks={"family": ("families", True)}, heavy=("answer_blocks",), select=("family",),
-        search=("question", "family__name"), filters={"family": "family_id"})
+        search=("question", "family__name"), filters={"family": "family_id"},
+        text_filters={"category": ("category", text(30, required=True))})
     add("distributor-items", m.DistributorItem, required=("family", "kind"), create_only=("kind",),
         plain={"kind": v.choice((m.DistributorItem.QA, m.DistributorItem.GUIDE, m.DistributorItem.CLAIMS)),
                "order": order},
         special={"data": _distributor_data}, fks={"family": ("families", True)}, select=("family",),
         search=("family__name",), filters={"family": "family_id"},
+        text_filters={"kind": ("kind", v.choice((m.DistributorItem.QA, m.DistributorItem.GUIDE,
+                                                 m.DistributorItem.CLAIMS)))},
         extra=lambda data, row, full: (data.update({"data": row.data or {}}) if full else None))
     add("marketing-resources", m.MarketingResource, required=("title",),
         plain={"title": text(200, required=True), "type": text(30), "thumb_key": media, "file_key": media,
@@ -428,13 +494,14 @@ def _define():
                "size_bytes": integer(0, 2 ** 40, null=True), "copy_text": text(5000),
                "member_visible": boolean, "order": order},
         many={"families": "families"}, check=_check_resource, after=_after_resource, extra=_resource_extra,
-        heavy=("copy_text",), search=("title", "type", "description"), filters={"family": "families__pk"})
+        heavy=("copy_text",), search=("title", "type", "description"), filters={"family": "families__pk"},
+        text_filters={"type": ("type", text(30, required=True))})
     add("certifications", m.Certification, required=("name",),
         plain={"name": text(200, required=True), "issuer": text(200), "number": text(100),
                "issued": v.iso_date, "expires": v.iso_date, "verify_url": v.external_url, "logo_key": media,
-               "document_key": media, "scope": v.choice(("product", "facility")), "order": order},
+               "document_key": media, "scope": v.choice(CERT_SCOPES), "order": order},
         many={"families": "families"}, check=_check_certification, search=("name", "issuer", "number"),
-        filters={"family": "families__pk"})
+        filters={"family": "families__pk"}, text_filters={"scope": ("scope", v.choice(CERT_SCOPES))})
 
 
 def _doi(value, field):

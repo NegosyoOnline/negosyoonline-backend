@@ -206,12 +206,24 @@ CONTENT = {
     "dietary": strings(12, 60),
     "full_list": text(5000),
     "usage": obj({
-        "steps": rows({"title": text(120), "text": text(1000), "image_key": media_key, "enabled": boolean}, 20),
+        "steps": rows({"title": text(120), "text": text(1000), "image_key": media_key, "video_key": media_key,
+                       "enabled": boolean}, 20),
         "recommended": text(1000), "storage": text(500), "precautions": strings(20, 300)}),
     "quality": obj({"blocks": blocks}),
     "health_intro": text(2000),
     "research_summary": text(3000),
     "related": strings(12, 80),
+    # BE-3 (spec 19.1, 19.2, 21.2-21.5): inherited and overridable like the sections above.
+    "benefits": rows({"title": text(120, required=True), "text": text(500), "icon": ICON_OR_BLANK,
+                      "enabled": boolean}, 12),
+    "videos": rows({"key": media_key, "title": text(120), "description": text(500), "poster_key": media_key,
+                    "transcript": text(5000), "enabled": boolean}, 10),
+    "featured_video": media_key,
+    "primary_image": media_key,
+    "seo": obj({"title": text(70), "description": text(200)}),
+    "talking_points": rows({"text": text(500, required=True), "enabled": boolean}, 30),
+    "customer_questions": rows({"question": text(300, required=True), "response": text(2000),
+                                "enabled": boolean}, 30),
 }
 TOP = {"tagline": text(200), "short_description": text(2000)}
 GALLERY = rows({"key": media_key, "alt": text(120), "kind": choice(("primary", "photo", "video"))}, 12)

@@ -88,6 +88,7 @@ def _variant(row):
     return {"slug": row.slug, "family_id": row.family_id, "variant_label": row.variant_label,
             "packaging": row.packaging, "order_url": row.order_url, "order": row.order,
             "featured": row.featured, "is_new": row.is_new, "overrides": row.overrides or {},
+            "sachets": row.sachets, "servings": row.servings,
             "created_at": _iso(row.created_at),
             "product": {"id": product.public_id, "name": product.name,
                         "short_description": product.short_description,
@@ -98,22 +99,24 @@ def _variant(row):
 def _ingredient(row):
     return {"slug": row.slug, "name": row.name, "image_key": row.image_key, "short": row.short,
             "detail_blocks": row.detail_blocks or [], "role": row.role,
-            "precautions": row.precautions or []}
+            "precautions": row.precautions or [], "order": row.order}
 
 
 def _topic(row):
     return {"slug": row.slug, "name": row.name, "icon": row.icon, "image_key": row.image_key,
             "short_description": row.short_description, "intro": row.intro,
             "why_it_matters": row.why_it_matters, "general_precautions": row.general_precautions or [],
-            "related_topics": row.related_topics or [], "order": row.order}
+            "related_topics": row.related_topics or [], "order": row.order,
+            "nutritional_concepts": row.nutritional_concepts or []}
 
 
 def _publication(row):
     return {"id": row.pk, "title": row.title, "authors": row.authors, "year": row.year,
-            "journal": row.journal, "doi": row.doi, "pubmed_id": row.pubmed_id, "url": row.url,
+            "published_on": _iso(row.published_on), "journal": row.journal, "doi": row.doi, "pubmed_id": row.pubmed_id, "url": row.url,
             "document_key": row.document_key, "study_type": row.study_type, "scope": row.scope,
             "subject": row.subject, "summary": row.summary, "findings": row.findings,
-            "limitations": row.limitations,
+            "limitations": row.limitations, "population": row.population,
+            "formulation_studied": row.formulation_studied, "order": row.order,
             "topics": list(row.topics.order_by("order", "pk").values_list("name", flat=True)),
             "ingredient_slugs": list(row.ingredients.values_list("slug", flat=True))}
 

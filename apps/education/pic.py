@@ -68,6 +68,7 @@ def live(queryset):
 
 _ALTS = ContextVar("pic_media_alts", default=None)
 _IDS = ContextVar("pic_media_ids", default=None)
+_VIDEOS = ContextVar("pic_media_videos", default=None)  # video media rows by key: {url, name}
 PREVIEW = ContextVar("pic_preview", default=False)  # the staff preview only: images also carry id and key
 
 
@@ -77,6 +78,8 @@ def load_alts(catalog):
     rows = list(m.PicMedia.objects.filter(catalog=catalog, kind=m.PicMedia.IMAGE).values_list("key", "alt", "pk"))
     _ALTS.set({key: alt for key, alt, _ in rows if alt})
     _IDS.set({key: pk for key, _, pk in rows})
+    _VIDEOS.set({key: {"url": url, "name": name} for key, url, name in
+                 m.PicMedia.objects.filter(catalog=catalog, kind=m.PicMedia.VIDEO).values_list("key", "url", "name")})
 
 
 def catalog_of(site):
@@ -130,9 +133,14 @@ def _product_name(variant_snap):
     return variant_snap["product"]["name"]
 
 
+def _primary_key(fam, var):
+    """The chosen primary image key (spec 19.2), "" when none is set or the editor hid it."""
+    return _txt(_val(fam, var, "primary_image"))
+
+
 def _card(row):
     fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
-    first = (var["product"]["image_keys"] or [""])[0]
+    first = _primary_key(fam, var) or (var["product"]["image_keys"] or [""])[0]
     name = _product_name(var)
     short = _val(fam, var, "short_description") or var["product"].get("short_description") or ""
     return {
@@ -229,8 +237,22 @@ def _gallery(fam, var):
     if custom is None:
         custom = [{"key": k, "kind": "primary" if i == 0 else "photo"}
                   for i, k in enumerate(var["product"]["image_keys"])]
+    primary = _primary_key(fam, var)
+    if primary:  # the chosen primary leads the gallery and is the only one marked primary
+        rest = [i for i in custom if i.get("key") != primary]
+        found = next((i for i in custom if i.get("key") == primary), {"key": primary})
+        custom = [{**found, "kind": "primary"}, *[{**i, "kind": "photo" if i.get("kind") == "primary" else i.get("kind")}
+                                                   for i in rest]]
+    videos = _VIDEOS.get() or {}
     out = []
     for item in custom:
+        if item.get("key") in videos:  # a video row of the media library: its link, not a stored file
+            entry = {"url": videos[item["key"]]["url"], "alt": item.get("alt") or videos[item["key"]]["name"],
+                     "kind": "video"}
+            if PREVIEW.get():
+                entry.update(id=(_IDS.get() or {}).get(item["key"]), key=item["key"])
+            out.append(entry)
+            continue
         url = media.url_for(item.get("key"))
         if url:
             entry = {"url": url, "alt": item.get("alt") or (_ALTS.get() or {}).get(item.get("key")) or name,
@@ -269,12 +291,53 @@ def _ingredients_out(fam, var, catalog):
     return {"cards": cards, "full_list": full_list, "nutrition": nutrition or None, "dietary": dietary}
 
 
+def _video(key, *, title="", description="", poster_key="", transcript=""):
+    """A video of the media library (a link, never a file) or None when the key is not one."""
+    row = (_VIDEOS.get() or {}).get(key) if isinstance(key, str) else None
+    if row is None:
+        return None
+    return {"title": title or row["name"], "description": description, "url": row["url"],
+            "poster": image(poster_key, title or row["name"]), "transcript": transcript}
+
+
+def _videos_out(fam, var):
+    featured = _txt(_val(fam, var, "featured_video"))
+    out = []
+    for item in _on(_blocks(_val(fam, var, "videos"))):
+        video = _video(item.get("key"), title=_txt(item.get("title")), description=_txt(item.get("description")),
+                       poster_key=_txt(item.get("poster_key")), transcript=_txt(item.get("transcript")))
+        if video:
+            out.append({**video, "featured": bool(featured) and item.get("key") == featured})
+    return out
+
+
+def _benefits_out(fam, var):
+    return [{"title": b.get("title", ""), "text": b.get("text", ""), "icon": b.get("icon") or None}
+            for b in _on(_blocks(_val(fam, var, "benefits"))) if isinstance(b, dict) and b.get("title")]
+
+
+def _seo_out(fam, var, name, short):
+    seo = _val(fam, var, "seo") or {}
+    return {"title": _txt(seo.get("title")) or name, "description": _txt(seo.get("description")) or short[:200]}
+
+
+def _education_out(fam, var):
+    """Talking points and customer questions of the product (distributors only, see build_detail)."""
+    points = [p["text"] for p in _on(_blocks(_val(fam, var, "talking_points")))
+              if isinstance(p, dict) and p.get("text")]
+    questions = [{"question": q["question"], "response": q.get("response", "")}
+                 for q in _on(_blocks(_val(fam, var, "customer_questions")))
+                 if isinstance(q, dict) and q.get("question")]
+    return {"talking_points": points, "customer_questions": questions} if (points or questions) else None
+
+
 def _usage_out(fam, var):
     usage = _val(fam, var, "usage")
     if not usage:
         return None
     steps = [{"n": i, "title": s.get("title", ""), "text": s.get("text", ""),
-              "image": image(s.get("image_key", ""), s.get("title", ""))}
+              "image": image(s.get("image_key", ""), s.get("title", "")),
+              **({"video": video} if (video := _video(s.get("video_key", ""))) else {})}  # video: additive, only when set
              for i, s in enumerate(_on(usage.get("steps") or []), start=1)]
     out = {"steps": steps, "recommended": _txt(usage.get("recommended")), "storage": _txt(usage.get("storage")),
            "precautions": list(usage.get("precautions") or [])}
@@ -304,7 +367,8 @@ def card_out(row, relevance=None):
         "pubmed": f"https://pubmed.ncbi.nlm.nih.gov/{s['pubmed_id']}/" if s["pubmed_id"] else None,
         "url": s["url"] or None, "document": media.url_for(s["document_key"]),
     }
-    return {"id": row.pk, "title": s["title"], "year": s["year"], "authors": s["authors"], "journal": s["journal"],
+    return {"id": row.pk, "title": s["title"], "year": s["year"], "published_on": s.get("published_on"),
+            "authors": s["authors"], "journal": s["journal"],
             "study_type": s["study_type"], "scope": s["scope"], "subject": s["subject"], "topics": s["topics"],
             "summary": s["summary"], "findings": s["findings"], "limitations": s["limitations"], "links": links,
             "product_relevance": (relevance or {}).get(row.pk)}
@@ -413,6 +477,7 @@ def build_detail(catalog, row, *, site, distributor):
                     "publications": pub_cards}
     highlights = [h for h in (_highlight(i) for i in _on(_val(fam, var, "highlights") or []))
                   if isinstance(h, str) and h][:5]
+    short = _txt(_val(fam, var, "short_description") or var["product"].get("short_description"))
     return {
         "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
         "tagline": _txt(_val(fam, var, "tagline")),
@@ -428,6 +493,11 @@ def build_detail(catalog, row, *, site, distributor):
         "distributor": _distributor_tiles(row.family_id, catalog, bool(pub_total)) if distributor else None,
         "downloads": _downloads(row.family_id, catalog), "related": _related(row, fam, var, catalog),
         "store_articles": _store_articles(site, row.product_id) if site is not None else [],
+        # additive (PIC BE-3)
+        "benefits": _benefits_out(fam, var), "videos": _videos_out(fam, var),
+        "sachets": var.get("sachets"), "servings": var.get("servings"),
+        "seo": _seo_out(fam, var, name, short),
+        "distributor_education": _education_out(fam, var) if distributor else None,
     }
 
 
@@ -450,6 +520,7 @@ def topic_out(site, member, slug, topic_slug):
     return {
         "product": {"slug": var["slug"], "name": name, "category": {"slug": cat["slug"], "name": cat["name"]}},
         "topic": {"slug": t["slug"], "name": t["name"], "icon": t["icon"]},
+        "nutritional_concepts": t.get("nutritional_concepts") or [],
         "intro": t["intro"], "why_it_matters": t["why_it_matters"], "nutrients": p["nutrients"],
         "research_says": p["research_says"],
         "evidence": {"types": (p["evidence"] or {}).get("types", []),

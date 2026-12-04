@@ -92,6 +92,12 @@ def _list(kind, params):
             if not value.isdigit():
                 raise v.bad("Use an id.", name)
             queryset = queryset.filter(**{lookup_name: int(value)}).distinct()
+    for name, (lookup_name, check) in kind.text_filters.items():
+        value = params.get(name)
+        if value:
+            queryset = queryset.filter(**{lookup_name: check(value, name)}).distinct()
+    if kind.annotate:
+        queryset = queryset.annotate(**kind.annotate)
     needle = (params.get("q") or "").strip()
     if needle:
         query = Q()
@@ -192,7 +198,14 @@ def _save(kind, row, body, user):
         if changed:
             row.save()
     for name, objs in many.items():
-        changed |= kind.set_many(row, name, objs)
+        before = kind.get_many(row, name) if name in kind.reviewed_many else []
+        if kind.set_many(row, name, objs):
+            changed = True
+            if name in kind.reviewed_many:  # the link is kept on the other row: it goes back to review
+                touched = {o.pk: o for o in (*before, *objs)}
+                for pk in {o.pk for o in before} ^ {o.pk for o in objs}:
+                    if touched[pk].status != m.PIC_ARCHIVED:
+                        editorial.mark_edited(touched[pk], user)
     if kind.after:
         kind.after(state, row)
     if creating or not changed:
