@@ -57,9 +57,9 @@ def is_valid_order_url(value):
 
 def member_ref_code(member):
     """The signed-in member's own Santé referral code, "" when there is none.
-    TODO(PIC BE-4): the SANTE Supervisor owns the stored field `sante_ref_code` (not built yet; exact
-    model and accessor still to be confirmed). Until then this reads that attribute defensively
-    from the member and gives "" when it does not exist."""
+    The code is `Member.sante_ref_code` (SANTE members.0013, branch feat/sante-ref-code-be). It is read
+    defensively, so merge order does not matter: "" until that field exists. Same charset as SANTE's
+    clean_sante_ref, re-checked by valid_ref_code."""
     return getattr(member, "sante_ref_code", "") or ""
 
 
