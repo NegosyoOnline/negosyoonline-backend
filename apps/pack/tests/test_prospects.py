@@ -189,11 +189,11 @@ class ProspectTests(OwnerTestCase):
         for i in range(27):
             inquiry(self.site, "webchat", f"P{i:02d}", base - timedelta(minutes=i))
         one = self.get(self.path()).json()
-        self.assertEqual((one["page"], one["pages"], one["total"], len(one["results"])), (1, 2, 27, 25))
+        self.assertEqual((one["page"], one["pages"], one["total"], len(one["results"]), one["page_size"]), (1, 3, 27, 10, 10))
         self.assertEqual(one["results"][0]["name"], "P00")
-        two = self.get(self.path("?page=2")).json()
-        self.assertEqual([r["name"] for r in two["results"]], ["P25", "P26"])
-        self.assertEqual(self.get(self.path("?page=9")).json()["page"], 2)
+        three = self.get(self.path("?page=3")).json()
+        self.assertEqual([r["name"] for r in three["results"]], ["P20", "P21", "P22", "P23", "P24", "P25", "P26"])
+        self.assertEqual(self.get(self.path("?page=9")).json()["page"], 3)
 
     def test_bad_stage_and_page_are_422(self):
         self.error(self.get(self.path("?stage=nope")), 422, "invalid_stage")

@@ -18,7 +18,7 @@ from apps.members.models import MemberSession
 from apps.pack.constants import SALE_PACKAGES
 from apps.pack.models import CheckoutToken, PackOrder, PackProofSubmission, PackVisit, SanteRegistration
 
-PAGE_SIZE = 25
+PAGE_SIZE = 10
 # Six stages, in funnel order (Coach Ed, 2026-11-21, ruling 1100430000601591). A row reports the furthest
 # it reached. A visit with no order is Landing Page, Start Watching or Done Watching by the video, but
 # a visit that opened the checkout page is Checked Out (Coach Ed, 2026-11-21 correction); an

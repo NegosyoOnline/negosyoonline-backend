@@ -9,7 +9,7 @@ Any other period answers 422 `invalid_period`.
     GET /v1/sites/{site_id}/pack/journey/prospects/?stage=&q=&page=   (ClickUp z8uq9mfw14)
 
 The people who placed an order, visited the Membership Pack page or wrote to the site, newest activity
-first, 25 to a page: a name, the order number, the source, the furthest stage (landing_page,
+first, 10 to a page: a name, the order number, the source, the furthest stage (landing_page,
 start_watching, done_watching, checked_out, purchased, activated: Checked Out is an order with no
 payment details yet, Purchased a bank order with a proof or a paid Xendit order, Activated a finished
 onboarding; an unmerged message is landing_page), the video progress (null
