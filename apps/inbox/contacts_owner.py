@@ -119,12 +119,19 @@ def upload_check_out(scope, text, group):
 
 def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False):
     """`full_mobile` (only the owner's Santé Dashboard route, MY-TEAM-CONTACTS-COLUMNS) adds the stored number
-    as `mobile` next to `mobile_masked`; the dash route never sets it and stays masked."""
+    as `mobile` next to `mobile_masked`, plus `rank` and `rank_label`; the dash route never sets it and stays masked."""
     rows, following, total = contacts.list_contacts_by_name(
         scope, group=group or None, query=q, cursor=cursor or "", limit=limit, mobiles=mobiles, full=full_mobile,
     )
     if full_mobile:
-        results = [{**_list_row(row), "mobile": row["mobile"], "mobile_masked": mask_mobile(row["mobile"])} for row in rows]
+        # RANKS-CHIP-ACTUAL-RANK (Coach Ed, 2026-12-04): each row also carries the person's Santé `rank` (choice code) and
+        # `rank_label`, from ONE lookup per request; "" for a person without a status.
+        choices = contact_main_group.mobiles_by_choice(scope.site)
+        results = [
+            {**_list_row(row), "mobile": row["mobile"], "mobile_masked": mask_mobile(row["mobile"]),
+             "rank": choices.get(row["mobile"], ""), "rank_label": contact_main_group.LABELS.get(choices.get(row["mobile"], ""), "")}
+            for row in rows
+        ]
     else:
         results = [_list_row(row) for row in rows]
     return {"results": results, "next": following, "count": total}

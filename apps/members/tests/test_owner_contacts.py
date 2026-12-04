@@ -166,7 +166,7 @@ class GateTests(OwnerContactsCase):
 def bare(body):
     """The owner list rows carry the full `mobile` the dash rows lack (MY-TEAM-CONTACTS-COLUMNS); drop it to compare."""
     if isinstance(body, dict) and "results" in body:
-        body = {**body, "results": [{k: v for k, v in row.items() if k != "mobile"} for row in body["results"]]}
+        body = {**body, "results": [{k: v for k, v in row.items() if k not in ("mobile", "rank", "rank_label")} for row in body["results"]]}
     return body
 
 
@@ -503,6 +503,26 @@ class RankFilterTests(OwnerContactsCase):
         self.assertEqual(len(self.names()), 7)
         self.assertEqual(self.names(kind="member"), ["Mia"])
         self.assertEqual(self.names(kind="distributor"), ["Dan", "Dee", "Dora", "Eli", "Sid"])  # every rank above Member
+
+    def test_rows_carry_rank_and_rank_label(self):  # RANKS-CHIP-ACTUAL-RANK
+        rows = {r["first_name"]: r for r in self.o("").json()["results"]}
+        self.assertEqual((rows["Dora"]["rank"], rows["Dora"]["rank_label"]), ("director", "Director"))
+        self.assertEqual((rows["Eli"]["rank"], rows["Eli"]["rank_label"]), ("executive_director", "Executive Director"))
+        self.assertEqual((rows["Dan"]["rank"], rows["Dan"]["rank_label"]), ("distributor", "Distributor"))
+        self.assertEqual((rows["Mia"]["rank"], rows["Mia"]["rank_label"]), ("member", "Member"))
+        self.assertEqual((rows["Plain"]["rank"], rows["Plain"]["rank_label"]), ("", ""))  # no status: blank
+        dash = self.dash_get("").json()["results"][0]
+        self.assertNotIn("rank", dash)  # the dash route is unchanged
+        self.assertNotIn("rank_label", dash)
+
+    def test_rank_lookup_does_not_grow_with_the_rows(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as few:
+            self.o("", limit=2)
+        with CaptureQueriesContext(connection) as many:
+            self.o("", limit=7)
+        self.assertEqual(len(few), len(many))
 
     def test_one_rank(self):
         self.assertEqual(self.names(rank="director"), ["Dora"])
