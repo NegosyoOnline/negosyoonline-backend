@@ -111,6 +111,13 @@ class ProspectTests(OwnerTestCase):
         row = self.by_number(bare)
         self.assertEqual((row["last_activity"], row["stage"]), ((old + timedelta(days=3)).isoformat(), "activated"))
 
+    def test_an_upgrade_sale_order_says_upgrade_sale_and_the_others_pack_page(self):
+        sale = self.bare_order("SMP80002")
+        PackOrder.objects.filter(pk=sale.pk).update(package=C.SALE_A, price_centavos=C.price_of(C.SALE_A))
+        regular = self.bare_order("SMP80003")
+        self.assertEqual(self.by_number(sale)["source"], "upgrade_sale")
+        self.assertEqual(self.by_number(regular)["source"], "pack_page")
+
     def test_inquiry_rows(self):
         t = timezone.now() - timedelta(days=1)
         inquiry(self.site, "webchat", "Chat Person", t)

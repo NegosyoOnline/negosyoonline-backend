@@ -15,6 +15,7 @@ from django.db.models import Max
 
 from apps.inquiries.models import InquiryConversation
 from apps.members.models import MemberSession
+from apps.pack.constants import SALE_PACKAGES
 from apps.pack.models import CheckoutToken, PackOrder, PackProofSubmission, PackVisit, SanteRegistration
 
 PAGE_SIZE = 25
@@ -32,6 +33,7 @@ CHANNEL_KEYS = {
     InquiryConversation.MESSENGER: "messenger",
 }
 NO_ORDER = {"placed_at": None, "payment_status": None, "price_centavos": None, "currency": None}
+UPGRADE_SALE = "upgrade_sale"  # a pack-page order of Upgrade Sale package A or B
 PAGE_SOURCE = "pack_page"  # the Membership Pack page: an order or a visit
 
 
@@ -42,7 +44,7 @@ def _latest(*values, default=None):
 def order_rows(site):
     orders = list(PackOrder.objects.filter(site=site).values(
         "pk", "public_id", "order_number", "buyer_name", "member_id", "created_at", "verified_at",
-        "payment_status", "payment_method", "paid_at", "price_centavos", "currency", "member__mobile", "member__email", "buyer_mobile", "buyer_email"))
+        "payment_status", "payment_method", "paid_at", "package", "price_centavos", "currency", "member__mobile", "member__email", "buyer_mobile", "buyer_email"))
     pks = [o["pk"] for o in orders]
     proofs = dict(
         PackProofSubmission.objects.filter(site=site, order_id__in=pks).values_list("order_id")
@@ -80,7 +82,8 @@ def order_rows(site):
             stage = "activated"
         rows.append({
             "kind": "order", "name": o["buyer_name"], "order_number": o["order_number"], "order_id": o["public_id"],
-            "source": PAGE_SOURCE, "stage": stage, "registration_status": status, "last_activity": last,
+            "source": UPGRADE_SALE if o["package"] in SALE_PACKAGES else PAGE_SOURCE,
+            "stage": stage, "registration_status": status, "last_activity": last,
             "video_percent": video.get(o["pk"]),  # None: no linked visit, unknown
             "mobile": o["member__mobile"] or o["buyer_mobile"], "email": o["member__email"] or o["buyer_email"], "placed_at": o["created_at"].isoformat(),
             "payment_status": o["payment_status"], "price_centavos": o["price_centavos"], "currency": o["currency"],

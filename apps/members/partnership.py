@@ -16,9 +16,10 @@ from django.db.models.functions import Coalesce
 
 from apps.members import owner_link, referral, types
 from apps.members.models import Member
+from apps.pack.constants import SALE_PACKAGES
 
 MAX_ROWS = 200
-SOURCE = "Referral link"
+PAGE, UPGRADE_SALE = "pack_page", "upgrade_sale"  # the funnel a prospect came through (a key, not a label)
 
 
 def _opaque(kind, site_id, pk):
@@ -78,7 +79,7 @@ def prospects(member):
         mobile = v.contact_mobile or (order.member.mobile if order is not None and order.member_id else "") \
             or (order.buyer_mobile if order is not None else "")
         out.append({
-            "id": _opaque("visit", member.site_id, v.pk), "name": short_name(name, "Visitor"), "source": SOURCE,
+            "id": _opaque("visit", member.site_id, v.pk), "name": short_name(name, "Visitor"), "source": UPGRADE_SALE if order is not None and order.package in SALE_PACKAGES else PAGE,
             "video_percent": v.video_percent, "stage": _stage(v),
             "last_activity": v.last_activity_at.isoformat(), "mobile": mobile,
         })
