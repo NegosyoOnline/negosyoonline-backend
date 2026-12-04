@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.test import override_settings
 
 from apps.accounts.models import AccountAuditEvent
+from apps.common.masking import mask_mobile
 from apps.inbox import auto_groups
 from apps.inbox.models import Contact, ContactGroup
 from apps.inquiries.tests.base import switched_on
@@ -162,6 +163,13 @@ class GateTests(OwnerContactsCase):
         self.assertEqual(Contact.objects.filter(site=self.site).count(), 0)
 
 
+def bare(body):
+    """The owner list rows carry the full `mobile` the dash rows lack (MY-TEAM-CONTACTS-COLUMNS); drop it to compare."""
+    if isinstance(body, dict) and "results" in body:
+        body = {**body, "results": [{k: v for k, v in row.items() if k != "mobile"} for row in body["results"]]}
+    return body
+
+
 class ParityTests(OwnerContactsCase):
     def test_status_groups_and_list_are_the_dash_answers(self):
         self.dash_post("", ANA)
@@ -169,7 +177,7 @@ class ParityTests(OwnerContactsCase):
         for owner, dash in (("status/", "status/"), ("groups/", "groups/"), ("", "")):
             with self.subTest(route=owner):
                 mine = self.o(owner)
-                body = mine.json()
+                body = bare(mine.json())
                 if owner == "status/":
                     self.assertEqual(body.pop("referrals"), 0)  # the one owner-only count (My referrals)
                 self.assertEqual((mine.status_code, body), (200, self.dash_get(dash).json()))
@@ -181,12 +189,12 @@ class ParityTests(OwnerContactsCase):
         for i in range(5):
             self.dash_post("", {"first_name": f"Pat{i}", "mobile": f"+63917000030{i}",
                                 "groups": [group["id"]] if i < 3 else []})
-        self.assertEqual(self.o("", group=group["id"]).json(), self.dash_get(f"?group={group['id']}").json())
-        self.assertEqual(self.o("", q="pat1").json(), self.dash_get("?q=pat1").json())
-        first = self.o("", limit=2).json()
+        self.assertEqual(bare(self.o("", group=group["id"]).json()), self.dash_get(f"?group={group['id']}").json())
+        self.assertEqual(bare(self.o("", q="pat1").json()), self.dash_get("?q=pat1").json())
+        first = bare(self.o("", limit=2).json())
         self.assertEqual(first, self.dash_get("?limit=2").json())
         self.assertEqual(len(first["results"]), 2)
-        self.assertEqual(self.o("", limit=2, cursor=first["next"]).json(),
+        self.assertEqual(bare(self.o("", limit=2, cursor=first["next"]).json()),
                          self.dash_get(f"?limit=2&cursor={first['next']}").json())
         short = self.o("", q="x")
         self.assertEqual((short.status_code, short.json()), (self.dash_get("?q=x").status_code, self.dash_get("?q=x").json()))
@@ -343,6 +351,27 @@ class AuditTests(OwnerContactsCase):
         contact = Contact.objects.get(public_id=row["id"])
         self.assertEqual((contact.owner_kind, contact.site_id, contact.created_by_account_id),
                          ("site", self.site.pk, self.site.account_id))
+
+
+class FullMobileTests(OwnerContactsCase):
+    def test_the_owner_list_shows_the_full_mobile_and_the_dash_list_stays_masked(self):
+        self.dash_post("", ANA)
+        row = self.o("").json()["results"][0]
+        self.assertEqual(row["mobile"], "+639170000201")
+        self.assertEqual(row["mobile_masked"], mask_mobile("+639170000201"))
+        self.assertNotEqual(row["mobile"], row["mobile_masked"])
+        dash_row = self.dash_get().json()["results"][0]
+        self.assertNotIn("mobile", dash_row)
+        self.assertEqual(dash_row["mobile_masked"], row["mobile_masked"])
+
+    def test_another_stores_owner_cannot_see_these_numbers(self):
+        self.add_via_owner()
+        ben_site, ben_token = self.ben()
+        theirs = self.o("", host=BEN_HOST, token=ben_token).json()
+        self.assertEqual([r["mobile"] for r in theirs["results"]], ["+639170000299"])
+        self.assertNotIn("0201", str(theirs))
+        self.assertEqual(self.o("", token=ben_token).status_code, 404)  # their token on this store's host
+        self.assertEqual(self.o("", token=self.buyer_token).status_code, 404)  # a non-owner member
 
 
 class IsolationTests(OwnerContactsCase):

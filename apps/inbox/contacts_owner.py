@@ -117,11 +117,17 @@ def upload_check_out(scope, text, group):
     return {"new": answer["new"], "already": answer["existing"], "refused": answer["refused"]}
 
 
-def listing_out(scope, group, q, cursor, limit, mobiles=None):
+def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False):
+    """`full_mobile` (only the owner's Santé Dashboard route, MY-TEAM-CONTACTS-COLUMNS) adds the stored number
+    as `mobile` next to `mobile_masked`; the dash route never sets it and stays masked."""
     rows, following, total = contacts.list_contacts_by_name(
-        scope, group=group or None, query=q, cursor=cursor or "", limit=limit, mobiles=mobiles,
+        scope, group=group or None, query=q, cursor=cursor or "", limit=limit, mobiles=mobiles, full=full_mobile,
     )
-    return {"results": [_list_row(row) for row in rows], "next": following, "count": total}
+    if full_mobile:
+        results = [{**_list_row(row), "mobile": row["mobile"], "mobile_masked": mask_mobile(row["mobile"])} for row in rows]
+    else:
+        results = [_list_row(row) for row in rows]
+    return {"results": results, "next": following, "count": total}
 
 
 def add_out(scope, data):

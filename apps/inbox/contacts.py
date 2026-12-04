@@ -364,7 +364,7 @@ def list_contacts(scope, *, group=None, query=None, cursor=None, limit=None):
     return [_row(contact, opted_out=listed) for contact in items], following
 
 
-def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=None, mobiles=None):
+def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=None, mobiles=None, full=False):
     """(rows, next cursor, count of every match): ordered by first name, last name, then id, ignoring
     case. The cursor is the public id of the last row returned."""
     contacts, number = _filtered(scope, group, query, mobiles)
@@ -389,7 +389,7 @@ def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=N
             if not scope.store_event("contact_find", detail={"found": len(items)}):
                 audit.record(scope.actor, "contact_find", target_type=CONTACT, detail={"found": len(items)})
     listed = _opted_out((contact.mobile for contact in items), scope)
-    rows = [_row(contact, opted_out=listed) for contact in items]
+    rows = [_row(contact, full=full, opted_out=listed) for contact in items]
     return rows, (items[-1].public_id if more else None), total
 
 

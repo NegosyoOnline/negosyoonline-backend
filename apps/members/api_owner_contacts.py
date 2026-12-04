@@ -20,7 +20,10 @@ The gate is the S0 owner check (404 for anything else, see api_owner_store.py); 
 (STORE_CONTACTS_ENABLED, INQUIRIES_ENABLED and the tables answer 404 while off) and its Billing-only rule
 (403 `billing_only`). Only the store's own contacts (owner_kind=site) are reachable, never the owner's own
 distributor contacts. Writes run as the site's Account and the store audit entries carry `via` "(Santé
-Dashboard)" (no name, no number). Unknown body keys answer 400 invalid_request. Every answer is
+Dashboard)" (no name, no number). The list rows here also carry the contact's full `mobile` next to `mobile_masked` (Coach Ed, 2026-12-04,
+MY-TEAM-CONTACTS-COLUMNS: the My Team table shows the full number, as the prospects list does); the dash list
+stays masked. No new audit entry, as for the prospects list: the existing contact_find entry on a number search
+and contact_open on a single contact remain. Unknown body keys answer 400 invalid_request. Every answer is
 Cache-Control: no-store (the surface wrapper sets it).
 """
 from ninja import Router
@@ -145,7 +148,7 @@ def upload_save(request, body: UploadSaveBody):
 def contacts_list(request, body: ListBody):
     c = Call(body)
     mobiles = _referred_mobiles(c) if body.referrals else None
-    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles)
+    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True)
 
 
 @router.post("/contacts/add/", response={201: dict})
