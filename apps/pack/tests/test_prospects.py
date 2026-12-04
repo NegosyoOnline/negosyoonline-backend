@@ -118,6 +118,15 @@ class ProspectTests(OwnerTestCase):
         self.assertEqual(self.by_number(sale)["source"], "upgrade_sale")
         self.assertEqual(self.by_number(regular)["source"], "pack_page")
 
+    def test_a_visit_row_and_an_order_row_follow_the_visit_funnel(self):
+        PackVisit.objects.create(site=self.site, visitor_ref="s" * 16, funnel="upgrade_sale", contact_name="Sale Visitor")
+        PackVisit.objects.create(site=self.site, visitor_ref="t" * 16, contact_name="Page Visitor")
+        by_name = {r["name"]: r["source"] for r in self.rows() if r["kind"] == "visit"}
+        self.assertEqual(by_name, {"Sale Visitor": "upgrade_sale", "Page Visitor": "pack_page"})
+        order = self.bare_order("SMP80004")
+        PackVisit.objects.create(site=self.site, visitor_ref="u" * 16, funnel="upgrade_sale", order=order)
+        self.assertEqual(self.by_number(order)["source"], "upgrade_sale")
+
     def test_inquiry_rows(self):
         t = timezone.now() - timedelta(days=1)
         inquiry(self.site, "webchat", "Chat Person", t)

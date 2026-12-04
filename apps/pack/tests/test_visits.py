@@ -51,6 +51,18 @@ class VisitTests(VisitBase):
         self.assertEqual(self.begin(ref=ref), ref)
         self.assertEqual(PackVisit.objects.count(), 1)
 
+    def test_the_funnel_is_pack_page_unless_a_known_one_is_sent_and_never_an_error(self):
+        self.assertEqual(self.row(self.begin()).funnel, "pack_page")
+        self.assertEqual(self.row(self.begin(funnel="upgrade_sale")).funnel, "upgrade_sale")
+        self.assertEqual(self.row(self.begin(funnel="pack_page")).funnel, "pack_page")
+        self.assertEqual(self.row(self.begin(funnel="surprise")).funnel, "pack_page")
+        # A visit that came by the page and returns through the sale becomes upgrade_sale; never back.
+        ref = self.begin()
+        self.assertEqual(self.begin(ref=ref, funnel="upgrade_sale"), ref)
+        self.assertEqual(self.row(ref).funnel, "upgrade_sale")
+        self.begin(ref=ref, funnel="pack_page")
+        self.assertEqual(self.row(ref).funnel, "upgrade_sale")
+
     def test_a_ref_the_browser_made_up_is_not_adopted(self):
         made_up = "A" * 22
         ref = self.begin(ref=made_up)

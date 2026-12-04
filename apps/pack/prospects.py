@@ -60,6 +60,8 @@ def order_rows(site):
         .values_list("order_ref", flat=True))
     video = dict(
         PackVisit.objects.filter(site=site, order_id__in=pks).values_list("order_id").annotate(p=Max("video_percent")))
+    sale_visits = set(
+        PackVisit.objects.filter(site=site, order_id__in=pks, funnel=UPGRADE_SALE).values_list("order_id", flat=True))
     rows = []
     for o in orders:
         stage, last, status = "checked_out", o["created_at"], None
@@ -82,7 +84,7 @@ def order_rows(site):
             stage = "activated"
         rows.append({
             "kind": "order", "name": o["buyer_name"], "order_number": o["order_number"], "order_id": o["public_id"],
-            "source": UPGRADE_SALE if o["package"] in SALE_PACKAGES else PAGE_SOURCE,
+            "source": UPGRADE_SALE if o["package"] in SALE_PACKAGES or o["pk"] in sale_visits else PAGE_SOURCE,
             "stage": stage, "registration_status": status, "last_activity": last,
             "video_percent": video.get(o["pk"]),  # None: no linked visit, unknown
             "mobile": o["member__mobile"] or o["buyer_mobile"], "email": o["member__email"] or o["buyer_email"], "placed_at": o["created_at"].isoformat(),
@@ -106,10 +108,11 @@ def visit_rows(site):
     rows = []
     for v in PackVisit.objects.filter(site=site, order__isnull=True).values(
             "contact_name", "contact_mobile", "contact_email", "video_percent", "started_watching_at",
-            "done_watching_at", "checkout_started_at", "contact_saved_at", "last_activity_at"):
+            "done_watching_at", "checkout_started_at", "contact_saved_at", "last_activity_at", "funnel"):
         rows.append({
             "kind": "visit", "name": v["contact_name"], "order_number": None, "order_id": None,
-            "source": PAGE_SOURCE, "stage": visit_stage(v), "registration_status": None,
+            "source": UPGRADE_SALE if v["funnel"] == UPGRADE_SALE else PAGE_SOURCE,
+            "stage": visit_stage(v), "registration_status": None,
             "last_activity": v["last_activity_at"], "video_percent": v["video_percent"],
             "mobile": v["contact_mobile"], "email": v["contact_email"], **NO_ORDER,
         })

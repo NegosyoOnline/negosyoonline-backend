@@ -274,6 +274,7 @@ class VisitIn(Schema):
 
 class VisitBeginIn(VisitIn):
     referrer: str = ""  # the ?ref= username of the member whose link brought this visitor (first touch only)
+    funnel: str = ""  # optional: "pack_page" or "upgrade_sale"; anything else (or missing) is "pack_page"
 
 
 class VisitOut(Schema):
@@ -298,7 +299,7 @@ class OkOut(Schema):
 @router.post("/visit/", response=VisitOut)
 def visit_begin(request, body: VisitBeginIn):
     site = _site(body.host)
-    return {"ref": visits.begin(site, body.ref, ip=_ip(body.visitor_ip), referrer=body.referrer)}
+    return {"ref": visits.begin(site, body.ref, ip=_ip(body.visitor_ip), referrer=body.referrer, funnel=body.funnel)}
 
 
 @router.post("/visit/event/", response=OkOut)
