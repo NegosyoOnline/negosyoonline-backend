@@ -544,7 +544,6 @@ class HeldStoreTests(MembersTestCase):
         self.assertEqual(self.request_code().status_code, 200)
         self.assertEqual(len(mail.outbox), before + 1)
         self.assertEqual(self.post("me/", token=token).status_code, 200)
-        self.assertEqual(self.post("order-log/", token=token).status_code, 200)
 
     def test_the_public_lookup_stays_404_and_a_removed_store_is_404_for_members(self):
         Site.objects.filter(pk=self.site.pk).update(operator_hold=True)

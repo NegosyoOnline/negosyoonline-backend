@@ -41,7 +41,6 @@ from apps.members.api_owner_prospects import router as member_owner_prospects_ro
 from apps.members.api_owner_inbox import router as member_owner_inbox_router
 from apps.members.api_owner_contacts import router as member_owner_contacts_router
 from apps.members.api_owner_sms import router as member_owner_sms_router
-from apps.members.api_orders import router as member_orders_router
 from apps.members.api_partnership import router as member_partnership_router
 from apps.meta_ads.api_storefront import router as meta_storefront_router
 from apps.training.api import router as training_router
@@ -66,7 +65,6 @@ register_error_handlers(api)
 api.add_router("/member/", members_router)
 api.add_router("/member/", member_account_router)  # Account settings (apps/members/api_account.py)
 api.add_router("/member/", member_content_router)  # notices and the bell (apps/members/api_content.py)
-api.add_router("/member/", member_orders_router)  # the Orders log (apps/members/api_orders.py)
 api.add_router("/member/owner/", member_owner_router)  # the store owner's Santé Dashboard (apps/members/api_owner_store.py)
 api.add_router("/member/owner/", member_owner_orders_router)  # the owner's Orders there (apps/members/api_owner_orders.py)
 api.add_router("/member/owner/", member_owner_prospects_router)  # the owner's Store Prospect List there (apps/members/api_owner_prospects.py)

@@ -55,7 +55,7 @@ def orders_in(site, start, end):
     """Shop orders (cancelled ones left out) plus Membership Pack orders placed in [start, end).
     A pack order has no cancelled status; one whose payment never went through (rejected, or its
     Xendit invoice expired) is the pack's cancelled and is left out. Every other pack status stays
-    counted, xendit_mismatch included. MemberOrderLog is not counted."""
+    counted, xendit_mismatch included."""
     shop = (
         ShopOrder.objects.filter(site=site, created_at__gte=start, created_at__lt=end)
         .exclude(payment_status=shop_constants.CANCELLED)
