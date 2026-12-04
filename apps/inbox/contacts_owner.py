@@ -117,9 +117,9 @@ def upload_check_out(scope, text, group):
     return {"new": answer["new"], "already": answer["existing"], "refused": answer["refused"]}
 
 
-def listing_out(scope, group, q, cursor, limit):
+def listing_out(scope, group, q, cursor, limit, mobiles=None):
     rows, following, total = contacts.list_contacts_by_name(
-        scope, group=group or None, query=q, cursor=cursor or "", limit=limit,
+        scope, group=group or None, query=q, cursor=cursor or "", limit=limit, mobiles=mobiles,
     )
     return {"results": [_list_row(row) for row in rows], "next": following, "count": total}
 

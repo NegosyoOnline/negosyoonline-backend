@@ -169,7 +169,10 @@ class ParityTests(OwnerContactsCase):
         for owner, dash in (("status/", "status/"), ("groups/", "groups/"), ("", "")):
             with self.subTest(route=owner):
                 mine = self.o(owner)
-                self.assertEqual((mine.status_code, mine.json()), (200, self.dash_get(dash).json()))
+                body = mine.json()
+                if owner == "status/":
+                    self.assertEqual(body.pop("referrals"), 0)  # the one owner-only count (My referrals)
+                self.assertEqual((mine.status_code, body), (200, self.dash_get(dash).json()))
                 self.assertEqual(mine["Cache-Control"], "no-store")
         self.assertEqual(self.o("status/").json()["count"], 1)
 
@@ -268,6 +271,32 @@ class ParityTests(OwnerContactsCase):
         big = "\n".join(f"P{i},X,09{i:09d}" for i in range(60000))
         mine, dash = self.o("upload/check/", text=big), self.dash_post("upload/check/", {"text": big})
         self.assertEqual((mine.status_code, mine.json()), (dash.status_code, dash.json()))
+
+
+class ReferralsFilterTests(OwnerContactsCase):
+    def test_the_filter_keeps_only_contacts_who_are_members_the_owner_referred(self):
+        mine = new_member(self.site, name="Rita Referred", email="rita@buyer.test", referred_by=self.owner)
+        other = new_member(self.site, name="Olga Other", email="olga@buyer.test", referred_by=self.buyer)
+        for member in (mine, other, self.buyer):
+            Contact.objects.create(owner_kind="site", site=self.site, first_name=member.full_name.split()[0],
+                                   mobile=member.mobile, created_by_account=self.site.account)
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Typed", mobile="+639170000777",
+                               created_by_account=self.site.account)
+        every = self.o("").json()
+        self.assertEqual(every["count"], 4)
+        filtered = self.o("", referrals=True).json()
+        self.assertEqual((filtered["count"], [r["first_name"] for r in filtered["results"]]), (1, ["Rita"]))
+        self.assertEqual(self.o("", referrals=False).json()["count"], 4)
+        status = self.o("status/").json()
+        self.assertEqual((status["count"], status["referrals"]), (4, 1))
+
+    def test_another_stores_referrals_never_show(self):
+        ben_site, ben_token = self.ben()
+        theirs = new_member(ben_site, name="Rita Referred", email="ritab@buyer.test")
+        Contact.objects.create(owner_kind="site", site=ben_site, first_name="Rita", mobile=theirs.mobile,
+                               created_by_account=ben_site.account)
+        self.assertEqual(self.o("", referrals=True).json()["count"], 0)
+        self.assertEqual(self.o("status/").json()["referrals"], 0)
 
 
 class AuditTests(OwnerContactsCase):

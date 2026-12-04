@@ -43,7 +43,7 @@ class Gate:
     """The owner's call, past the S0 gate: the site, the Account that acts, and the audit label."""
 
     def __init__(self, body, switch):
-        self.site, _ = owner_context(body)
+        self.site, self.member = owner_context(body)
         if not switch():
             raise ApiError("not_found", "Not found.", status=404)
         if billing.position(self.site).billing_only:  # the dash's _owner_site rule

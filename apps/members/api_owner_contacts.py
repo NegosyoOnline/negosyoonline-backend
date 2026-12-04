@@ -8,10 +8,10 @@ PATCH and DELETE carry no body-token, so here the verbs are distinct sub-paths. 
 own (the same functions in contacts_owner.py build them), so a JSON shape or status code (201, 204) never
 differs from the dash route.
 
-    contacts/status/                                         -> {contacts, count, max}
+    contacts/status/                                         -> {contacts, count, max, referrals}
     contacts/groups/            | groups/add/ {name} 201 | groups/{id}/update/ {name} | groups/{id}/delete/ 204
     contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
-    contacts/ {group?, q?, cursor?, limit?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
+    contacts/ {group?, q?, cursor?, limit?, referrals?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash)
@@ -31,6 +31,7 @@ from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
 from . import api_distributors as legacy, owner_link
+from .models import Member
 from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
 
@@ -48,9 +49,16 @@ class Call:
 
     def __init__(self, body):
         self.gate = Gate(body, _on)
+        self.owner = self.gate.member
         self.scope = contacts.site_scope(self.gate.account, self.gate.site, via=owner_link.AUDIT_LABEL)
         if self.scope is None:  # switched off between the check and here
             raise ApiError("not_found", "Not found.", status=404)
+
+
+def _referred_mobiles(call):
+    """The numbers of the members this owner referred on this store (Member.referred_by = the owner's member).
+    A contact is the same person when its number is the member's (the AUTO-GROUPS link)."""
+    return Member.objects.filter(site=call.gate.site, referred_by=call.owner).values("mobile")
 
 
 class GroupBody(OwnerIn):
@@ -71,6 +79,7 @@ class ListBody(OwnerIn):
     q: str | None = None
     cursor: str | None = None
     limit: int | None = None
+    referrals: bool | None = None  # true: only the contacts who are members the owner referred ("My referrals")
 
 
 class AddBody(OwnerIn):
@@ -89,7 +98,8 @@ class PatchBody(OwnerIn, dash.ContactPatch):
 
 @router.post("/contacts/status/")
 def contacts_status(request, body: OwnerIn):
-    return dash.status_out(Call(body).scope)
+    c = Call(body)
+    return {**dash.status_out(c.scope), "referrals": c.scope.contacts.filter(mobile__in=_referred_mobiles(c)).count()}
 
 
 @router.post("/contacts/groups/")
@@ -133,7 +143,9 @@ def upload_save(request, body: UploadSaveBody):
 
 @router.post("/contacts/")
 def contacts_list(request, body: ListBody):
-    return dash.listing_out(Call(body).scope, body.group, body.q, body.cursor, body.limit)
+    c = Call(body)
+    mobiles = _referred_mobiles(c) if body.referrals else None
+    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles)
 
 
 @router.post("/contacts/add/", response={201: dict})

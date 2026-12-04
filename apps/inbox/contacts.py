@@ -324,9 +324,12 @@ def _digits(query):
     return Q(mobile__contains=digits) if len(digits) >= QUERY_MIN else Q(pk__in=[])
 
 
-def _filtered(scope, group, query):
-    """(the contacts in `group` that match `query`, the number searched for or None)."""
+def _filtered(scope, group, query, mobiles=None):
+    """(the contacts in `group` that match `query`, the number searched for or None). `mobiles`, when
+    given, keeps only the contacts with one of those numbers (the owner's "My referrals")."""
     contacts = scope.contacts
+    if mobiles is not None:
+        contacts = contacts.filter(mobile__in=mobiles)
     if group:
         contacts = contacts.filter(groups=_group_by_id(scope, group))
     number = None
@@ -361,10 +364,10 @@ def list_contacts(scope, *, group=None, query=None, cursor=None, limit=None):
     return [_row(contact, opted_out=listed) for contact in items], following
 
 
-def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=None):
+def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=None, mobiles=None):
     """(rows, next cursor, count of every match): ordered by first name, last name, then id, ignoring
     case. The cursor is the public id of the last row returned."""
-    contacts, number = _filtered(scope, group, query)
+    contacts, number = _filtered(scope, group, query, mobiles)
     contacts = contacts.annotate(first_key=Lower("first_name"), last_key=Lower("last_name"))
     total = contacts.count()
     limit = max(1, min(limit if limit is not None else DEFAULT_PAGE, MAX_PAGE))
