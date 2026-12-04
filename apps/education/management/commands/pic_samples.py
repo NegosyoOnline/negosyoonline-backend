@@ -15,10 +15,19 @@ from django.core.management.base import BaseCommand, CommandError
 from apps.catalog.models import Catalog, CatalogProduct
 from apps.education import editorial
 from apps.education import models as m
+from apps.education.order_link import storefront_url
 
 SAMPLE = "Development sample: not verified."
 BARLEY_CODES = {"canister": "SPHN01005", "sachets_10": "SPHN01001", "sachets_30": "SPHN01003"}
 SPARSE_CODE = "SPHN03003"
+# Catalog codes that exist on Santé's site (mapping.json, santé_code_exact present, 2026-12-04). Only these get
+# their own storefront order URL; every other code uses the global link. Codes are never "fixed" (SPHPO1002 has a letter O).
+ON_SANTE_SITE = {"SPHB01001", "SPHB01002", "SPHB03001", "SPHK06001", "SPHN01001", "SPHN01003", "SPHN01005",
+                 "SPHN01006", "SPHN02001", "SPHN03003"}
+
+
+def order_url_for(code):
+    return storefront_url(code) if code in ON_SANTE_SITE else ""
 
 
 def _blocks(*texts):
@@ -107,7 +116,7 @@ class Command(BaseCommand):
                 continue
             self.put(m.ProductVariant, {"catalog": c, "product": product}, family=family,
                      slug=f"sante-barley-{key.replace('_', '-')}", variant_label=label, packaging=pack, order=order,
-                     featured=(key == "canister"), is_new=False,
+                     featured=(key == "canister"), is_new=False, order_url=order_url_for(product.code),
                      overrides={"set": {"highlights": ["Canister sample highlight"]} if key == "canister" else {},
                                 "hidden": ["usage"] if key == "sachets_30" else []})
 
@@ -148,4 +157,4 @@ class Command(BaseCommand):
             fam = self.put(m.ProductFamily, {"catalog": c, "slug": "daily-c-sample"}, category=essentials,
                            name="Daily-C", short_description="", order=2)
             self.put(m.ProductVariant, {"catalog": c, "product": sparse}, family=fam, slug="daily-c", packaging="100 capsules",
-                     order=1)
+                     order=1, order_url=order_url_for(sparse.code))

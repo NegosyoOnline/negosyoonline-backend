@@ -334,28 +334,46 @@ class DistributorTests(PicBase):
         self.assertEqual([d["title"] for d in self.detail().json()["downloads"]], ["Sheet"])
 
 
-class OrderLinkTests(PicBase):
-    def test_empty_allow_list_disables(self):
-        self.variant(self.family(self.category()), order_url="https://shop.example.test/p")
-        self.assertEqual(self.detail().json()["order"], {"url": None, "enabled": False, "note": (
-            "Ordering link coming soon. Orders are processed through the official Santé website.")})
+GLOBAL = "https://partner.mysante.com/?country=PH"
+ENABLED_NOTE = "Orders are processed through the official Santé website."
+DISABLED_NOTE = "Ordering link coming soon. Orders are processed through the official Santé website."
 
-    def test_allowed_host_enables(self):
-        self.variant(self.family(self.category()), order_url="https://shop.example.test/p?ref=1")
-        with mock.patch.object(order_link, "ORDER_URL_ALLOWED_HOSTS", frozenset({"shop.example.test"})):
-            order = self.detail().json()["order"]
-        self.assertEqual(order, {"url": "https://shop.example.test/p?ref=1", "enabled": True,
-                                 "note": "Orders are processed through the official Santé website."})
+
+class OrderLinkTests(PicBase):
+    def order(self, url=""):
+        self.variant(self.family(self.category()), order_url=url)
+        return self.detail().json()["order"]
+
+    def test_no_own_url_uses_the_global_link(self):
+        self.assertEqual(self.order(""), {"url": GLOBAL, "enabled": True, "note": ENABLED_NOTE})
+
+    def test_variant_storefront_url(self):
+        url = order_link.storefront_url("SPHN01005")
+        self.assertEqual(url, "https://partner.mysante.com/p/storefront-sphn01005?country=PH")
+        self.assertEqual(self.order(url), {"url": url, "enabled": True, "note": ENABLED_NOTE})
+
+    def test_invalid_variant_url_falls_back_to_global(self):
+        self.assertEqual(self.order("https://partner.mysante.com/p/storefront-x?ref=MjE5Njc0&country=PH")["url"], GLOBAL)
 
     def test_validation(self):
-        hosts = frozenset({"shop.example.test"})
-        with mock.patch.object(order_link, "ORDER_URL_ALLOWED_HOSTS", hosts):
-            for bad in ("http://shop.example.test/p", "https://evil.example.test/p", "https://user:pw@shop.example.test/",
-                        "javascript:alert(1)", "https://shop.example.test.evil.test/", "", "//shop.example.test/p"):
-                self.assertFalse(order_link.order_out(bad)["enabled"], bad)
-            with mock.patch.object(order_link, "GLOBAL_ORDER_URL", "https://shop.example.test/home"):
-                self.assertEqual(order_link.order_out("https://evil.example.test/")["url"], "https://shop.example.test/home")
-        self.assertIsNone(order_link.order_out("https://shop.example.test/p")["url"])
+        good = ["https://partner.mysante.com/", "https://partner.mysante.com/p/storefront-sphv01023?country=PH",
+                "https://PARTNER.mysante.com/?country=PH"]
+        for url in good:
+            self.assertTrue(order_link.is_valid_order_url(url), url)
+        bad = ["http://partner.mysante.com/", "https://evil.example.test/", "https://user:pw@partner.mysante.com/",
+               "https://partner.mysante.com:8443/", "https://partner.mysante.com.evil.test/", "javascript:alert(1)",
+               "//partner.mysante.com/", "", None, "https://partner.mysante.com/?ref=1", "https://partner.mysante.com/?country=PH&cart=premium",
+               "https://partner.mysante.com/?REF=1", "https://mysante.com/", "https://x.partner.mysante.com/"]
+        for url in bad:
+            self.assertFalse(order_link.is_valid_order_url(url), url)
+            self.assertEqual(order_link.order_out(url)["url"], GLOBAL, url)
+
+    def test_with_no_valid_global_the_button_is_disabled(self):
+        with mock.patch.object(order_link, "ORDER_URL_GLOBAL", ""):
+            self.assertEqual(order_link.order_out("https://evil.example.test/"),
+                             {"url": None, "enabled": False, "note": DISABLED_NOTE})
+        with mock.patch.object(order_link, "ORDER_URL_ALLOWED_HOSTS", frozenset()):
+            self.assertFalse(self.order("https://partner.mysante.com/")["enabled"])
 
 
 class CatalogEndpointTests(PicBase):
@@ -472,8 +490,9 @@ class SampleCommandTests(MembersTestCase):
         self.assertEqual(len(body["health"]["topics"]), 2)
         self.assertEqual(body["research"]["count"], 1)
         self.assertEqual(len(body["related"]), 2)
-        self.assertEqual(body["order"]["enabled"], False)
+        self.assertEqual(body["order"], {"url": "https://partner.mysante.com/p/storefront-sphn01005?country=PH", "enabled": True, "note": ENABLED_NOTE})
         sparse = self.post("pic/products/daily-c/", token=token).json()
+        self.assertEqual(sparse["order"]["url"], "https://partner.mysante.com/p/storefront-sphn03003?country=PH")
         self.assertTrue(sparse["is_sample"])
         for key in ("about", "health", "ingredients", "usage", "research", "quality"):
             self.assertIsNone(sparse[key], key)
