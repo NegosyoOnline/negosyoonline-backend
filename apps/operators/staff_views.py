@@ -19,15 +19,16 @@ from django.utils.cache import patch_vary_headers
 
 from apps.accounts.sessions import client_ip
 from apps.billing import staff as billing_staff
-from apps.domains import staff as domains_staff
 from apps.billing import staff_subscribers as subscribers_staff
+from apps.common.errors import error_body
+from apps.domains import staff as domains_staff
+from apps.education import staff_pim
 from apps.inbox import bulk_staff, contacts_staff
 from apps.inbox import staff as inbox_staff
-from apps.common.errors import error_body
-from apps.operators import audit, background, hq_auth, hq_session, two_step
 from apps.invoices import staff as invoices_staff
 from apps.lifecycle import staff as lifecycle_staff
 from apps.notifications import staff as notifications_staff
+from apps.operators import audit, background, hq_auth, hq_session, two_step
 from apps.sante import staff as sante_staff
 from apps.statements import staff as statements_staff
 
@@ -237,12 +238,37 @@ ROUTES.update(
 )
 
 
+# Route families with their own paths and methods under one prefix: (methods, handler). The
+# handler is called with the staff user of a session that passed both steps, and the rest of
+# the path; it answers 403 itself for a user who is not staff.
+NESTED = {
+    "pim/": ("GET, POST, PATCH", staff_pim.handle),  # the Product Information editor (apps/education)
+}
+
+
+def _nested(request, methods, view, rest):
+    if request.method == "OPTIONS":
+        response = _no_content()
+        response["Access-Control-Allow-Methods"] = f"{methods}, OPTIONS"
+        response["Access-Control-Allow-Headers"] = ALLOW_HEADERS
+        response["Access-Control-Max-Age"] = PREFLIGHT_MAX_AGE
+        return response
+    session, refusal = _gate(request)
+    if refusal:
+        return refusal
+    return view(request, session.identity.user, rest)
+
+
 def _answer(request, allowed):
     # The origin is looked at before the path: another origin learns nothing about the routes.
     if not allowed:
         return _error(403, "origin_not_allowed", "This origin may not call the staff routes.")
-    route = ROUTES.get(request.path[len(PREFIX):])
+    path = request.path[len(PREFIX):]
+    route = ROUTES.get(path)
     if route is None:
+        for prefix, (methods, view) in NESTED.items():
+            if path.startswith(prefix):
+                return _nested(request, methods, view, path[len(prefix):])
         return _error(404, "not_found", "Not found.")
     method, view = route
     if request.method == "OPTIONS":
