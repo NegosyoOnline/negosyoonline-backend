@@ -5,8 +5,9 @@ from unittest import mock
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 
-from apps.members import hooks, messaging, otp, retention as member_retention, sms as member_sms
+from apps.members import hooks, messaging, otp, retention as member_retention, signin, sms as member_sms
 from apps.members.models import Member, MemberOtpChallenge
 from apps.members.tests.base import BINDING, EMAIL, MOBILE, MembersTestCase
 from apps.notifications import sms
@@ -288,3 +289,100 @@ class ContactFlowSmsTests(MemberSmsTestCase):
         sent = self.post("account/contact/email/gate/send/", token=raw)  # no alt email: the code is texted
         self.assertEqual((sent.status_code, sent.json()["channel"]), (200, "sms"), sent.content)
         self.assertEqual(SmsMessage.objects.get().purpose, "member_contact_code")
+
+
+class UniformOfferTests(MemberSmsTestCase):
+    """SIGNIN-UNIFORM-OFFER: with the phone offline, request_code and text_instead answer the same offer for
+    every input, so an outage never tells a member with a verified email from a stranger. Nothing is sent."""
+
+    OFFER = {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True}
+    GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False}
+
+    def setUp(self):
+        super().setUp()
+        from apps.notifications.models import SmsDevice
+
+        SmsDevice.objects.update(last_contact_at=None)  # the phone is offline
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified")  # A: verified email
+        self.no_email = self.new_member(email="nomail@buyer.test", mobile="09171110002", name="No Mail")
+        Member.objects.filter(pk=self.no_email.pk).update(mobile_state="verified")  # B: no verified email
+        self.full = self.new_member(email="full@buyer.test", mobile="09171110003", name="Full Bucket")
+        Member.objects.filter(pk=self.full.pk).update(mobile_state="verified", email_state="verified")
+        for number in range(otp.SEND_LIMIT):  # C: its target bucket is full, so its request is a silent decoy
+            otp.open_challenge(self.site, purpose="signin", channel="sms", target=self.full.mobile,
+                               requested=f"0917999000{number}", binding_raw=f"filler-binding-{number}-0123456789abc",
+                               member=self.full)
+        self.age_challenges()
+        self.started = timezone.now()
+        self.inputs = {"verified email": MOBILE, "no verified email": "09171110002",
+                       "unknown number": "09175550999", "decoy": "09171110003"}
+
+    def answers_of(self, ask):
+        out = {}
+        for index, (label, contact) in enumerate(self.inputs.items()):
+            binding = f"uniform-binding-{index}-0123456789abcdef"
+            out[label] = ask(contact, binding)
+        return out
+
+    def test_request_code_answers_the_same_offer_for_every_input_and_sends_nothing(self):
+        answers = self.answers_of(lambda contact, binding: self.request_code(contact, binding=binding))
+        for label, response in answers.items():
+            with self.subTest(label):
+                self.assertEqual((response.status_code, response.json()), (200, self.OFFER))
+        self.assertEqual((SmsMessage.objects.count(), len(mail.outbox)), (0, 0))
+        for row in MemberOtpChallenge.objects.filter(member__isnull=False, created_at__gte=self.started):
+            self.assertIsNotNone(row.superseded_at)
+
+    def test_no_code_written_for_a_member_can_be_verified_while_the_phone_is_offline(self):
+        self.request_code(MOBILE, binding=BINDING)
+        row = MemberOtpChallenge.objects.filter(requested_contact=NUMBER).latest("pk")
+        self.assertEqual(row.delivery, "held")
+        self.assertIsNotNone(row.superseded_at)
+
+    def test_text_instead_answers_the_same_offer_for_every_input_and_sends_nothing(self):
+        def ask(contact, binding):
+            self.request_code(contact, binding=binding)
+            self.age_challenges()
+            return signin.text_instead(self.site, binding_raw=binding)
+
+        for label, answer in self.answers_of(ask).items():
+            with self.subTest(label):
+                self.assertEqual((answer.step, answer.message, answer.offer_email),
+                                 ("code", signin.OFFER_EMAIL, True))
+        self.assertEqual((SmsMessage.objects.count(), len(mail.outbox)), (0, 0))
+
+    def test_an_onboarding_number_gets_the_same_offer_and_accepting_sends_the_email(self):
+        Member.objects.filter(pk=self.member.pk).update(source="onboarding", mobile_state="pending")
+        response = self.request_code(MOBILE)
+        self.assertEqual(response.json(), self.OFFER)
+        self.assertEqual(len(mail.outbox), 0)
+        self.age_challenges()
+        accepted = self.post("signin/accept-email/")
+        self.assertEqual((accepted.status_code, accepted.json()), (200, self.GENERIC))
+        self.assertEqual((len(mail.outbox), mail.outbox[0].to), (1, [EMAIL]))
+
+    def test_accept_email_for_an_unknown_number_stays_generic_with_a_decoy_and_no_mail(self):
+        self.request_code("09175550999")
+        self.age_challenges()
+        accepted = self.post("signin/accept-email/")
+        self.assertEqual((accepted.status_code, accepted.json()), (200, self.GENERIC))
+        self.assertEqual(len(mail.outbox), 0)
+        latest = MemberOtpChallenge.objects.latest("pk")
+        self.assertEqual((latest.channel, latest.member_id), ("email", None))
+        self.assertTrue(latest.code_hash.startswith(otp.DECOY_PREFIX))
+
+    def test_a_member_with_a_verified_email_accepts_and_receives_a_code_that_signs_in(self):
+        self.request_code(MOBILE)
+        self.age_challenges()
+        accepted = self.post("signin/accept-email/")
+        self.assertEqual(accepted.json(), self.GENERIC)
+        self.assertEqual(len(mail.outbox), 1)
+        verified = self.post("signin/verify/", code=self.last_code())
+        self.assertEqual(verified.status_code, 200, verified.content)
+
+    def test_with_the_phone_online_nothing_changes(self):
+        from apps.notifications.models import SmsDevice
+
+        SmsDevice.objects.update(last_contact_at=timezone.now())
+        self.assertEqual(self.request_code(MOBILE).json(), self.GENERIC)
+        self.assertEqual(SmsMessage.objects.get().status, "queued")

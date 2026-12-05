@@ -46,6 +46,14 @@ def _mobile_prechecks(site, mobile):
         precheck(site, mobile)
 
 
+def _sms_refused(site):
+    """Would a sign-in text sent now be refused after the prechecks (the phone offline)? The same check
+    for every input, read before any member lookup; nothing is sent to find out. Without the SMS slice's
+    check it is False and the delivery outcome decides as before."""
+    check = (hooks.sms_transport() or {}).get("would_refuse")
+    return bool(check and check(site))
+
+
 def _match(site, kind, value):
     """(member, channel, target, sms_category) or None. An unverified email is no channel."""
     if kind == "email":
@@ -89,13 +97,33 @@ def _deliver_signed_out(ch, code, *, category, defer):
     return messaging.deliver_code(ch, code, sms_category=category)
 
 
+def _offer_without_sending(site, requested, match, binding_raw):
+    """The text for this mobile request would be refused: answer the email offer for every input (a member
+    with or without a verified email, an unknown number, a decoy). Nothing is sent; a real member's code row
+    is written and held so it can never verify, and the email goes only if the offer is accepted."""
+    if match is None:
+        otp.open_challenge(site, purpose="signin", channel="sms", target=requested, requested=requested,
+                           binding_raw=binding_raw, decoy=True)
+    else:
+        member, channel, target, _ = match
+        ch, code = otp.open_challenge(site, purpose="signin", channel=channel, target=target, requested=requested,
+                                      binding_raw=binding_raw, member=member, reuse_code=True)
+        if code is not None:
+            otp.mark_held(ch.pk)
+    return Answer("code", OFFER_EMAIL, offer_email=True)
+
+
 def request_code(site, raw, *, binding_raw, ip=None, defer=None):
     kind, value = contacts.parse_identifier(raw)
     otp.throttle_signed_out(site, ip)
     otp.check_send_allowed(site, purpose="signin", requested=value, binding_raw=binding_raw)
+    refused = False
     if kind == "mobile":
         _mobile_prechecks(site, value)
+        refused = _sms_refused(site)
     match = _match(site, kind, value)
+    if refused:
+        return _offer_without_sending(site, value, match, binding_raw)
     if match is None:
         otp.open_challenge(site, purpose="signin", channel="email" if kind == "email" else "sms", target=value,
                            requested=value, binding_raw=binding_raw, decoy=True)
@@ -132,18 +160,23 @@ def text_instead(site, *, binding_raw, ip=None):
     precheck = hooks.sms_transport().get("precheck")
     if precheck:
         precheck(site, ch.target)
+    refused = _sms_refused(site)  # before any member lookup, the same for every input
     member = _member_for(site, ch.requested_contact)  # never ch.member
+    answer = Answer("code", OFFER_EMAIL, offer_email=True) if refused else Answer("code", GENERIC)
     if member is None or member.mobile_state not in ("verified", "pending"):
         otp.open_challenge(site, purpose="signin", channel="sms", target=ch.target, requested=ch.requested_contact,
                            binding_raw=binding_raw, decoy=True, resend_wait=False,
                            channel_wait=hooks.sign_in_sms_first(site))
-        return Answer("code", GENERIC)
+        return answer
     category = "otp_email_fallback" if member.email_state == "verified" else "otp_no_fallback"
     new, code = otp.open_challenge(site, purpose="signin", channel="sms", target=member.mobile,
                                    requested=ch.requested_contact, binding_raw=binding_raw, member=member,
                                    resend_wait=False, channel_wait=hooks.sign_in_sms_first(site), reuse_code=True)
     if code is None:
-        return Answer("code", GENERIC)
+        return answer
+    if refused:  # never texted: the row is held so its code can never verify, and the email waits for the offer
+        otp.mark_held(new.pk)
+        return answer
     outcome = messaging.deliver_code(new, code, sms_category=category)
     if outcome == "offer_email":
         return Answer("code", OFFER_EMAIL, offer_email=True)

@@ -39,6 +39,13 @@ def precheck(site, mobile):
         raise ApiError("sms_paused", messaging.PAUSE_MESSAGE, status=503)
 
 
+def would_refuse(site):
+    """True when a sign-in text sent now would be refused after the prechecks: the platform phone is
+    offline (a code always goes from it). It reads the phone only, never the member and never writes a
+    record, so it is the same for every input and no text is queued to find out."""
+    return not sms.gateway_online(site, sms.CODE)
+
+
 def _is_disposed(member):
     """A disposed member's number is a placeholder no handset has; it is never texted."""
     from apps.members.retention import _placeholder_mobile
@@ -94,4 +101,5 @@ def refresh_delivery(challenge):
 def register():
     from apps.members import hooks
 
-    hooks.register_sms_transport(available=available, deliver_code=deliver_code, precheck=precheck)
+    hooks.register_sms_transport(available=available, deliver_code=deliver_code, precheck=precheck,
+                                 would_refuse=would_refuse)
