@@ -6,6 +6,7 @@ Shown only while MEMBERS_ENABLED is on (the switch that gates the owner distribu
 Santé template. Ids and codes only in logs and audit."""
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 
 from apps.common.errors import ApiError
 from apps.members import auto_groups as status_map
@@ -87,21 +88,63 @@ def mobiles_by_choice(site, claimed_only=False):
     return found
 
 
+def mobiles_by_status(site):
+    """{mobile: choice code} for exactly the people the built-in group counts count (MYTEAM-FILTER-COUNT-BUG, z8uq9mq871):
+    `auto_groups.statuses_for_site`, so an unclaimed Legacy invite never appears. Status member -> "member"; a distributor
+    status -> the rank on the person's claimed invite, or "distributor" when there is none. {} when the screen is not on."""
+    if not _on(site):
+        return {}
+    ranks = dict(DistributorInvite.objects.filter(site=site, claimed_member__isnull=False)
+                 .values_list("claimed_member_id", "rank"))
+    found = {}
+    for pk, (mobile, _name, status) in status_map.statuses_for_site(site).items():
+        if not mobile:
+            continue
+        rank = ranks.get(pk)
+        found[mobile] = "member" if status == status_map.MEMBER else (rank if rank in LABELS else "distributor")
+    return found
+
+
 def mobiles_matching(site, kind=None, rank=None):
-    """The numbers whose choice is `rank` (one of LABELS), and/or whose `kind` is "member" (choice member) or
-    "distributor" (every other choice). Raises 400 for a code that is not listed."""
+    """The numbers (of people the group counts count, see `mobiles_by_status`) whose choice is `rank` (one of LABELS),
+    and/or whose `kind` is "member" (choice member) or "distributor" (every other choice). Raises 400 for a code that
+    is not listed."""
     if kind is not None and kind not in ("member", "distributor"):
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"kind": ["Choose member or distributor."]})
     if rank is not None and rank not in LABELS:
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"rank": ["Choose one of the listed ranks."]})
     out = []
-    for mobile, code in mobiles_by_choice(site, claimed_only=True).items():
+    for mobile, code in mobiles_by_status(site).items():
         if rank is not None and code != rank:
             continue
         if kind == "member" and code != "member" or kind == "distributor" and code == "member":
             continue
         out.append(mobile)
     return out
+
+
+def mobiles_by_username_or_email(site, query):
+    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): a `Q` on a contact's `mobile` that matches this site's people whose
+    username (a claimed or unclaimed Legacy invite's, or a Member's referral username) or email contains `query`, ignoring
+    case. The numbers stay in the database as subqueries (a broad query on a store with ~55k invites would otherwise be tens
+    of thousands of Python values). None for a query that is empty, a mobile number, or outside 2..80 characters, and when
+    the screen is not on. Used only by the My Team search."""
+    from apps.common.phones import normalise_ph_mobile
+
+    query = query.strip() if isinstance(query, str) else ""
+    if not 2 <= len(query) <= 80 or not _on(site):
+        return None
+    try:
+        normalise_ph_mobile(query)
+        return None
+    except ValueError:
+        pass
+    invites = DistributorInvite.objects.filter(site=site).filter(Q(username__icontains=query) | Q(email__icontains=query))
+    members = Member.objects.filter(site=site).filter(Q(referral_username__icontains=query) | Q(email__icontains=query))
+    return (Q(mobile__in=invites.exclude(mobile="").values("mobile"))
+            | Q(mobile__in=invites.filter(claimed_member__isnull=False).exclude(claimed_member__mobile="")
+                .values("claimed_member__mobile"))
+            | Q(mobile__in=members.exclude(mobile="").values("mobile")))
 
 
 def _pack_only_member(site, mobile):

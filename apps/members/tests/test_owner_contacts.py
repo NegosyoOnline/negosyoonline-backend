@@ -479,9 +479,10 @@ class RankFilterTests(OwnerContactsCase):
 
     def person(self, first, mobile, rank=None, kind="distributor", site=None, **extra):
         site = site or self.site
-        member = new_member(site, name=first, mobile=mobile, email=f"{first.lower()}{mobile[-4:]}@buyer.test")
+        claimed = Member.objects.create(site=site, full_name=first, mobile=mobile, email=f"{first.lower()}{mobile[-4:]}@buyer.test",
+                                        membership_type=kind, mobile_state="verified")  # claimed: only claimed people count
         DistributorInvite.objects.create(site=site, username=f"u{mobile[-4:]}", mobile=mobile, full_name=first,
-                                         rank=rank, membership_type=kind, claimed_member=member, claimed_at=timezone.now())
+                                         rank=rank, membership_type=kind, claimed_member=claimed)
         return Contact.objects.create(owner_kind="site", site=site, first_name=first, mobile=mobile,
                                       created_by_account=site.account, **extra)
 
@@ -545,6 +546,7 @@ class RankFilterTests(OwnerContactsCase):
     def test_with_referrals(self):
         referred = new_member(self.site, name="Dora Ref", email="doraref@buyer.test", referred_by=self.owner)
         Contact.objects.filter(first_name="Dora").update(mobile=referred.mobile)
+        Member.objects.filter(pk=referred.pk).update(membership_type="distributor", mobile_state="verified")
         DistributorInvite.objects.filter(username="u1003").update(mobile=referred.mobile, claimed_member=referred)
         self.assertEqual(self.names(referrals=True, rank="director"), ["Dora"])
         self.assertEqual(self.names(referrals=True, rank="diamond_ed"), [])
@@ -574,3 +576,139 @@ class RankFilterTests(OwnerContactsCase):
         self.assertNotIn("Bob", self.names(rank="director"))
         theirs = self.o("", host=BEN_HOST, token=ben_token, rank="director").json()
         self.assertEqual([r["first_name"] for r in theirs["results"]], ["Bob"])
+
+
+class MyTeamCountMatchesListTests(OwnerContactsCase):
+    """MYTEAM-FILTER-COUNT-BUG (z8uq9mq871): the kind and rank filters list exactly the people the built-in group counts
+    count (apps/members/auto_groups.statuses_for_site): unclaimed Legacy invites never match."""
+
+    def contact(self, first, mobile):
+        return Contact.objects.create(owner_kind="site", site=self.site, first_name=first, mobile=mobile,
+                                      created_by_account=self.site.account)
+
+    def member(self, first, mobile, kind, pack=False, invite=None, **invite_fields):
+        from django.utils import timezone
+        from apps.pack import constants as C
+        from apps.pack.models import PackOrder
+        member = Member.objects.create(site=self.site, full_name=first, mobile=mobile, email=f"{first.lower()}@x.test",
+                                       membership_type=kind, mobile_state="verified")
+        if invite:
+            DistributorInvite.objects.create(site=self.site, username=f"c{mobile[-4:]}", mobile=mobile, claimed_member=member,
+                                             claimed_at=timezone.now(), membership_type=kind, **invite_fields)
+        if pack:
+            PackOrder.objects.create(site=self.site, member=member, order_number=f"SMP9{mobile[-4:]}", price_centavos=C.PRICE_CENTAVOS,
+                                     buyer_name=first, payment_status=C.VERIFIED, idempotency_key=f"k{mobile[-4:]}",
+                                     benefits_active_at=timezone.now())
+        self.contact(first, mobile)
+        return member
+
+    def names(self, **fields):
+        response = self.o("", **fields)
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["count"], len(body["results"]))
+        return sorted(r["first_name"] for r in body["results"])
+
+    def setUp(self):
+        super().setUp()
+        for i in range(3):  # unclaimed Legacy invites: never counted, never listed
+            DistributorInvite.objects.create(site=self.site, username=f"un{i}", mobile=f"+63917100010{i}", membership_type="distributor",
+                                             rank=[None, "director", "diamond_ed"][i])
+            self.contact(f"Unclaimed{i}", f"+63917100010{i}")
+        self.member("Cleo", "+639171000201", "distributor", invite=True)  # claimed distributor, no rank
+        self.member("Dora", "+639171000202", "distributor", invite=True, rank="director")
+        self.member("Eli", "+639171000203", "distributor", invite=True, rank="gold_ed")
+        self.member("Dee", "+639171000204", "distributor", invite=True, rank="diamond_ed")
+        self.member("Lea", "+639171000205", "member", invite=True)  # claimed Legacy Member, no pack
+        self.member("Pat", "+639171000206", "member", pack=True)  # pack-only member
+        self.member("Pam", "+639171000207", "member", pack=True)  # pack member whose number also has an unclaimed distributor invite
+        DistributorInvite.objects.create(site=self.site, username="pamdup", mobile="+639171000207", membership_type="distributor", rank="senior_director")
+
+    def counts(self):
+        from apps.members import auto_groups as status_map
+        found = {}
+        for _mobile, _name, status in status_map.statuses_for_site(self.site).values():
+            found[status] = found.get(status, 0) + 1
+        return found
+
+    def test_member_list_equals_the_members_group_count(self):
+        counts = self.counts()
+        self.assertEqual(counts["member"], 3)
+        self.assertEqual(self.names(kind="member"), ["Lea", "Pam", "Pat"])
+        self.assertEqual(len(self.names(kind="member")), counts["member"])
+
+    def test_distributor_list_equals_the_other_three_group_counts(self):
+        counts = self.counts()
+        self.assertEqual(self.names(kind="distributor"), ["Cleo", "Dee", "Dora", "Eli"])
+        self.assertEqual(len(self.names(kind="distributor")),
+                         counts["distributor"] + counts["executive_director"] + counts["diamond_ed"])
+
+    def test_rank_filters_match_the_claimed_rank(self):
+        self.assertEqual(self.names(rank="distributor"), ["Cleo"])
+        self.assertEqual(self.names(rank="director"), ["Dora"])
+        self.assertEqual(self.names(rank="gold_ed"), ["Eli"])
+        self.assertEqual(self.names(rank="diamond_ed"), ["Dee"])
+        self.assertEqual(self.names(rank="member"), ["Lea", "Pam", "Pat"])
+        self.assertEqual(self.names(rank="senior_director"), [])  # only an unclaimed invite has it
+
+    def test_unclaimed_invites_never_match(self):
+        for fields in ({"kind": "member"}, {"kind": "distributor"}, {"rank": "distributor"}, {"rank": "director"}, {"rank": "diamond_ed"}):
+            self.assertFalse([n for n in self.names(**fields) if n.startswith("Unclaimed")], fields)
+
+
+class SearchUsernameTests(RankFilterTests):
+    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the My Team search also matches a username or an email."""
+
+    def test_claimed_invite_username_matches_case_insensitively(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="Dist01")
+        for q in ("dist01", "DIST01", "ist0"):
+            self.assertEqual(self.names(q=q), ["Dora"], q)
+
+    def test_unclaimed_invite_username_matches(self):
+        DistributorInvite.objects.create(site=self.site, username="waiting77", mobile="+639170001098",
+                                         membership_type="distributor")
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Wait", mobile="+639170001098",
+                               created_by_account=self.site.account)
+        self.assertEqual(self.names(q="waiting77"), ["Wait"])
+
+    def test_invite_email_matches(self):
+        DistributorInvite.objects.filter(username="u1004").update(email="sid.invite@legacy.test")
+        self.assertEqual(self.names(q="INVITE@LEGACY"), ["Sid"])
+
+    def test_member_referral_username_and_email_match(self):
+        Member.objects.filter(mobile="+639170001005").update(referral_username="EliRef")
+        self.assertEqual(self.names(q="eliref"), ["Eli"])
+        self.assertEqual(self.names(q="dee1006@buyer"), ["Dee"])
+
+    def test_helper_is_a_lazy_q_and_none_when_guarded(self):  # the IN is evaluated in SQL, no Python list of numbers
+        from apps.inbox import contact_main_group as groups
+        from django.db.models import Q
+        self.assertIsInstance(groups.mobiles_by_username_or_email(self.site, "dist"), Q)
+        for q in (None, "", "a", "x" * 81, "+639170001003", "09170001003"):
+            self.assertIsNone(groups.mobiles_by_username_or_email(self.site, q), q)
+
+    def test_claimed_member_found_by_invite_username_when_the_invite_number_differs(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="Dist01", mobile="+639179990001")
+        self.assertEqual(self.names(q="DIST01"), ["Dora"])
+
+    def test_name_and_mobile_matching_stay(self):
+        self.assertEqual(self.names(q="Dora"), ["Dora"])
+        self.assertEqual(self.names(q="170001002"), ["Dan"])
+
+    def test_combined_with_the_rank_and_kind_filters(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="dist01")
+        self.assertEqual(self.names(q="dist01", rank="director"), ["Dora"])
+        self.assertEqual(self.names(q="dist01", rank="diamond_ed"), [])
+        self.assertEqual(self.names(q="dist01", kind="member"), [])
+
+    def test_another_stores_username_never_matches(self):
+        ben_site, ben_token = self.ben()
+        self.person("Bob", "+639170002001", rank="director", site=ben_site)
+        DistributorInvite.objects.filter(site=ben_site).update(username="bobonly")
+        self.assertEqual(self.names(q="bobonly"), [])
+        theirs = self.o("", host=BEN_HOST, token=ben_token, q="bobonly").json()
+        self.assertEqual([r["first_name"] for r in theirs["results"]], ["Bob"])
+
+    def test_the_dash_search_is_unchanged(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="dist01")
+        self.assertEqual(self.dash_get("?q=dist01").json()["count"], 0)
