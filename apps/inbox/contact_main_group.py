@@ -88,15 +88,33 @@ def mobiles_by_choice(site, claimed_only=False):
     return found
 
 
+def mobiles_by_status(site):
+    """{mobile: choice code} for exactly the people the built-in group counts count (MYTEAM-FILTER-COUNT-BUG, z8uq9mq871):
+    `auto_groups.statuses_for_site`, so an unclaimed Legacy invite never appears. Status member -> "member"; a distributor
+    status -> the rank on the person's claimed invite, or "distributor" when there is none. {} when the screen is not on."""
+    if not _on(site):
+        return {}
+    ranks = dict(DistributorInvite.objects.filter(site=site, claimed_member__isnull=False)
+                 .values_list("claimed_member_id", "rank"))
+    found = {}
+    for pk, (mobile, _name, status) in status_map.statuses_for_site(site).items():
+        if not mobile:
+            continue
+        rank = ranks.get(pk)
+        found[mobile] = "member" if status == status_map.MEMBER else (rank if rank in LABELS else "distributor")
+    return found
+
+
 def mobiles_matching(site, kind=None, rank=None):
-    """The numbers whose choice is `rank` (one of LABELS), and/or whose `kind` is "member" (choice member) or
-    "distributor" (every other choice). Raises 400 for a code that is not listed."""
+    """The numbers (of people the group counts count, see `mobiles_by_status`) whose choice is `rank` (one of LABELS),
+    and/or whose `kind` is "member" (choice member) or "distributor" (every other choice). Raises 400 for a code that
+    is not listed."""
     if kind is not None and kind not in ("member", "distributor"):
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"kind": ["Choose member or distributor."]})
     if rank is not None and rank not in LABELS:
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"rank": ["Choose one of the listed ranks."]})
     out = []
-    for mobile, code in mobiles_by_choice(site, claimed_only=True).items():
+    for mobile, code in mobiles_by_status(site).items():
         if rank is not None and code != rank:
             continue
         if kind == "member" and code != "member" or kind == "distributor" and code == "member":

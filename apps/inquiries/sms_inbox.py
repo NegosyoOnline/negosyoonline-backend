@@ -20,6 +20,7 @@ inquiries.0010 is applied, no function here reads or writes a text table except 
 in retention.py, which only delete."""
 import hashlib
 import logging
+import re
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
@@ -52,6 +53,7 @@ ROUTED_PURPOSES = (
 )
 LIVE_STATUSES = (SmsMessage.Status.QUEUED, SmsMessage.Status.DISPATCHED, SmsMessage.Status.SENT)
 MAX_BODY = 2000
+PROSPECT_MOBILE_RE = re.compile(r"^\+639\d{9}$")
 CUSTOMER = "Customer"
 
 # What the owner is told when a text did not go, fixed text per code. Never a provider's words.
@@ -368,6 +370,46 @@ def compose_contact(site, account, contact_id, text, key):
     if created and not conversation.contact_name:
         name = f"{contact.first_name} {contact.last_name}".strip()
         InquiryConversation.objects.filter(pk=conversation.pk).update(display_name=name, contact_name=name)
+    code, row = _send(site, account, conversation, body, key, "store_compose" if created or not _has_inbound(conversation) else "store_reply")
+    if row is None:
+        return code, None
+    return outcomes.OK, {"ref": conversation.external_id, "new_conversation": created, **_reply_out(row)}
+
+
+def _held_prospect_mobile(site, mobile):
+    """The number when this store already holds it as a prospect (a Membership Pack order's buyer or
+    member mobile, a pack visit's contact mobile, or one of its own stored conversations'), else None.
+    Every query is filtered by the site; the number is never matched against another store's rows."""
+    from apps.pack.models import PackOrder, PackVisit
+    if not PROSPECT_MOBILE_RE.match(mobile or "") or mobile.startswith("+63900"):
+        return None
+    held = (
+        PackOrder.objects.filter(site=site).filter(Q(buyer_mobile=mobile) | Q(member__mobile=mobile)).exists()
+        or PackVisit.objects.filter(site=site, contact_mobile=mobile).exists()
+        or InquiryConversation.objects.filter(site=site, contact_mobile=mobile).exists())
+    return mobile if held else None
+
+
+def compose_prospect(site, account, mobile, text, key):
+    """Start, or continue, the text conversation with a prospect this store already holds by number
+    (the Prospects drawer, which has no member or contact id). Same path, gates and conversation as
+    `compose_contact`: keyed by the number, linked to the verified member when the number is one.
+    Returns (code, dict) as `compose` does."""
+    mobile = _held_prospect_mobile(site, mobile)
+    if mobile is None:
+        return outcomes.NOT_FOUND, None
+    existing = InquiryReply.objects.filter(site=site, idempotency_key=key).select_related("conversation", "message").first()
+    if existing:
+        code, row = _earlier(existing, mobile)
+        if row is None:
+            return code, None
+        return outcomes.OK, {"ref": existing.conversation.external_id, "new_conversation": False, **_reply_out(row)}
+    _refuse_if_blocked(site, mobile)
+    body = _full_text(site, text)
+    member = _member_of(site, mobile)
+    if member is not None and (member.mobile_state != "verified" or member.mobile.startswith("+63900")):
+        member = None
+    conversation, created = _conversation(site, mobile, member)
     code, row = _send(site, account, conversation, body, key, "store_compose" if created or not _has_inbound(conversation) else "store_reply")
     if row is None:
         return code, None
