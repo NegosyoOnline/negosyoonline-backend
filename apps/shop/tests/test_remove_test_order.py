@@ -3,10 +3,12 @@ from io import StringIO
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from apps.operators.models import OperatorAuditEntry
 from apps.shop.models import ProductReview, ShopOrder, ShopOrderEvent, ShopOrderLine, ShopProofSubmission
-from apps.shop.tests.test_product_reviews import ReviewTestCase
+from apps.shop import constants as C
+from apps.shop.tests.base import ShopTestCase
 
 
 def run(site, order, *flags):
@@ -15,15 +17,27 @@ def run(site, order, *flags):
     return out.getvalue()
 
 
-class RemoveTestOrderTests(ReviewTestCase):
+def deliver(order):
+    """What the Subscriber's actions leave behind: paid, shipped, delivered, with its events."""
+    today = timezone.localdate()
+    ShopOrder.objects.filter(pk=order.pk).update(
+        payment_status=C.VERIFIED, verified_at=timezone.now(), shipped_on=today, delivered_on=today
+    )
+    ShopOrderEvent.objects.create(order=order, kind=C.EVENT_DELIVERED, actor_type="subscriber")
+
+
+class RemoveTestOrderTests(ShopTestCase):
     def setUp(self):
         super().setUp()
-        body = self.delivered(receiver_name="TEST Maria")
+        body = self.placed(receiver_name="TEST Maria")
         self.public_id = body["order_id"]
-        self.assertEqual(
-            self.review(self.public_id, view_token=body["view_token"], rating=5, body="Great").status_code, 200
-        )
         self.order = ShopOrder.objects.get(public_id=self.public_id)
+        deliver(self.order)
+        line = self.order.lines.get()
+        ProductReview.objects.create(
+            site=self.site, order=self.order, order_line=line, product_id=line.product_id, rating=5,
+            body="Great", display_name="Maria S.",
+        )
 
     def snapshot(self):
         order = ShopOrder.objects.get(pk=self.order.pk)

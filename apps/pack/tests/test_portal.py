@@ -683,8 +683,6 @@ class SaleGateTests(PortalBase):
         self.assertEqual(response.status_code, 200, response.content)
 
     def test_a_product_order_path_is_not_gated(self):
-        import apps.shop.api as shop_api
         import inspect
-        self.assertNotIn("BUYER_PORTAL_READY", inspect.getsource(shop_api))
         from apps.shop import placement as shop_placement
         self.assertNotIn("BUYER_PORTAL_READY", inspect.getsource(shop_placement))

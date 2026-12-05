@@ -17,11 +17,11 @@ from apps.common.tests.test_tenant_isolation.owner_base import (
 )
 
 NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
-# What the guard expects from the URLconf today (19 + 18 + 2 + 10 + 7 + 13 + 10 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 = 203). The
+# What the guard expects from the URLconf today (21 + 18 + 2 + 1 + 7 + 13 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 = 186). The
 # "sites" count includes the 5 member-recovery routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
-    "sites": 21, "billing": 18, "sante": 2, "catalog": 10, "payments": 7, "pack_owner": 13,
-    "shop_owner": 10, "meta_ads": 4, "inquiries": 45, "member_notices": 6,
+    "sites": 21, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "pack_owner": 13,
+    "meta_ads": 4, "inquiries": 45, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
     "education": 7,
 }
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 205)
+        self.assertEqual(len(OWNER_ROUTES), 186)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -117,8 +117,6 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("GET", "/sites/{site_id}/members/{member_id}/recovery/"),
             ("GET", "/sites/{site_id}/pack/orders/{order_id}/"),
             ("GET", "/sites/{site_id}/pack/orders/{order_id}/proofs/{proof_id}/"),
-            ("GET", "/sites/{site_id}/shop/orders/{order_id}/"),
-            ("GET", "/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/"),
             ("GET", "/sites/{site_id}/training/courses/{course_id}/"),
             ("GET", "/sites/{site_id}/training/courses/{course_id}/watch/"),
             ("GET", "/sites/{site_id}/training/lessons/{lesson_id}/video/"),
@@ -159,12 +157,6 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("POST", "/sites/{site_id}/payment-methods/accounts/{account_id}/"),
             ("POST", "/sites/{site_id}/product-articles/{article_id}/cover/"),
             ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/cancel/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/deliver/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/ship/"),
-            ("POST", "/sites/{site_id}/shop/reviews/{review_id}/hide/"),
-            ("POST", "/sites/{site_id}/shop/reviews/{review_id}/show/"),
             ("POST", "/sites/{site_id}/training/courses/{course_id}/image/"),
             ("POST", "/sites/{site_id}/training/courses/{course_id}/modules/"),
             ("POST", "/sites/{site_id}/training/courses/{course_id}/modules/reorder/"),

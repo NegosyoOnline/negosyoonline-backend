@@ -27,7 +27,6 @@ from django.http import HttpResponse, JsonResponse
 from django.urls import URLPattern, re_path
 from ninja import NinjaAPI, Schema
 
-from apps.catalog.storefront_api import router as catalog_storefront_router
 from apps.common.errors import ApiError, error_body, register_error_handlers
 from apps.domains.storefront_api import router as domains_storefront_router
 from apps.inquiries.api_member_sms import router as member_sms_router
@@ -51,8 +50,6 @@ from apps.media_library.api import router as media_library_router
 from apps.pack.api import router as pack_checkout_router
 from apps.pack.api_portal import router as portal_router
 from apps.sante import pack_api
-from apps.shop.api import router as shop_router
-from apps.shop.api_reviews import router as shop_reviews_router
 from apps.sites import custom_hosts, seal
 from apps.storefront import services
 from apps.storefront.auth import server_only
@@ -117,6 +114,7 @@ class SiteOut(Schema):
     policy_links: list[PolicyLinkOut]
     free_shipping_banner: bool
     meta_pixel_id: str = ""
+    owner_username: str = ""
     custom_host: str = ""
 
 
@@ -171,9 +169,6 @@ def contact(request, body: ContactIn):
 
 api.add_router("", pack_checkout_router)  # the Membership Pack checkout (apps/pack/api.py)
 api.add_router("", pack_api.router)  # the Membership Pack reads (apps/sante/pack_api.py)
-api.add_router("", catalog_storefront_router)  # the catalog reads (apps/catalog/storefront_api.py)
-api.add_router("", shop_router)  # the Santé shop (apps/shop/api.py)
-api.add_router("", shop_reviews_router)  # its product reviews (apps/shop/api_reviews.py)
 api.add_router("", meta_storefront_router)  # the Meta Conversions API events (apps/meta_ads)
 api.add_router("", domains_storefront_router)  # the custom-domain probe (apps/domains/storefront_api.py)
 api.add_router("", inquiries_storefront_router)  # the website chat (apps/inquiries/api_storefront.py)

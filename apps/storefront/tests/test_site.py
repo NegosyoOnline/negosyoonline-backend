@@ -2,13 +2,14 @@
 from apps.accounts.models import Account
 from apps.billing.models import BillingCycle, Subscription, SubscriptionTransition
 from apps.billing.tests.base import make_subscription
+from apps.members.models import Member
 from apps.sites.models import Site, SiteBusinessProfile, SiteCustomHost
-from apps.storefront.tests.base import HOST, NOT_FOUND, SurfaceTestCase
+from apps.storefront.tests.base import HOST, NOT_FOUND, SECRET, SurfaceTestCase
 
 KEYS = {
     "id", "template", "display_name", "accent_color", "facebook_url", "instagram_url",
     "tiktok_url", "business", "distributor", "policy_links", "free_shipping_banner",
-    "meta_pixel_id", "custom_host",
+    "meta_pixel_id", "custom_host", "owner_username",
 }
 BUSINESS_KEYS = {
     "registered_name", "tin", "dti_business_number", "contact_email", "contact_mobile",
@@ -70,8 +71,35 @@ class SiteTests(SurfaceTestCase):
             "distributor": {"name": "Ana Reyes", "mobile": "+639171234567", "has_photo": False},
             "policy_links": [],
             "free_shipping_banner": False,
-            "meta_pixel_id": "", "custom_host": "",
+            "meta_pixel_id": "", "custom_host": "", "owner_username": "",
         })
+
+    def link_owner(self, username):
+        from apps.members import services as members
+
+        member = members.create_member(
+            self.site, full_name="Ana Reyes", mobile="09171234567", email="ana@example.test",
+        )
+        Member.objects.filter(pk=member.pk).update(referral_username=username)
+        Site.objects.filter(pk=self.site.pk).update(owner_member=member)
+        return member
+
+    def test_the_linked_owners_username_is_answered(self):
+        self.link_owner("evgeronilla")
+        self.assertEqual(self.answer()["owner_username"], "evgeronilla")
+
+    def test_no_link_or_a_blank_username_answers_empty(self):
+        self.assertEqual(self.answer()["owner_username"], "")
+        self.link_owner("")
+        self.assertEqual(self.answer()["owner_username"], "")
+
+    def test_a_visiting_ref_never_changes_it(self):
+        self.link_owner("evgeronilla")
+        response = self.client.get(
+            "/storefront/v1/site/?ref=someoneelse", {"host": HOST}, secure=True,
+            HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="203.0.113.7",
+        )
+        self.assertEqual(response.json()["owner_username"], "evgeronilla")
 
     def test_an_empty_site_answers_the_same_keys_with_empty_values(self):
         body = self.answer()
