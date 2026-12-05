@@ -172,7 +172,8 @@ class OrderContactUpdateTests(OwnerOrdersCase):
         self.assert_saved(self.dash_contact(new_mobile="09171234567", new_email=""), "subscriber", "ana@example.test",
                           mobile="+639171234567")
         self.assertEqual(self.member.email, self.old_email)
-        Member.objects.filter(pk=self.member.pk).update(mobile=self.old_mobile)
+
+    def test_a_blank_mobile_keeps_the_existing_mobile(self):
         self.assert_saved(self.dash_contact(new_email="only@buyer.test", new_mobile="  "), "subscriber", "ana@example.test",
                           email="only@buyer.test")
         self.assertEqual(self.member.mobile, self.old_mobile)
