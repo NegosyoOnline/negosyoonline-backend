@@ -179,7 +179,7 @@ class MemberSalesTests(OwnerOrdersCase):
                                            "receiver_name": "Rey Receiver", "receiver_mobile": "09171234567"})
         self.assertEqual(data["member"]["mobile"], order.member.mobile)  # unmasked
         self.assertNotIn("*", data["member"]["mobile"])
-        self.assertEqual(set(data) - {"member", "address"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention", "state_version", "missing_address"})
+        self.assertEqual(set(data) - {"member", "address"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention", "state_version", "missing_address", "contact_update_allowed"})
         self.assertFalse(FORBIDDEN & set(keys(data)))
         text = str(data)
         for secret in ("1990", "LBC123456", "REF123"):

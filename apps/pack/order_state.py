@@ -35,6 +35,13 @@ def registration_pending(order):
     ).exists()
 
 
+def contact_update_allowed(order):
+    """ORDERS-LOCAL-FEEDBACK-6 rule 5: the buyer's contact Update closes once the order is shipped (shipped, delivered
+    or returned; a delivery or return implies a recorded shipment, and returned_at is checked on its own too)."""
+    return (order.shipment_recorded_at is None and order.delivery_confirmed_at is None
+            and order.returned_at is None)
+
+
 def can_book(order):
     return (order.payment_status == C.VERIFIED and order.shipment_recorded_at is None
             and order.returned_at is None and not registration_pending(order) and has_delivery_details(order))

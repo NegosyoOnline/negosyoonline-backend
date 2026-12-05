@@ -13,7 +13,7 @@ negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
     POST .../pack/orders/{order_id}/contact/           {new_email?, new_mobile?} (at least one)  (the store side updates the order member's
                                                        email and mobile so they can sign in; 200 {email, mobile, email_state, mobile_state,
                                                        saved_message}; 422 nothing_to_change | same_contact | invalid fields; 409
-                                                       contact_in_use | member_closed; 404 order with no member; see members/recovery.py)
+                                                       contact_in_use | member_closed | order_shipped (shipped, delivered or returned); 404 order with no member; see members/recovery.py)
     POST .../pack/orders/{order_id}/address/           {state_version, receiver_name, receiver_mobile, line, province, city,
                                                        barangay, landmark, postal_code?, zip?}  (shipping details for a buyer who
                                                        gave none; 200 = the order detail; 409 stale | address_on_file |
@@ -220,13 +220,15 @@ def _member_contact(order):
         return None
     return {"name": m.full_name, "email": m.email, "mobile": m.mobile, "email_state": m.email_state,
             "mobile_state": m.mobile_state,
-            "has_signed_in": m.first_signed_in_at is not None}
+            "has_signed_in": m.first_signed_in_at is not None,
+            "can_update": order_state.contact_update_allowed(order)}
 
 
 def detail(order):
     return {
         **row(order), "price_centavos": order.price_centavos, "currency": order.currency,
         "contact_mobile": order.contact_mobile,  # the buyer's full mobile, detail only (ORDERS-DIST-FULL-DETAILS); the list row keeps mobile_masked
+        "contact_update_allowed": order_state.contact_update_allowed(order),  # false once shipped, delivered or returned (ORDERS-LOCAL-FEEDBACK-6)
         "member_contact": _member_contact(order),  # the member's full email and mobile now (ORDERS-LOCAL-FEEDBACK-5), None before a member exists
         "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),

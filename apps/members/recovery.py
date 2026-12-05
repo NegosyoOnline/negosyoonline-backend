@@ -129,6 +129,10 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
     caller found `order` under its own visibility rule; 404 when the order has no member."""
     if order.member_id is None:
         raise ApiError("not_found", "Not found.", status=404)
+    from apps.pack import constants as PC, order_state
+
+    if not order_state.contact_update_allowed(order):
+        raise ApiError("order_shipped", PC.MSG_CONTACT_SHIPPED, status=409)
     hit(UPDATE_LIMIT[0], f"{actor_type}:{actor_ref}", limit=UPDATE_LIMIT[1], window=UPDATE_LIMIT[2])
     result = update_contact(site, order.member_id, new_mobile=new_mobile, new_email=new_email, actor_type=actor_type,
                             actor_ref=actor_ref, actor_label=actor_label, ip=ip)

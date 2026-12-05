@@ -21,7 +21,7 @@ token travels in the body):
     POST /storefront/v1/member/sales/{order_id}/contact/   {new_email?, new_mobile?} (at least one; ORDERS-LOCAL-FEEDBACK-5: the
         credited member helps their new member sign in by setting the member's email and/or mobile; same who-can as the
         address route). 200 {email, mobile, email_state, mobile_state, saved_message}; 422 `nothing_to_change` |
-        `same_contact` | invalid {fields}; 409 `contact_in_use` | `member_closed`; 404 as above. The new value is pending
+        `same_contact` | invalid {fields}; 409 `contact_in_use` | `member_closed` | `order_shipped` (shipped, delivered or returned; the detail carries `contact_update_allowed`); 404 as above. The new value is pending
         until verified at the member's next sign-in; the member's sessions end and a 24-hour hold starts.
 
 row = {id, number, placed_at, member_name, package, total (integer centavos), status, needs_attention, state_version,
@@ -175,7 +175,7 @@ def _detail(order):
     buyer = order.member
     stored = order.delivery_address if isinstance(order.delivery_address, dict) else {}
     return {
-        **_row(order), "member": {k: (read(buyer) if buyer else "") for k, read in MEMBER_FIELDS.items()},
+        **_row(order), "contact_update_allowed": order_state.contact_update_allowed(order), "member": {k: (read(buyer) if buyer else "") for k, read in MEMBER_FIELDS.items()},
         "address": {k: str(stored.get(k) or "") for k in ADDRESS_FIELDS},
     }
 

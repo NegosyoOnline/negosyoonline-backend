@@ -164,6 +164,7 @@ COURIERS = [
 ]
 COURIER_LABELS = dict(COURIERS)
 NOT_SHIPPED, SHIPPED, DELIVERED, RETURNED = "not_shipped", "shipped", "delivered", "returned"
+MSG_CONTACT_SHIPPED = "This order has shipped, so the buyer's details can no longer be updated."
 MSG_NOT_SHIPPABLE = "Shipping opens after the payment is verified."
 MSG_REGISTRATION_PENDING = "Register the member before booking the courier."
 MSG_MISSING_ADDRESS = "The buyer hasn't given a delivery address yet."

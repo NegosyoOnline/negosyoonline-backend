@@ -174,7 +174,7 @@ class OrderContactUpdateTests(OwnerOrdersCase):
                        self.o(f"pack/orders/{self.order.public_id}/").json()):
             self.assertEqual(detail["member_contact"], {
                 "name": self.member.full_name, "email": self.old_email, "mobile": self.old_mobile,
-                "email_state": "verified", "mobile_state": "verified", "has_signed_in": False})
+                "email_state": "verified", "mobile_state": "verified", "has_signed_in": False, "can_update": True})
         data = {"host": HOST, "token": self.buyer_token}
         res = self.client.post(f"{SALES}{self.order.public_id}/", data, content_type="application/json", secure=True,
                                HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
@@ -184,3 +184,62 @@ class OrderContactUpdateTests(OwnerOrdersCase):
         self.dash_contact(new_email="after@buyer.test")
         after = self.get(f"/v1/sites/{self.site_id}/pack/orders/{self.order.public_id}/").json()["member_contact"]
         self.assertEqual((after["email"], after["email_state"]), ("after@buyer.test", "pending"))
+
+
+@override_settings(PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True, MEMBERS_ENABLED=True, STOREFRONT_ENABLED=True,
+                   STOREFRONT_SERVER_SECRET=SECRET)
+class ContactUpdateClosedOnceShippedTests(OwnerOrdersCase):
+    """ORDERS-LOCAL-FEEDBACK-6 rule 5: no contact update once the order is shipped, delivered or returned."""
+
+    dash_contact, app, sales, credit, err = (OrderContactUpdateTests.dash_contact, OrderContactUpdateTests.app,
+                                             OrderContactUpdateTests.sales, OrderContactUpdateTests.credit,
+                                             OrderContactUpdateTests.err)
+
+    def setUp(self):
+        super().setUp()
+        self.order, _ = make_order(self.site, status=PC.VERIFIED)
+
+    def make(self, state):
+        from django.utils import timezone
+        order, _ = make_order(self.site, status=PC.VERIFIED, shipped=state != "ready", delivered=state == "delivered")
+        if state == "returned":
+            PackOrder.objects.filter(pk=order.pk).update(returned_at=timezone.now())
+        self.credit(self.buyer, order)
+        return order
+
+    def test_refused_on_every_surface_for_shipped_delivered_and_returned(self):
+        for state in ("shipped", "delivered", "returned"):
+            order = self.make(state)
+            m = order.member
+            old = (m.email, m.mobile)
+            with self.subTest(state=state):
+                for res in (self.dash_contact(order, new_email="late@buyer.test"),
+                            self.app(order, new_email="late@buyer.test"),
+                            self.sales(order, new_email="late@buyer.test")):
+                    error = self.err(res, 409, "order_shipped")
+                    self.assertEqual(error["message"],
+                                     "This order has shipped, so the buyer's details can no longer be updated.")
+                m.refresh_from_db()
+                self.assertEqual((m.email, m.mobile), old)
+        self.assertFalse(MemberContactAudit.objects.exists())
+
+    def test_allowed_before_shipping_and_the_flag_says_so(self):
+        order = self.make("ready")
+        detail = self.get(f"/v1/sites/{self.site_id}/pack/orders/{order.public_id}/").json()
+        self.assertIs(detail["contact_update_allowed"], True)
+        self.assertIs(detail["member_contact"]["can_update"], True)
+        self.assertEqual(self.dash_contact(order, new_email="ok@buyer.test").status_code, 200)
+
+    def test_the_flag_is_false_in_the_owner_and_member_details_once_shipped(self):
+        for state, flag in (("ready", True), ("shipped", False), ("delivered", False), ("returned", False)):
+            order = self.make(state)
+            with self.subTest(state=state):
+                dash = self.get(f"/v1/sites/{self.site_id}/pack/orders/{order.public_id}/").json()
+                app = self.o(f"pack/orders/{order.public_id}/").json()
+                for d in (dash, app):
+                    self.assertIs(d["contact_update_allowed"], flag)
+                    self.assertIs(d["member_contact"]["can_update"], flag)
+                data = {"host": HOST, "token": self.buyer_token}
+                sales = self.client.post(f"{SALES}{order.public_id}/", data, content_type="application/json", secure=True,
+                                         HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200").json()
+                self.assertIs(sales["contact_update_allowed"], flag)
