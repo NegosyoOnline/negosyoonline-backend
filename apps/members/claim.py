@@ -97,7 +97,9 @@ def verify(site, *, binding_raw, code, ip=None):
     if invite is None:
         raise otp.error("expired")  # claimed since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
-    return {"ticket": ticket, "full_name": invite.full_name, "email": invite.email}
+    existing = Member.objects.filter(site=site, mobile=ch.target).first()
+    return {"ticket": ticket, "full_name": invite.full_name, "email": invite.email,
+            "username": referral.prefill(site, existing, invite)}
 
 
 def _refused():
@@ -115,8 +117,9 @@ def _open_ticket(site, ticket, binding_raw):
     return pk
 
 
-def finish(site, *, ticket, full_name, email, binding_raw, ip=None):
-    """(member, raw session token) or ApiError. Never says which of the mobile or the email was the problem."""
+def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
+    """(member, raw session token) or ApiError (400 invalid_request fields.username for a missing, badly formed or taken
+    username). Never says which of the mobile or the email was the problem."""
     otp.throttle_verify(ip)
     pk = _open_ticket(site, ticket, binding_raw)
     name = (full_name or "").strip()
@@ -152,7 +155,9 @@ def finish(site, *, ticket, full_name, email, binding_raw, ip=None):
                 member.save(update_fields=["membership_type", "updated_at"])
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
-            referral.ensure_username(member, log_conflict=True)  # the invite's username is the referral link handle (z8uq9mnumq)
+            # The username is final here (USERNAME-FINAL-AT-ONBOARDING): the member's own choice, prefilled from the
+            # invite; the invite's username is left as imported.
+            referral.confirm(site, member, username, via="claim", invite=invite)
             _, raw = sessions.create_session(site, member, ip=ip, now=now)
             from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the new distributor joins their group
 

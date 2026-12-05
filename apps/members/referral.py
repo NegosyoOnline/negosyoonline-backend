@@ -20,6 +20,7 @@ import logging
 import unicodedata
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from apps.members.models import DistributorInvite, Member
 
@@ -38,6 +39,76 @@ def clean(username):
 
 def has_control_chars(value):
     return any(unicodedata.category(ch) == "Cc" for ch in value)
+
+
+def _refusal(message, field="referral_username"):
+    from apps.common.errors import ApiError
+
+    return ApiError("invalid_request", "Some values are missing or invalid.", fields={field: [message]})
+
+
+def valid_name(raw):
+    """The trimmed username when it is 1-80 characters without control characters, else ""."""
+    name = (raw or "").strip() if isinstance(raw, str) else ""
+    return name if name and len(name) <= USERNAME_MAX and not has_control_chars(name) else ""
+
+
+def check_free(site, raw, *, member=None, invite=None, field="referral_username"):
+    """The cleaned username, or ApiError 400 invalid_request on `field`: format, or taken by another member or by
+    another person's invite. The member's own handle and invite (and `invite`, the one being claimed) never count."""
+    name = valid_name(raw)
+    if not name:
+        raise _refusal(f"Enter a username of 1 to {USERNAME_MAX} characters.", field)
+    if _taken(site.pk, name, member, invite):
+        raise _refusal(TAKEN, field)
+    return name
+
+
+def prefill(site, member, invite):
+    """The username the claim step offers: the member's existing handle, else the invite's, but only when it is a
+    valid name nobody else holds; otherwise "" (never an error)."""
+    name = valid_name(member.referral_username if member is not None and member.referral_username else invite.username)
+    return name if name and not _taken(site.pk, name, member, invite) else ""
+
+
+def is_legacy(member):
+    """A Legacy distributor: the claimed member of one of the site's distributor invites."""
+    return DistributorInvite.objects.filter(
+        site=member.site_id, claimed_member=member, claimed_at__isnull=False).exists()
+
+
+def username_step(member):
+    return member.username_confirmed_at is None and is_legacy(member)
+
+
+def confirm(site, member, raw, *, via, invite=None):
+    """Set the handle and stamp username_confirmed_at (the claim finish, or the confirm route). The caller holds the
+    member row. Audits ids and `via` only, never the username."""
+    from apps.operators import audit
+
+    name = check_free(site, raw, member=member, invite=invite, field="username")
+    try:
+        with transaction.atomic():
+            member.referral_username, member.username_confirmed_at = name, timezone.now()
+            member.save(update_fields=["referral_username", "username_confirmed_at", "updated_at"])
+    except IntegrityError:
+        raise _refusal(TAKEN, "username") from None
+    audit.record(None, "members_referral_username_changed", target_type="member", target_id=member.public_id,
+                 detail={"site": site.public_id, "via": via})
+    return member
+
+
+def confirm_own(site, member_pk, raw):
+    """POST members/me/username/confirm: once, for a Legacy member whose username is not confirmed yet."""
+    from apps.common.errors import ApiError
+
+    with transaction.atomic():
+        row = Member.objects.select_for_update().filter(pk=member_pk, site=site).first()
+        if row is None or not row.full_name:
+            raise ApiError("not_found", "Not found.", status=404)
+        if not username_step(row):
+            raise ApiError("username_locked", LOCKED, status=403)
+        return confirm(site, row, raw, via="confirm")
 
 
 def _change_username(site, member_pk, raw, *, only_blank):
@@ -80,7 +151,7 @@ def set_username(site, member, raw):
     row, changed = _change_username(site, member.pk, raw, only_blank=True)
     if changed:
         audit.record(None, "members_referral_username_changed", target_type="member", target_id=row.public_id,
-                     detail={"site": site.public_id})
+                     detail={"site": site.public_id, "via": "account"})
     return row
 
 
@@ -94,8 +165,8 @@ def owner_set_username(site, member_public_id, raw):
 
     row, changed = _change_username(site, member.pk, raw, only_blank=False)
     if changed:
-        audit.record(None, "members_referral_username_changed_by_owner", target_type="member",
-                     target_id=row.public_id, detail={"site": site.public_id})
+        audit.record(None, "members_referral_username_changed", target_type="member",
+                     target_id=row.public_id, detail={"site": site.public_id, "via": "owner"})
     return row
 
 
@@ -118,13 +189,16 @@ def is_self(referrer, *, member=None, mobile=""):
     return bool(mobile) and mobile == referrer.mobile
 
 
-def _taken(site, username, member):
+def _taken(site, username, member, invite=None):
     """Another member holds this username, or a distributor invite of the site names it (its holder
-    will claim it, or already did)."""
-    if Member.objects.filter(site=site, referral_username__iexact=username).exclude(pk=member.pk).exists():
-        return True
-    return DistributorInvite.objects.filter(site=site, username__iexact=username).exclude(
-        claimed_member=member).exists()
+    will claim it, or already did). `member` (may be None) and `invite` are the asker's own and never count."""
+    members = Member.objects.filter(site=site, referral_username__iexact=username)
+    invites = DistributorInvite.objects.filter(site=site, username__iexact=username)
+    if member is not None:
+        members, invites = members.exclude(pk=member.pk), invites.exclude(claimed_member=member)
+    if invite is not None:
+        invites = invites.exclude(pk=invite.pk)
+    return members.exists() or invites.exists()
 
 
 def _store(member, username):

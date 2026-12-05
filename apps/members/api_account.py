@@ -77,6 +77,30 @@ def save_username(request, body: UsernameIn):
     return {"referral_username": member.referral_username}
 
 
+class UsernameConfirmIn(AccountIn):
+    username: str = ""
+
+
+class UsernameConfirmOut(Schema):
+    username: str
+
+
+@router.post("/me/username/confirm/", response=UsernameConfirmOut)
+def confirm_username(request, body: UsernameConfirmIn):
+    """The Legacy distributor's one confirmation of their username after a claim made before the claim asked for it
+    (`username_step` true on /me/). Sets the handle and stamps username_confirmed_at. 400 invalid_request with
+    fields.username when blank, malformed or taken; 403 username_locked ("To change your username, contact your
+    store owner.") once confirmed, and for a member who is not a Legacy distributor."""
+    from apps.common import throttle
+    from apps.members import referral
+
+    site = _site(body.host)
+    member = _session(site, body.token).member
+    throttle.hit("member-username", member.pk, limit=30, window=3600)
+    member = referral.confirm_own(site, member.pk, body.username)
+    return {"username": member.referral_username}
+
+
 @router.post("/account/avatar/", response=AvatarOut)
 def save_avatar(request, body: Form[AccountIn], image: File[UploadedFile] = None):
     """Multipart: `host`, `token`, `visitor_ip` and the file `image` (JPEG, PNG or WebP, at most 5 MB).

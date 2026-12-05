@@ -24,7 +24,7 @@ from ninja import Router, Schema
 from apps.common.errors import ApiError
 from django.conf import settings
 
-from apps.members import claim, owner_link, promo, services, sessions, signin, types
+from apps.members import claim, owner_link, promo, referral, services, sessions, signin, types
 from apps.storefront.services import served_sante_site
 
 router = Router()
@@ -56,6 +56,7 @@ class MemberOut(Schema):
     membership_type: str
     rank: str | None = None
     sante_ref_code: str = ""
+    username_step: bool = False
     capabilities: dict
 
 
@@ -77,6 +78,7 @@ def _member_out(member):
         "membership_type": member.membership_type,
         "rank": services.distributor_rank(member),
         "sante_ref_code": member.sante_ref_code,
+        "username_step": referral.username_step(member),
         "capabilities": capabilities(member),
     }
 
@@ -229,6 +231,7 @@ class ClaimVerifyOut(Schema):
     ticket: str
     full_name: str
     email: str
+    username: str = ""  # the prefill for the finish step: "" when none is usable
 
 
 @router.post("/claim/verify/", response=ClaimVerifyOut)
@@ -244,13 +247,14 @@ class ClaimFinishIn(Schema):
     ticket: str = ""
     full_name: str = ""
     email: str = ""
+    username: str = ""  # required: 400 invalid_request fields.username when blank, malformed or taken
 
 
 @router.post("/claim/finish/", response=VerifyOut)
 def claim_finish(request, body: ClaimFinishIn):
     site, binding = _claim_site(body.host), _binding(body.binding)
     member, token = claim.finish(site, ticket=body.ticket, full_name=body.full_name, email=body.email,
-                                 binding_raw=binding, ip=_ip(body.visitor_ip))
+                                 username=body.username, binding_raw=binding, ip=_ip(body.visitor_ip))
     return {"token": token, "member": _member_out(member)}
 
 

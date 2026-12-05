@@ -86,6 +86,8 @@ class Member(models.Model):
     # The member's own Santé referral code (the random alphanumeric Santé issues, e.g. MjE5Njc0), asked for in
     # Settings; the "Order on Santé Official Website" button appends it as ref=. "" = not added.
     sante_ref_code = models.CharField(max_length=64, blank=True, default="", db_default="")
+    # When a Legacy distributor confirmed their username (claim finish or the post-claim confirm step); null until then.
+    username_confirmed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
