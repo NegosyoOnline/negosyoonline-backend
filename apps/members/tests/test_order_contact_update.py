@@ -4,6 +4,7 @@ credited to (sales route)."""
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.members import contacts, recovery, sessions
 from apps.members.models import Member, MemberContactAudit, MemberSecurityHold
@@ -266,3 +267,43 @@ class ContactUpdateClosedOnceShippedTests(OwnerOrdersCase):
                 sales = self.client.post(f"{SALES}{order.public_id}/", data, content_type="application/json", secure=True,
                                          HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200").json()
                 self.assertIs(sales["contact_update_allowed"], flag)
+
+    # --- ORDERS-OPEN-ANSWERS (4), Coach Ed 2026-12-06: the referrer updates only a member who never signed in ---
+    def mark_signed_in(self, member):
+        Member.objects.filter(pk=member.pk).update(first_signed_in_at=timezone.now())
+
+    def sales_detail(self, order):
+        data = {"host": HOST, "token": self.buyer_token}
+        return self.client.post(f"{SALES}{order.public_id}/", data, content_type="application/json", secure=True,
+                                HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200").json()
+
+    def test_referrer_is_refused_for_a_signed_in_member_with_no_change_and_no_tally(self):
+        order = self.make("ready")
+        m = order.member
+        self.mark_signed_in(m)
+        old = (m.email, m.mobile)
+        old_limit = recovery.UPDATE_LIMIT
+        recovery.UPDATE_LIMIT = ("members-contact-update", 1, 86400)
+        self.addCleanup(setattr, recovery, "UPDATE_LIMIT", old_limit)
+        cache.clear()
+        for _ in range(3):  # a refused attempt is never counted, so it never turns into a 429
+            self.err(self.sales(order, new_email="late@buyer.test"), 409, "member_signed_in")
+        m.refresh_from_db()
+        self.assertEqual((m.email, m.mobile), old)
+        self.assertFalse(MemberContactAudit.objects.exists())
+        other = self.make("ready")  # the one allowed update of this actor is still unspent
+        self.assertEqual(self.sales(other, new_email="ok@buyer.test").status_code, 200)
+
+    def test_referrer_flag_is_false_for_a_signed_in_member_and_true_for_a_never_signed_in_one(self):
+        order = self.make("ready")
+        self.assertIs(self.sales_detail(order)["contact_update_allowed"], True)
+        self.mark_signed_in(order.member)
+        self.assertIs(self.sales_detail(order)["contact_update_allowed"], False)
+
+    def test_owner_may_still_update_a_signed_in_member(self):
+        order = self.make("ready")
+        self.mark_signed_in(order.member)
+        for res in (self.dash_contact(order, new_email="own1@buyer.test"), self.app(order, new_email="own2@buyer.test")):
+            self.assertEqual(res.status_code, 200, res.content)
+        detail = self.get(f"/v1/sites/{self.site_id}/pack/orders/{order.public_id}/").json()
+        self.assertIs(detail["contact_update_allowed"], True)

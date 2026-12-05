@@ -124,16 +124,26 @@ def contact_update_out(member, hold):
             "mobile_state": member.mobile_state, "saved_message": saved_message(hold, member)}
 
 
-def update_order_member_contact(site, order, *, new_mobile, new_email, actor_type, actor_ref, actor_label, ip=None):
+def member_has_signed_in(member_id):
+    return Member.objects.filter(pk=member_id, first_signed_in_at__isnull=False).exists()
+
+
+def update_order_member_contact(site, order, *, new_mobile, new_email, actor_type, actor_ref, actor_label, ip=None,
+                                only_never_signed_in=False):
     """The store side (owner, or the distributor / referring member the order is credited to) sets the order's
     member's email and/or mobile so the new member can sign in (ClickUp z8uq9mq7zv, ORDERS-LOCAL-FEEDBACK-5). The
-    caller found `order` under its own visibility rule; 404 when the order has no member."""
+    caller found `order` under its own visibility rule; 404 when the order has no member. `only_never_signed_in`
+    (the member-sales route, Coach Ed ORDERS-OPEN-ANSWERS (4), 2026-12-06): a member who has signed in is refused
+    with 409 `member_signed_in`, before the rate-limit check, so a refused attempt counts for nothing."""
     if order.member_id is None:
         raise ApiError("not_found", "Not found.", status=404)
     from apps.pack import constants as PC, order_state
 
     if not order_state.contact_update_allowed(order):
         raise ApiError("order_shipped", PC.MSG_CONTACT_SHIPPED, status=409)
+    if only_never_signed_in and member_has_signed_in(order.member_id):
+        raise ApiError("member_signed_in", "This member has already signed in, so only they can change their sign-in details.",
+                       status=409)
     actor_key = f"{actor_type}:{actor_ref}"
     throttle.check(UPDATE_LIMIT[0], actor_key, limit=UPDATE_LIMIT[1])  # only successful updates count
     result = update_contact(site, order.member_id, new_mobile=new_mobile, new_email=new_email, actor_type=actor_type,
