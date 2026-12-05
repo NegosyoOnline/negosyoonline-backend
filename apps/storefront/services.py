@@ -43,6 +43,16 @@ def store_contact_email(site, profile):
     return site.contact_email or (profile.privacy_contact_email if profile else "")
 
 
+def owner_username(site):
+    """The linked store owner's public username (the Shop link on the home goes to
+    partner.mysante.com/<it>), or "" with no owner link, an erased owner or a blank username. Never a
+    visiting distributor's, and no other owner field."""
+    from apps.members import owner_link
+
+    owner = owner_link.owner_of(site)
+    return (owner.referral_username or "").strip() if owner is not None else ""
+
+
 def site_chrome(site):
     """The parts every Santé page of this site shows: the store, its registration card and
     its distributor card. Never the owner's email or any other account field."""
@@ -71,6 +81,7 @@ def site_chrome(site):
         "policy_links": policies.links(site),  # live pages only, none while the pack is off
         "free_shipping_banner": False,  # on only once the shipping setting exists
         "meta_pixel_id": meta_ads.pixel_id_for(site),  # "" unless Meta events are on and the site set one
+        "owner_username": owner_username(site),
     }
 
 

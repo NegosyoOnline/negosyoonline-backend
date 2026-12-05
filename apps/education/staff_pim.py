@@ -184,7 +184,7 @@ def _save(kind, row, body, user):
     creating = row is None
     if creating:
         extra = {"catalog": catalog()} if hasattr(kind.model, "catalog") else {}
-        row = kind.model(created_by=user, updated_by=user, **attrs, **fks, **extra)
+        row = kind.model(created_by=editorial.by(user), updated_by=editorial.by(user), **attrs, **fks, **extra)
         row.save()
         changed = True
     else:
@@ -223,6 +223,10 @@ def _write(kind, row_id, body, user):
 # routing ------------------------------------------------------------------------------------
 
 def _me(user):
+    if isinstance(user, editorial.OwnerActor):
+        account = user.account
+        return {"id": account.pk, "name": getattr(account, "name", "") or account.email, "email": account.email or None,
+                "is_staff": False, "role": "store_owner"}
     return {"id": user.pk, "name": user.get_username(), "email": user.email or None, "is_staff": True}
 
 
@@ -295,13 +299,26 @@ def _route(request, user, parts):
     raise _not_allowed()
 
 
-def handle(request, user, rest):
-    """One call under /staff/v1/pim/. `user` is the staff user of a session that passed both steps."""
+def serve(request, actor, rest, audit=None):
+    """One call, for either actor: an HQ staff User (handle, below) or the catalog-owner
+    editorial.OwnerActor (apps/education/api_owner_pim.py). `audit(request, parts, answer)` runs
+    after a successful write."""
     try:
-        editorial.require_staff(user)
-        answer, status = _route(request, user, [p for p in rest.split("/") if p])
+        editorial.require_staff(actor)
+        parts = [p for p in rest.split("/") if p]
+        if audit is not None and request.method not in ("GET", "HEAD"):
+            with transaction.atomic():  # the owner's write and its audit row stand or fall together
+                answer, status = _route(request, actor, parts)
+                audit(request, parts, answer)
+        else:
+            answer, status = _route(request, actor, parts)
         return answer if hasattr(answer, "status_code") else _respond(answer, status)
     except ApiError as refusal:
         return _error(refusal)
     except IntegrityError:
         return _error(ApiError("conflict", "That conflicts with an existing record.", status=409))
+
+
+def handle(request, user, rest):
+    """One call under /staff/v1/pim/. `user` is the staff user of a session that passed both steps."""
+    return serve(request, user, rest)

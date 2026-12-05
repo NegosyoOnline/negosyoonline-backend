@@ -1,20 +1,21 @@
 """Helpers shared by the shop tests: a Santé site with a payment account and two products, buyers
 (guest, member, member with benefits), and calls as the storefronts server."""
-import json
 from decimal import Decimal
+from types import SimpleNamespace
 
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.common.errors import ApiError
 from apps.billing.tests.base import make_subscription
 from apps.catalog.models import CatalogProduct
 from apps.catalog.tests.base import make_product
 from apps.members import services as members, sessions
 from apps.pack.models import PackOrder
 from apps.payments.tests.base import PNG, make_payment_account, stored_files, use_local_private_store
-from apps.shop import constants as C
+from apps.shop import placement, quote as shop_quote
 from apps.storefront.tests.base import HOST, SECRET, SurfaceTestCase
 
 BASE = "/storefront/v1/"
@@ -96,9 +97,6 @@ class ShopTestCase(SurfaceTestCase):
             BASE + path, body, content_type="application/json", secure=True, **self.headers(secret)
         )
 
-    def quote(self, lines, **fields):
-        return self.post("shop/quote/", lines=lines, **fields)
-
     def cart(self, a=1, b=0):
         lines = []
         if a:
@@ -107,36 +105,46 @@ class ShopTestCase(SurfaceTestCase):
             lines.append({"id": self.b.public_id, "qty": b})
         return lines
 
-    def order_fields(self, lines, *, member_token=None, ship_mode=None, address=MANILA_ADDRESS, **fields):
-        """The multipart fields of an order, with the fingerprint of its own quote. `fields`
-        override any of them (a value of None drops the field)."""
+    def placed(self, lines=None, **fields):
+        """Place an order through the placement service (the buyer route was unmounted in ROPD BE-1)
+        and run its after-commit emails. Returns the answer's old shape."""
+        placed = self._place(lines or self.cart(), **fields)
+        return {
+            "order_id": placed.order.public_id, "order_number": placed.order.order_number,
+            "view_token": placed.view_token, "replay": placed.replay,
+        }
+
+    def place(self, lines, **fields):
+        """Like placed(), but a refusal answers a response-like object with its status."""
+        try:
+            self._place(lines, **fields)
+        except ApiError as exc:
+            return SimpleNamespace(status_code=exc.status)
+        return SimpleNamespace(status_code=200)
+
+    def _place(self, lines, *, member_token="", ship_mode="", address=MANILA_ADDRESS, **fields):
         asked = {"member_token": member_token, "ship_mode": ship_mode, "address": address}
-        body = self.quote(lines, **{k: v for k, v in asked.items() if v})
-        fingerprint = body.json().get("fingerprint", "") if body.status_code == 200 else ""
+        priced = shop_quote.quote(self.site, lines, **asked)
         self.key += 1
         data = {
-            "lines": json.dumps(lines), "fingerprint": fingerprint, "submit_key": f"key-{self.key}",
             "account_id": self.account.public_id, "reference_number": "REF123", "amount_sent": "100.00",
-            "receiver_name": "Maria Santos", "receiver_mobile": "09171234567",
-            "contact_email": "buyer@example.test", "member_token": member_token, "ship_mode": ship_mode,
-            "address": json.dumps(address) if address else None,
         }
-        data.update(fields)
-        return {k: v for k, v in data.items() if v is not None}
-
-    def place(self, lines, *, host=HOST, secret=SECRET, content=PNG, name="proof.png",
-              declared="image/png", **fields):
-        data = {"host": host, "visitor_ip": VISITOR, **self.order_fields(lines, **fields)}
-        if content is not None:
-            data["proof"] = SimpleUploadedFile(name, content, content_type=declared)
-        return self.client.post(BASE + "shop/orders/", data, secure=True, **self.headers(secret))
-
-    def placed(self, lines=None, **fields):
-        """Place an order and run its after-commit emails. Returns the response body."""
+        receiver = {
+            "receiver_name": "Maria Santos", "receiver_mobile": "09171234567", "contact_email": "buyer@example.test",
+        }
+        for name in list(fields):
+            if name in data:
+                data[name] = fields.pop(name)
+            elif name in receiver:
+                receiver[name] = fields.pop(name)
+        args = {
+            "lines": lines, "fingerprint": priced["fingerprint"], "submit_key": f"key-{self.key}", **asked,
+            "receiver": receiver, "data": data,
+            "upload": SimpleUploadedFile("proof.png", PNG, content_type="image/png"),
+        }
+        args.update(fields)
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.place(lines or self.cart(), **fields)
-        self.assertEqual(response.status_code, 200, response.content)
-        return response.json()
+            return placement.place(self.site, **args)
 
     def proof_files(self):
         return [k for k in stored_files(self.directory) if k.startswith("sante/shop-proofs/")]

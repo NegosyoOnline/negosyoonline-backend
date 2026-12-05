@@ -29,8 +29,32 @@ def _invalid(message):
     return ApiError("invalid_request", message, fields={"content": [message]})
 
 
+class OwnerActor:
+    """The Santé catalog owner acting through the dashboard (PIC-EDITOR-INSIDE-DASH): the Account
+    and its own catalog-owner Site. It is not an operators.User, so every `*_by` column stays null
+    for its actions; its writes are audited as AccountAuditEvent "pic.<action>" by the caller."""
+
+    is_active = True
+    is_staff = False
+
+    def __init__(self, account, site):
+        self.account, self.site = account, site
+
+
+def by(actor):
+    """What goes into a `*_by` staff column: the HQ User itself, null for the owner."""
+    return None if isinstance(actor, OwnerActor) else actor
+
+
 def require_staff(user):
-    """ONE-STAFF: any active HQ staff user. Never a Site owner or a member."""
+    """ONE-STAFF: any active HQ staff user, or the catalog-owner Account on its own site.
+    Never any other Site owner or a member."""
+    if isinstance(user, OwnerActor):
+        from apps.sante.services import is_catalog_writer  # lazy: sante imports education
+
+        if is_catalog_writer(user.site):
+            return
+        raise _forbidden()
     if user is None or not getattr(user, "is_active", False) or not getattr(user, "is_staff", False):
         raise _forbidden()
 
@@ -128,7 +152,7 @@ def _product_topic(row):
             "claims_to_avoid": row.claims_to_avoid or [], "featured": row.featured, "order": row.order,
             "publication_ids": list(row.publications.values_list("pk", flat=True)),
             "ingredient_ids": list(row.ingredients.values_list("pk", flat=True)),
-            "reviewed": row.reviewed_by_id is not None}
+            "reviewed": row.reviewed_at is not None}
 
 
 def _research_link(row):
@@ -200,7 +224,7 @@ def mark_edited(row, user):
     if row.status == m.PIC_ARCHIVED:
         raise _wrong_state(row, "restored first")
     row.status = m.PIC_DRAFT
-    row.updated_by = user
+    row.updated_by = by(user)
     row.save(update_fields=["status", "updated_by", "updated_at"])
     return row
 
@@ -212,7 +236,7 @@ def submit(row, user):
     if row.status != m.PIC_DRAFT:
         raise _wrong_state(row, "draft")
     row.status = m.PIC_PENDING
-    row.updated_by = user
+    row.updated_by = by(user)
     row.save(update_fields=["status", "updated_by", "updated_at"])
     return row
 
@@ -223,7 +247,7 @@ def approve(row, user):
     row = _fresh(row)
     if row.status != m.PIC_PENDING:
         raise _wrong_state(row, "pending review")
-    row.status, row.reviewed_by, row.reviewed_at = m.PIC_APPROVED, user, timezone.now()
+    row.status, row.reviewed_by, row.reviewed_at = m.PIC_APPROVED, by(user), timezone.now()
     row.save(update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"])
     return row
 
@@ -248,11 +272,11 @@ def publish(row, user):
     """approved -> published: writes the snapshot members read."""
     require_staff(user)
     row = _fresh(row)
-    if row.status != m.PIC_APPROVED or row.reviewed_by_id is None:
+    if row.status != m.PIC_APPROVED or row.reviewed_at is None:
         raise _wrong_state(row, "approved (reviewed)")
     _check_parents(row)
     row.published_data = snapshot(row)
-    row.status, row.published_by, row.published_at = m.PIC_PUBLISHED, user, timezone.now()
+    row.status, row.published_by, row.published_at = m.PIC_PUBLISHED, by(user), timezone.now()
     row.save(update_fields=["published_data", "status", "published_by", "published_at", "updated_at"])
     return row
 
@@ -263,7 +287,7 @@ def archive(row, user):
     require_staff(user)
     row = _fresh(row)
     row.status, row.published_data, row.published_at = m.PIC_ARCHIVED, None, None
-    row.updated_by = user
+    row.updated_by = by(user)
     row.save(update_fields=["status", "published_data", "published_at", "updated_by", "updated_at"])
     return row
 
@@ -275,7 +299,7 @@ def restore(row, user):
     row = _fresh(row)
     if row.status != m.PIC_ARCHIVED:
         raise _wrong_state(row, "archived")
-    row.status, row.updated_by = m.PIC_DRAFT, user
+    row.status, row.updated_by = m.PIC_DRAFT, by(user)
     row.save(update_fields=["status", "updated_by", "updated_at"])
     return row
 

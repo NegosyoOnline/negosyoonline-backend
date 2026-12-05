@@ -1,38 +1,20 @@
-"""The Subscriber's product order review, under /v1/sites/{site_id}/shop/orders/:
+"""The Subscriber's product order review helpers (functions and schemas only).
 
-    GET  .../shop/orders/?filter=to_review|to_ship|shipped|cancelled|all  -> {orders: [row]} newest 200
-    GET  .../shop/orders/{order_id}/                       -> detail with lines, address, proof, events
-    GET  .../shop/orders/{order_id}/proofs/{proof_id}/     -> the proof file itself
-    POST .../shop/orders/{order_id}/confirm-receipt/  {state_version}
-    POST .../shop/orders/{order_id}/cancel/           {state_version, note}
-    POST .../shop/orders/{order_id}/ship/             {state_version, courier, tracking_no?, shipped_on?}
-    POST .../shop/orders/{order_id}/deliver/          {state_version, delivered_on?}
-    GET  .../shop/reviews/?product=<catalog id>&hidden=true|false -> {reviews: [row]} newest 200
-    POST .../shop/reviews/{review_id}/hide/ and /show/  -> the review (the buyer's words are never edited)
-
-Order ids are public ids; money is integer centavos. Every route is signed-in only and reaches its
-site through site_for(account, site_id, template=SANTE), so a missing, removed, foreign or non-Santé
-site answers 404; then the Billing-only rule (403 `billing_only`). While SHOP_ENABLED is off every
-route answers 404, signed in or not. A write with an old `state_version` answers 409 `stale`; a
-wrong state 409 `wrong_status`. The permission chain is the pack's (apps/pack/api_owner.py).
+The /sites/{site_id}/shop/* routes were unmounted (ROPD BE-1); apps/members/api_owner_orders.py
+imports these helpers for the Santé Dashboard Orders. Money is integer centavos.
 """
 from datetime import date
 
-from django.conf import settings
 from django.http import HttpResponse
-from ninja import Router, Schema
+from ninja import Schema
 from pydantic import ConfigDict
 
-from apps.accounts.api import signed_in
 from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.shop import constants as C, product_reviews, review
+from apps.shop import constants as C, review
 from apps.shop.models import ShopOrder
-from apps.sites import templates
-from apps.sites.api import _owner_site
-from apps.sites.services import site_for
 
 PROOF_FILE_NAMES = {
     "image/jpeg": "proof.jpg", "image/png": "proof.png", "image/webp": "proof.webp",
@@ -44,21 +26,6 @@ FILTERS = {
     "shipped": {"shipped_on__isnull": False},
     "cancelled": {"payment_status": C.CANCELLED},
 }
-
-
-def shop_site(request):
-    """The router's sign-in step. It finds the site before any body is read."""
-    if not settings.SHOP_ENABLED:
-        raise ApiError("not_found", "Not found.", status=404)
-    account = signed_in(request)
-    if account:
-        site_id = request.resolver_match.kwargs["site_id"]
-        site_for(account, site_id, template=templates.SANTE)
-        request.shop_site = _owner_site(request, site_id)
-    return account
-
-
-router = Router(tags=["shop-orders"], auth=shop_site)
 
 
 class VersionIn(Schema):
@@ -220,58 +187,3 @@ def deliver_order(account, site, order_id, state_version, delivered_on, actor_la
         account, site, order.pk, state_version=state_version, delivered_on=delivered_on, actor_label=actor_label,
     )
     return detail(_order(site, order_id))
-
-
-@router.get("/sites/{site_id}/shop/orders/")
-def orders_list(request, site_id: str, filter: str = "all"):
-    return list_orders(request.shop_site, filter)
-
-
-@router.get("/sites/{site_id}/shop/orders/{order_id}/")
-def order_detail(request, site_id: str, order_id: str):
-    return order_out(request.shop_site, order_id)
-
-
-@router.get("/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/")
-def order_proof(request, site_id: str, order_id: str, proof_id: str):
-    return proof_file(request.account, request.shop_site, order_id, proof_id)
-
-
-@router.post("/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/")
-def order_confirm(request, site_id: str, order_id: str, payload: VersionIn):
-    return confirm_order(request.account, request.shop_site, order_id, payload.state_version)
-
-
-@router.post("/sites/{site_id}/shop/orders/{order_id}/cancel/")
-def order_cancel(request, site_id: str, order_id: str, payload: CancelIn):
-    return cancel_order(request.account, request.shop_site, order_id, payload.state_version, payload.note)
-
-
-@router.post("/sites/{site_id}/shop/orders/{order_id}/ship/")
-def order_ship(request, site_id: str, order_id: str, payload: ShipIn):
-    return ship_order(
-        request.account, request.shop_site, order_id, payload.state_version, payload.courier,
-        payload.tracking_no, payload.shipped_on,
-    )
-
-
-@router.post("/sites/{site_id}/shop/orders/{order_id}/deliver/")
-def order_deliver(request, site_id: str, order_id: str, payload: DeliverIn):
-    return deliver_order(request.account, request.shop_site, order_id, payload.state_version, payload.delivered_on)
-
-
-@router.get("/sites/{site_id}/shop/reviews/")
-def reviews_list(request, site_id: str, product: str = "", hidden: bool | None = None):
-    return {"reviews": product_reviews.owner_list(request.shop_site, product_id=product, hidden=hidden)}
-
-
-@router.post("/sites/{site_id}/shop/reviews/{review_id}/hide/")
-def review_hide(request, site_id: str, review_id: str):
-    _limit(request.account, C.OWNER_WRITE_LIMIT)
-    return product_reviews.owner_out(product_reviews.set_hidden(request.shop_site, review_id, True))
-
-
-@router.post("/sites/{site_id}/shop/reviews/{review_id}/show/")
-def review_show(request, site_id: str, review_id: str):
-    _limit(request.account, C.OWNER_WRITE_LIMIT)
-    return product_reviews.owner_out(product_reviews.set_hidden(request.shop_site, review_id, False))
