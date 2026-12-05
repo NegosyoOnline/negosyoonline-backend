@@ -451,6 +451,25 @@ class SignInTests(PortalBase):
         self.assertEqual(set(verified.json()), {"token"})
         self.assertEqual(self.portal("me/", token=verified.json()["token"]).status_code, 200)
 
+    def test_a_typed_mobile_is_texted_through_the_same_member_sign_in(self):
+        from apps.members import hooks
+        from apps.members.models import Member
+
+        sent = []
+        hooks.register_sms_transport(
+            available=lambda: True, deliver_code=lambda ch, code, category: sent.append((ch.target, category)) or "queued",
+        )
+        self.addCleanup(hooks._sms_transport.clear)
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
+        self.member.refresh_from_db()
+        mail.outbox.clear()
+
+        asked = self.portal("signin/request/", binding=self.BINDING, contact=self.member.mobile)
+
+        self.assertEqual(asked.status_code, 200, asked.content)
+        self.assertEqual(sent, [(self.member.mobile, "otp_email_fallback")])
+        self.assertEqual(mail.outbox, [])
+
     def test_an_unknown_contact_gets_the_same_answer_shape_as_a_member(self):
         known = self.portal("signin/request/", binding=self.BINDING, contact=self.member.email)
         unknown = self.portal(
