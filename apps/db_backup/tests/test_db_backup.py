@@ -399,10 +399,38 @@ class ChecksTests(SimpleTestCase):
     def test_warns_when_on_and_unconfigured(self):
         from apps.db_backup.checks import check_db_backup
 
-        self.assertEqual({w.id for w in check_db_backup(None)}, {"db_backup.W001", "db_backup.W002"})
+        self.assertEqual({w.id for w in check_db_backup(None)}, {"db_backup.W001"})
 
     @override_settings(DB_BACKUP_ENABLED=False, DB_BACKUP_ENCRYPTION_KEY="")
     def test_silent_when_off(self):
+        from apps.db_backup.checks import check_db_backup
+
+        self.assertEqual(check_db_backup(None), [])
+
+    @override_settings(DB_BACKUP_ENABLED=True, DB_BACKUP_ENCRYPTION_KEY=base64.b64encode(bytes(32)).decode(),
+                       PRIVATE_BLOB_READ_WRITE_TOKEN="vercel_blob_rw_abc123_s")
+    def test_valid_key_no_warning(self):
+        from apps.db_backup.checks import check_db_backup
+
+        self.assertEqual(check_db_backup(None), [])
+
+    @override_settings(DB_BACKUP_ENABLED=True, DB_BACKUP_ENCRYPTION_KEY="not base64!!",
+                       PRIVATE_BLOB_READ_WRITE_TOKEN="vercel_blob_rw_abc123_s")
+    def test_malformed_key_warns(self):
+        from apps.db_backup.checks import check_db_backup
+
+        self.assertEqual({w.id for w in check_db_backup(None)}, {"db_backup.W002"})
+
+    @override_settings(DB_BACKUP_ENABLED=True, DB_BACKUP_ENCRYPTION_KEY=base64.b64encode(bytes(16)).decode(),
+                       PRIVATE_BLOB_READ_WRITE_TOKEN="vercel_blob_rw_abc123_s")
+    def test_wrong_length_key_warns(self):
+        from apps.db_backup.checks import check_db_backup
+
+        self.assertEqual({w.id for w in check_db_backup(None)}, {"db_backup.W002"})
+
+    @override_settings(DB_BACKUP_ENABLED=True, DB_BACKUP_ENCRYPTION_KEY="",
+                       PRIVATE_BLOB_READ_WRITE_TOKEN="vercel_blob_rw_abc123_s")
+    def test_empty_key_no_warning(self):
         from apps.db_backup.checks import check_db_backup
 
         self.assertEqual(check_db_backup(None), [])

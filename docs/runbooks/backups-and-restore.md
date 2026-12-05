@@ -282,7 +282,9 @@ Code: `apps/file_backup/`. No migration and no table: the bucket holds all state
 | `DATABASE_URL` | The database that is dumped. |
 | `PRIVATE_BLOB_READ_WRITE_TOKEN` | Reused: the private store that receives the copies. |
 
-`manage.py check` warns (`db_backup.W001`, `W002`) when the switch is on and the token or the key is missing.
+`manage.py check` warns `db_backup.W001` when the switch is on and the token is missing, and `db_backup.W002` when the switch is on and a key is set but is not base64 of 32 bytes. An empty key gives no warning.
+
+`django-api` needs `DB_BACKUP_ENABLED=1` for the `/readyz/` field `db_backup` but does not need `DB_BACKUP_ENCRYPTION_KEY`; the worker and any one-off backup or restore job need the key. A missing key on the worker is caught when its nightly run fails and `/readyz/` `db_backup` goes false.
 
 **Client version.** The worker image (`deploy/bunny/Dockerfile`, target `worker`) installs `postgresql-client-18` from the PostgreSQL project's apt repository and fails its build unless `pg_dump` is version 18. Keep it equal to the server's major version. The `api` and `beat` images do not carry it.
 
