@@ -20,14 +20,14 @@ class ProspectComposeTests(SmsOwnerCase):
     def order(self, site, mobile):
         """A Xendit guest order (buyer mobile on the order, no member yet)."""
         return PackOrder.objects.create(
-            site=site, order_number=f"SMP{mobile[-6:]}", price_centavos=C.PRICE_CENTAVOS, buyer_name="Buyer",
+            site=site, order_number=f"SP{mobile[-6:]}", price_centavos=C.PRICE_CENTAVOS, buyer_name="Buyer",
             buyer_mobile=mobile, idempotency_key=f"k-{site.pk}-{mobile}",
             payment_method="xendit", xendit_external_id=f"x-{site.pk}-{mobile}")
 
     def test_a_member_buyer_number_on_an_order_is_texted(self):
         member = make_member(self.site, VISITOR, state="unverified", name="Member Buyer")
         PackOrder.objects.create(
-            site=self.site, member=member, order_number="SMP000001", price_centavos=C.PRICE_CENTAVOS, buyer_name="B",
+            site=self.site, member=member, order_number="SMP00001", price_centavos=C.PRICE_CENTAVOS, buyer_name="B",
             idempotency_key="k-member-order")
         self.assertEqual(self.to(VISITOR).json()["state"], "sending")
 
