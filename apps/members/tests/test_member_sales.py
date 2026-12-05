@@ -190,11 +190,6 @@ class MemberSalesTests(OwnerOrdersCase):
             self.assertEqual(self.s().status_code, 404)
         self.assertEqual(self.s()["Cache-Control"], "no-store")
 
-
-def Member_of(site):
-    from apps.members.models import Member
-    return Member.objects.get(site=site, full_name="Ben Owner")
-
     # --- ORDERS-ADD-SHIPPING-WHO: the referring member adds shipping details ---
     def add(self, order, token=None, host=None, **over):
         kw = {"state_version": order.state_version, **ADD_ADDRESS, **over}
@@ -257,3 +252,8 @@ def Member_of(site):
         order = self.sale(status=PC.VERIFIED, address=False)
         res = self.add(order, courier="lbc")
         self.assertEqual(res.status_code, 400)
+
+
+def Member_of(site):
+    from apps.members.models import Member
+    return Member.objects.get(site=site, full_name="Ben Owner")
