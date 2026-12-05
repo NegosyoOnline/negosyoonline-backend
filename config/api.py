@@ -18,6 +18,7 @@ from apps.inbox.contacts_owner import router as store_contacts_router
 from apps.inquiries.api_owner import router as inquiries_router
 from apps.meta_ads.api_owner import router as meta_router
 from apps.education.api_owner import router as education_owner_router
+from apps.education.api_owner_pim import router as education_pim_router
 from apps.members.api_distributors import router as member_distributors_router
 from apps.members.api_notices import router as member_notices_router
 from apps.members.api_owner import router as member_recovery_router
@@ -63,6 +64,7 @@ api.add_router("", member_owner_link_router)
 api.add_router("", member_notices_router)
 api.add_router("", training_owner_router)
 api.add_router("", education_owner_router)
+api.add_router("", education_pim_router)
 api.add_router("", media_library_owner_router)
 api.add_router("", sante_shared_router)
 api.add_router("", meta_router)
