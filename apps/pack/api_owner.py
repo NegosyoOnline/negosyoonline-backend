@@ -195,7 +195,8 @@ def list_orders(site, filter="all"):
 
 
 def order_out(site, order_id):
-    return detail(_order(site, order_id))
+    order = _order(site, order_id)
+    return {**detail(order), "registration": _order_registration(site, order)}
 
 
 def proof_file(account, site, order_id, proof_id):
@@ -368,6 +369,15 @@ def registration_row(reg):
     if reg.status in ENCODING_STATUSES:
         out["details"] = _encoding_details(reg)
     return out
+
+
+def _order_registration(site, order):
+    """This order's registration as registration_row shows it (same data-minimisation), or None."""
+    reg = (
+        SanteRegistration.objects.select_related("member", "pack_order", "registered_notice")
+        .filter(site=site, pack_order=order, status__in=REG_FILTERS["all"]).order_by("-pk").first()
+    )
+    return registration_row(reg) if reg is not None else None
 
 
 def _registration(site, member_id):

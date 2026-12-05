@@ -99,6 +99,7 @@ def row(member, hold=None):
         "hold_ends_at": hold.ends_at.isoformat() if hold else None,
         "hold_ends_display": holds.display(hold.ends_at) if hold else None,
         "closed": recovery.is_closed(member),
+        "has_signed_in": member.first_signed_in_at is not None,
     }
     if promo.enabled():
         out["promo_sms_ok"] = member.promo_sms_ok
