@@ -17,13 +17,13 @@ from apps.common.tests.test_tenant_isolation.owner_base import (
 )
 
 NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
-# What the guard expects from the URLconf today (19 + 18 + 2 + 1 + 7 + 13 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 = 184). The
+# What the guard expects from the URLconf today (19 + 18 + 2 + 1 + 7 + 13 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 + 3 = 187). The
 # "sites" count includes the 5 member-recovery routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
     "sites": 19, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "pack_owner": 13,
     "meta_ads": 4, "inquiries": 45, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
-    "education": 7,
+    "education": 7, "pim": 3,
 }
 
 
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 184)
+        self.assertEqual(len(OWNER_ROUTES), 187)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):

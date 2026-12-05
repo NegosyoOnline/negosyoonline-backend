@@ -115,6 +115,10 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/product-articles/{article_id}/cover/"): 200,
     ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"): 201,
     ("DELETE", "/sites/{site_id}/product-articles/{article_id}/"): 200,
+    # the catalog owner's Product Information editor: 404 for every site that is not the catalog owner
+    ("GET", "/sites/{site_id}/pim/{path:rest}"): 404,
+    ("POST", "/sites/{site_id}/pim/{path:rest}"): 404,
+    ("PATCH", "/sites/{site_id}/pim/{path:rest}"): 404,
     # training (the Subscriber's courses, modules, lessons and live trainings for their members)
     ("GET", "/sites/{site_id}/training/courses/"): 200,
     ("POST", "/sites/{site_id}/training/courses/"): 201,
@@ -302,6 +306,7 @@ APP_PREFIXES = [
     ("/sites/{site_id}/inquiries/", "inquiries"),
     ("/sites/{site_id}/member-notices/", "member_notices"),
     ("/sites/{site_id}/product-articles/", "education"),
+    ("/sites/{site_id}/pim/", "pim"),
     ("/sites/{site_id}/training/", "training"),
     ("/sites/{site_id}/media/", "media"),
     ("/sites/{site_id}/domain/", "domains"),
