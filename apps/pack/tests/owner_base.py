@@ -20,10 +20,26 @@ __all__ = ["OwnerTestCase", "make_order", "pack_call", "PNG", "stored_files"]
 _counter = [0]
 
 
+def FULL_ADDRESS(name):
+    return {"receiver_name": name, "line": "12 Rizal St", "barangay": "Poblacion", "city": "Naga", "province": "Cebu",
+            "landmark": "Barangay hall"}
+
+
+# A valid address for the add-shipping-details routes (the buyer's onboarding address, as keys).
+ADD_ADDRESS = {
+    "receiver_name": "Maria Santos", "receiver_mobile": "09171234567", "line": "12 Rizal St",
+    "province": "Camarines Sur", "city": "Naga City", "barangay": "Triangulo", "landmark": "Barangay hall",
+}
+
+
+_contact_n = [0]
+
+
 def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="image/png", lock=False,
-               shipped=False, delivered=False):
+               shipped=False, delivered=False, address=True):
     """A member, their order and its first proof submission (a real file in the private store).
-    `shipped` / `delivered` (verified orders only) fill the shipment fields as a Subscriber would."""
+    `shipped` / `delivered` (verified orders only) fill the shipment fields as a Subscriber would.
+    `address` False leaves the order without delivery details (the buyer has not given one)."""
     _counter[0] += 1
     n = _counter[0]
     member = Member.objects.create(
@@ -34,6 +50,7 @@ def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="imag
         site=site, member=member, order_number=f"SMP9{n:04d}", price_centavos=C.PRICE_CENTAVOS,
         buyer_name=member.full_name, payment_status=status, rejection_lock_active=lock,
         idempotency_key=f"key-{n}", benefits_active_at=timezone.now(),
+        delivery_address=FULL_ADDRESS(member.full_name) if address else {},
     )
     if shipped or delivered:
         today = timezone.localdate()
@@ -78,20 +95,25 @@ def pack_call(case, method, path, client=None):
         return case.send("post", path, body, client=client)
     if site is not None:
         if "{order_id}" in path:
-            verified = path.endswith(("/shipment/", "/shipment/correct/", "/delivery/"))
+            verified = path.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/address/"))
             order, proof = make_order(
-                site, status=C.VERIFIED if verified else C.PENDING_REVIEW,
-                shipped=path.endswith(("/shipment/correct/", "/delivery/")),
+                site, status=C.VERIFIED if verified else C.PENDING_REVIEW, address=not path.endswith("/address/"),
+                shipped=path.endswith(("/shipment/correct/", "/delivery/", "/return/")),
             )
         path = path.replace("{order_id}", order.public_id if order else "pko_missing")
         path = path.replace("{proof_id}", proof.public_id if proof else "pps_missing")
     if method == "GET":
         return case.get(path, client=client)
     body = {"state_version": order.state_version if order else 1}
+    if path.endswith("/contact/"):
+        _contact_n[0] += 1
+        return case.send("post", path, {"new_email": f"new-contact-{_contact_n[0]}@buyer.test"}, client=client)
     if path.endswith("/reject/"):
         body["reason_code"] = "proof_unreadable"
     if path.endswith(("/shipment/", "/shipment/correct/")):
         body.update(courier="lbc", tracking_number="LBC123456")
+    if path.endswith("/address/"):
+        body.update(ADD_ADDRESS)
     return case.send("post", path, body, client=client)
 
 

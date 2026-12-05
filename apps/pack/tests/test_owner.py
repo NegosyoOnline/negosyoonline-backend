@@ -17,8 +17,8 @@ class ListAndDetailTests(OwnerTestCase):
         row = body["orders"][1]
         self.assertEqual(
             sorted(row),
-            ["buyer_name", "courier", "created_at", "delivered_on", "id", "item", "method", "mobile_masked", "order_number",
-             "package", "package_label", "paid_at", "payment_channel_label", "payment_method_label", "payment_status", "price_centavos", "sante_member_id", "shipment_status", "shipped_on", "shipping_enabled", "state_version",
+            ["buyer_name", "can_book", "courier", "created_at", "delivered_on", "id", "item", "method", "missing_address", "mobile_masked", "needs_attention", "order_number",
+             "package", "package_label", "paid_at", "payment_channel_label", "payment_method_label", "payment_status", "price_centavos", "registration_pending", "returned_at", "sante_member_id", "shipment_status", "shipped_on", "shipping_enabled", "state_version",
              "tracking_number"],
         )
         self.assertEqual(row["price_centavos"], 148800)
@@ -31,15 +31,16 @@ class ListAndDetailTests(OwnerTestCase):
         with override_list_max(2):
             self.assertEqual(len(self.get(self.url()).json()["orders"]), 2)
 
-    def test_detail_has_money_in_centavos_submissions_and_no_buyer_contact(self):
+    def test_detail_has_money_in_centavos_submissions_and_the_full_mobile_but_no_email(self):
         order, sub = make_order(self.site)
         body = self.get(self.url(f"{order.public_id}/")).json()
         self.assertEqual(body["price_centavos"], 148800)
         self.assertEqual(body["state_version"], order.state_version)
         self.assertEqual(body["submissions"][0]["id"], sub.public_id)
         self.assertEqual(body["submissions"][0]["amount_sent_centavos"], 148800)
-        self.assertNotIn(order.member.mobile, str(body))
-        self.assertNotIn(order.member.email, str(body))
+        self.assertEqual(body["contact_mobile"], order.member.mobile)  # ORDERS-DIST-FULL-DETAILS: the detail carries the full mobile; the list row stays masked
+        self.assertEqual(body["member_contact"]["email"], order.member.email)  # ORDERS-LOCAL-FEEDBACK-5: the store side sees the member's email to help them sign in
+        self.assertNotIn("buyer_email", body)
 
     def test_an_unknown_order_is_404(self):
         self.error(self.get(self.url("pko_missing/")), 404, "not_found")

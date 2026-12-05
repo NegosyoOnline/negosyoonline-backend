@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from apps.members.models import CONTACT_CHANGE, SIGN_OUT, MemberSession
+from apps.members.models import CONTACT_CHANGE, SIGN_OUT, Member, MemberSession
 
 SESSION_LIFETIME = timedelta(days=30)
 
@@ -24,6 +24,10 @@ def create_session(site, member, *, ip="", now=None):
         site=site, member=member, token_hash=token_hash(raw), created_at=now,
         expires_at=now + SESSION_LIFETIME, ip_advisory=(ip or "")[:45],
     )
+    # First sign-in stamp: only while null, so a later session never moves it.
+    Member.objects.filter(pk=member.pk, first_signed_in_at__isnull=True).update(first_signed_in_at=session.created_at)
+    if member.first_signed_in_at is None:
+        member.first_signed_in_at = session.created_at
     return session, raw
 
 

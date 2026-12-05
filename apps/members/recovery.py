@@ -1,7 +1,8 @@
-"""Subscriber-assisted recovery. The Subscriber records the fixed checklist; only a passed, unused,
-unexpired check of this member lets them save a replacement contact, which is stored pending
-verification. Saving starts the 24-hour hold, revokes every session and notifies the previous
-verified contacts, naming the hold end. The Subscriber routes are apps/members/api_owner.py."""
+"""Store-side contact update (ORDERS-LOCAL-FEEDBACK-5; it replaced the Subscriber's checklist recovery). The store
+owner, or the distributor / referring member an order is credited to, sets the order member's email and/or mobile;
+the new value is stored pending verification. Saving starts the 24-hour hold, revokes every session and notifies
+the previous verified contacts, naming the hold end. The checklist helpers below are kept for their tests and
+models; no route calls them any more."""
 import logging
 from datetime import timedelta
 
@@ -11,6 +12,8 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.common.masking import mask_email
 from apps.common.phones import normalise_ph_mobile
+from apps.common import throttle
+from apps.common.throttle import hit
 
 from . import contacts, holds, hooks, messaging, services as members, sessions
 from .models import Member, MemberContactAudit, MemberRecoveryCheck
@@ -111,35 +114,74 @@ def saved_message(hold, member=None):
             f"{holds.display(hold.ends_at)}. {sentences[0] if sentences else NEXT_SIGN_IN}")
 
 
-def recover_contact(account, site, member_id, *, check_id, new_mobile=None, new_email=None, ip=None, actor_label=None):
-    """(member, hold), or None when the member is not this site's."""
+UPDATE_LIMIT = ("members-contact-update", 20, 86400)  # per actor per day (the checklist route allowed 5 for the owner)
+
+
+def contact_update_out(member, hold):
+    """The answer of the store-side contact update: the member's full contacts (the store side sees them, as it
+    does the buyer's order details) and what happens next."""
+    return {"email": member.email, "mobile": member.mobile, "email_state": member.email_state,
+            "mobile_state": member.mobile_state, "saved_message": saved_message(hold, member)}
+
+
+def member_has_signed_in(member_id):
+    return Member.objects.filter(pk=member_id, first_signed_in_at__isnull=False).exists()
+
+
+def update_order_member_contact(site, order, *, new_mobile, new_email, actor_type, actor_ref, actor_label, ip=None,
+                                only_never_signed_in=False):
+    """The store side (owner, or the distributor / referring member the order is credited to) sets the order's
+    member's email and/or mobile so the new member can sign in (ClickUp z8uq9mq7zv, ORDERS-LOCAL-FEEDBACK-5). The
+    caller found `order` under its own visibility rule; 404 when the order has no member. `only_never_signed_in`
+    (the member-sales route, Coach Ed ORDERS-OPEN-ANSWERS (4), 2026-12-06): a member who has signed in is refused
+    with 409 `member_signed_in`, before the rate-limit check, so a refused attempt counts for nothing."""
+    if order.member_id is None:
+        raise ApiError("not_found", "Not found.", status=404)
+    from apps.pack import constants as PC, order_state
+
+    if not order_state.contact_update_allowed(order):
+        raise ApiError("order_shipped", PC.MSG_CONTACT_SHIPPED, status=409)
+    if only_never_signed_in and member_has_signed_in(order.member_id):
+        raise ApiError("member_signed_in", "This member has already signed in, so only they can change their sign-in details.",
+                       status=409)
+    actor_key = f"{actor_type}:{actor_ref}"
+    throttle.check(UPDATE_LIMIT[0], actor_key, limit=UPDATE_LIMIT[1])  # only successful updates count
+    result = update_contact(site, order.member_id, new_mobile=new_mobile, new_email=new_email, actor_type=actor_type,
+                            actor_ref=actor_ref, actor_label=actor_label, ip=ip)
+    if result is None:
+        raise ApiError("not_found", "Not found.", status=404)
+    throttle.tally(UPDATE_LIMIT[0], actor_key, window=UPDATE_LIMIT[2])
+    return contact_update_out(*result)
+
+
+def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None):
+    """(member, hold), or None when the member is not this site's. No checklist: who may call it is the caller's
+    gate. The new value is pending until the member verifies it at their next sign-in."""
     wanted = {}
-    if new_mobile:
-        wanted["mobile"] = contacts.clean_mobile(new_mobile, "new_mobile")
-    if new_email:
-        wanted["email"] = contacts.clean_email(new_email, "new_email")
+    try:
+        if (new_mobile or "").strip():
+            wanted["mobile"] = contacts.clean_mobile(new_mobile, "new_mobile")
+        if (new_email or "").strip():
+            wanted["email"] = contacts.clean_email(new_email, "new_email")
+    except ApiError as exc:  # an invalid value is a 422 with its field here (the shared cleaner answers 400)
+        exc.status = 422
+        raise
     if not wanted:
-        raise ApiError("nothing_to_change", "Enter a new mobile number or email.", status=422)
+        raise ApiError("nothing_to_change", "Nothing to change: enter a new email or mobile, or leave both as they are.", status=422)
     now = timezone.now()
     with transaction.atomic():
         m = Member.objects.select_for_update().filter(pk=member_id, site=site).first()
         if m is None:
             return None
         assert_open(m)
-        check = MemberRecoveryCheck.objects.select_for_update().filter(pk=check_id, site=site, member=m).first()
-        if check is None or not check.passed or check.used_at is not None or check.expires_at <= now:
-            raise ApiError("recovery_check_invalid",
-                           "Complete the recovery checklist again before changing a contact.", status=409)
         for field, value in wanted.items():
             if value == getattr(m, field):
-                raise ApiError("same_contact", SAME[field], fields={f"new_{field}": [SAME[field]]})
+                raise ApiError("same_contact", SAME[field], status=422, fields={f"new_{field}": [SAME[field]]})
             if members.contact_taken(site, field, value, exclude=m):
                 raise members.contact_in_use(field, f"new_{field}")
             members.require_free_elsewhere(site, field, value, f"new_{field}")
         prior = members.verified_contacts(m)
         olds = {field: getattr(m, field) for field in wanted}
-        check.used_at = now
-        check.save(update_fields=["used_at"])
         update = ["updated_at"]
         for field, value in wanted.items():
             setattr(m, field, value)
@@ -153,8 +195,8 @@ def recover_contact(account, site, member_id, *, check_id, new_mobile=None, new_
             raise members.in_use_error(exc, "new_{}") or exc
         audits = [MemberContactAudit.objects.create(
             site=site, member=m, kind="subscriber_recovery", field=field, old_masked=contacts.mask(field, olds[field]),
-            new_masked=contacts.mask(field, wanted[field]), actor_type="subscriber", actor_ref=account.pk,
-            actor_label=actor_label or mask_email(account.email), recovery_check=check, ip_advisory=(ip or "")[:45])
+            new_masked=contacts.mask(field, wanted[field]), actor_type=actor_type, actor_ref=actor_ref,
+            actor_label=(actor_label or "")[:254], ip_advisory=(ip or "")[:45])
             for field in wanted]
         hold = holds.start_recovery_hold(m, audits[0], now=now)
         sessions.revoke_sessions(m, "recovery", now=now)
@@ -162,6 +204,6 @@ def recover_contact(account, site, member_id, *, check_id, new_mobile=None, new_
     for run, _ in list(_follow_ups):
         try:
             run(m)
-        except Exception:  # noqa: BLE001 - the recovery is committed; a later slice's follow-up never fails it
-            logger.exception("member recovery follow-up failed")
+        except Exception:  # noqa: BLE001 - the update is committed; a later slice's follow-up never fails it
+            logger.exception("member contact update follow-up failed")
     return m, hold
