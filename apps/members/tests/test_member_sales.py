@@ -31,7 +31,7 @@ def keys(value):
 class DistributorIsNotOwnerTests(OwnerOrdersCase):
     """R-B1: a signed-in non-owner member (a distributor who closed a sale) gets the owner routes' neutral
     404 for every owner route (list, detail, proof, approve, reject, ship, correct, deliver, registration
-    start and registered, recovery, by-order), and nothing changes."""
+    start and registered, contact), and nothing changes."""
 
     routes = oo.GateTests.routes
     assert_closed = oo.GateTests.assert_closed
@@ -171,7 +171,8 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual(set(data["member"]), set(MEMBER_FIELDS))
         self.assertEqual(data["member"], {"name": order.member.full_name, "username": "maria90",
                                           "mobile": order.member.mobile, "email": order.member.email,
-                                          "city": "Quezon City", "province": "Metro Manila"})
+                                          "has_signed_in": False, "mobile_state": order.member.mobile_state,
+                                          "email_state": order.member.email_state, "city": "Quezon City", "province": "Metro Manila"})
         self.assertEqual(set(data["address"]), set(ADDRESS_FIELDS))
         self.assertEqual(data["address"], {"line": "12 Secret St", "barangay": "Brgy X", "city": "Quezon City",
                                            "province": "Metro Manila", "zip": "1100", "landmark": "gate",

@@ -5,17 +5,14 @@ Each route is the dash owner route of apps/pack/api_owner.py, apps/shop/api_owne
 apps/members/api_owner.py with the `sites/{site_id}/` part left out, called with POST because the member
 session token travels in the body: the dash query parameters and JSON fields are body fields next to
 {host, token, visitor_ip}. The answers are the dash's own (the same functions build them), so a status
-code or a JSON shape never differs from the dash route. One difference: the dash's recovery SAVE is POST
-.../members/{id}/recovery/, which collides with the detail read here, so the save is .../recovery/save/.
+code or a JSON shape never differs from the dash route.
 
     pack/orders/                                       {filter?}            -> {orders}
     pack/orders/{order}/                                                    -> detail
     pack/orders/{order}/proofs/{proof}/                                     -> the file
-    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address/  the dash's JSON fields
+    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address|contact/  the dash's JSON fields
     pack/registrations/                                {filter?}            -> {registrations}
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
-    members/by-order/                                  {ids}                -> {members}
-    members/{member}/recovery/ | recovery/check/ | recovery/save/
     shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|deliver/
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own
@@ -32,7 +29,7 @@ from apps.common.errors import ApiError
 from apps.pack import api_owner as pack
 from apps.shop import api_owner as shop
 
-from . import api_owner as recovery_routes, owner_link
+from . import owner_link
 from .api import _ip
 from .api_owner_store import OwnerIn, owner_context
 
@@ -68,12 +65,12 @@ def _pack_on():
     return settings.PACK_ENABLED
 
 
+def _members_on():  # kept: apps/members/api_owner_contacts.py gates on it
+    return settings.MEMBERS_ENABLED
+
+
 def _shop_on():
     return settings.SHOP_ENABLED
-
-
-def _members_on():
-    return settings.MEMBERS_ENABLED
 
 
 # --- Package orders ---------------------------------------------------------------------------
@@ -168,6 +165,16 @@ def pack_order_return(request, order_id: str, body: PackReturnIn):
     return pack.return_order(g.account, g.site, order_id, body.state_version, g.label)
 
 
+class PackContactIn(OwnerIn, pack.ContactIn):
+    pass
+
+
+@router.post("/pack/orders/{order_id}/contact/")
+def pack_order_contact(request, order_id: str, body: PackContactIn):
+    g = Gate(body, _pack_on)
+    return pack.update_order_contact(g.account, g.site, order_id, body, g.label, ip=g.ip)
+
+
 class PackAddressIn(OwnerIn, pack.AddressIn):
     state_version: int | None = None
 
@@ -198,44 +205,6 @@ def pack_registration_registered(request, member_id: str, body: PackRegisteredIn
     g = Gate(body, _pack_on)
     need(state_version=body.state_version)
     return pack.finish_registration(g.account, g.site, member_id, body, g.label)
-
-
-# --- Member recovery from the Orders list -----------------------------------------------------
-
-class ByOrderIn(OwnerIn):
-    ids: str = ""
-
-
-class CheckIn(OwnerIn, recovery_routes.CheckIn):
-    answers: dict[str, str] | None = None
-
-
-class SaveIn(OwnerIn, recovery_routes.RecoverIn):
-    check_id: str | None = None
-
-
-@router.post("/members/by-order/")
-def members_by_order(request, body: ByOrderIn):
-    return recovery_routes.by_order(Gate(body, _members_on).site, body.ids)
-
-
-@router.post("/members/{member_id}/recovery/")
-def member_recovery(request, member_id: str, body: OwnerIn):
-    return recovery_routes.recovery_out(Gate(body, _members_on).site, member_id)
-
-
-@router.post("/members/{member_id}/recovery/check/")
-def member_recovery_check(request, member_id: str, body: CheckIn):
-    g = Gate(body, _members_on)
-    need(answers=body.answers)
-    return recovery_routes.check_out(g.account, g.site, member_id, body.answers)
-
-
-@router.post("/members/{member_id}/recovery/save/")
-def member_recovery_save(request, member_id: str, body: SaveIn):
-    g = Gate(body, _members_on)
-    need(check_id=body.check_id)
-    return recovery_routes.save_recovery(g.account, g.site, member_id, body, ip=g.ip, actor_label=g.label)
 
 
 # --- Product orders ---------------------------------------------------------------------------

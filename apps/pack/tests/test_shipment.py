@@ -241,7 +241,8 @@ class ListAndDetailTests(ShipCase):
         order, _ = make_order(self.site, status=C.VERIFIED)
         body = self.get(self.url(f"{order.public_id}/")).json()
         self.assertIsNone(body["shipment"])
-        self.assertNotIn(order.member.email, str(body))
+        self.assertEqual(body["member_contact"]["email"], order.member.email)  # ORDERS-LOCAL-FEEDBACK-5: the store side sees the member's email to help them sign in
+        self.assertNotIn("buyer_email", body)
 
 
 class ConstraintTests(OwnerTestCase):

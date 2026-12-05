@@ -20,8 +20,7 @@ from apps.catalog.tests.base import FakeMedia, designate, image_file, make_produ
 from apps.invoices import services as invoice_services
 from apps.invoices.tests.test_scans import MemoryScanStore
 from apps.education.models import ProductArticle
-from apps.members import recovery
-from apps.members.models import DistributorInvite, Member, MemberNotice
+from apps.members.models import DistributorInvite, MemberNotice
 from apps.inbox.models import Contact, ContactGroup
 from apps.inquiries.models import InquiryComment, InquiryCommentRule, InquiryConnection, InquiryPost
 from apps.inquiries.tests import base as inquiries_base
@@ -86,16 +85,12 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/business-profile/seal/"): 200,
     ("GET", "/sites/{site_id}/business-profile/seal/"): 200,
     ("DELETE", "/sites/{site_id}/business-profile/seal/"): 200,
-    # members (the Subscriber's recovery of a member who lost both contacts)
+    # members (the Subscriber's member search and referral username)
     ("GET", "/sites/{site_id}/members/"): 200,
-    ("GET", "/sites/{site_id}/members/by-order/"): 200,
     ("GET", "/sites/{site_id}/members/distributors/"): 200,
     ("POST", "/sites/{site_id}/members/distributors/"): 201,
     ("POST", "/sites/{site_id}/members/distributors/import/"): 200,
     ("POST", "/sites/{site_id}/members/distributors/{invite_id}/rank/"): 200,
-    ("GET", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
-    ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"): 200,
-    ("POST", "/sites/{site_id}/members/{member_id}/recovery/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/username/"): 200,
     # the owner link to the Santé member (ClickUp z8uq9mpr5g)
     ("GET", "/sites/{site_id}/owner-link/"): 200,
@@ -221,6 +216,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"): 200,
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"): 200,
     ("GET", "/sites/{site_id}/pack/registrations/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"): 200,
@@ -696,8 +692,6 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return client.post(path, data={"file": image_file()}, secure=True, HTTP_ORIGIN=ORIGIN)
         if "/member-notices/" in path and path.endswith("/image/") and method == "POST":
             return client.post(path, data={"file": image_file()}, secure=True, HTTP_ORIGIN=ORIGIN)
-        if "/recovery/" in path and method == "POST":
-            return self.call_recovery(path, client)
         if method == "GET":
             return self.get(path, client=client)
         return self.send(method.lower(), path, self.body_for(method, template), client=client)
@@ -712,18 +706,6 @@ class TwoOwnersTestCase(SitesApiTestCase):
         else:
             rows = Lesson.objects.filter(module__public_id=parts[1])
         return list(rows.order_by("order", "pk").values_list("public_id", flat=True))
-
-    def call_recovery(self, path, client):
-        """The checklist of a member, answered as the Subscriber would, then the contact change
-        that the passed check allows. A member that is not the caller's has no checklist: the
-        change is tried with a check that does not exist."""
-        member = Member.objects.filter(public_id=path.split("/members/")[1].split("/")[0]).first()
-        answers = {k: "matched" for k in recovery.applicable_for(member)} if member else {}
-        if path.endswith("/recovery/check/"):
-            return self.send("post", path, {"answers": answers}, client=client)
-        check = self.send("post", path + "check/", {"answers": answers}, client=client)
-        check_id = check.json().get("check_id", "0") if check.status_code == 200 else "0"
-        return self.send("post", path, {"check_id": check_id, "new_email": "new-contact@buyer.test"}, client=client)
 
     def body_for(self, method, template):
         if template.endswith("/members/distributors/"):
@@ -821,6 +803,9 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 body["reason_code"] = "proof_unreadable"
             if template.endswith("/address/"):
                 body.update(ADD_ADDRESS)
+            if template.endswith("/contact/"):
+                self.creates += 1
+                return {"new_email": f"new-contact-{self.creates}@buyer.test"}  # no state_version; unique per call
             if template.endswith("/registered/"):
                 body["sante_member_id"] = "SA-1234567"
             return body

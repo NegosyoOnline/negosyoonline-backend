@@ -32,6 +32,9 @@ ADD_ADDRESS = {
 }
 
 
+_contact_n = [0]
+
+
 def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="image/png", lock=False,
                shipped=False, delivered=False, address=True):
     """A member, their order and its first proof submission (a real file in the private store).
@@ -102,6 +105,9 @@ def pack_call(case, method, path, client=None):
     if method == "GET":
         return case.get(path, client=client)
     body = {"state_version": order.state_version if order else 1}
+    if path.endswith("/contact/"):
+        _contact_n[0] += 1
+        return case.send("post", path, {"new_email": f"new-contact-{_contact_n[0]}@buyer.test"}, client=client)
     if path.endswith("/reject/"):
         body["reason_code"] = "proof_unreadable"
     if path.endswith(("/shipment/", "/shipment/correct/")):

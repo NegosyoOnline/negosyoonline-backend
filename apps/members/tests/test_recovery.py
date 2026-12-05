@@ -66,11 +66,12 @@ class ChecklistTests(RecoveryTestCase):
 
 
 class RecoverContactTests(RecoveryTestCase):
-    def recover(self, check=None, **kwargs):
-        check = check or self.passed_check()
-        return recovery.recover_contact(self.account, self.site, self.member.pk, check_id=check.pk, **kwargs)
+    """The store-side contact update (no checklist; who may call it is the route's gate)."""
+    def recover(self, **kwargs):
+        return recovery.update_contact(self.site, self.member.pk, actor_type="subscriber", actor_ref=self.account.pk,
+                                       actor_label="Olive Owner", **kwargs)
 
-    def test_a_passed_check_replaces_the_contact_starts_the_hold_revokes_and_notifies(self):
+    def test_an_update_replaces_the_contact_starts_the_hold_revokes_and_notifies(self):
         session, _ = sessions.create_session(self.site, self.member)
         member, hold = self.recover(new_email="New@Buyer.test", ip="203.0.113.8")
 
@@ -83,7 +84,7 @@ class RecoverContactTests(RecoveryTestCase):
         audit = MemberContactAudit.objects.get()
         self.assertEqual((audit.kind, audit.actor_type, audit.actor_ref), ("subscriber_recovery", "subscriber", self.account.pk))
         self.assertEqual(hold.audit, audit)
-        self.assertEqual(audit.recovery_check.used_at is not None, True)
+        self.assertEqual((audit.recovery_check, audit.actor_label), (None, "Olive Owner"))
         notice = mail.outbox[-1]
         self.assertEqual(notice.to, [EMAIL])
         self.assertIn("paused until", notice.body)
@@ -93,25 +94,6 @@ class RecoverContactTests(RecoveryTestCase):
         self.recover(new_email="n@buyer.test", new_mobile="09175550170")
         self.assertEqual(MemberContactAudit.objects.count(), 2)
         self.assertEqual(MemberSecurityHold.objects.count(), 1)
-
-    def test_a_check_is_good_once(self):
-        check = self.passed_check()
-        self.recover(check, new_email="n@buyer.test")
-        with self.assertRaises(ApiError) as caught:
-            self.recover(check, new_email="m@buyer.test")
-        self.assertEqual(caught.exception.code, "recovery_check_invalid")
-
-    def test_a_failed_expired_or_other_members_check_is_refused(self):
-        failed = self.passed_check(full_name="not_matched")
-        expired = self.passed_check()
-        MemberRecoveryCheck.objects.filter(pk=expired.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
-        other = self.new_member(email="o@buyer.test", mobile="09175550171")
-        theirs = recovery.record_checklist(self.account, self.site, other, {"full_name": "matched", "delivery_address": "matched"})
-        for check in (failed, expired, theirs):
-            with self.subTest(check=check.pk), self.assertRaises(ApiError) as caught:
-                self.recover(check, new_email="n@buyer.test")
-            self.assertEqual(caught.exception.code, "recovery_check_invalid")
-        self.assertEqual(Member.objects.get(pk=self.member.pk).email, EMAIL)
 
     def test_same_taken_or_missing_values_are_refused_and_change_nothing(self):
         self.new_member(email="taken@buyer.test", mobile="09175550172")
@@ -125,9 +107,17 @@ class RecoverContactTests(RecoveryTestCase):
         self.assertEqual(MemberSecurityHold.objects.count(), 0)
         self.assertEqual(MemberContactAudit.objects.count(), 0)
 
+    def test_a_closed_member_is_refused(self):
+        from apps.members.retention import _placeholder_mobile
+        Member.objects.filter(pk=self.member.pk).update(mobile=_placeholder_mobile(self.member))
+        with self.assertRaises(ApiError) as caught:
+            self.recover(new_email="n@buyer.test")
+        self.assertEqual((caught.exception.code, caught.exception.status), ("member_closed", 409))
+
     def test_a_member_of_another_site_is_not_found(self):
         self.assertIsNone(
-            recovery.recover_contact(self.account, self.other_site, self.member.pk, check_id=1, new_email="n@buyer.test")
+            recovery.update_contact(self.other_site, self.member.pk, new_email="n@buyer.test", actor_type="subscriber",
+                                    actor_ref=1, actor_label="x")
         )
 
     def test_a_later_slice_follow_up_runs_after_the_commit_and_its_failure_never_fails_it(self):

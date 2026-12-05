@@ -1,5 +1,5 @@
 """ORDERS-PAGE-REWORK BE (ClickUp z8uq9mq7zv): Member.first_signed_in_at (set once at the first session),
-has_signed_in on the members/by-order rows, and "registration" in the owner order detail; members.0015."""
+has_signed_in on the order detail's member_contact, and "registration" in the owner order detail; members.0015."""
 from datetime import timedelta
 
 from django.db import connection
@@ -40,16 +40,14 @@ class FirstSignInStampTests(base.OwnerOrdersCase):
 
 
 class ByOrderAndDetailTests(base.OwnerOrdersCase):
-    def test_has_signed_in_true_false(self):
+    def test_member_contact_has_signed_in_true_false(self):
         o1, _ = pack_order(self.site)
         o2, _ = pack_order(self.site)
         sessions.create_session(self.site, o1.member)
-        ids = f"{o1.public_id},{o2.public_id}"
-        for call in (lambda: self.o("members/by-order/", ids=ids).json(),
-                     lambda: self.dash_get(f"members/by-order/?ids={ids}").json()):
-            rows = call()["members"]
-            self.assertIs(rows[o1.public_id]["has_signed_in"], True)
-            self.assertIs(rows[o2.public_id]["has_signed_in"], False)
+        for order, expected in ((o1, True), (o2, False)):
+            for get in (lambda: self.o(f"pack/orders/{order.public_id}/").json(),
+                        lambda: self.dash_get(f"pack/orders/{order.public_id}/").json()):
+                self.assertIs(get()["member_contact"]["has_signed_in"], expected)
 
     def test_detail_registration_null_ready_registered(self):
         order, _ = pack_order(self.site, status=PC.VERIFIED)

@@ -39,7 +39,8 @@ class ListAndDetailTests(OwnerTestCase):
         self.assertEqual(body["submissions"][0]["id"], sub.public_id)
         self.assertEqual(body["submissions"][0]["amount_sent_centavos"], 148800)
         self.assertEqual(body["contact_mobile"], order.member.mobile)  # ORDERS-DIST-FULL-DETAILS: the detail carries the full mobile; the list row stays masked
-        self.assertNotIn(order.member.email, str(body))
+        self.assertEqual(body["member_contact"]["email"], order.member.email)  # ORDERS-LOCAL-FEEDBACK-5: the store side sees the member's email to help them sign in
+        self.assertNotIn("buyer_email", body)
 
     def test_an_unknown_order_is_404(self):
         self.error(self.get(self.url("pko_missing/")), 404, "not_found")

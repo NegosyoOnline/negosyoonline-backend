@@ -70,6 +70,7 @@ TURNED_OFF = [
     ("GET", "/sites/{site_id}/pack/orders/{order_id}/"),
     ("GET", "/sites/{site_id}/pack/orders/{order_id}/proofs/{proof_id}/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"),
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/approve/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/reject/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/"),
@@ -136,10 +137,6 @@ TURNED_OFF = [
     ("POST", "/sites/{site_id}/media/{asset_id}/video/token/"),
     # Owner help for members, content and inquiries (recovery); each is reached through a Santé site.
     ("GET", "/sites/{site_id}/members/"),
-    ("GET", "/sites/{site_id}/members/by-order/"),
-    ("GET", "/sites/{site_id}/members/{member_id}/recovery/"),
-    ("POST", "/sites/{site_id}/members/{member_id}/recovery/"),
-    ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"),
     ("POST", "/sites/{site_id}/members/{member_id}/username/"),
     # Owner help for members, content and inquiries (notices); each is reached through a Santé site.
     ("GET", "/sites/{site_id}/member-notices/"),

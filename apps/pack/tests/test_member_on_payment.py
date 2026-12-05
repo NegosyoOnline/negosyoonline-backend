@@ -386,10 +386,3 @@ class ReadersHandleNoMember(XenditPackCase):
         purge._clear_details(self.site.pk, timezone.now())
         self.order.refresh_from_db()
         self.assertEqual((self.order.buyer_mobile, self.order.buyer_email), ("", ""))
-
-    def test_members_by_order_leaves_out_an_order_with_no_member(self):
-        from apps.members import api_owner as members_owner
-        request = SimpleNamespace(member_site=self.site)
-        response = members_owner.members_by_order(request, self.site.public_id, ids=self.order.public_id)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.content)["members"], {})

@@ -8,10 +8,10 @@ from django.core.cache import cache
 from django.test import override_settings
 
 from apps.members import recovery, retention as member_retention, sessions
-from apps.members.models import Member, MemberContactAudit, MemberRecoveryCheck
+from apps.members.models import Member
 from apps.members.tests.base import NOT_FOUND
 from apps.members.tests.test_owner_link import link
-from apps.members.tests.test_owner_routes import GOOD, new_member
+from apps.members.tests.test_owner_routes import new_member
 from apps.pack import constants as PC, notices as pack_notices, recovery_item
 from apps.pack.models import PackOrder, PackProofDecision, PackOrderEvent, SanteRegistration
 from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, make_order as pack_order
@@ -79,9 +79,7 @@ class GateTests(OwnerOrdersCase):
             (f"pack/orders/{pid}/address/", {**sv, **ADD_ADDRESS}),
             ("pack/registrations/", {}), (f"pack/registrations/{mid}/start/", sv),
             (f"pack/registrations/{mid}/registered/", {**sv, "sante_member_id": "SA-1234567"}),
-            ("members/by-order/", {"ids": pid}), (f"members/{mid}/recovery/", {}),
-            (f"members/{mid}/recovery/check/", {"answers": GOOD}),
-            (f"members/{mid}/recovery/save/", {"check_id": "1", "new_email": "x@y.test"}),
+            (f"pack/orders/{pid}/contact/", {"new_email": "x@y.test"}),
             ("shop/orders/", {}), (f"shop/orders/{sid}/", {}), (f"shop/orders/{sid}/proofs/{sproof.public_id}/", {}),
             (f"shop/orders/{sid}/confirm-receipt/", sv), (f"shop/orders/{sid}/cancel/", {**sv, "note": "x"}),
             (f"shop/orders/{sid}/ship/", {**sv, "courier": "LBC"}), (f"shop/orders/{sid}/deliver/", sv),
@@ -142,8 +140,6 @@ class GateTests(OwnerOrdersCase):
             self.assertEqual(self.o("shop/orders/").status_code, 200)
         with override_settings(SHOP_ENABLED=False):
             self.assertEqual(self.o("shop/orders/").status_code, 404)
-        with override_settings(MEMBERS_ENABLED=False):
-            self.assertEqual(self.o("members/by-order/", ids="x").status_code, 404)
         position = mock.Mock(billing_only=True)
         with mock.patch("apps.members.api_owner_orders.billing.position", return_value=position):
             response = self.o("pack/orders/")
@@ -190,8 +186,8 @@ class PackReadTests(OwnerOrdersCase):
                 self.assertEqual(self.o(f"pack/orders/{order.public_id}/approve/", state_version=order.state_version).status_code, 404)
                 order.refresh_from_db()
                 self.assertEqual(order.payment_status in PC.XENDIT_UNPAID, True)
-        ask = ",".join(o.public_id for o, _ in unpaid) + f",{bank.public_id}"
-        self.assertEqual(list(self.o("members/by-order/", ids=ask).json()["members"]), [bank.public_id])
+        for order, _ in unpaid:  # an unpaid draft has no contact update either
+            self.assertEqual(self.o(f"pack/orders/{order.public_id}/contact/", new_email="x@y.test").status_code, 404)
 
     def test_two_sites_never_see_each_other(self):
         mine, _ = pack_order(self.site)
@@ -203,8 +199,7 @@ class PackReadTests(OwnerOrdersCase):
         self.assertEqual(self.o(f"pack/orders/{ben_order.public_id}/proofs/{ben_sub.public_id}/").status_code, 404)
         self.assertEqual(self.o(f"pack/orders/{ben_order.public_id}/approve/", state_version=1).status_code, 404)
         self.assertEqual(self.o(f"shop/orders/{ben_shop.public_id}/").status_code, 404)
-        self.assertEqual(self.o(f"members/{ben_order.member.public_id}/recovery/").status_code, 404)
-        self.assertEqual(self.o("members/by-order/", ids=ben_order.public_id).json(), {"members": {}})
+        self.assertEqual(self.o(f"pack/orders/{ben_order.public_id}/contact/", new_email="x@y.test").status_code, 404)
         ben_order.refresh_from_db()
         self.assertEqual(ben_order.payment_status, PC.PENDING_REVIEW)
 
@@ -240,7 +235,7 @@ class PackWriteTests(OwnerOrdersCase):
         mine = self.o(f"pack/orders/{a.public_id}/reject/", state_version=a.state_version, reason_code="amount_mismatch")
         theirs = self.dash_post(f"pack/orders/{b.public_id}/reject/", {"state_version": b.state_version, "reason_code": "amount_mismatch"})
         self.assertEqual((mine.status_code, theirs.status_code), (200, 200))
-        strip = lambda d: {k: v for k, v in d.items() if k not in ("id", "order_number", "buyer_name", "created_at", "submissions", "events", "mobile_masked", "contact_mobile", "delivery_address")}
+        strip = lambda d: {k: v for k, v in d.items() if k not in ("id", "order_number", "buyer_name", "created_at", "submissions", "events", "mobile_masked", "contact_mobile", "member_contact", "delivery_address")}
         self.assertEqual(strip(mine.json()), strip(theirs.json()))
         self.assertEqual(PackProofDecision.objects.get(order=b).actor_label, "ana@example.test")
 
@@ -276,25 +271,6 @@ class PackWriteTests(OwnerOrdersCase):
                      .values_list("actor_label", flat=True))
         self.assertEqual(labels, {LABEL})
         self.assertEqual(self.o("pack/registrations/", filter="registered").json(), self.dash_get("pack/registrations/?filter=registered").json())
-
-    def test_recovery_detail_check_and_save(self):
-        order, _ = pack_order(self.site)
-        member = order.member
-        by = self.o("members/by-order/", ids=order.public_id)
-        self.assertEqual(by.json(), self.dash_get(f"members/by-order/?ids={order.public_id}").json())
-        self.assertEqual(self.o(f"members/{member.public_id}/recovery/").json(),
-                         self.dash_get(f"members/{member.public_id}/recovery/").json())
-        good = {k: "matched" for k in recovery.applicable_for(member)}
-        check = self.o(f"members/{member.public_id}/recovery/check/", answers=good)
-        self.assertEqual(check.status_code, 200, check.content)
-        self.assertTrue(check.json()["passed"])
-        saved = self.o(f"members/{member.public_id}/recovery/save/", check_id=check.json()["check_id"], new_email="new@buyer.test")
-        self.assertEqual(saved.status_code, 200, saved.content)
-        self.assertEqual(set(saved.json()), {"saved_message", "hold_ends_at", "hold_ends_display", "email_masked", "mobile_masked"})
-        audit = MemberContactAudit.objects.get(member=member, kind="subscriber_recovery")
-        self.assertEqual((audit.actor_label, str(audit.actor_ref)), (LABEL, str(self.site.account.pk)))
-        self.assertNotIn("buyer.test", str(MemberRecoveryCheck.objects.get(member=member).actor_email_masked).replace("a***@example.test", ""))
-        self.assertEqual(self.o(f"members/{member.public_id}/recovery/save/", check_id="abc", new_email="n@b.test").status_code, 409)
 
 
 class ShopTests(OwnerOrdersCase):

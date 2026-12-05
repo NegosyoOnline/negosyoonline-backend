@@ -1,0 +1,186 @@
+"""ORDERS-LOCAL-FEEDBACK-5 (Coach Ed, 2026-12-06): the store side sets the order member's email and mobile so the
+new member can sign in. Owner (dash and owner-app routes), and the distributor or referring member the order is
+credited to (sales route)."""
+from django.core import mail
+from django.core.cache import cache
+from django.test import override_settings
+
+from apps.members import contacts, recovery, sessions
+from apps.members.models import Member, MemberContactAudit, MemberSecurityHold
+from apps.members.tests.test_owner_orders import HOST, SECRET, OwnerOrdersCase
+from apps.members.tests.test_owner_routes import new_member
+from apps.pack import constants as PC
+from apps.pack.models import PackOrder
+from apps.pack.tests.owner_base import make_order
+
+SALES = "/storefront/v1/member/sales/"
+NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
+
+
+@override_settings(PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True, MEMBERS_ENABLED=True, STOREFRONT_ENABLED=True,
+                   STOREFRONT_SERVER_SECRET=SECRET)
+class OrderContactUpdateTests(OwnerOrdersCase):
+    def setUp(self):
+        super().setUp()
+        self.order, _ = make_order(self.site, status=PC.VERIFIED)
+        self.member = self.order.member
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
+        self.member.refresh_from_db()
+        self.old_email, self.old_mobile = self.member.email, self.member.mobile
+        mail.outbox.clear()
+
+    def dash_contact(self, order=None, **body):
+        return self.post(f"/v1/sites/{self.site_id}/pack/orders/{(order or self.order).public_id}/contact/", body)
+
+    def app(self, order=None, token=None, **body):
+        return self.o(f"pack/orders/{(order or self.order).public_id}/contact/", token=token, **body)
+
+    def sales(self, order=None, token=None, **body):
+        order = order or self.order
+        data = {"host": HOST, "token": token or self.buyer_token, **body}
+        return self.client.post(f"{SALES}{order.public_id}/contact/", data, content_type="application/json",
+                                secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+
+    def credit(self, member, order=None):
+        PackOrder.objects.filter(pk=(order or self.order).pk).update(referred_by=member)
+
+    def err(self, response, status, code):
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (status, code), response.content)
+        return response.json()["error"]
+
+    def assert_saved(self, response, actor_type, actor_label, **new):
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.member.refresh_from_db()
+        self.assertEqual(set(body), {"email", "mobile", "email_state", "mobile_state", "saved_message"})
+        self.assertEqual((body["email"], body["mobile"]), (self.member.email, self.member.mobile))
+        self.assertIn("24-hour security hold", body["saved_message"])
+        for field, value in new.items():
+            self.assertEqual((getattr(self.member, field), getattr(self.member, f"{field}_state"),
+                              getattr(self.member, f"{field}_verified_at")), (value, "pending", None))
+        audits = MemberContactAudit.objects.filter(member=self.member)
+        self.assertEqual(sorted(audits.values_list("field", flat=True)), sorted(new))
+        for audit in audits:
+            self.assertEqual((audit.kind, audit.actor_type, audit.actor_label), ("subscriber_recovery", actor_type, actor_label))
+            self.assertIsNone(audit.recovery_check)
+        self.assertEqual(MemberSecurityHold.objects.filter(member=self.member, kind="recovery").count(), 1)
+        return body
+
+    def test_owner_on_the_dash_route(self):
+        session, _ = sessions.create_session(self.site, self.member)
+        res = self.dash_contact(new_email="New@Buyer.test", new_mobile="09181112222")
+        body = self.assert_saved(res, "subscriber", self.site.account.email, email="new@buyer.test", mobile="+639181112222")
+        self.assertEqual((body["email_state"], body["mobile_state"]), ("pending", "pending"))
+        session.refresh_from_db()
+        self.assertEqual(session.revoke_reason, "recovery")
+        notice = mail.outbox[-1]  # the prior verified email is told
+        self.assertEqual(notice.to, [self.old_email])
+        self.assertNotIn("new@buyer.test", notice.body)
+
+    def test_owner_on_the_app_route_with_the_owner_label(self):
+        res = self.app(new_email="app@buyer.test")
+        self.assert_saved(res, "subscriber", "Olive Owner (Santé Dashboard)", email="app@buyer.test")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.mobile, self.old_mobile)
+
+    def test_distributor_credited_and_referring_member_credited(self):
+        referrer = new_member(self.site, name="Rey Referrer")
+        for who, token in ((self.buyer, self.buyer_token), (referrer, sessions.create_session(self.site, referrer)[1])):
+            with self.subTest(who=who.full_name):
+                order, _ = make_order(self.site, status=PC.VERIFIED)
+                self.credit(who, order)
+                m = order.member
+                res = self.sales(order, token, new_email=f"{who.pk}@buyer.test")
+                self.assertEqual(res.status_code, 200, res.content)
+                m.refresh_from_db()
+                self.assertEqual((m.email, m.email_state), (f"{who.pk}@buyer.test", "pending"))
+                audit = MemberContactAudit.objects.get(member=m)
+                self.assertEqual((audit.actor_type, audit.actor_ref, audit.actor_label),
+                                 ("member", who.pk, contacts.mask("mobile", who.mobile)))
+
+    def test_not_credited_or_not_theirs_is_the_plain_404(self):
+        res = self.sales()  # the order is credited to nobody
+        self.assertEqual((res.status_code, res.json()), (404, NOT_FOUND))
+        self.credit(self.owner)
+        res = self.sales(new_email="x@buyer.test")  # credited to someone else
+        self.assertEqual((res.status_code, res.json()), (404, NOT_FOUND))
+        self.assertIn(self.sales(order=self.order, new_email="x@buyer.test", token="garbage").status_code, (401, 404))
+        # a non-owner member on the owner-app route, and a stranger's order id
+        self.credit(self.buyer)
+        self.assertEqual(self.app(token=self.buyer_token, new_email="x@buyer.test").status_code, 404)
+        self.assertEqual(self.o("pack/orders/pko_missing/contact/", new_email="x@buyer.test").status_code, 404)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.email, self.old_email)
+        self.assertFalse(MemberContactAudit.objects.exists())
+
+    def test_another_sites_order_is_404_on_every_surface(self):
+        ben_site, ben_order, *_ = self.ben()
+        self.assertEqual(self.dash_contact(ben_order, new_email="x@buyer.test").status_code, 404)
+        self.assertEqual(self.app(ben_order, new_email="x@buyer.test").status_code, 404)
+        PackOrder.objects.filter(pk=ben_order.pk).update(referred_by=self.buyer)
+        self.assertEqual(self.sales(ben_order, new_email="x@buyer.test").status_code, 404)
+
+    def test_an_order_with_no_member_is_404(self):
+        PackOrder.objects.filter(pk=self.order.pk).update(
+            member=None, payment_method=PC.XENDIT, xendit_external_id="ext-1", payment_status=PC.VERIFIED)
+        self.assertEqual(self.dash_contact(new_email="x@buyer.test").status_code, 404)
+
+    def test_nothing_to_change_and_invalid_and_same_contact_are_422_with_fields(self):
+        self.err(self.dash_contact(), 422, "nothing_to_change")
+        self.err(self.dash_contact(new_email="  ", new_mobile=""), 422, "nothing_to_change")
+        error = self.err(self.dash_contact(new_email="not-an-email"), 422, "invalid_request")
+        self.assertIn("new_email", error["fields"])
+        error = self.err(self.dash_contact(new_mobile="123"), 422, "invalid_request")
+        self.assertIn("new_mobile", error["fields"])
+        error = self.err(self.dash_contact(new_email=self.old_email.upper()), 422, "same_contact")
+        self.assertIn("new_email", error["fields"])
+        error = self.err(self.app(new_mobile=self.old_mobile.replace("+63", "0")), 422, "same_contact")
+        self.assertIn("new_mobile", error["fields"])
+        self.assertFalse(MemberContactAudit.objects.exists())
+        self.assertFalse(MemberSecurityHold.objects.exists())
+
+    def test_a_contact_in_use_is_refused_with_its_field(self):
+        taken = new_member(self.site, email="taken@buyer.test", mobile="+639179990000")
+        error = self.err(self.dash_contact(new_email="taken@buyer.test"), 409, "contact_in_use")
+        self.assertIn("new_email", error["fields"])
+        error = self.err(self.app(new_mobile=taken.mobile), 409, "contact_in_use")
+        self.assertIn("new_mobile", error["fields"])
+        self.member.refresh_from_db()
+        self.assertEqual((self.member.email, self.member.mobile), (self.old_email, self.old_mobile))
+        self.assertFalse(MemberContactAudit.objects.exists())
+
+    def test_a_closed_member_is_409(self):
+        from apps.members.retention import _placeholder_mobile
+        Member.objects.filter(pk=self.member.pk).update(mobile=_placeholder_mobile(self.member))
+        self.err(self.dash_contact(new_email="x@buyer.test"), 409, "member_closed")
+        self.credit(self.buyer)
+        self.err(self.sales(new_email="x@buyer.test"), 409, "member_closed")
+
+    def test_unknown_body_key_is_refused(self):
+        self.assertEqual(self.dash_contact(new_email="x@buyer.test", extra="1").status_code, 400)
+        self.assertEqual(self.app(new_email="x@buyer.test", extra="1").status_code, 400)
+
+    def test_the_update_limit_is_per_actor(self):
+        old = recovery.UPDATE_LIMIT
+        recovery.UPDATE_LIMIT = ("members-contact-update", 1, 86400)
+        self.addCleanup(setattr, recovery, "UPDATE_LIMIT", old)
+        cache.clear()
+        self.assertEqual(self.dash_contact(new_email="a@buyer.test").status_code, 200)
+        self.err(self.dash_contact(new_email="b@buyer.test"), 429, "rate_limited")
+
+    def test_the_order_detail_carries_the_members_full_email_on_all_three_surfaces(self):
+        self.credit(self.buyer)
+        for detail in (self.get(f"/v1/sites/{self.site_id}/pack/orders/{self.order.public_id}/").json(),
+                       self.o(f"pack/orders/{self.order.public_id}/").json()):
+            self.assertEqual(detail["member_contact"], {
+                "name": self.member.full_name, "email": self.old_email, "mobile": self.old_mobile,
+                "email_state": "verified", "mobile_state": "verified", "has_signed_in": False})
+        data = {"host": HOST, "token": self.buyer_token}
+        res = self.client.post(f"{SALES}{self.order.public_id}/", data, content_type="application/json", secure=True,
+                               HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+        member = res.json()["member"]
+        self.assertEqual((member["email"], member["mobile"], member["email_state"], member["mobile_state"]),
+                         (self.old_email, self.old_mobile, "verified", "verified"))
+        self.dash_contact(new_email="after@buyer.test")
+        after = self.get(f"/v1/sites/{self.site_id}/pack/orders/{self.order.public_id}/").json()["member_contact"]
+        self.assertEqual((after["email"], after["email_state"]), ("after@buyer.test", "pending"))

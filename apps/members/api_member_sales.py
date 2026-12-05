@@ -18,6 +18,12 @@ token travels in the body):
         _mine, else the plain 404.) 200 = the detail answer above; 409 `stale` | `address_on_file` | `wrong_status`;
         422 `invalid_address` {fields: {name: [message]}}. Audit actor: ("member", member.pk, masked mobile).
 
+    POST /storefront/v1/member/sales/{order_id}/contact/   {new_email?, new_mobile?} (at least one; ORDERS-LOCAL-FEEDBACK-5: the
+        credited member helps their new member sign in by setting the member's email and/or mobile; same who-can as the
+        address route). 200 {email, mobile, email_state, mobile_state, saved_message}; 422 `nothing_to_change` |
+        `same_contact` | invalid {fields}; 409 `contact_in_use` | `member_closed`; 404 as above. The new value is pending
+        until verified at the member's next sign-in; the member's sessions end and a 24-hour hold starts.
+
 row = {id, number, placed_at, member_name, package, total (integer centavos), status, needs_attention, state_version,
 missing_address (no shipping address stored on the order yet; the app shows the add action and sends state_version)}. `status` is one of
 review, rejected, ready, shipped, delivered, returned; the `status` filter and `counts` also know `needs_attention` (a verified order whose member's account registration is still pending; it may also be ready, shipped or delivered, and the row says so in `needs_attention`), `rejected_rts` (rejected payments and returned orders) and `verified`
@@ -39,8 +45,8 @@ from apps.pack import constants as C, order_state, shipping_details
 from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible
 
-from . import contacts
-from .api import AccountIn, _session, _site
+from . import contacts, recovery
+from .api import AccountIn, _ip, _session, _site
 from .services import ADDRESS_KEYS
 
 router = Router()
@@ -66,6 +72,9 @@ MEMBER_FIELDS = {
     "username": lambda m: m.referral_username,
     "mobile": lambda m: m.mobile,
     "email": lambda m: m.email,
+    "has_signed_in": lambda m: m.first_signed_in_at is not None,
+    "mobile_state": lambda m: m.mobile_state,
+    "email_state": lambda m: m.email_state,
     "city": lambda m: (m.delivery_address or {}).get("city", ""),
     "province": lambda m: (m.delivery_address or {}).get("province", ""),
 }
@@ -85,6 +94,12 @@ class AddressIn(AccountIn):
     landmark: str = ""
     postal_code: str = ""
     zip: str = ""
+
+
+class ContactIn(AccountIn):
+    model_config = ConfigDict(extra="forbid")
+    new_email: str = ""
+    new_mobile: str = ""
 
 
 class SalesIn(AccountIn):
@@ -176,3 +191,14 @@ def sales_address(request, order_id: str, body: AddressIn):
         actor_type="member", actor_ref=member.pk, actor_label=contacts.mask("mobile", member.mobile),
     )
     return _detail(_mine(site, member).get(pk=order.pk))
+
+
+@router.post("/sales/{order_id}/contact/")
+def sales_contact(request, order_id: str, body: ContactIn):
+    site, member = _gate(body)
+    order = _mine(site, member).filter(public_id=order_id).first()
+    if order is None:
+        raise ApiError("not_found", "Not found.", status=404)
+    return recovery.update_order_member_contact(
+        site, order, new_mobile=body.new_mobile, new_email=body.new_email, actor_type="member", actor_ref=member.pk,
+        actor_label=contacts.mask("mobile", member.mobile), ip=_ip(body.visitor_ip))

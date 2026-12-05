@@ -70,7 +70,7 @@ class ReturnedTests(OwnerTestCase):
             SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=st)
 
         def ids(name):
-            res = self.client.get(self.url(f"?filter={name}"))
+            res = self.get(self.url(f"?filter={name}"))
             self.assertEqual(res.status_code, 200)
             return {o["id"] for o in res.json()["orders"]}
 
@@ -79,7 +79,7 @@ class ReturnedTests(OwnerTestCase):
         self.assertEqual(ids("ready_to_ship"), set())  # registration still pending: not ready to ship
         self.assertEqual(ids("shipped"), {shipped.public_id})
         self.assertEqual(ids("to_review"), {review.public_id})
-        rows = {o["id"]: o for o in self.client.get(self.url("?filter=all")).json()["orders"]}
+        rows = {o["id"]: o for o in self.get(self.url("?filter=all")).json()["orders"]}
         self.assertEqual(rows[returned.public_id]["shipment_status"], "returned")
         self.assertTrue(rows[ready.public_id]["needs_attention"])
         self.assertFalse(rows[shipped.public_id]["needs_attention"])

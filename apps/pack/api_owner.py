@@ -10,6 +10,10 @@ negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
     POST .../pack/orders/{order_id}/shipment/correct/  (same body)
     POST .../pack/orders/{order_id}/delivery/          {state_version, delivered_on?}
     POST .../pack/orders/{order_id}/return/            {state_version}  (returned to sender; one-way, shipped and not delivered)
+    POST .../pack/orders/{order_id}/contact/           {new_email?, new_mobile?} (at least one)  (the store side updates the order member's
+                                                       email and mobile so they can sign in; 200 {email, mobile, email_state, mobile_state,
+                                                       saved_message}; 422 nothing_to_change | same_contact | invalid fields; 409
+                                                       contact_in_use | member_closed; 404 order with no member; see members/recovery.py)
     POST .../pack/orders/{order_id}/address/           {state_version, receiver_name, receiver_mobile, line, province, city,
                                                        barangay, landmark, postal_code?, zip?}  (shipping details for a buyer who
                                                        gave none; 200 = the order detail; 409 stale | address_on_file |
@@ -41,6 +45,7 @@ from ninja import Router, Schema
 from pydantic import ConfigDict
 
 from apps.accounts.api import signed_in
+from apps.accounts.sessions import client_ip
 from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
@@ -112,6 +117,12 @@ class DeliveryIn(VersionIn):
 
 class ReturnIn(VersionIn):
     pass
+
+
+class ContactIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    new_email: str = ""
+    new_mobile: str = ""
 
 
 class AddressIn(VersionIn):
@@ -203,10 +214,20 @@ def _submission(sub, order):
     }
 
 
+def _member_contact(order):
+    m = order.member
+    if m is None:
+        return None
+    return {"name": m.full_name, "email": m.email, "mobile": m.mobile, "email_state": m.email_state,
+            "mobile_state": m.mobile_state,
+            "has_signed_in": m.first_signed_in_at is not None}
+
+
 def detail(order):
     return {
         **row(order), "price_centavos": order.price_centavos, "currency": order.currency,
         "contact_mobile": order.contact_mobile,  # the buyer's full mobile, detail only (ORDERS-DIST-FULL-DETAILS); the list row keeps mobile_masked
+        "member_contact": _member_contact(order),  # the member's full email and mobile now (ORDERS-LOCAL-FEEDBACK-5), None before a member exists
         "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
         "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
@@ -334,6 +355,17 @@ def add_order_address(account, site, order_id, payload, actor_label=None):
     return detail(_order(site, order_id))
 
 
+def update_order_contact(account, site, order_id, payload, actor_label=None, ip=None):
+    """The member's email and mobile, set by the store side (ORDERS-LOCAL-FEEDBACK-5); see members/recovery.py."""
+    from apps.members import recovery
+
+    order = _order(site, order_id)
+    kind, ref, label = review.subscriber_actor(account, actor_label)
+    return recovery.update_order_member_contact(
+        site, order, new_mobile=payload.new_mobile, new_email=payload.new_email,
+        actor_type=kind, actor_ref=ref, actor_label=label, ip=ip)
+
+
 @router.get("/sites/{site_id}/pack/orders/")
 def orders_list(request, site_id: str, filter: str = "all"):
     return list_orders(request.pack_site, filter)
@@ -379,6 +411,11 @@ def order_return(request, site_id: str, order_id: str, payload: ReturnIn):
 @router.post("/sites/{site_id}/pack/orders/{order_id}/address/")
 def order_address(request, site_id: str, order_id: str, payload: AddressIn):
     return add_order_address(request.account, request.pack_site, order_id, payload)
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/contact/")
+def order_contact(request, site_id: str, order_id: str, payload: ContactIn):
+    return update_order_contact(request.account, request.pack_site, order_id, payload, ip=client_ip(request))
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")

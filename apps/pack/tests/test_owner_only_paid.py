@@ -50,14 +50,6 @@ class OnlyPaidTests(OwnerTestCase):
         self.assertEqual(self.get(self.url(f"{bank.public_id}/")).status_code, 200)
         self.assertEqual(PackOrder.objects.filter(pk__in=[o.pk for o in hidden]).count(), 3)
 
-    @override_settings(MEMBERS_ENABLED=True)
-    def test_by_order_leaves_out_an_unpaid_xendit_order(self):
-        paid, bank = xendit(self.site, C.VERIFIED), make_order(self.site)[0]
-        hidden = [xendit(self.site, s) for s in C.XENDIT_UNPAID]
-        ids = ",".join(o.public_id for o in [paid, bank, *hidden])
-        body = self.get(f"/v1/sites/{self.site_id}/members/by-order/?ids={ids}").json()["members"]
-        self.assertEqual(sorted(body), sorted([paid.public_id, bank.public_id]))
-
     def test_journey_recent_leaves_out_unpaid_xendit_but_the_funnel_counts_stay(self):
         bank = make_order(self.site)[0]
         paid = xendit(self.site, C.VERIFIED)
