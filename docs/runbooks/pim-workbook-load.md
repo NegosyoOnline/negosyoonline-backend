@@ -57,20 +57,38 @@ Local (fresh database, Santé catalog seeded with `catalog_seed_sante`; no categ
    12 topics, 15 studies with 42 product links, 30 product topics, 28 FAQs, 15 claims items, 15 marketing
    resources, 3 certifications; zero rejected).
 3. Apply: add `--apply` (and `--manifest PATH`; the default is a file in the current folder; `--manifest -`
-   prints it to stdout, see below). It refuses
+   prints it to stdout, used on Bunny, see below). It refuses
    while any row is rejected unless `--allow-rejected`, writes in one transaction, publishes, writes the
    manifest and one `OperatorAuditEntry` (`pim_workbook_loaded`: file sha256, counts, ids; no content).
 4. Verify: member product pages and the owner editor (Dashboard > Product Information) show the content;
    a second run reports everything `unchanged` and writes no manifest or audit entry.
-5. Reverse (only if needed): `pim_load_workbook --reverse MANIFEST.json` (`--reverse -` reads stdin) restores every updated or
+5. Reverse (only if needed): `pim_load_workbook --reverse MANIFEST.json` restores every updated or
    archived row from its before-state and deletes the created rows, in one transaction. Rows edited by
    hand after the load are overwritten or deleted; reverse before anyone edits.
 
-Staging and production: the same steps through `railway ssh`, one environment at a time, each only on
-Coach Ed's word, dry run first and its output shown to him. The container's files may not survive, so
-apply with `--apply --manifest -`: the manifest is printed after the report between `===== BEGIN MANIFEST
-=====` and `===== END MANIFEST =====`. Save that block to a local file first thing, in the Supervisor's
-records, before anything else. To reverse, feed it back: `... --reverse - < manifest.json` (run the remote
-command with its stdin attached, e.g. `railway ssh ... -- 'uv run python manage.py pim_load_workbook
---reverse -' < manifest.json`). The manifest holds product content only, no secrets; never commit it. Quote the whole remote command as in `catalog-seed.md`. A dry
-run advances database sequences on PostgreSQL (the rows are rolled back); that is harmless.
+Staging and production run on Bunny Magic Containers, which have no shell, exec, ssh or one-off job
+(`bunny-staging.md`; `catalog-seed.md` "Staging runs on Bunny"; `billing.md`). The command therefore runs as
+a temporary extra container, one environment at a time:
+
+1. Add a temporary container to the app with the `api` image, its tag and env copied from the running
+   `django-api` container and never printed. The workbook JSON is in the image (committed file); the entry
+   script checks the sha256 the command prints (716e23ec...95ca for the 2026-12-06 file).
+2. Its entry script runs the command and writes stdout to the private Blob store, then sleeps. It must never
+   exit: Bunny marks the whole app failed if a container exits. First the dry run
+   (`uv run python manage.py pim_load_workbook apps/education/data/pim_workbook_2026-12-06.json`); after the
+   stop-rule check below, the apply with `--apply --manifest -`.
+3. The manifest comes back in the Blob output of the apply, between `===== BEGIN MANIFEST =====` and
+   `===== END MANIFEST =====`. The Supervisor saves that block to a local file first thing, in its records,
+   before anything else. It holds product content only, no secrets; never commit it.
+4. Reverse (only if needed): the container fetches the saved manifest from the private Blob store, checks
+   its sha256 against the saved copy, and runs `uv run python manage.py pim_load_workbook --reverse <path>`;
+   the output goes to the Blob store the same way.
+5. Quiet window: adding or removing the container rolls the whole app (1-3 minutes of 503), so run it only
+   at 02:00-05:00 HKT, announced to the SANTE Supervisor first. The operator checks `/readyz/` before and
+   after and removes the container at the end. GATES or the Manager runs it.
+
+Authority and stop rules: PIM-WORKBOOK-LOAD-GO and PIM-LOAD-NO-LOCAL-CHECK (Coach Ed, 2026-12-06) cover
+staging. Production needs his go for the production container and the key use. Before any apply, check the
+dry run output against the stop rules: 0 rejected, 0 updated, 0 archived, and only the expected creates
+(the counts in step 2 above). Anything else stops the load. A dry run advances database sequences on
+PostgreSQL (the rows are rolled back); that is harmless.
