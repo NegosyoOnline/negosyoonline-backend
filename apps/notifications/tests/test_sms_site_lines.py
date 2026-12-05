@@ -279,11 +279,75 @@ class CodesGoToTheNamedSitePhoneWithoutAPlatformPhoneTests(LineCase):
         self.assertEqual(result.outcome, sms.QUEUED)
         self.assertEqual(self.handed(TOKENS["d"]), {result.message.public_id})
 
-    def test_a_platform_phone_keeps_the_codes_and_the_named_phone_gets_none(self):
-        self.assertEqual(sms.code_phone(), self.phone)
+    def stale_platform(self):
+        SmsDevice.objects.filter(pk=self.phone.pk).update(
+            last_contact_at=timezone.now() - timedelta(days=30)
+        )
+
+    def test_the_named_phone_comes_first_over_a_stale_platform_phone(self):
+        self.stale_platform()
+        self.assertEqual(sms.code_phone(), self.phones["d"])
+        self.assertTrue(sms.gateway_online(None, sms.CODE))
+        self.assertTrue(sms.gateway_online(self.sites["a"], sms.CODE))
+        result = self.code("a")
+        self.assertEqual(result.outcome, sms.QUEUED)
+        self.assertEqual(self.handed(base.TOKEN), set())
+        self.assertEqual(self.handed(TOKENS["d"]), {result.message.public_id})
+
+    def test_claimable_by_the_platform_phone_excludes_codes_while_the_named_phone_carries_them(self):
         waiting = self.queue(site=self.sites["a"])
-        self.assertEqual(self.handed(TOKENS["d"]), set())
-        self.assertEqual(self.handed(base.TOKEN), {waiting.public_id})
+        plain = SmsMessage.objects.filter(pk=waiting.pk)
+        self.assertFalse(plain.filter(sms.claimable(self.phone)).exists())
+        self.assertTrue(plain.filter(sms.claimable(self.phones["d"])).exists())
+
+    def test_with_no_named_phone_the_platform_phone_carries_the_codes(self):
+        for case in ("inactive", "no_line", "ended", "deleted"):
+            with self.subTest(case):
+                SmsMessage.objects.all().delete()
+                SmsDevice.objects.filter(pk=self.phones["d"].pk).update(is_active=case != "inactive")
+                SmsLineDisable.objects.all().delete()
+                self.at["d"] = NOW_TRIAL
+                type(self.sites["d"]).objects.filter(pk=self.sites["d"].pk).update(deleted_at=None)
+                if case == "no_line":
+                    self.disable("d")
+                elif case == "ended":
+                    self.at["d"] = NOW_ENDED
+                elif case == "deleted":
+                    type(self.sites["d"]).objects.filter(pk=self.sites["d"].pk).update(
+                        deleted_at=timezone.now()
+                    )
+                self.assertEqual(sms.code_phone(), self.phone)
+                waiting = self.queue(site=self.sites["a"])
+                if case != "inactive":  # an inactive phone cannot poll
+                    self.assertEqual(self.handed(TOKENS["d"]), set())
+                self.assertEqual(self.handed(TOKENS["a"]), set())
+                self.assertEqual(self.handed(base.TOKEN), {waiting.public_id})
+
+    def test_an_empty_code_site_id_leaves_codes_to_the_platform_phone_only(self):
+        with override_settings(SMS_CODE_SITE_PUBLIC_ID=""):
+            self.assertEqual(sms.code_phone(), self.phone)
+            waiting = self.queue(site=self.sites["a"])
+            self.assertEqual(self.handed(TOKENS["d"]), set())
+            self.assertEqual(self.handed(base.TOKEN), {waiting.public_id})
+
+    def test_another_stores_phone_never_gets_a_code_in_any_case(self):
+        self.assertLess(self.phones["a"].pk, self.phones["d"].pk)
+        for platform in ("on", "stale", "off"):
+            with self.subTest(platform):
+                SmsMessage.objects.all().delete()
+                if platform == "stale":
+                    self.stale_platform()
+                if platform == "off":
+                    self.no_platform()
+                waiting = self.queue(site=self.sites["a"])
+                self.assertEqual(self.handed(TOKENS["a"]), set())
+                self.assertEqual(self.handed(TOKENS["c"]), set())
+                self.assertEqual(self.state(waiting), (S.QUEUED, ""))
+
+    def test_the_platform_phone_keeps_its_non_code_texts_while_the_named_phone_carries_codes(self):
+        self.stale_platform()
+        status = self.queue(priority=base.P.STATUS)
+        self.assertEqual(self.handed(base.TOKEN), {status.public_id})
 
     def assert_no_code_phone(self):
         self.assertIsNone(sms.code_phone())
