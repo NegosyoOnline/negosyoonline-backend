@@ -12,7 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.errors import ApiError
-from apps.pack import constants as C, notices
+from apps.pack import constants as C, notices, order_state
 from apps.pack.review import _lock, _save, subscriber_actor
 
 
@@ -70,6 +70,10 @@ def record_shipment(account, site, order_id, *, state_version, courier, tracking
             raise ApiError("wrong_status", C.MSG_NOT_SHIPPABLE, status=409)
         if order.shipment_recorded_at is not None:
             raise ApiError("already_shipped", C.MSG_ALREADY_SHIPPED, status=409)
+        if order_state.registration_pending(order):
+            raise ApiError("registration_pending", C.MSG_REGISTRATION_PENDING, status=409)
+        if not order_state.has_delivery_details(order):
+            raise ApiError("missing_address", C.MSG_MISSING_ADDRESS, status=409)
         for key, value in data.items():
             setattr(order, key, value)
         order.shipment_recorded_at = timezone.now()

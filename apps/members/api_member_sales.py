@@ -23,12 +23,12 @@ order.delivery_address the owner's order detail shows (street line included). Bi
 out. The member's contact fields are the allow-list MEMBER_FIELDS and the address the allow-list ADDRESS_FIELDS below.
 """
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from ninja import Router
 
 from apps.common.errors import ApiError
-from apps.pack import constants as C
-from apps.pack.models import PackOrder, SanteRegistration
+from apps.pack import constants as C, order_state
+from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible
 
 from .api import AccountIn, _session, _site
@@ -37,19 +37,18 @@ from .services import ADDRESS_KEYS
 router = Router()
 
 PAGE_SIZE = 10
-REGISTRATION_PENDING = ("ready_to_register", "in_registration")  # the owner's to_register set
-_PENDING = Exists(SanteRegistration.objects.filter(
-    site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status__in=REGISTRATION_PENDING))
+_PENDING = order_state.pending_exists()
 STATUS_FILTERS = {
     "review": Q(payment_status=C.PENDING_REVIEW),
     "rejected": Q(payment_status=C.REJECTED),
     "verified": Q(payment_status=C.VERIFIED),
-    "ready": Q(payment_status=C.VERIFIED, shipment_recorded_at__isnull=True),
+    "ready": order_state.ready_to_ship_q(),
     "shipped": Q(shipment_recorded_at__isnull=False, delivery_confirmed_at__isnull=True, returned_at__isnull=True),
     "delivered": Q(delivery_confirmed_at__isnull=False),
-    # The owner's six cards: Needs attention (registration still pending; may overlap ready / shipped /
-    # delivered) and Rejected / RTS (rejected payments or returned to sender).
-    "needs_attention": Q(_PENDING, payment_status=C.VERIFIED, returned_at__isnull=True),
+    # The owner's six cards, counted the same way (apps/pack/order_state.py): Ready (verified, registration
+    # done, address given), Needs attention (registration pending, or unshipped with no address) and
+    # Rejected / RTS (rejected payments or returned to sender).
+    "needs_attention": order_state.needs_attention_q(),
     "rejected_rts": Q(payment_status=C.REJECTED) | Q(returned_at__isnull=False),
 }
 # The ONLY member details the detail answer carries: answer key -> how to read it from the Member.
@@ -87,8 +86,7 @@ def _row(order):
         "id": order.public_id, "number": order.order_number, "placed_at": order.created_at.isoformat(),
         "member_name": (member.full_name if member else "") or order.buyer_name,
         "package": order.package or None, "total": order.price_centavos, "status": _status(order),
-        "needs_attention": bool(getattr(order, "registration_pending", False)
-                                and order.payment_status == C.VERIFIED and order.returned_at is None),
+        "needs_attention": order_state.needs_attention(order),
     }
 
 

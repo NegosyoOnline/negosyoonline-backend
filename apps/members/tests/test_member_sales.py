@@ -94,27 +94,31 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual((row["number"], row["package"], row["total"]), (review.order_number, "regular", review.price_centavos))
 
     def test_six_cards_needs_attention_and_returned(self):
-        """Needs attention = verified order whose member's registration is still pending (may overlap
-        ready / shipped); Rejected / RTS = rejected payments + returned orders. Counts equal the rows."""
+        """Needs attention = verified order whose registration is pending (may overlap shipped) or that is
+        unshipped with no delivery address; Ready = verified, unshipped, registered, address given; Rejected / RTS =
+        rejected payments + returned orders. Counts equal the rows."""
         from django.utils import timezone
 
         from apps.pack.models import SanteRegistration
         ready = self.sale(status=PC.VERIFIED)
+        pending = self.sale(status=PC.VERIFIED)
+        no_address = self.sale(status=PC.VERIFIED, address=False)
         shipped = self.sale(status=PC.VERIFIED, shipped=True)
+        shipped_no_address = self.sale(status=PC.VERIFIED, shipped=True, address=False)
         done = self.sale(status=PC.VERIFIED, delivered=True)
         returned = self.sale(status=PC.VERIFIED, shipped=True)
         PackOrder.objects.filter(pk=returned.pk).update(returned_at=timezone.now())
         rejected = self.sale(status=PC.REJECTED)
         review = self.sale()
-        for order, status in ((ready, "ready_to_register"), (shipped, "in_registration"), (done, "registered"),
+        for order, status in ((pending, "ready_to_register"), (shipped, "in_registration"), (done, "registered"),
                               (returned, "ready_to_register"), (rejected, "ready_to_register"),
                               (review, "waiting_for_accept")):
             SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=status)
         data = self.s().json()
-        self.assertEqual(data["counts"], {"review": 1, "rejected": 1, "verified": 4, "ready": 1, "shipped": 1,
-                                          "delivered": 1, "needs_attention": 2, "rejected_rts": 2})
-        want = {"needs_attention": {ready, shipped}, "rejected_rts": {rejected, returned}, "ready": {ready},
-                "shipped": {shipped}, "delivered": {done}, "review": {review}}
+        self.assertEqual(data["counts"], {"review": 1, "rejected": 1, "verified": 7, "ready": 1, "shipped": 2,
+                                          "delivered": 1, "needs_attention": 3, "rejected_rts": 2})
+        want = {"needs_attention": {pending, shipped, no_address}, "rejected_rts": {rejected, returned},
+                "ready": {ready}, "shipped": {shipped, shipped_no_address}, "delivered": {done}, "review": {review}}
         for key, orders in want.items():
             rows = self.s(status=key).json()["rows"]
             self.assertEqual({r["id"] for r in rows}, {o.public_id for o in orders}, key)

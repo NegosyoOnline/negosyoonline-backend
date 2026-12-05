@@ -20,10 +20,16 @@ __all__ = ["OwnerTestCase", "make_order", "pack_call", "PNG", "stored_files"]
 _counter = [0]
 
 
+def FULL_ADDRESS(name):
+    return {"receiver_name": name, "line": "12 Rizal St", "barangay": "Poblacion", "city": "Naga", "province": "Cebu",
+            "landmark": "Barangay hall"}
+
+
 def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="image/png", lock=False,
-               shipped=False, delivered=False):
+               shipped=False, delivered=False, address=True):
     """A member, their order and its first proof submission (a real file in the private store).
-    `shipped` / `delivered` (verified orders only) fill the shipment fields as a Subscriber would."""
+    `shipped` / `delivered` (verified orders only) fill the shipment fields as a Subscriber would.
+    `address` False leaves the order without delivery details (the buyer has not given one)."""
     _counter[0] += 1
     n = _counter[0]
     member = Member.objects.create(
@@ -34,6 +40,7 @@ def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="imag
         site=site, member=member, order_number=f"SMP9{n:04d}", price_centavos=C.PRICE_CENTAVOS,
         buyer_name=member.full_name, payment_status=status, rejection_lock_active=lock,
         idempotency_key=f"key-{n}", benefits_active_at=timezone.now(),
+        delivery_address=FULL_ADDRESS(member.full_name) if address else {},
     )
     if shipped or delivered:
         today = timezone.localdate()

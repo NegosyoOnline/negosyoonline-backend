@@ -76,7 +76,7 @@ class ReturnedTests(OwnerTestCase):
 
         self.assertEqual(ids("needs_attention"), {ready.public_id})
         self.assertEqual(ids("rejected_rts"), {rejected.public_id, returned.public_id})
-        self.assertEqual(ids("ready_to_ship"), {ready.public_id})
+        self.assertEqual(ids("ready_to_ship"), set())  # registration still pending: not ready to ship
         self.assertEqual(ids("shipped"), {shipped.public_id})
         self.assertEqual(ids("to_review"), {review.public_id})
         rows = {o["id"]: o for o in self.client.get(self.url("?filter=all")).json()["orders"]}

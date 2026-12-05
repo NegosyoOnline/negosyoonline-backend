@@ -239,7 +239,7 @@ class PackWriteTests(OwnerOrdersCase):
         mine = self.o(f"pack/orders/{a.public_id}/reject/", state_version=a.state_version, reason_code="amount_mismatch")
         theirs = self.dash_post(f"pack/orders/{b.public_id}/reject/", {"state_version": b.state_version, "reason_code": "amount_mismatch"})
         self.assertEqual((mine.status_code, theirs.status_code), (200, 200))
-        strip = lambda d: {k: v for k, v in d.items() if k not in ("id", "order_number", "buyer_name", "created_at", "submissions", "events", "mobile_masked")}
+        strip = lambda d: {k: v for k, v in d.items() if k not in ("id", "order_number", "buyer_name", "created_at", "submissions", "events", "mobile_masked", "delivery_address")}
         self.assertEqual(strip(mine.json()), strip(theirs.json()))
         self.assertEqual(PackProofDecision.objects.get(order=b).actor_label, "ana@example.test")
 

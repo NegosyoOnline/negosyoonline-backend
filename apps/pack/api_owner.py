@@ -41,7 +41,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.pack import constants as C, fulfillment, registration, review
+from apps.pack import constants as C, fulfillment, order_state, registration, review
 from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
@@ -52,26 +52,15 @@ WRITE_LIMIT = ("pack-write-acct", 60, 600)  # TWCinc's numbers
 LINK_LIMIT = ("pack-link-acct", 120, 600)
 LIST_MAX = 200
 # Registration still to do for the order's member (the owner's "to_register" set, below).
-REGISTRATION_PENDING = ("ready_to_register", "in_registration")
+REGISTRATION_PENDING = order_state.REGISTRATION_PENDING
 
 
-def registration_pending_q():
-    """Needs attention (Orders cards): a verified, not returned order whose member's Santé account
-    registration is still pending. It can overlap Ready to ship / Shipped / Delivered: shipping and
-    registration are two independent jobs, so an order needing both is counted in both cards."""
-    pending = SanteRegistration.objects.filter(
-        site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status__in=REGISTRATION_PENDING,
-    )
-    return Q(Exists(pending), payment_status=C.VERIFIED, returned_at__isnull=True)
-
-
-VERIFIED_NOT_SHIPPED = Q(payment_status=C.VERIFIED, shipment_recorded_at__isnull=True)
 FILTERS = {
     "to_review": Q(payment_status=C.PENDING_REVIEW), "rejected": Q(payment_status=C.REJECTED),
-    "ready_to_ship": VERIFIED_NOT_SHIPPED,
+    "ready_to_ship": None,  # order_state.ready_to_ship_q(), built per call (it holds a subquery)
     "shipped": Q(shipment_recorded_at__isnull=False, delivery_confirmed_at__isnull=True, returned_at__isnull=True),
     "delivered": Q(delivery_confirmed_at__isnull=False),
-    "needs_attention": None,  # registration_pending_q(), built per call (it holds a subquery)
+    "needs_attention": None,  # order_state.needs_attention_q(), built per call
     # Rejected payments or orders returned to sender (RTS-ADDITIVE-GO).
     "rejected_rts": Q(payment_status=C.REJECTED) | Q(returned_at__isnull=False),
 }
@@ -149,11 +138,11 @@ def row(order):
         "package": order.package, "package_label": dict(C.PACKAGE_CHOICES).get(order.package, ""),
         "item": C.item_of(order.package), "sante_member_id": order.sante_member_id,
         "shipment_status": order.shipment_status,
-        # The Needs attention card: a verified, not returned order whose registration is still to do.
-        "needs_attention": bool(
-            getattr(order, "registration_pending", False) and order.payment_status == C.VERIFIED
-            and order.returned_at is None
-        ),
+        # The Needs attention card: verified, not returned, and registration pending or (not shipped, no address).
+        "needs_attention": order_state.needs_attention(order),
+        "registration_pending": order_state.registration_pending(order),
+        "missing_address": not order_state.has_delivery_details(order),
+        "can_book": order_state.can_book(order),
         "returned_at": order.returned_at.isoformat() if order.returned_at else None,
         "shipping_enabled": settings.PACK_SHIPPING_ENABLED,
         "courier": order.courier_name, "tracking_number": order.tracking_number,
@@ -220,7 +209,9 @@ def detail(order):
 def order_filter(name):
     """The Q of one filter key; an unknown key shows everything (as before)."""
     if name == "needs_attention":
-        return registration_pending_q()
+        return order_state.needs_attention_q()
+    if name == "ready_to_ship":
+        return order_state.ready_to_ship_q()
     return FILTERS.get(name) or Q()
 
 
