@@ -211,6 +211,8 @@ class OwnerControlTests(TwoOwnersTestCase):
         for method, template in OWNER_ROUTES:
             if method != "GET" or app_of(template) == "catalog":  # Ben's site is not the catalog owner
                 continue
+            if "/members/distributors/" in template:  # Legacy: answered only to the allowed store, see below
+                continue
             with self.subTest(method=method, template=template):
                 response = self.call(method, template, self.ben_site_id, self.foreign_ids(template), client=self.ben)
                 # the Messenger start (302) and pick list (410) are not 200 for anyone, Ben included
@@ -218,6 +220,31 @@ class OwnerControlTests(TwoOwnersTestCase):
                 for value in (self.site_id, ana_ids["order_id"], ana_ids["account_id"], ana_shop["order_id"],
                               ana_ids["member_id"], ana_ids["invoice_id"], ana_ids["number"]):
                     self.assertNotIn(value.encode(), response.content)
+
+
+class LegacyDistributorGateTests(TwoOwnersTestCase):
+    """The Legacy Distributor routes answer only the allowed store (Ana's site here): any other store's own owner
+    gets the same 404 as a missing route, and nothing changes."""
+
+    def test_a_store_that_is_not_the_allowed_one_gets_404_from_its_own_owner(self):
+        before = self.state()
+        for method, template in OWNER_ROUTES:
+            if "/members/distributors/" not in template:
+                continue
+            with self.subTest(method=method, template=template):
+                response = self.call(method, template, self.ben_site_id, self.foreign_ids(template), client=self.ben)
+                self.assertEqual(response.status_code, 404, response.content)
+                self.assertEqual(response.json(), NOT_FOUND)
+                self.assertUnchanged(before, f"{method} {template}")
+
+    def test_with_no_allowed_store_configured_nobody_reaches_them(self):
+        with override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=""):
+            for method, template in OWNER_ROUTES:
+                if "/members/distributors/" not in template:
+                    continue
+                with self.subTest(method=method, template=template):
+                    response = self.call(method, template, self.site_id, self.own_ids(template))
+                    self.assertEqual(response.status_code, 404, response.content)
 
 
 class UsageSwitchTests(TwoOwnersTestCase):

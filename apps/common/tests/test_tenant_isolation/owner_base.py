@@ -401,6 +401,11 @@ class TwoOwnersTestCase(SitesApiTestCase):
         self.addCleanup(stored_pdf.stop)
         self.site_id = self.create_site()["id"]
         self.site = Site.objects.get(public_id=self.site_id)
+        # The Legacy Distributor routes answer only the one allowed store (LEGACY-DISTRIBUTOR-OWNER-ONLY): Ana's
+        # site plays that store here; Ben's site is any other store and gets the plain 404 there.
+        legacy_only_ana = override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=self.site_id)
+        legacy_only_ana.enable()
+        self.addCleanup(legacy_only_ana.disable)
         self.ben = self.other_client()
         self.ben_site_id = self.create_site(
             client=self.ben, subdomain="bens-store", display_name="Ben's"

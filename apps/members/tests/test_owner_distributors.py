@@ -19,6 +19,9 @@ class DistributorListCase(SitesApiTestCase):
         self.ben_site_id = self.create_site(client=self.ben, subdomain="bens-store", display_name="Ben's")["id"]
         self.ben_site = Site.objects.get(public_id=self.ben_site_id)
         self.n = 0
+        legacy = override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=self.site_id)  # the one store the tab is for
+        legacy.enable()
+        self.addCleanup(legacy.disable)
 
     def url(self, qs="", site_id=None):
         return f"/v1/sites/{site_id or self.site_id}/members/distributors/{qs}"
