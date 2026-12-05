@@ -286,6 +286,14 @@ class WriteTests(OwnerInboxCase):
                                 idempotency_key="key-compose-4").status_code, 404)
         self.assertEqual(self.o(f"inquiries/conversations/{ref}/").json(), self.dash_get(f"inquiries/conversations/{ref}/").json())
 
+    def test_a_text_compose_to_a_prospect_number_works_through_the_owner_proxy(self):
+        from apps.pack.models import PackVisit
+        PackVisit.objects.create(site=self.site, visitor_ref="p" * 16, contact_mobile="+639175550777")
+        body = {"prospect_mobile": "+639175550777", "text": "Hello.", "idempotency_key": "key-prospect-1"}
+        self.assertEqual(self.o("inquiries/sms/compose/", **body).status_code, 200)
+        self.assertEqual(self.o("inquiries/sms/compose/", **{**body, "prospect_mobile": "+639175550778",
+                                                             "idempotency_key": "key-prospect-2"}).status_code, 404)
+
     @override_settings(STORE_CONTACTS_ENABLED=True)
     def test_compose_refuses_another_sites_member_and_contacts_that_are_not_the_stores(self):
         ben_site, _ = self.ben()
