@@ -27,7 +27,6 @@ from django.http import HttpResponse, JsonResponse
 from django.urls import URLPattern, re_path
 from ninja import NinjaAPI, Schema
 
-from apps.catalog.storefront_api import router as catalog_storefront_router
 from apps.common.errors import ApiError, error_body, register_error_handlers
 from apps.domains.storefront_api import router as domains_storefront_router
 from apps.inquiries.api_member_sms import router as member_sms_router
@@ -45,14 +44,11 @@ from apps.members.api_owner_gateway import router as member_owner_gateway_router
 from apps.members.api_partnership import router as member_partnership_router
 from apps.meta_ads.api_storefront import router as meta_storefront_router
 from apps.training.api import router as training_router
-from apps.education.api import router as education_router
 from apps.education.api_pic import router as education_pic_router
 from apps.media_library.api import router as media_library_router
 from apps.pack.api import router as pack_checkout_router
 from apps.pack.api_portal import router as portal_router
 from apps.sante import pack_api
-from apps.shop.api import router as shop_router
-from apps.shop.api_reviews import router as shop_reviews_router
 from apps.sites import custom_hosts, seal
 from apps.storefront import services
 from apps.storefront.auth import server_only
@@ -78,7 +74,6 @@ api.add_router("/member/owner/", member_owner_sms_router)  # the owner's Store S
 api.add_router("/member/", member_partnership_router)  # Partner HQ referrals (apps/members/api_partnership.py)
 api.add_router("/member/", member_sms_router)  # a distributor's SMS Marketing (apps/inquiries/api_member_sms.py)
 api.add_router("/member/", training_router)  # courses, lessons, live training (apps/training/api.py)
-api.add_router("/member/", education_router)  # product education (apps/education/api.py)
 api.add_router("/member/pic/", education_pic_router)  # Product Information Center (apps/education/api_pic.py)
 api.add_router("/member/", media_library_router)  # the media library (apps/media_library/api.py)
 api.add_router("/portal/", portal_router)  # the buyer portal for a site that is off (apps/pack/api_portal.py)
@@ -171,9 +166,6 @@ def contact(request, body: ContactIn):
 
 api.add_router("", pack_checkout_router)  # the Membership Pack checkout (apps/pack/api.py)
 api.add_router("", pack_api.router)  # the Membership Pack reads (apps/sante/pack_api.py)
-api.add_router("", catalog_storefront_router)  # the catalog reads (apps/catalog/storefront_api.py)
-api.add_router("", shop_router)  # the Santé shop (apps/shop/api.py)
-api.add_router("", shop_reviews_router)  # its product reviews (apps/shop/api_reviews.py)
 api.add_router("", meta_storefront_router)  # the Meta Conversions API events (apps/meta_ads)
 api.add_router("", domains_storefront_router)  # the custom-domain probe (apps/domains/storefront_api.py)
 api.add_router("", inquiries_storefront_router)  # the website chat (apps/inquiries/api_storefront.py)

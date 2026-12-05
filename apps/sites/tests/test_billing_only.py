@@ -13,15 +13,11 @@ from apps.billing import services
 from apps.billing.api import router as billing_router
 from apps.billing.models import Subscription
 from apps.billing.tests.base import days, method_on_file
-from apps.catalog.api import router as catalog_router
 from apps.meta_ads.api_owner import router as meta_router
 from apps.meta_ads.tests.base import KEY as META_KEY, PIXEL as META_PIXEL
-from apps.catalog.tests.base import catalog_call
 from apps.pack.api_owner import router as pack_router
 from apps.pack.api_journey import router as pack_journey_router
 from apps.pack.tests.owner_base import pack_call
-from apps.shop.api_owner import router as shop_router
-from apps.shop.tests.owner_base import shop_call
 from apps.inquiries.api_owner import router as inquiries_router
 from apps.media_library.api_owner import router as media_library_router
 from apps.members.api_notices import router as member_notices_router
@@ -49,16 +45,6 @@ TURNED_OFF = [
     ("DELETE", "/sites/{site_id}/business-profile/seal/"),
     ("GET", "/sites/{site_id}/sante/settings/"),
     ("PATCH", "/sites/{site_id}/sante/settings/"),
-    ("GET", "/sites/{site_id}/catalog/products/"),
-    ("POST", "/sites/{site_id}/catalog/products/"),
-    ("POST", "/sites/{site_id}/catalog/products/order/"),
-    ("PATCH", "/sites/{site_id}/catalog/products/{product_id}/"),
-    ("GET", "/sites/{site_id}/catalog/products/{product_id}/revisions/"),
-    ("POST", "/sites/{site_id}/catalog/products/{product_id}/image/"),
-    ("DELETE", "/sites/{site_id}/catalog/products/{product_id}/image/"),
-    ("GET", "/sites/{site_id}/catalog/categories/{category}/faq/"),
-    ("PUT", "/sites/{site_id}/catalog/categories/{category}/faq/"),
-    ("POST", "/sites/{site_id}/catalog/shipping-preview/"),
     ("GET", "/sites/{site_id}/payment-methods/"),
     ("PATCH", "/sites/{site_id}/payment-methods/"),
     ("POST", "/sites/{site_id}/payment-methods/accounts/"),
@@ -77,16 +63,6 @@ TURNED_OFF = [
     ("GET", "/sites/{site_id}/pack/registrations/"),
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"),
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"),
-    ("GET", "/sites/{site_id}/shop/orders/"),
-    ("GET", "/sites/{site_id}/shop/orders/{order_id}/"),
-    ("GET", "/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/"),
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/"),
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/cancel/"),
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/ship/"),
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/deliver/"),
-    ("GET", "/sites/{site_id}/shop/reviews/"),
-    ("POST", "/sites/{site_id}/shop/reviews/{review_id}/hide/"),
-    ("POST", "/sites/{site_id}/shop/reviews/{review_id}/show/"),
     ("GET", "/sites/{site_id}/meta/"),
     ("PUT", "/sites/{site_id}/meta/"),
     ("DELETE", "/sites/{site_id}/meta/token/"),
@@ -174,7 +150,6 @@ TURNED_OFF = [
 ]
 # These answer 201 when they work.
 CREATED = [
-    ("POST", "/sites/{site_id}/catalog/products/"),
     ("POST", "/sites/{site_id}/payment-methods/accounts/"),
 ]
 # A route that is let through but answers something else than 200 or 201 with the empty settings
@@ -248,12 +223,8 @@ class BillingOnlyTestCase(SitesApiTestCase):
         if template.startswith(GATE_ONLY_PREFIXES):
             path = re.sub(r"\{\w+\}", "x", path)  # made-up ids: the gate answers before any is read
             return self.send(method.lower(), path, None, client=client) if method != "GET" else self.get(path, client=client)
-        if "/catalog/" in path:
-            return catalog_call(self, method, path, client=client)
         if "/pack/" in path:
             return pack_call(self, method, path, client=client)
-        if "/shop/" in path:
-            return shop_call(self, method, path, client=client)
         if "/payment-methods/" in path:
             return payments_call(self, method, path, client=client)
         if path.endswith("/business-profile/seal/"):
@@ -445,11 +416,9 @@ class RouteInventoryTests(BillingOnlyTestCase):
             routes_under_a_site(sites_router)
             + routes_under_a_site(billing_router)
             + routes_under_a_site(sante_router)
-            + routes_under_a_site(catalog_router)
             + routes_under_a_site(payments_router)
             + routes_under_a_site(pack_router)
             + routes_under_a_site(pack_journey_router)
-            + routes_under_a_site(shop_router)
             + routes_under_a_site(meta_router)
             + routes_under_a_site(training_router)
             + routes_under_a_site(media_library_router)
