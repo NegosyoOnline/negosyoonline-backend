@@ -3,6 +3,7 @@
 owner gate, for the store's own contacts only, with the audit label "(Santé Dashboard)". Every name and number
 is made up."""
 import json
+import os
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -48,6 +49,9 @@ class OwnerContactsCase(OwnerTestCase):
         self.token = sessions.create_session(self.site, self.owner)[1]
         self.buyer_token = sessions.create_session(self.site, self.buyer)[1]
         self.dash_base = f"/v1/sites/{self.site_id}/contacts/"
+        legacy = override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=self.site_id)  # the one store the tab is for
+        legacy.enable()
+        self.addCleanup(legacy.disable)
 
     def o(self, tail, token=None, host=HOST, **fields):
         body = {"host": host, "token": self.token if token is None else token, **fields}
@@ -471,7 +475,7 @@ class LegacyTabTests(OwnerContactsCase):
         DistributorInvite.objects.create(site=ben_site, username="benleg", mobile="+639170000431")
         names = [r["username"] for r in self.o("members/distributors/").json()["distributors"]]
         self.assertNotIn("benleg", names)
-        self.assertEqual(self.o("members/distributors/", host=BEN_HOST, token=ben_token).json()["counts"]["invited"], 1)
+        self.assertEqual(self.o("members/distributors/", host=BEN_HOST, token=ben_token).status_code, 404)  # not the allowed store
 
 
 class RankFilterTests(OwnerContactsCase):
@@ -712,3 +716,60 @@ class SearchUsernameTests(RankFilterTests):
     def test_the_dash_search_is_unchanged(self):
         DistributorInvite.objects.filter(username="u1003").update(username="dist01")
         self.assertEqual(self.dash_get("?q=dist01").json()["count"], 0)
+
+
+class LegacyOwnerOnlyTests(OwnerContactsCase):
+    """Coach Ed, 2026-12-06: the Legacy Distributor is only for the one allowed store (apps/members/legacy_access.py)."""
+
+    def assert_closed(self, response, label):
+        self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), label)
+
+    ROUTES = (("members/distributors/", {}), ("members/distributors/add/", {"username": "zz1", "mobile": "09170000411"}),
+              ("members/distributors/import/", {"text": LEGACY_CSV}), ("members/distributors/inv_x/rank/", {"rank": ""}))
+
+    def test_the_allowed_owner_keeps_every_route(self):
+        self.assertEqual(self.o("members/distributors/").status_code, 200)
+        self.assertEqual(self.o("members/distributors/add/", username="ok1", mobile="09170000412").status_code, 201)
+        self.assertEqual(self.o("members/distributors/import/", text=LEGACY_CSV).status_code, 200)
+
+    def test_another_stores_owner_gets_404_on_all_four_routes_and_the_flag_is_false(self):
+        with override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID="site_someoneelse"):
+            for tail, body in self.ROUTES:
+                self.assert_closed(self.o(tail, **body), tail)
+            me = self.client.post(BASE.replace("member/owner/", "member/") + "me/", {"host": HOST, "token": self.token},
+                                  content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}")
+            self.assertIs(me.json()["member"]["capabilities"]["legacy_distributor"], False)
+
+    def test_the_allowed_owner_flag_is_true_and_a_buyer_is_refused(self):
+        me = lambda token: self.client.post(BASE.replace("member/owner/", "member/") + "me/", {"host": HOST, "token": token},
+                                            content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}")
+        self.assertIs(me(self.token).json()["member"]["capabilities"]["legacy_distributor"], True)
+        self.assertIs(me(self.buyer_token).json()["member"]["capabilities"]["legacy_distributor"], False)
+        for tail, body in self.ROUTES:
+            self.assert_closed(self.o(tail, token=self.buyer_token, **body), tail)
+
+    def test_an_empty_setting_closes_the_tab_for_every_store(self):
+        with override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=""):
+            self.assert_closed(self.o("members/distributors/"), "empty")
+            self.assertEqual(self.get(f"/v1/sites/{self.site_id}/members/distributors/").status_code, 404)
+
+    def test_the_dash_routes_of_another_site_are_404(self):
+        with override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID="site_someoneelse"):
+            base = f"/v1/sites/{self.site_id}/members/distributors/"
+            self.assertEqual(self.get(base).status_code, 404)
+            self.assertEqual(self.post(base, {"username": "zz1", "mobile": "09170000411"}).status_code, 404)
+            self.assertEqual(self.post(base + "import/", {"text": LEGACY_CSV}).status_code, 404)
+            self.assertEqual(self.post(base + "inv_x/rank/", {"rank": ""}).status_code, 404)
+        self.assertEqual(self.get(f"/v1/sites/{self.site_id}/members/distributors/").status_code, 200)
+
+    def test_the_default_is_the_sante_barley_store(self):
+        from django.conf import settings
+
+        from apps.members import legacy_access
+        with override_settings():
+            del settings.LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID
+            with mock.patch.dict("os.environ", {}):
+                os.environ.pop("LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID", None)
+                self.assertEqual(legacy_access.allowed_site_public_id(), "site_1tqtmvvpn6ksqv3b8b16")
+            with mock.patch.dict("os.environ", {"LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID": "site_envvalue"}):
+                self.assertEqual(legacy_access.allowed_site_public_id(), "site_envvalue")
