@@ -31,14 +31,14 @@ class ListAndDetailTests(OwnerTestCase):
         with override_list_max(2):
             self.assertEqual(len(self.get(self.url()).json()["orders"]), 2)
 
-    def test_detail_has_money_in_centavos_submissions_and_no_buyer_contact(self):
+    def test_detail_has_money_in_centavos_submissions_and_the_full_mobile_but_no_email(self):
         order, sub = make_order(self.site)
         body = self.get(self.url(f"{order.public_id}/")).json()
         self.assertEqual(body["price_centavos"], 148800)
         self.assertEqual(body["state_version"], order.state_version)
         self.assertEqual(body["submissions"][0]["id"], sub.public_id)
         self.assertEqual(body["submissions"][0]["amount_sent_centavos"], 148800)
-        self.assertNotIn(order.member.mobile, str(body))
+        self.assertEqual(body["contact_mobile"], order.member.mobile)  # ORDERS-DIST-FULL-DETAILS: the detail carries the full mobile; the list row stays masked
         self.assertNotIn(order.member.email, str(body))
 
     def test_an_unknown_order_is_404(self):
