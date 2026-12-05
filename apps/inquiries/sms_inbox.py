@@ -5,9 +5,11 @@ A conversation is a stored one (`provider="sms"`, refs `sm_`), one per store and
 store writes only to a verified member of the store, one member at a time; a text goes through the
 SMS gateway as the purposes `store_compose` and `store_reply` and is paced and capped per store
 (apps/notifications/sms.py). An incoming text on the shared phone goes to the store that texted
-that number last (route_incoming), else to HQ as before. An incoming text on a store's own phone
-is kept only as a reply to that store's own text of the last 7 days (apps/inbox/storing.py
-`_store_site`, SITE-PHONE-REPLIES); `store_bulk` is left out of ROUTED_PURPOSES; route_incoming adds
+that number last (route_incoming), else to HQ as before. Every incoming text on a store's own phone
+from a sender that can be replied to (a mobile number) is kept in that store's Inbox, of any age and
+whether or not the store texted it; the latest store text from that phone decides a distributor's own
+inbox, else the store's (apps/inbox/storing.py `_store_site`, SITE-PHONE-REPLIES, SITE-INCOMING-NO-LIMIT).
+The 7-day window below (`ROUTE_WITHIN`) is the shared phone's only; `store_bulk` is left out of ROUTED_PURPOSES; route_incoming adds
 it only for a bulk text the platform phone sent (a store with no phone of its own, ONE-PHONE,
 Coach Ed 2026-11-26), so its replies and STOP reach that store.
 
@@ -46,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 GONE = "gone"  # `route_incoming_to`'s answer for a distributor who is no longer one: the body is dropped, a STOP still counts
 
-ROUTE_WITHIN = timedelta(days=7)  # an incoming text goes to the store that texted that number in the last 7 days
+ROUTE_WITHIN = timedelta(days=7)  # the shared (HQ) phone only: an incoming text goes to the store that texted that number in the last 7 days
 ROUTED_PURPOSES = (
     "store_reply", "store_compose", "inbox_reply", "inbox_compose", "inbox_bulk",
     "distributor_compose", "distributor_reply",  # DISTRIBUTOR-SMS: the reply goes to that distributor's own inbox
