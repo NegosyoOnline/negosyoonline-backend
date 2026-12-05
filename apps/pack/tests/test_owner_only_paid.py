@@ -30,7 +30,7 @@ class OnlyPaidTests(OwnerTestCase):
             self.assertEqual(self.get(self.url(f"{order.public_id}/")).status_code, 404, status)
             proof = order.submissions.first()
             self.assertEqual(self.get(self.url(f"{order.public_id}/proofs/{proof.public_id}/")).status_code, 404)
-            for action in ("approve", "reject", "shipment", "shipment/correct", "delivery"):
+            for action in ("approve", "reject", "shipment", "shipment/correct", "delivery", "return"):
                 res = self.send("post", self.url(f"{order.public_id}/{action}/"), {"state_version": order.state_version})
                 self.assertEqual(res.status_code, 404, (status, action))
             order.refresh_from_db()

@@ -20,7 +20,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
 # What the guard expects from the URLconf today (19 + 18 + 2 + 10 + 7 + 13 + 10 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 = 203). The
 # "sites" count includes the 5 member-recovery routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
-    "sites": 21, "billing": 18, "sante": 2, "catalog": 10, "payments": 7, "pack_owner": 13,
+    "sites": 21, "billing": 18, "sante": 2, "catalog": 10, "payments": 7, "pack_owner": 14,
     "shop_owner": 10, "meta_ads": 4, "inquiries": 45, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
     "education": 7,
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 205)
+        self.assertEqual(len(OWNER_ROUTES), 206)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -152,6 +152,7 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/approve/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/reject/"),
+            ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"),
             ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"),

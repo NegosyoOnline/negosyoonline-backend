@@ -219,6 +219,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"): 200,
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"): 200,
     ("GET", "/sites/{site_id}/pack/registrations/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"): 200,
@@ -577,8 +578,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
         elif "{order_id}" in template:
             ids.update(self.make_children(
                 self.site,
-                pack_status=PACK.VERIFIED if template.endswith(("/shipment/", "/shipment/correct/", "/delivery/")) else PACK.PENDING_REVIEW,
-                pack_shipped=template.endswith(("/shipment/correct/", "/delivery/")),
+                pack_status=PACK.VERIFIED if template.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/return/")) else PACK.PENDING_REVIEW,
+                pack_shipped=template.endswith(("/shipment/correct/", "/delivery/", "/return/")),
             ))
         elif "/pack/registrations/{member_id}" in template:
             ids.update(self.make_children(

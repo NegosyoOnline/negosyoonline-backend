@@ -74,6 +74,7 @@ TURNED_OFF = [
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"),
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"),
     ("GET", "/sites/{site_id}/pack/registrations/"),
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"),
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"),

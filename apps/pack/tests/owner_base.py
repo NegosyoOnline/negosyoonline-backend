@@ -78,10 +78,10 @@ def pack_call(case, method, path, client=None):
         return case.send("post", path, body, client=client)
     if site is not None:
         if "{order_id}" in path:
-            verified = path.endswith(("/shipment/", "/shipment/correct/", "/delivery/"))
+            verified = path.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/"))
             order, proof = make_order(
                 site, status=C.VERIFIED if verified else C.PENDING_REVIEW,
-                shipped=path.endswith(("/shipment/correct/", "/delivery/")),
+                shipped=path.endswith(("/shipment/correct/", "/delivery/", "/return/")),
             )
         path = path.replace("{order_id}", order.public_id if order else "pko_missing")
         path = path.replace("{proof_id}", proof.public_id if proof else "pps_missing")
