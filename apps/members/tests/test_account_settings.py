@@ -343,7 +343,7 @@ class UsernameTests(AccountSettingsBase):
         self.save("SecretHandle")
         entry = self.audits().get()
         self.assertEqual((entry.target_type, entry.target_id), ("member", self.member.public_id))
-        self.assertEqual(entry.detail, {"site": self.site.public_id})
+        self.assertEqual(entry.detail, {"site": self.site.public_id, "via": "account"})
         self.assertNotIn("secrethandle", (str(entry.detail) + entry.target_id + entry.reason + str(entry.personal)).lower())
 
     def test_taken_by_another_member_ignoring_case_but_not_across_sites(self):

@@ -120,7 +120,7 @@ class OwnerUsernameTests(DistributorListCase):
         return f"/v1/sites/{site_id or self.site_id}/members/{member.public_id}/username/"
 
     def audits(self):
-        return OperatorAuditEntry.objects.filter(action="members_referral_username_changed_by_owner")
+        return OperatorAuditEntry.objects.filter(action="members_referral_username_changed")
 
     def test_owner_sets_and_changes_a_handle_even_when_set(self):
         invite = self.invite("dist1", claimed=True)
@@ -133,7 +133,7 @@ class OwnerUsernameTests(DistributorListCase):
         member.refresh_from_db()
         self.assertEqual(member.referral_username, "New1")
         entry = self.audits().get()
-        self.assertEqual((entry.target_id, entry.detail), (member.public_id, {"site": self.site.public_id}))
+        self.assertEqual((entry.target_id, entry.detail), (member.public_id, {"site": self.site.public_id, "via": "owner"}))
         self.assertNotIn("new1", (str(entry.detail) + entry.target_id + entry.reason).lower())
         self.assertEqual(self.post(self.member_url(member), {"username": "New1"}).status_code, 200)  # unchanged
         self.assertEqual(self.audits().count(), 1)
