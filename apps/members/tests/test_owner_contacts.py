@@ -773,3 +773,54 @@ class LegacyOwnerOnlyTests(OwnerContactsCase):
                 self.assertEqual(legacy_access.allowed_site_public_id(), "site_1tqtmvvpn6ksqv3b8b16")
             with mock.patch.dict("os.environ", {"LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID": "site_envvalue"}):
                 self.assertEqual(legacy_access.allowed_site_public_id(), "site_envvalue")
+
+
+class LegacyPerAccountTests(OwnerContactsCase):
+    """The gate is per account as well as per store: inside the allowed store only its owner gets in."""
+
+    def assert_closed(self, response, label):
+        self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), label)
+
+    def me(self, token):
+        return self.client.post(BASE.replace("member/owner/", "member/") + "me/", {"host": HOST, "token": token},
+                                content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}")
+
+    def other_member_token(self, kind):
+        member = new_member(self.site, name=f"{kind} person", email=f"{kind}@buyer.test", membership_type=kind)
+        if kind == "distributor":
+            DistributorInvite.objects.create(site=self.site, username="dir1", mobile=member.mobile, rank="director",
+                                             claimed_at=timezone.now(), claimed_member=member)
+        return sessions.create_session(self.site, member)[1]
+
+    def check_refused(self, token):
+        before = DistributorInvite.objects.filter(site=self.site).count()
+        self.assertIs(self.me(token).json()["member"]["capabilities"]["legacy_distributor"], False)
+        invite = DistributorInvite.objects.create(site=self.site, username="target1", mobile="+639170000777")
+        before += 1
+        for tail, body in (("members/distributors/", {}),
+                           ("members/distributors/add/", {"username": "zz9", "mobile": "09170000999"}),
+                           ("members/distributors/import/", {"text": LEGACY_CSV}),
+                           (f"members/distributors/{invite.public_id}/rank/", {"rank": "director"})):
+            self.assert_closed(self.o(tail, token=token, **body), tail)
+        self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), before)
+        invite.refresh_from_db()
+        self.assertFalse(invite.rank)
+
+    def test_a_plain_member_of_the_allowed_store_is_refused_and_nothing_is_written(self):
+        self.check_refused(self.other_member_token("member"))
+
+    def test_a_distributor_of_the_allowed_store_is_refused_and_nothing_is_written(self):
+        self.check_refused(self.other_member_token("distributor"))
+
+    def test_the_dash_routes_of_the_allowed_site_are_404_for_a_different_account(self):
+        stranger = self.other_client()
+        base = f"/v1/sites/{self.site_id}/members/distributors/"
+        invite = DistributorInvite.objects.create(site=self.site, username="target2", mobile="+639170000778")
+        before = DistributorInvite.objects.filter(site=self.site).count()
+        for response in (self.get(base, client=stranger),
+                         self.post(base, {"username": "zz9", "mobile": "09170000999"}, client=stranger),
+                         self.post(base + "import/", {"text": LEGACY_CSV}, client=stranger),
+                         self.post(f"{base}{invite.public_id}/rank/", {"rank": "director"}, client=stranger)):
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (404, "not_found"))
+        self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), before)
+        self.assertEqual(self.get(base).status_code, 200)  # the site's own account still works
