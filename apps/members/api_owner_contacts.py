@@ -157,7 +157,10 @@ def contacts_list(request, body: ListBody):
     if body.kind or body.rank:  # the Rank filters: ANDed with referrals, the group and the search
         ranked = set(main_groups.mobiles_matching(c.gate.site, body.kind or None, body.rank or None))
         mobiles = ranked if mobiles is None else ranked & {m["mobile"] for m in mobiles}
-    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True)
+    # MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the search also finds a member by username or email.
+    also = main_groups.mobiles_by_username_or_email(c.gate.site, body.q)
+    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True,
+                            also_mobiles=also)
 
 
 @router.post("/contacts/add/", response={201: dict})

@@ -6,6 +6,7 @@ Shown only while MEMBERS_ENABLED is on (the switch that gates the owner distribu
 Santé template. Ids and codes only in logs and audit."""
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 
 from apps.common.errors import ApiError
 from apps.members import auto_groups as status_map
@@ -102,6 +103,36 @@ def mobiles_matching(site, kind=None, rank=None):
             continue
         out.append(mobile)
     return out
+
+
+def mobiles_by_username_or_email(site, query):
+    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the numbers of this site's people whose username (a claimed or unclaimed
+    Legacy invite's, or a Member's referral username) or email contains `query`, ignoring case. [] for a query that is
+    empty, a mobile number, or outside 2..80 characters, and when the screen is not on. Used only by the My Team search."""
+    from apps.common.phones import normalise_ph_mobile
+
+    query = query.strip() if isinstance(query, str) else ""
+    if not 2 <= len(query) <= 80 or not _on(site):
+        return []
+    try:
+        normalise_ph_mobile(query)
+        return []
+    except ValueError:
+        pass
+    found = set()
+    for invite in DistributorInvite.objects.filter(site=site).filter(
+        Q(username__icontains=query) | Q(email__icontains=query)
+    ).select_related("claimed_member"):
+        if invite.mobile:
+            found.add(invite.mobile)
+        member = invite.claimed_member
+        if member is not None and member.mobile:
+            found.add(member.mobile)
+    for mobile in Member.objects.filter(site=site).filter(
+        Q(referral_username__icontains=query) | Q(email__icontains=query)
+    ).exclude(mobile="").values_list("mobile", flat=True):
+        found.add(mobile)
+    return sorted(found)
 
 
 def _pack_only_member(site, mobile):

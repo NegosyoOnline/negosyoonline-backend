@@ -574,3 +574,50 @@ class RankFilterTests(OwnerContactsCase):
         self.assertNotIn("Bob", self.names(rank="director"))
         theirs = self.o("", host=BEN_HOST, token=ben_token, rank="director").json()
         self.assertEqual([r["first_name"] for r in theirs["results"]], ["Bob"])
+
+
+class SearchUsernameTests(RankFilterTests):
+    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the My Team search also matches a username or an email."""
+
+    def test_claimed_invite_username_matches_case_insensitively(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="Dist01")
+        for q in ("dist01", "DIST01", "ist0"):
+            self.assertEqual(self.names(q=q), ["Dora"], q)
+
+    def test_unclaimed_invite_username_matches(self):
+        DistributorInvite.objects.create(site=self.site, username="waiting77", mobile="+639170001098",
+                                         membership_type="distributor")
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Wait", mobile="+639170001098",
+                               created_by_account=self.site.account)
+        self.assertEqual(self.names(q="waiting77"), ["Wait"])
+
+    def test_invite_email_matches(self):
+        DistributorInvite.objects.filter(username="u1004").update(email="sid.invite@legacy.test")
+        self.assertEqual(self.names(q="INVITE@LEGACY"), ["Sid"])
+
+    def test_member_referral_username_and_email_match(self):
+        Member.objects.filter(mobile="+639170001005").update(referral_username="EliRef")
+        self.assertEqual(self.names(q="eliref"), ["Eli"])
+        self.assertEqual(self.names(q="dee1006@buyer"), ["Dee"])
+
+    def test_name_and_mobile_matching_stay(self):
+        self.assertEqual(self.names(q="Dora"), ["Dora"])
+        self.assertEqual(self.names(q="170001002"), ["Dan"])
+
+    def test_combined_with_the_rank_and_kind_filters(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="dist01")
+        self.assertEqual(self.names(q="dist01", rank="director"), ["Dora"])
+        self.assertEqual(self.names(q="dist01", rank="diamond_ed"), [])
+        self.assertEqual(self.names(q="dist01", kind="member"), [])
+
+    def test_another_stores_username_never_matches(self):
+        ben_site, ben_token = self.ben()
+        self.person("Bob", "+639170002001", rank="director", site=ben_site)
+        DistributorInvite.objects.filter(site=ben_site).update(username="bobonly")
+        self.assertEqual(self.names(q="bobonly"), [])
+        theirs = self.o("", host=BEN_HOST, token=ben_token, q="bobonly").json()
+        self.assertEqual([r["first_name"] for r in theirs["results"]], ["Bob"])
+
+    def test_the_dash_search_is_unchanged(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="dist01")
+        self.assertEqual(self.dash_get("?q=dist01").json()["count"], 0)
