@@ -12,6 +12,8 @@ logs or returns a username or a mobile except the caller's own row."""
 import csv
 import io
 
+from django.utils import timezone
+
 from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.members import contacts
@@ -125,11 +127,38 @@ def clean(row):
             "sponsor": row["sponsor"], "diamond": row["diamond"]}, None
 
 
+BATCH = 500  # rows per bulk INSERT / UPDATE
+
+
 def load(site, rows, counts, lines):
-    """Upsert the rows into the site (call inside a transaction). `counts` and `lines` are filled by category."""
+    """Upsert the rows into the site (call inside a transaction). `counts` and `lines` are filled by category.
+
+    Bulk: the site's invites are read once (and row-locked) into dicts, every check runs in memory in file order, and
+    the writes go out in batches. The results are those of handling the rows one by one: `owner_of` is the mobile book
+    as the database would stand after the rows before this one, so a mobile taken, moved to or freed earlier in the
+    same file is seen exactly so. A username is handled once (a repeat is refused), so an invite is changed at most
+    once. The unique (site, mobile) index is checked per row, so a write that takes a mobile freed by a pending update
+    waits until that update is flushed."""
     def note(category, number):
         counts[category] += 1
         lines[category].append(number)
+
+    by_name, owner_of = {}, {}
+    for invite in DistributorInvite.objects.select_for_update().filter(site=site):
+        by_name[invite.username.lower()] = invite
+        owner_of[invite.mobile] = invite
+    new_rows, changed_rows, freed = [], [], set()  # pending writes; mobiles freed by the pending updates
+    fields = set()
+
+    def flush():
+        if changed_rows:
+            DistributorInvite.objects.bulk_update(changed_rows, sorted(fields | {"updated_at"}), batch_size=BATCH)
+        if new_rows:
+            DistributorInvite.objects.bulk_create(new_rows, batch_size=BATCH)
+        new_rows.clear()
+        changed_rows.clear()
+        freed.clear()
+        fields.clear()
 
     seen = set()
     for number, row in rows:
@@ -148,21 +177,24 @@ def load(site, rows, counts, lines):
                 email = contacts.clean_email(row["email"])
             except ApiError:
                 note("invalid_email", number)  # the row still goes in, without the email
-        invite = DistributorInvite.objects.select_for_update().filter(site=site, username__iexact=username).first()
+        invite = by_name.get(username.lower())
         if invite is not None and invite.claimed_at is not None:
             note("already_claimed", number)
             continue
-        clash = DistributorInvite.objects.filter(site=site, mobile=mobile)
-        if invite is not None:
-            clash = clash.exclude(pk=invite.pk)
-        if clash.exists():
+        holder = owner_of.get(mobile)
+        if holder is not None and holder is not invite:
             note("mobile_used_by_another_invite", number)
             continue
         if invite is None:
-            DistributorInvite.objects.create(
+            if mobile in freed:
+                flush()
+            invite = DistributorInvite(
                 site=site, username=username, mobile=mobile, full_name=got["full_name"], email=email, rank=got["rank"],
                 membership_type=got["type"] or DISTRIBUTOR_TYPE, sponsor_username=got["sponsor"],
                 diamond_username=got["diamond"])
+            by_name[username.lower()] = invite
+            owner_of[mobile] = invite
+            new_rows.append(invite)
             note("new", number)
             continue
         want = {"mobile": mobile, "full_name": got["full_name"] or invite.full_name, "email": email or invite.email,
@@ -173,10 +205,19 @@ def load(site, rows, counts, lines):
         if not changed:
             note("unchanged", number)
             continue
+        if "mobile" in changed:
+            if mobile in freed:
+                flush()
+            freed.add(invite.mobile)
+            del owner_of[invite.mobile]
+            owner_of[mobile] = invite
         for f in changed:
             setattr(invite, f, want[f])
-        invite.save(update_fields=changed + ["updated_at"])
+        invite.updated_at = timezone.now()
+        fields.update(changed)
+        changed_rows.append(invite)
         note("updated", number)
+    flush()
 
 
 def new_tallies():
