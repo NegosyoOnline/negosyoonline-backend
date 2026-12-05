@@ -101,5 +101,5 @@ def refresh_delivery(challenge):
 def register():
     from apps.members import hooks
 
-    hooks.register_sms_transport(available=available, deliver_code=deliver_code, precheck=precheck)
-    hooks.sms_transport()["would_refuse"] = would_refuse  # the sign-in uniform offer reads it
+    hooks.register_sms_transport(available=available, deliver_code=deliver_code, precheck=precheck,
+                                 would_refuse=would_refuse)
