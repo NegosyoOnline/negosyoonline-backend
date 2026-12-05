@@ -14,6 +14,8 @@ differs from the dash route.
     contacts/ {group?, q?, cursor?, limit?, referrals?, kind?, rank?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
+        | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
+        | distributors/{invite_id}/rank/ {rank}  (the updated row; "" clears; 404 / 400 invalid_request as the dash route)
         (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash)
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own switches
@@ -155,7 +157,10 @@ def contacts_list(request, body: ListBody):
     if body.kind or body.rank:  # the Rank filters: ANDed with referrals, the group and the search
         ranked = set(main_groups.mobiles_matching(c.gate.site, body.kind or None, body.rank or None))
         mobiles = ranked if mobiles is None else ranked & {m["mobile"] for m in mobiles}
-    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True)
+    # MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the search also finds a member by username or email.
+    also = main_groups.mobiles_by_username_or_email(c.gate.site, body.q)
+    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True,
+                            also_mobiles=also)
 
 
 @router.post("/contacts/add/", response={201: dict})
@@ -220,3 +225,25 @@ def legacy_import(request, body: LegacyImportBody):
     g = Gate(body, _members_on)
     need(text=body.text)
     return legacy.import_response(g.site, body.text, via=owner_link.AUDIT_LABEL)
+
+
+class LegacyRankBody(OwnerIn):
+    rank: str | None = ""
+
+
+@router.post("/members/distributors/{invite_id}/rank/")
+def legacy_rank(request, invite_id: str, body: LegacyRankBody):
+    g = Gate(body, _members_on)
+    return legacy.rank_response(g.site, invite_id, body.rank)
+
+
+class MemberUsernameBody(OwnerIn):
+    username: str = ""
+
+
+@router.post("/members/{member_id}/username/")
+def member_username(request, member_id: str, body: MemberUsernameBody):
+    from .api_owner import _json, username_out
+
+    g = Gate(body, _members_on)
+    return _json(username_out(g.site, member_id, body.username))

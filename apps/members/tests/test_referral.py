@@ -118,15 +118,19 @@ class EnsureUsernameTests(MembersTestCase):
         self.member.refresh_from_db()
         self.assertEqual(referral.ensure_username(self.member), "old1")
 
-    def test_a_claimed_invite_sets_and_overrides_the_username(self):
+    def test_a_claimed_invite_fills_a_blank_username_but_never_replaces_one(self):
         invite = DistributorInvite.objects.create(
             site=self.site, username="TWC_Dist1", mobile=self.member.mobile, claimed_at=timezone.now(),
             claimed_member=self.member)
-        Member.objects.filter(pk=self.member.pk).update(referral_username="earlier")
-        self.member.refresh_from_db()
         self.assertEqual(referral.ensure_username(self.member), invite.username)
         self.member.refresh_from_db()
         self.assertEqual(self.member.referral_username, "TWC_Dist1")
+        Member.objects.filter(pk=self.member.pk).update(referral_username="chosen")  # the member's own change
+        self.member.refresh_from_db()
+        self.assertEqual(referral.ensure_username(self.member), "chosen")
+        self.assertEqual(referral.ensure_username(self.member, log_conflict=True), "chosen")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "chosen")
 
     def test_an_invite_username_never_takes_it_from_a_member_who_holds_it(self):
         holder = self.new_member(email="h@b.test", mobile="09170000013")

@@ -7,6 +7,9 @@
     GET  .../members/{id}/recovery/               -> {member, items, hold, recent_recoveries}
     POST .../members/{id}/recovery/check/         {answers: {item: matched|not_matched}} -> {check_id, passed, expires_at}
     POST .../members/{id}/recovery/               {check_id, new_email, new_mobile?} -> {saved_message, ...}
+    POST .../members/{id}/username/               {username} -> {member_id, username}: the owner sets a member's referral
+        username (the member can set it once only); 404 for a missing or another site's member, 400 invalid_request
+        with fields.referral_username for a blank, over-80, control-character or taken name
 
 Ids are public ids. Only the owner session reaches these; the site is found first through site_for
 (404 for a missing, foreign or non-Santé site), then the Billing-only rule (403). While MEMBERS_ENABLED
@@ -223,3 +226,20 @@ def recovery_check(request, site_id: str, member_id: str, payload: CheckIn):
 @router.post("/sites/{site_id}/members/{member_id}/recovery/")
 def recovery_save(request, site_id: str, member_id: str, payload: RecoverIn):
     return _json(save_recovery(request.account, request.member_site, member_id, payload, ip=client_ip(request)))
+
+
+class UsernameIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    username: str = ""
+
+
+def username_out(site, member_id, username):
+    from . import referral
+
+    row = referral.owner_set_username(site, member_id, username)
+    return {"member_id": row.public_id, "username": row.referral_username}
+
+
+@router.post("/sites/{site_id}/members/{member_id}/username/")
+def member_username(request, site_id: str, member_id: str, payload: UsernameIn):
+    return _json(username_out(request.member_site, member_id, payload.username))

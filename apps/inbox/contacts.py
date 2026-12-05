@@ -324,9 +324,10 @@ def _digits(query):
     return Q(mobile__contains=digits) if len(digits) >= QUERY_MIN else Q(pk__in=[])
 
 
-def _filtered(scope, group, query, mobiles=None):
+def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
     """(the contacts in `group` that match `query`, the number searched for or None). `mobiles`, when
-    given, keeps only the contacts with one of those numbers (the owner's "My referrals")."""
+    given, keeps only the contacts with one of those numbers (the owner's "My referrals"). `also_mobiles` (MYTEAM-SEARCH-USERNAME, a Q on mobile built from
+    subqueries, or None) adds the contacts it matches to a text (non-number) match: the My Team search by username or email."""
     contacts = scope.contacts
     if mobiles is not None:
         contacts = contacts.filter(mobile__in=mobiles)
@@ -345,7 +346,10 @@ def _filtered(scope, group, query, mobiles=None):
         if number:
             contacts = contacts.filter(mobile=number)
         elif QUERY_MIN <= len(query) <= NAME_MAX:
-            contacts = contacts.filter(Q(first_name__icontains=query) | Q(last_name__icontains=query) | _digits(query))
+            text = Q(first_name__icontains=query) | Q(last_name__icontains=query) | _digits(query)
+            if also_mobiles is not None:
+                text |= also_mobiles
+            contacts = contacts.filter(text)
         else:
             raise _invalid(query="Type at least 2 letters or a full number.")
     return contacts, number
@@ -364,10 +368,11 @@ def list_contacts(scope, *, group=None, query=None, cursor=None, limit=None):
     return [_row(contact, opted_out=listed) for contact in items], following
 
 
-def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=None, mobiles=None, full=False):
+def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=None, mobiles=None, full=False,
+                          also_mobiles=None):
     """(rows, next cursor, count of every match): ordered by first name, last name, then id, ignoring
     case. The cursor is the public id of the last row returned."""
-    contacts, number = _filtered(scope, group, query, mobiles)
+    contacts, number = _filtered(scope, group, query, mobiles, also_mobiles)
     contacts = contacts.annotate(first_key=Lower("first_name"), last_key=Lower("last_name"))
     total = contacts.count()
     limit = max(1, min(limit if limit is not None else DEFAULT_PAGE, MAX_PAGE))
