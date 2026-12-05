@@ -44,6 +44,7 @@ from apps.members.api_owner_gateway import router as member_owner_gateway_router
 from apps.members.api_partnership import router as member_partnership_router
 from apps.meta_ads.api_storefront import router as meta_storefront_router
 from apps.training.api import router as training_router
+from apps.education.api import router as education_router
 from apps.education.api_pic import router as education_pic_router
 from apps.media_library.api import router as media_library_router
 from apps.pack.api import router as pack_checkout_router
@@ -74,6 +75,7 @@ api.add_router("/member/owner/", member_owner_sms_router)  # the owner's Store S
 api.add_router("/member/", member_partnership_router)  # Partner HQ referrals (apps/members/api_partnership.py)
 api.add_router("/member/", member_sms_router)  # a distributor's SMS Marketing (apps/inquiries/api_member_sms.py)
 api.add_router("/member/", training_router)  # courses, lessons, live training (apps/training/api.py)
+api.add_router("/member/", education_router)  # product education (apps/education/api.py)
 api.add_router("/member/pic/", education_pic_router)  # Product Information Center (apps/education/api_pic.py)
 api.add_router("/member/", media_library_router)  # the media library (apps/media_library/api.py)
 api.add_router("/portal/", portal_router)  # the buyer portal for a site that is off (apps/pack/api_portal.py)
@@ -112,6 +114,7 @@ class SiteOut(Schema):
     policy_links: list[PolicyLinkOut]
     free_shipping_banner: bool
     meta_pixel_id: str = ""
+    owner_username: str = ""
     custom_host: str = ""
 
 

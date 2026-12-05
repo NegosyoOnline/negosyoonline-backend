@@ -9,6 +9,7 @@ from apps.accounts.api import router as accounts_router
 from apps.accounts.api_connections import router as connections_router
 from apps.accounts.api_facebook import router as facebook_router
 from apps.billing.api import router as billing_router
+from apps.catalog.api import router as catalog_router
 from apps.domains.api_owner import router as domains_owner_router
 from apps.inquiries.api_comment_rules import router as comment_rules_router
 from apps.inquiries.api_comments import router as comments_router
@@ -16,6 +17,7 @@ from apps.inquiries.api_messenger import owner as messenger_owner_router, public
 from apps.inbox.contacts_owner import router as store_contacts_router
 from apps.inquiries.api_owner import router as inquiries_router
 from apps.meta_ads.api_owner import router as meta_router
+from apps.education.api_owner import router as education_owner_router
 from apps.members.api_distributors import router as member_distributors_router
 from apps.members.api_notices import router as member_notices_router
 from apps.members.api_owner import router as member_recovery_router
@@ -49,6 +51,7 @@ api.add_router("", billing_router)
 api.add_router("", statements_router)
 api.add_router("", public_sites_router)
 api.add_router("", sante_router)
+api.add_router("", catalog_router)
 api.add_router("", payments_router)
 api.add_router("", xendit_router)
 api.add_router("", xendit_public_router)
@@ -59,6 +62,7 @@ api.add_router("", member_recovery_router)
 api.add_router("", member_owner_link_router)
 api.add_router("", member_notices_router)
 api.add_router("", training_owner_router)
+api.add_router("", education_owner_router)
 api.add_router("", media_library_owner_router)
 api.add_router("", sante_shared_router)
 api.add_router("", meta_router)

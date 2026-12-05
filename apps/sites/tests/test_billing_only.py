@@ -13,8 +13,10 @@ from apps.billing import services
 from apps.billing.api import router as billing_router
 from apps.billing.models import Subscription
 from apps.billing.tests.base import days, method_on_file
+from apps.catalog.api import router as catalog_router
 from apps.meta_ads.api_owner import router as meta_router
 from apps.meta_ads.tests.base import KEY as META_KEY, PIXEL as META_PIXEL
+from apps.catalog.tests.base import catalog_call
 from apps.pack.api_owner import router as pack_router
 from apps.pack.api_journey import router as pack_journey_router
 from apps.pack.tests.owner_base import pack_call
@@ -45,6 +47,7 @@ TURNED_OFF = [
     ("DELETE", "/sites/{site_id}/business-profile/seal/"),
     ("GET", "/sites/{site_id}/sante/settings/"),
     ("PATCH", "/sites/{site_id}/sante/settings/"),
+    ("GET", "/sites/{site_id}/catalog/products/"),
     ("GET", "/sites/{site_id}/payment-methods/"),
     ("PATCH", "/sites/{site_id}/payment-methods/"),
     ("POST", "/sites/{site_id}/payment-methods/accounts/"),
@@ -223,6 +226,8 @@ class BillingOnlyTestCase(SitesApiTestCase):
         if template.startswith(GATE_ONLY_PREFIXES):
             path = re.sub(r"\{\w+\}", "x", path)  # made-up ids: the gate answers before any is read
             return self.send(method.lower(), path, None, client=client) if method != "GET" else self.get(path, client=client)
+        if "/catalog/" in path:
+            return catalog_call(self, method, path, client=client)
         if "/pack/" in path:
             return pack_call(self, method, path, client=client)
         if "/payment-methods/" in path:
@@ -416,6 +421,7 @@ class RouteInventoryTests(BillingOnlyTestCase):
             routes_under_a_site(sites_router)
             + routes_under_a_site(billing_router)
             + routes_under_a_site(sante_router)
+            + routes_under_a_site(catalog_router)
             + routes_under_a_site(payments_router)
             + routes_under_a_site(pack_router)
             + routes_under_a_site(pack_journey_router)

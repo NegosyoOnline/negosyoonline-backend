@@ -3,8 +3,6 @@ paths answer 404 (the models, tables and service code stay)."""
 from django.test import SimpleTestCase
 
 OWNER = [
-    ("get", "/v1/sites/site_x/catalog/products/"),
-    ("post", "/v1/sites/site_x/catalog/products/"),
     ("post", "/v1/sites/site_x/catalog/products/order/"),
     ("patch", "/v1/sites/site_x/catalog/products/prod_x/"),
     ("get", "/v1/sites/site_x/catalog/products/prod_x/revisions/"),
@@ -16,11 +14,6 @@ OWNER = [
     ("post", "/v1/sites/site_x/shop/orders/so_x/ship/"),
     ("get", "/v1/sites/site_x/shop/reviews/"),
     ("post", "/v1/sites/site_x/shop/reviews/rv_x/hide/"),
-    ("get", "/v1/sites/site_x/product-articles/"),
-    ("post", "/v1/sites/site_x/product-articles/"),
-    ("patch", "/v1/sites/site_x/product-articles/part_x/"),
-    ("delete", "/v1/sites/site_x/product-articles/part_x/"),
-    ("post", "/v1/sites/site_x/product-articles/part_x/images/"),
 ]
 STOREFRONT = [
     ("get", "/storefront/v1/catalog/products/"),
@@ -30,8 +23,6 @@ STOREFRONT = [
     ("post", "/storefront/v1/shop/orders/so_x/view/"),
     ("post", "/storefront/v1/member/shop-orders/"),
     ("get", "/storefront/v1/shop/products/prod_x/reviews/"),
-    ("post", "/storefront/v1/member/product-articles/"),
-    ("post", "/storefront/v1/member/product-articles/part_x/"),
 ]
 
 

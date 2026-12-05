@@ -107,6 +107,14 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/member-notices/{notice_id}/image/"): 200,
     ("DELETE", "/sites/{site_id}/member-notices/{notice_id}/image/"): 200,
     ("DELETE", "/sites/{site_id}/member-notices/{notice_id}/"): 200,
+    # product articles (the Subscriber's product education for their members)
+    ("GET", "/sites/{site_id}/product-articles/"): 200,
+    ("POST", "/sites/{site_id}/product-articles/"): 201,
+    ("PATCH", "/sites/{site_id}/product-articles/{article_id}/"): 200,
+    ("POST", "/sites/{site_id}/product-articles/{article_id}/cover/"): 200,
+    ("DELETE", "/sites/{site_id}/product-articles/{article_id}/cover/"): 200,
+    ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"): 201,
+    ("DELETE", "/sites/{site_id}/product-articles/{article_id}/"): 200,
     # training (the Subscriber's courses, modules, lessons and live trainings for their members)
     ("GET", "/sites/{site_id}/training/courses/"): 200,
     ("POST", "/sites/{site_id}/training/courses/"): 201,
@@ -179,6 +187,8 @@ OWNER_ROUTES = {
     # sante
     ("GET", "/sites/{site_id}/sante/settings/"): 200,
     ("PATCH", "/sites/{site_id}/sante/settings/"): 200,
+    # catalog (one shared catalog: these routes get the foreign-site check only)
+    ("GET", "/sites/{site_id}/catalog/products/"): 200,
     # payments
     ("GET", "/sites/{site_id}/payment-methods/"): 200,
     ("PATCH", "/sites/{site_id}/payment-methods/"): 200,
@@ -286,11 +296,12 @@ OWNER_ROUTES = {
 }
 APP_PREFIXES = [
     ("/sites/{site_id}/billing/", "billing"), ("/sites/{site_id}/sante/", "sante"),
-    ("/sites/{site_id}/payment-methods/", "payments"),
+    ("/sites/{site_id}/catalog/", "catalog"), ("/sites/{site_id}/payment-methods/", "payments"),
     ("/sites/{site_id}/pack/", "pack_owner"), ("/sites/{site_id}/meta/", "meta_ads"),
     ("/sites/{site_id}/sms-gateway/", "sms_line"),
     ("/sites/{site_id}/inquiries/", "inquiries"),
     ("/sites/{site_id}/member-notices/", "member_notices"),
+    ("/sites/{site_id}/product-articles/", "education"),
     ("/sites/{site_id}/training/", "training"),
     ("/sites/{site_id}/media/", "media"),
     ("/sites/{site_id}/domain/", "domains"),
