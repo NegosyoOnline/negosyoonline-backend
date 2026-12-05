@@ -451,7 +451,9 @@ def token_hash_candidates(token):
 
 def pick_device():
     """The platform phone, the system phone: the first active phone that belongs to no Site. A
-    phone with a Site can never become it, so a Site's phone is never handed other texts."""
+    phone with a Site can never become it, so a Site's phone is never handed other texts. When no
+    platform phone exists, the sign-in codes go to the named code store's phone instead (`code_phone`,
+    OTP-PHONE-SANTE-ACCOUNT, Coach Ed 2026-12-05)."""
     phones = SmsDevice.objects.filter(is_active=True)
     if site_column_exists():  # before notifications.0005 no phone has a Site
         phones = phones.filter(site__isnull=True)
@@ -497,14 +499,33 @@ def bulk_phone(site):
     return None
 
 
+def code_phone():
+    """The phone that carries every sign-in code (D1, amended by OTP-PHONE-SANTE-ACCOUNT, Coach
+    Ed 2026-12-05): the platform phone when one exists; otherwise the active phone of the one
+    store named by SMS_CODE_SITE_PUBLIC_ID (Sante Barley, Coach Ed's account) while that store is
+    not deleted and has a line now (`_lined`); otherwise None. Looked up by that exact id only:
+    no other store's phone ever carries a code."""
+    platform = pick_device()
+    if platform is not None:
+        return platform
+    public_id = str(getattr(settings, "SMS_CODE_SITE_PUBLIC_ID", "") or "").strip()
+    if not public_id or not site_column_exists():
+        return None
+    from apps.sites.models import Site  # not at import: sites is a later layer
+
+    site = Site.objects.filter(public_id=public_id, deleted_at__isnull=True).first()
+    return _lined(site)
+
+
 def line_for(site, category=None):
     """The phone that carries a text of this Site (None: a platform text): the Site's own active
     phone when the switch is on and the Site is entitled, otherwise the platform phone. A code
-    (`category` CODE) is never a Site's to send: it always goes from the platform phone (D1). A
+    (`category` CODE) is never a Site's own to send: it goes from `code_phone`, the platform phone
+    or, with none, the phone of the one named code store (D1, OTP-PHONE-SANTE-ACCOUNT). A
     store's bulk text (`bulk_phone`) goes from the store's own phone, or from the platform phone
     when the store is entitled to a line but has no phone of its own (ONE-PHONE, 2026-11-26)."""
     if category == CODE:
-        return pick_device()
+        return code_phone()
     if category == STORE_BULK:
         return bulk_phone(site)
     return _lined(site) or pick_device()
@@ -519,10 +540,13 @@ def claimable(device):
     with no phone of its own (ONE-PHONE, 2026-11-26; a Site with its own phone keeps its bulk on
     that phone only). A Site phone: only its own
     Site's texts other than codes, and nothing while its Site has no line (switch off, billing
-    ended, or disabled by HQ)."""
+    ended, or disabled by HQ). Exception (OTP-PHONE-SANTE-ACCOUNT, Coach Ed 2026-12-05): when no platform
+    phone exists and this Site phone is the `code_phone` (the named code store's), it also takes every
+    code, of any Site."""
     if device.site_id is not None:
         if site_lines_on() and site_has_line(device.site):
-            return Q(site_id=device.site_id) & ~Q(category=CODE)
+            own = Q(site_id=device.site_id) & ~Q(category=CODE)
+            return own | Q(category=CODE) if device == code_phone() else own
         return Q(pk__in=[])
     if not site_column_exists():
         return Q()
