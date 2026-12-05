@@ -1,0 +1,150 @@
+"""ClickUp z8uq9mq7zv (R-B1, R-B2): owner-only actions stay owner-only for a signed-in distributor, and a
+member's own closed sales are read-only, own-only and limited to one allow-list of member fields."""
+from django.test import override_settings
+
+from apps.members import sessions
+from apps.members.api_member_sales import MEMBER_FIELDS
+from apps.members.tests import test_owner_orders as oo
+from apps.members.tests.test_owner_orders import HOST, OwnerOrdersCase, SECRET
+from apps.members.tests.test_owner_routes import new_member
+from apps.pack import constants as PC
+from apps.pack.models import PackOrder
+from apps.pack.tests.owner_base import make_order
+
+SALES = "/storefront/v1/member/sales/"
+FORBIDDEN = {"birth_date", "delivery_address", "address", "line", "barangay", "zip", "landmark", "submissions",
+             "proofs", "events", "actions", "url", "notes", "actor_label", "recorded_by", "file_key"}
+NEUTRAL = {"error": {"code": "not_found", "message": "Not found."}}
+
+
+def keys(value):
+    """Every dict key in a nested answer."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield k
+            yield from keys(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from keys(v)
+
+
+class DistributorIsNotOwnerTests(OwnerOrdersCase):
+    """R-B1: a signed-in non-owner member (a distributor who closed a sale) gets the owner routes' neutral
+    404 for every owner route (list, detail, proof, approve, reject, ship, correct, deliver, registration
+    start and registered, recovery, by-order), and nothing changes."""
+
+    routes = oo.GateTests.routes
+    assert_closed = oo.GateTests.assert_closed
+
+    def test_distributor_cannot_use_any_owner_route(self):
+        routes = self.routes()
+        PackOrder.objects.update(referred_by=self.buyer)
+        fields = ("pk", "payment_status", "state_version", "shipment_recorded_at", "delivery_confirmed_at")
+        before = list(PackOrder.objects.order_by("pk").values_list(*fields))
+        self.assertTrue(before)
+        for tail, body in routes:
+            with self.subTest(route=tail):
+                self.assert_closed(self.o(tail, token=self.buyer_token, **body), tail)
+        self.assertEqual(before, list(PackOrder.objects.order_by("pk").values_list(*fields)))
+
+
+@override_settings(PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True, MEMBERS_ENABLED=True, STOREFRONT_ENABLED=True,
+                   STOREFRONT_SERVER_SECRET=SECRET)
+class MemberSalesTests(OwnerOrdersCase):
+    def setUp(self):
+        super().setUp()
+        self.tok = self.buyer_token  # Bea, a distributor
+
+    def s(self, tail="", token=None, host=HOST, **fields):
+        body = {"host": host, "token": self.tok if token is None else token, **fields}
+        return self.client.post(SALES + tail, body, content_type="application/json", secure=True,
+                                HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+
+    def sale(self, site=None, by=None, **kw):
+        order, _ = make_order(site or self.site, **kw)
+        PackOrder.objects.filter(pk=order.pk).update(referred_by=by or self.buyer)
+        order.refresh_from_db()
+        return order
+
+    def test_own_list_counts_filter_and_order(self):
+        review = self.sale()
+        rejected = self.sale(status=PC.REJECTED)
+        ready = self.sale(status=PC.VERIFIED)
+        shipped = self.sale(status=PC.VERIFIED, shipped=True)
+        delivered = self.sale(status=PC.VERIFIED, delivered=True)
+        self.sale(by=self.owner)  # someone else's
+        PackOrder.objects.filter(pk=self.sale().pk).update(payment_method=PC.XENDIT, payment_status=PC.AWAITING_XENDIT,
+                                                           xendit_external_id="ext-draft")
+        data = self.s().json()
+        self.assertEqual([r["id"] for r in data["rows"]],
+                         [o.public_id for o in (delivered, shipped, ready, rejected, review)])
+        self.assertEqual(data["counts"], {"review": 1, "rejected": 1, "verified": 3, "ready": 1, "shipped": 1,
+                                          "delivered": 1})
+        self.assertEqual((data["shipping_enabled"], data["page"], data["has_more"]), (True, 1, False))
+        self.assertEqual({r["id"]: r["status"] for r in data["rows"]},
+                         {review.public_id: "review", rejected.public_id: "rejected", ready.public_id: "ready",
+                          shipped.public_id: "shipped", delivered.public_id: "delivered"})
+        for key, order in (("review", review), ("rejected", rejected), ("ready", ready), ("shipped", shipped),
+                           ("delivered", delivered)):
+            self.assertEqual([r["id"] for r in self.s(status=key).json()["rows"]], [order.public_id], key)
+        self.assertEqual(len(self.s(status="verified").json()["rows"]), 3)
+        self.assertEqual(self.s(status="nope").status_code, 400)
+        row = next(r for r in data["rows"] if r["id"] == review.public_id)
+        self.assertEqual(set(row), {"id", "number", "placed_at", "member_name", "package", "total", "status"})
+        self.assertEqual((row["number"], row["package"], row["total"]), (review.order_number, "regular", review.price_centavos))
+
+    def test_search_and_paging(self):
+        orders = [self.sale() for _ in range(12)]
+        first = self.s().json()
+        self.assertEqual((len(first["rows"]), first["has_more"]), (10, True))
+        second = self.s(page=2).json()
+        self.assertEqual((len(second["rows"]), second["has_more"], second["page"]), (2, False, 2))
+        self.assertEqual(len(self.s(q=orders[3].order_number).json()["rows"]), 1)
+        self.assertEqual(len(self.s(q=orders[3].member.full_name).json()["rows"]), 1)
+        self.assertEqual(self.s(q="zzz").json()["rows"], [])
+        self.assertEqual(self.s(q="zzz").json()["counts"]["review"], 12)
+
+    def test_isolation(self):
+        mine = self.sale()
+        other_member = self.sale(by=self.owner)
+        ben_site, ben_order, _, ben_token, _ = self.ben()
+        theirs = self.sale(site=ben_site, by=Member_of(ben_site))
+        self.assertEqual([r["id"] for r in self.s().json()["rows"]], [mine.public_id])
+        self.assertEqual(self.s(other_member.public_id + "/").status_code, 404)
+        self.assertEqual(self.s(other_member.public_id + "/").json(), NEUTRAL)
+        self.assertEqual(self.s(theirs.public_id + "/").json(), NEUTRAL)
+        self.assertEqual(self.s("pps_missing/").json(), NEUTRAL)
+        # Ben's host with Bea's token, and the reverse, are not signed in
+        self.assertEqual(self.s(host="bens-store.negosyotest.com").status_code, 401)
+        self.assertEqual(self.s(token="nope").status_code, 401)
+        self.assertEqual(self.s(mine.public_id + "/", token="nope").status_code, 401)
+        # the owner sees only what the owner referred, through this member route too
+        self.assertEqual([r["id"] for r in self.s(token=self.token).json()["rows"]], [other_member.public_id])
+
+    def test_detail_allow_list(self):
+        order = self.sale(status=PC.VERIFIED, shipped=True)
+        order.member.delivery_address = {"line": "12 Secret St", "barangay": "Brgy X", "city": "Quezon City",
+                                         "province": "Metro Manila", "zip": "1100", "landmark": "gate"}
+        order.member.birth_date = "1990-01-02"
+        order.member.referral_username = "maria90"
+        order.member.save()
+        data = self.s(order.public_id + "/").json()
+        self.assertEqual(set(data["member"]), set(MEMBER_FIELDS))
+        self.assertEqual(data["member"], {"name": order.member.full_name, "username": "maria90",
+                                          "mobile": order.member.mobile, "email": order.member.email,
+                                          "city": "Quezon City", "province": "Metro Manila"})
+        self.assertEqual(set(data) - {"member"}, {"id", "number", "placed_at", "member_name", "package", "total", "status"})
+        self.assertFalse(FORBIDDEN & set(keys(data)))
+        text = str(data)
+        for secret in ("Secret St", "Brgy X", "1990", "LBC123456", "REF123"):
+            self.assertNotIn(secret, text)
+
+    def test_switch_off_and_no_store(self):
+        with override_settings(PACK_ENABLED=False):
+            self.assertEqual(self.s().status_code, 404)
+        self.assertEqual(self.s()["Cache-Control"], "no-store")
+
+
+def Member_of(site):
+    from apps.members.models import Member
+    return Member.objects.get(site=site, full_name="Ben Owner")
