@@ -1,5 +1,5 @@
 """Database rules: append-only evidence, no delete, the fixed amount, one live order."""
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 
 from apps.pack import constants as C
 from apps.pack.models import (
@@ -34,6 +34,28 @@ class ModelRuleTests(PackTestCase):
     def test_the_price_is_fixed_by_the_database(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             PackOrder.objects.filter(pk=self.order.pk).update(price_centavos=100)
+
+    def test_insert_omitting_the_returned_columns_succeeds(self):
+        """Pack 0015 columns have a DB default or are nullable, so code from before the migration can still insert."""
+        from apps.members.models import Member
+        other = Member.objects.create(
+            site=self.site, full_name="Old Code Buyer", mobile="+639171299999", email="old@buyer.test",
+            mobile_state="verified", email_state="verified")
+        table = PackOrder._meta.db_table
+        with connection.cursor() as cursor:
+            cols = [c.name for c in connection.introspection.get_table_description(cursor, table)]
+            old = [c for c in cols if c not in ("id", "returned_at", "returned_actor_ref", "returned_actor_label")]
+            q = connection.ops.quote_name
+            select = ", ".join(
+                {"public_id": "'old-code-public-id'", "order_number": "'SMP99999'", "idempotency_key": "'old-code-insert'", "member_id": str(other.pk)}.get(c, q(c))
+                for c in old)
+            cursor.execute(
+                f"INSERT INTO {q(table)} ({', '.join(q(c) for c in old)}) SELECT {select} FROM {q(table)} WHERE id = %s",
+                [self.order.pk])
+        row = PackOrder.objects.get(order_number="SMP99999")
+        self.assertEqual(row.returned_actor_label, "")
+        self.assertIsNone(row.returned_actor_ref)
+        self.assertIsNone(row.returned_at)
 
     def test_one_live_order_per_member(self):
         with self.assertRaises(IntegrityError), transaction.atomic():

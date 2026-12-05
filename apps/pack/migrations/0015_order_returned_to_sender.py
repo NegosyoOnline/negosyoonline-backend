@@ -15,7 +15,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='packorder',
             name='returned_actor_label',
-            field=models.CharField(blank=True, max_length=254),
+            field=models.CharField(blank=True, db_default='', max_length=254),
         ),
         migrations.AddField(
             model_name='packorder',

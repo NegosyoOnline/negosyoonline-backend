@@ -106,7 +106,7 @@ class PackOrder(models.Model):
     # Returned to sender (RTS-ADDITIVE-GO): one-way, only after shipping and never after delivery.
     returned_at = models.DateTimeField(null=True, blank=True)
     returned_actor_ref = models.PositiveBigIntegerField(null=True, blank=True)
-    returned_actor_label = models.CharField(max_length=254, blank=True)
+    returned_actor_label = models.CharField(max_length=254, blank=True, db_default="")
     # The member whose referral link the buyer came by (z8uq9mnumq, first touch), copied from the visit.
     referred_by = models.ForeignKey(
         "members.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="referred_orders")
