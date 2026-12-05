@@ -15,7 +15,10 @@ mobile_masked, membership_type, claimed_at, member_id, rank, rank_label} (member
 unclaimed). Rows are in username order (case-insensitive), 20 a page. `q` matches the username or the
 name, case-insensitively. Same gates as the other owner members routes (member_site): the site is
 found first (404 for a missing, foreign or non-Santé site), then the Billing-only rule (403); 404
-while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ranks`, ladder order) or null, `rank_label` its label or null; rank has no commission or payout meaning. `rank` here is the imported starting rank and is read-only: the rank is changed on the contact (services.set_distributor_rank is kept for that). No export, never a full mobile. Cache-Control: no-store.
+while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ranks`, ladder order) or null, `rank_label` its label or null; rank has no commission or payout meaning. The owner changes it with
+    POST .../members/distributors/{invite_id}/rank/ body {rank: a code of `ranks`, or "" (or null) to clear}
+        -> the updated row (200); 404 not_found for a missing or another site's invite, 400 invalid_request {fields: {rank}}
+        for an unknown code; claimed and unclaimed rows alike (services.set_distributor_rank: audited, refreshes a claimed member's auto-groups). No export, never a full mobile. Cache-Control: no-store.
 """
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
@@ -56,6 +59,10 @@ class ImportIn(Schema):
     text: str
 
 
+class RankIn(Schema):
+    rank: str | None = ""  # a code of services.RANKS; "" or null clears
+
+
 def _names(site, invites):
     """{lower username: full name} for the sponsors and diamonds named by `invites`: one lookup for the page."""
     wanted = {u.lower() for i in invites for u in (i.sponsor_username, i.diamond_username) if u}
@@ -76,6 +83,7 @@ def _row(invite, names=None):
         "membership_type": member.membership_type if member else invite.membership_type,  # an unclaimed row's uploaded Type
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
         "member_id": member.public_id if member else None,
+        "referral_username": member.referral_username if member else None,  # the claimed member's current handle
         "rank": invite.rank or None,
         "rank_label": dict(services.RANKS).get(invite.rank) if invite.rank else None,
         "sponsor_username": invite.sponsor_username,
@@ -125,6 +133,12 @@ def import_response(site, text, via=""):
     return _no_store(services.import_distributors(site, text, None, via=via), 200)
 
 
+def rank_response(site, invite_id, rank):
+    services.set_distributor_rank(site, invite_id, rank, None)
+    invite = DistributorInvite.objects.select_related("claimed_member", "site").get(site=site, public_id=invite_id)
+    return _no_store(_row(invite))
+
+
 @router.get("/sites/{site_id}/members/distributors/")
 def distributors_list(request, site_id: str, state: str = "all", q: str = "", page: int = 1):
     return list_response(request.member_site, state, q, page)
@@ -138,3 +152,8 @@ def distributor_add(request, site_id: str, payload: AddIn):
 @router.post("/sites/{site_id}/members/distributors/import/")
 def distributor_import(request, site_id: str, payload: ImportIn):
     return import_response(request.member_site, payload.text)
+
+
+@router.post("/sites/{site_id}/members/distributors/{invite_id}/rank/")
+def distributor_rank(request, site_id: str, invite_id: str, payload: RankIn):
+    return rank_response(request.member_site, invite_id, payload.rank)

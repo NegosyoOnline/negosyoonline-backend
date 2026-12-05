@@ -321,6 +321,7 @@ class AccountOut(Schema):
     sante_member_id: str | None
     sante_ref_code: str = ""
     referral_username: str = ""
+    username_locked: bool = False
     setup: dict
     legal: dict
     address: dict

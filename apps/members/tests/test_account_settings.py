@@ -2,16 +2,19 @@
 extended GET account/ answer, with site isolation, validation, OTP limits and the setup percent."""
 import io
 from datetime import timedelta
+from unittest import mock
 
 from django.core import mail
 from django.core.cache import cache
+from django.db import IntegrityError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from PIL import Image
 
-from apps.members import account_settings, sessions
-from apps.members.models import Member, MemberLegalAcceptance
+from apps.members import account_settings, referral, sessions
+from apps.members.models import DistributorInvite, Member, MemberLegalAcceptance
 from apps.members.tests.base import BASE, NOT_FOUND, NOT_SIGNED_IN, OTHER_HOST, MembersTestCase
+from apps.operators.models import OperatorAuditEntry
 from apps.payments.tests.base import stored_files, use_local_private_store
 from apps.storefront.tests.base import HOST, SECRET
 
@@ -292,3 +295,87 @@ class LegalTests(AccountSettingsBase):
         with self.assertRaises(ImmutableRecordError):
             row.delete()
         self.assertLess(row.accepted_at, timezone.now() + timedelta(seconds=1))
+
+
+class UsernameTests(AccountSettingsBase):
+    def save(self, value, **kw):
+        return self.call("account/username/", referral_username=value, **kw)
+
+    def audits(self):
+        return OperatorAuditEntry.objects.filter(action="members_referral_username_changed")
+
+    def fields(self, response):
+        self.assertEqual((response.status_code, self.err(response)), (400, "invalid_request"))
+        return response.json()["error"]["fields"]["referral_username"]
+
+    def test_saves_trims_and_the_account_read_shows_it_locked(self):
+        before = self.call("account/").json()
+        self.assertEqual((before["referral_username"], before["username_locked"]), ("", False))
+        body = self.save("  MariaS  ").json()
+        self.assertEqual(body, {"referral_username": "MariaS"})
+        after = self.call("account/").json()
+        self.assertEqual((after["referral_username"], after["username_locked"]), ("MariaS", True))
+        self.assertEqual(Member.objects.get(pk=self.member.pk).referral_username, "MariaS")
+        self.assertEqual(self.audits().count(), 1)
+
+    def test_once_set_the_member_cannot_change_it(self):
+        self.save("MariaS")
+        for value in ("Other1", "MariaS", "mariaS", "bad name\x00", ""):
+            response = self.save(value)
+            self.assertEqual((response.status_code, self.err(response)), (403, "username_locked"), repr(value))
+            self.assertEqual(response.json()["error"]["message"], "To change your username, contact your store owner.")
+        self.assertEqual(Member.objects.get(pk=self.member.pk).referral_username, "MariaS")
+        self.assertEqual(self.audits().count(), 1)
+
+    def test_a_handle_set_by_a_claim_or_registration_is_locked_too(self):
+        Member.objects.filter(pk=self.member.pk).update(referral_username="fromclaim")
+        response = self.save("mine")
+        self.assertEqual((response.status_code, self.err(response)), (403, "username_locked"))
+        self.assertTrue(self.call("account/").json()["username_locked"])
+
+    def test_clean_rules(self):
+        for bad in ("", "   ", "x" * 81, "bad\x00name", "tab\tname", "new\nline"):
+            self.assertEqual(self.fields(self.save(bad)), ["Enter a username of 1 to 80 characters."], repr(bad))
+        self.assertEqual(self.save("x" * 80).status_code, 200)
+        self.assertEqual(self.audits().count(), 1)
+
+    def test_audit_has_ids_only_never_the_username(self):
+        self.save("SecretHandle")
+        entry = self.audits().get()
+        self.assertEqual((entry.target_type, entry.target_id), ("member", self.member.public_id))
+        self.assertEqual(entry.detail, {"site": self.site.public_id})
+        self.assertNotIn("secrethandle", (str(entry.detail) + entry.target_id + entry.reason + str(entry.personal)).lower())
+
+    def test_taken_by_another_member_ignoring_case_but_not_across_sites(self):
+        Member.objects.filter(pk=self.new_member(email="h@b.test", mobile="09170000013").pk).update(
+            referral_username="Taken1")
+        self.assertEqual(self.fields(self.save("tAKEN1")), ["This username is already taken."])
+        self.assertEqual(Member.objects.get(pk=self.member.pk).referral_username, "")
+        self.assertEqual(self.audits().count(), 0)
+        Member.objects.filter(pk=self.other.pk).update(referral_username="other-site")
+        self.assertEqual(self.save("other-site").status_code, 200)
+
+    def test_taken_by_an_unclaimed_invite_or_one_claimed_by_someone_else(self):
+        DistributorInvite.objects.create(site=self.site, username="Waiting1", mobile="+639170000031")
+        self.assertEqual(self.fields(self.save("waiting1")), ["This username is already taken."])
+        holder = self.new_member(email="h@b.test", mobile="09170000013")
+        DistributorInvite.objects.create(site=self.site, username="Claimed1", mobile=holder.mobile,
+                                         claimed_at=timezone.now(), claimed_member=holder)
+        self.assertEqual(self.fields(self.save("CLAIMED1")), ["This username is already taken."])
+        DistributorInvite.objects.create(site=self.other_site, username="Elsewhere1", mobile="+639170000032")
+        self.assertEqual(self.save("Elsewhere1").status_code, 200)
+
+    def test_own_claimed_invite_username_is_allowed(self):
+        DistributorInvite.objects.create(site=self.site, username="Mine1", mobile=self.member.mobile,
+                                         claimed_at=timezone.now(), claimed_member=self.member)
+        self.assertEqual(self.save("mine1").json(), {"referral_username": "mine1"})  # no read first: still blank
+
+    def test_a_concurrent_holder_is_the_same_taken_answer(self):
+        with mock.patch.object(referral, "_taken", return_value=False), \
+                mock.patch.object(Member, "save", side_effect=IntegrityError):
+            self.assertEqual(self.fields(self.save("Race1")), ["This username is already taken."])
+
+    def test_needs_the_session(self):
+        self.assertEqual(self.save("x1", token="nope").status_code, 401)
+        self.assertEqual(self.save("x1", token=self.other_raw).status_code, 401)  # another site's session
+        self.assertEqual(Member.objects.get(pk=self.other.pk).referral_username, "")

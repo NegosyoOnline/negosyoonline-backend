@@ -7,6 +7,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.accounts.models import AccountAuditEvent
 from apps.common.masking import mask_mobile
@@ -478,8 +479,9 @@ class RankFilterTests(OwnerContactsCase):
 
     def person(self, first, mobile, rank=None, kind="distributor", site=None, **extra):
         site = site or self.site
+        member = new_member(site, name=first, mobile=mobile, email=f"{first.lower()}{mobile[-4:]}@buyer.test")
         DistributorInvite.objects.create(site=site, username=f"u{mobile[-4:]}", mobile=mobile, full_name=first,
-                                         rank=rank, membership_type=kind)
+                                         rank=rank, membership_type=kind, claimed_member=member, claimed_at=timezone.now())
         return Contact.objects.create(owner_kind="site", site=site, first_name=first, mobile=mobile,
                                       created_by_account=site.account, **extra)
 
@@ -543,13 +545,23 @@ class RankFilterTests(OwnerContactsCase):
     def test_with_referrals(self):
         referred = new_member(self.site, name="Dora Ref", email="doraref@buyer.test", referred_by=self.owner)
         Contact.objects.filter(first_name="Dora").update(mobile=referred.mobile)
-        DistributorInvite.objects.filter(username="u1003").update(mobile=referred.mobile)
+        DistributorInvite.objects.filter(username="u1003").update(mobile=referred.mobile, claimed_member=referred)
         self.assertEqual(self.names(referrals=True, rank="director"), ["Dora"])
         self.assertEqual(self.names(referrals=True, rank="diamond_ed"), [])
 
     def test_paging_counts_the_filtered_total(self):
         body = self.o("", kind="distributor", limit=2).json()
         self.assertEqual((body["count"], len(body["results"]), bool(body["next"])), (5, 2, True))
+
+    def test_unclaimed_legacy_rows_never_match_the_filters_but_keep_the_chip(self):  # MYTEAM-CLAIMED-ONLY
+        DistributorInvite.objects.create(site=self.site, username="waiting", mobile="+639170001099", rank="director",
+                                         membership_type="distributor")
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Wait", mobile="+639170001099",
+                               created_by_account=self.site.account)
+        self.assertEqual(self.names(rank="director"), ["Dora"])
+        self.assertNotIn("Wait", self.names(kind="distributor"))
+        rows = {r["first_name"]: r for r in self.o("").json()["results"]}
+        self.assertEqual(rows["Wait"]["rank"], "director")
 
     def test_an_unknown_code_is_400_and_the_dash_ignores_the_params(self):
         for fields in ({"kind": "boss"}, {"rank": "king"}):

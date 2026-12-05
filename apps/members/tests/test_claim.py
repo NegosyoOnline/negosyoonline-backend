@@ -72,14 +72,22 @@ class FlowTests(ClaimCase):
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["member"]["membership_type"], "distributor")
 
-    def test_a_claim_sets_the_referral_username_from_the_invite_and_overrides_an_earlier_one(self):
+    def test_a_claim_sets_a_blank_referral_username_from_the_invite_but_keeps_an_earlier_one(self):
+        member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        self.assertEqual(self.finish(ticket, email="x@example.test").status_code, 200)
+        member.refresh_from_db()
+        self.assertEqual(member.referral_username, "TWC_Dist1")
+
+    def test_a_claim_keeps_the_handle_the_member_already_has(self):
         member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
         Member.objects.filter(pk=member.pk).update(referral_username="earlier")
         self.ask()
         ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
         self.assertEqual(self.finish(ticket, email="x@example.test").status_code, 200)
         member.refresh_from_db()
-        self.assertEqual(member.referral_username, "TWC_Dist1")
+        self.assertEqual(member.referral_username, "earlier")
 
     def test_a_claim_over_a_member_held_handle_logs_the_conflict_ids_only(self):
         holder = self.new_member(email="h@buyer.test", mobile="09170000099", name="Holder")

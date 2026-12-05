@@ -54,6 +54,8 @@ ACTIONS = {
     "members_distributors_imported": KEPT,
     "members_distributor_added": KEPT,  # invite public_id only
     "members_distributor_main_group_changed": KEPT,  # invite public_id and old/new type and rank codes only
+    "members_referral_username_changed": KEPT,  # member and site public ids only, never the username
+    "members_referral_username_changed_by_owner": KEPT,  # member and site public ids only, never the username
     "members_distributor_rank_changed": KEPT,  # invite public_id and old/new rank codes only
     "shop_test_order_deleted": KEPT,
     "billing_exempt_set": KEPT,

@@ -17,6 +17,7 @@ member, and a buyer referring themselves (the same member, or the same mobile) a
 Every lookup is scoped to the site. Never log a username or a mobile.
 """
 import logging
+import unicodedata
 
 from django.db import IntegrityError, transaction
 
@@ -24,12 +25,78 @@ from apps.members.models import DistributorInvite, Member
 
 USERNAME_MAX = 80
 
+TAKEN = "This username is already taken."
+LOCKED = "To change your username, contact your store owner."
+
 logger = logging.getLogger(__name__)
 
 
 def clean(username):
     username = (username or "").strip() if isinstance(username, str) else ""
     return username if 0 < len(username) <= USERNAME_MAX else ""
+
+
+def has_control_chars(value):
+    return any(unicodedata.category(ch) == "Cc" for ch in value)
+
+
+def _change_username(site, member_pk, raw, *, only_blank):
+    """The one write behind both username routes. Trimmed, 1-80 characters, no control characters; unique per
+    site ignoring case, also against a distributor invite of the site that is unclaimed or claimed by someone else.
+    Raises ApiError 400 invalid_request with field `referral_username` (the taken answer included), 403
+    username_locked when `only_blank` and a handle is already set, 404 for a member of another site (or erased).
+    Returns (member row, changed); the callers audit (ids only, never the username)."""
+    from apps.common.errors import ApiError
+    def refuse(message):
+        return ApiError("invalid_request", "Some values are missing or invalid.",
+                        fields={"referral_username": [message]})
+
+    with transaction.atomic():
+        row = Member.objects.select_for_update().filter(pk=member_pk, site=site).first()
+        if row is None or not row.full_name:
+            raise ApiError("not_found", "Not found.", status=404)
+        if only_blank and row.referral_username:
+            raise ApiError("username_locked", LOCKED, status=403)
+        name = (raw or "").strip() if isinstance(raw, str) else ""
+        if not name or len(name) > USERNAME_MAX or has_control_chars(name):
+            raise refuse(f"Enter a username of 1 to {USERNAME_MAX} characters.")
+        if row.referral_username == name:
+            return row, False
+        if _taken(site.pk, name, row):
+            raise refuse(TAKEN)
+        try:
+            with transaction.atomic():
+                row.referral_username = name
+                row.save(update_fields=["referral_username", "updated_at"])
+        except IntegrityError:
+            raise refuse(TAKEN) from None
+    return row, True
+
+
+def set_username(site, member, raw):
+    """The member sets their own handle, only while it is blank (USERNAME-SET-ONCE, Coach Ed 2026-12-05)."""
+    from apps.operators import audit
+
+    row, changed = _change_username(site, member.pk, raw, only_blank=True)
+    if changed:
+        audit.record(None, "members_referral_username_changed", target_type="member", target_id=row.public_id,
+                     detail={"site": site.public_id})
+    return row
+
+
+def owner_set_username(site, member_public_id, raw):
+    """The store owner changes the handle of a member of the site, whatever it is now."""
+    member = Member.objects.filter(site=site, public_id=member_public_id).first()
+    if member is None:
+        from apps.common.errors import ApiError
+        raise ApiError("not_found", "Not found.", status=404)
+    from apps.operators import audit
+
+    row, changed = _change_username(site, member.pk, raw, only_blank=False)
+    if changed:
+        audit.record(None, "members_referral_username_changed_by_owner", target_type="member",
+                     target_id=row.public_id, detail={"site": site.public_id})
+    return row
 
 
 def resolve(site, username):
@@ -127,9 +194,10 @@ def ensure_username(member, log_conflict=False):
     before the choice was recorded."""
     invite = DistributorInvite.objects.filter(
         site=member.site_id, claimed_member=member, claimed_at__isnull=False).first()
-    if invite is not None:  # a claimed invite (distributor, or member type) names the handle
+    if invite is not None:  # a claimed invite (distributor, or member type) names the handle, but only a BLANK one:
+        # a handle the member set (or kept) is never replaced by the invite's username (z8uq9mq7x3).
         name = invite.username.strip()[:USERNAME_MAX]
-        if name and member.referral_username != name:
+        if name and not member.referral_username:
             holder = Member.objects.filter(site=member.site_id, referral_username__iexact=name).exclude(
                 pk=member.pk).first()
             if holder is not None:
