@@ -56,6 +56,10 @@ ACTIONS = {
     "members_distributor_main_group_changed": KEPT,  # invite public_id and old/new type and rank codes only
     "members_referral_username_changed": KEPT,  # member and site public ids and via (claim, confirm, account, owner) only, never the username
     "members_distributor_rank_changed": KEPT,  # invite public_id and old/new rank codes only
+    # One-off link of a store owner to their own unclaimed Legacy invite (members_link_owner_invite): site, invite and member
+    # public ids, the as_claim flag and the member-side previous/new values needed to reverse it. No name, mobile or email.
+    "members_distributor_owner_linked": KEPT,
+    "members_distributor_owner_unlinked": KEPT,
     "shop_test_order_deleted": KEPT,
     "billing_exempt_set": KEPT,
     # The one-off emptying of the billing and ledger tables after the P7 production copy.
@@ -134,6 +138,10 @@ ACTIONS = {
     "domains_import_requested": KEPT,
     "domains_bridge_imported": KEPT,
     "domains_import_refused": KEPT,
+    # manage.py pim_load_workbook: a reviewed Product Information workbook loaded or reversed. The
+    # file hash, counts per kind and row ids only: never a value.
+    "pim_workbook_loaded": KEPT,
+    "pim_workbook_reversed": KEPT,
 }
 SIGN_IN_ACTIONS = ("admin_sign_in_ok", "admin_sign_in_failed", "admin_locked", "admin_sign_out")
 IDENTITY_TARGET = "admin_identity"

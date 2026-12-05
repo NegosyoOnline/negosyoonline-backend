@@ -1,9 +1,9 @@
 """The one place an incoming text is stored. Called only by the gateway's `received` call.
 
 The platform phone's texts go to HQ's inbox (or to the store that texted the number last). A
-Site's phone forwards only when the server says so (`wanted`), and only the replies to that
-Site's own texts of the last 7 days are kept, in the Site's own Inbox; the rest are dropped
-unread (`_store_site`).
+Site's phone forwards only when the server says so (`wanted`), and every text from a sender that
+can be replied to (a mobile number) is kept, of any age, in the Site's own Inbox; only a sender name
+(carrier, bank or network alerts) is dropped unread (`_store_site`).
 
 No log line, cache entry or audit entry made here ever holds a number or a text."""
 import logging
@@ -126,16 +126,18 @@ def _slot(raw):
 
 
 def _store_site(device, texts, now, sms_inbox):
-    """The texts of one `received` call from a Site's phone (SITE-PHONE-REPLIES, option A). A text
-    is kept only when its sender can be replied to and this Site texted that number from this
-    phone in the last 7 days (a store_reply, store_compose or store_bulk text handed to this
-    phone, or sent by it; a queued text has no phone and no reply). It goes to the Site's own conversation, a STOP onto the Site's
-    opt-out list. Every other text is dropped: not stored, not logged, only counted. Nothing here
-    ever touches HQ's conversation tables. Always True: a dropped text is done with for good."""
+    """The texts of one `received` call from a Site's phone (SITE-PHONE-REPLIES, widened by
+    SITE-INCOMING-NO-LIMIT, Coach Ed 2026-12-05). Every text whose sender can be replied to (a mobile
+    number) is kept, whether or not this Site ever texted that number and however long ago. The latest
+    store text (a store_reply, store_compose or store_bulk text handed to this phone, or sent by it,
+    of any age) decides whose conversation it joins: a distributor's own inbox when it was a
+    distributor's text, GONE for an ex-distributor; with no such text, the Site owner's own conversation.
+    A STOP goes onto the Site's opt-out list. A sender that cannot be replied to (a sender name) is
+    dropped: not stored, not logged, only counted. Nothing here ever touches HQ's conversation tables.
+    Always True: a dropped text is done with for good."""
     from apps.notifications import sms
     from apps.notifications.models import SmsMessage
 
-    since = now - sms_inbox.ROUTE_WITHIN
     dropped = 0
     with transaction.atomic():
         SmsDevice.objects.select_for_update().get(pk=device.pk)  # one call per phone at a time
@@ -145,18 +147,17 @@ def _store_site(device, texts, now, sms_inbox):
                 continue
             seen.add(ref)
             contact, can_reply = _contact(sender)
-            # The latest such text decides whose conversation the answer joins: a distributor's own inbox
-            # when it was a distributor's text (DISTRIBUTOR-SMS, Q3), else the store's.
+            if not can_reply:
+                dropped += 1
+                continue
+            # The latest store text, of any age, decides whose conversation the text joins: a distributor's
+            # own inbox when it was a distributor's text (DISTRIBUTOR-SMS, Q3), else the store's.
             last = SmsMessage.objects.filter(
                 site=device.site, recipient=contact, purpose__in=sms.STORE_PURPOSES,
                 device=device, status__in=(SmsMessage.Status.DISPATCHED, SmsMessage.Status.SENT),
-                created_at__gte=since,
-            ).order_by("-created_at", "-pk").first() if can_reply else None
+            ).order_by("-created_at", "-pk").first()
             distributor = sms_inbox.distributor_of(device.site, last) if last is not None else None
-            if last is None:
-                dropped += 1
-                continue
-            if last.member_ref and distributor is None:
+            if last is not None and last.member_ref and distributor is None:
                 distributor = sms_inbox.GONE  # no longer a distributor: no body kept, a STOP is still the site's
             sms_inbox.store_incoming(
                 device.site, device, contact, ref, text, _when(received_at, now), _is_stop(text), distributor=distributor,

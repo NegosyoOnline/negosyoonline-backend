@@ -1,6 +1,9 @@
-"""SITE-PHONE-REPLIES (Coach Ed "A", 2026-11-26): a store's own phone forwards the texts it receives,
-and the server keeps only a reply to that store's own text of the last 7 days (Bulk included), in the
-store Inbox. A STOP goes to the store's opt-out list. Everything else is dropped unstored and unlogged.
+"""SITE-PHONE-REPLIES (Coach Ed "A", 2026-11-26), widened by SITE-INCOMING-NO-LIMIT (Coach Ed,
+2026-12-05, "there must be no limitation"): a store's own phone forwards the texts it receives, and the
+server keeps every text from a sender that can be replied to (a mobile number), of any age and whether
+or not the store texted it, in the store Inbox. The latest store text from this phone decides a
+distributor's inbox; none means the store owner's own conversation. A STOP goes to the store's
+opt-out list. A sender that cannot be replied to is dropped, unstored and unlogged (counted only).
 The platform phone is unchanged."""
 import json
 import logging
@@ -132,27 +135,40 @@ class KeepAndDropTests(SitePhoneCase):
         self.receive(sender="0" + NUMBERS[0][3:])
         self.assertEqual(InquiryConversation.objects.get(provider="sms").contact_mobile, NUMBERS[0])
 
-    def test_a_reply_to_a_text_8_days_old_is_dropped(self):
+    def test_a_reply_to_a_text_8_days_old_is_kept_and_routed_like_a_recent_one(self):
         self.text_out(purpose="store_bulk", age=timedelta(days=8))
         self.receive()
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+        self.assertEqual(InquiryConversation.objects.get(provider="sms").member_id, None)
+
+    def test_a_reply_to_a_very_old_text_is_kept(self):
+        self.text_out(purpose="store_reply", age=timedelta(days=400))
+        self.receive()
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
 
     def test_a_reply_to_a_text_just_under_7_days_old_is_kept(self):
         self.text_out(purpose="store_bulk", age=timedelta(days=6, hours=23))
         self.receive()
         self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
 
-    def test_a_text_from_a_number_the_store_never_texted_is_dropped(self):
+    def test_a_text_from_a_number_the_store_never_texted_is_kept_in_the_stores_own_conversation(self):
         self.text_out(to=NUMBERS[1])
         self.receive(sender=NUMBERS[0])
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+        conversation = InquiryConversation.objects.get(provider="sms")
+        self.assertEqual((conversation.site_id, conversation.contact_mobile, conversation.member_id), (self.site.pk, NUMBERS[0], None))
 
-    def test_a_text_from_a_number_another_store_texted_is_dropped_and_shown_to_neither(self):
+    def test_a_text_with_no_store_text_at_all_is_kept_in_the_stores_own_conversation(self):
+        self.receive(sender=NUMBERS[2])
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+        self.assertEqual(InquiryConversation.objects.get(provider="sms").site_id, self.site.pk)
+
+    def test_a_text_from_a_number_another_store_texted_is_the_receiving_stores_and_never_the_other_stores(self):
         self.text_out(site=self.ben_site, purpose="store_bulk", to=OTHER_STORE_NUMBER)
         self.receive(sender=OTHER_STORE_NUMBER)
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
-        for base, client in ((self.base, None), (self.ben_base, self.ben)):
-            self.assertEqual([i for i in self.get(base + "conversations/", client=client).json()["items"] if i["channel"] == "sms"], [])
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+        self.assertEqual(InquiryConversation.objects.get(provider="sms").site_id, self.site.pk)
+        self.assertEqual([i for i in self.get(self.ben_base + "conversations/", client=self.ben).json()["items"] if i["channel"] == "sms"], [])
 
     def test_a_short_code_or_a_sender_name_is_dropped(self):
         for sender in ("22395", "GLOBE", "AMAXCARE"):
@@ -160,30 +176,31 @@ class KeepAndDropTests(SitePhoneCase):
             self.receive(sender=sender)
         self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
 
-    def test_a_reply_to_a_text_the_shared_phone_sent_is_dropped_on_the_site_phone(self):
+    def test_a_text_the_shared_phone_sent_does_not_route_on_the_site_phone_but_the_reply_is_kept(self):
         self.text_out(purpose="store_compose", device=self.platform)
         self.receive()
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+        self.assertEqual(InquiryConversation.objects.get(provider="sms").member_id, None)
 
-    def test_a_reply_to_a_queued_text_is_dropped(self):
+    def test_a_reply_to_a_queued_text_is_kept(self):
         self.text_out(purpose="store_compose", status="queued", device=None)
         SmsMessage.objects.update(device=None)
         self.receive()
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
 
     def test_a_reply_to_a_dispatched_text_is_kept(self):
         self.text_out(purpose="store_compose", status="dispatched")
         self.receive()
         self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
 
-    def test_a_text_that_never_went_out_does_not_count_as_a_text_to_the_number(self):
+    def test_a_text_that_never_went_out_is_kept_without_any_routing(self):
         for state in ("failed", "expired", "cancelled"):
             if state in SmsMessage.Status.values:
                 self.text_out(purpose="store_reply", status=state)
         self.receive()
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
 
-    def test_a_code_or_an_hq_text_to_the_number_does_not_count(self):
+    def test_a_code_or_an_hq_text_to_the_number_is_not_routing_but_the_reply_is_kept(self):
         SmsMessage.objects.create(
             recipient=NUMBERS[0], category="inbox", purpose="inbox_reply", priority=20, status="sent",
             expires_at=timezone.now() + timedelta(hours=1))
@@ -191,7 +208,8 @@ class KeepAndDropTests(SitePhoneCase):
             recipient=NUMBERS[0], category="code", purpose="member_code", priority=10, status="sent",
             expires_at=timezone.now() + timedelta(hours=1))
         self.receive()
-        self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+        self.assertEqual(InquiryConversation.objects.get(provider="sms").member_id, None)
 
     def test_a_repeated_upload_with_the_same_ref_is_stored_once(self):
         self.text_out(purpose="store_bulk")
@@ -214,9 +232,8 @@ class KeepAndDropTests(SitePhoneCase):
         self.receive()
         self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
 
-    def test_a_kept_and_a_dropped_text_in_one_call_keep_the_one_that_is_a_reply(self):
-        self.text_out(purpose="store_bulk", to=NUMBERS[0])
-        body = {"messages": [{"id": "a", "from": NUMBERS[1], "text": "who"}, {"id": "b", "from": NUMBERS[0], "text": REPLY}]}
+    def test_a_kept_and_a_dropped_text_in_one_call_keep_the_mobile_and_drop_the_sender_name(self):
+        body = {"messages": [{"id": "a", "from": "GLOBE", "text": "promo"}, {"id": "b", "from": NUMBERS[0], "text": REPLY}]}
         self.assertEqual(self.gateway("received", body).status_code, 204)
         self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
 
@@ -235,8 +252,14 @@ class StopTests(SitePhoneCase):
         counts = self.audience("all").json()
         self.assertEqual(counts["left_out"]["opted_out"], 1)
 
-    def test_a_stop_from_a_number_the_store_did_not_text_is_dropped(self):
+    def test_a_stop_from_a_number_the_store_never_texted_is_still_that_stores_opt_out(self):
         self.receive(body="STOP", sender=NUMBERS[0])
+        self.assertTrue(InquirySmsOptOut.objects.filter(site=self.site, mobile=NUMBERS[0]).exists())
+        self.assertFalse(InquirySmsOptOut.objects.filter(site=self.ben_site).exists())
+        self.assertEqual(self.tables(), (1, 1, 0, 0, 0))
+
+    def test_a_stop_from_a_sender_name_is_dropped(self):
+        self.receive(body="STOP", sender="GLOBE")
         self.assertEqual(InquirySmsOptOut.objects.count(), 0)
         self.assertEqual(self.tables(), (0, 0, 0, 0, 0))
 
@@ -246,10 +269,10 @@ class LoggingTests(SitePhoneCase):
         self.text_out(purpose="store_bulk", to=NUMBERS[0])
         with self.assertLogs(level="DEBUG") as captured:
             self.receive(sender=NUMBERS[0])  # kept
-            self.receive(sender=NUMBERS[1], body="a dropped reply")  # dropped
+            self.receive(sender="GLOBE", body="a dropped reply")  # dropped: a sender name
             logging.getLogger("apps.test").debug("sentinel")
         output = "\n".join(captured.output)
-        for secret in (NUMBERS[0], NUMBERS[1], NUMBERS[0][3:], NUMBERS[1][3:], REPLY, "a dropped reply"):
+        for secret in (NUMBERS[0], NUMBERS[0][3:], "GLOBE", REPLY, "a dropped reply"):
             self.assertNotIn(secret, output)
         self.assertIn("sms_site_incoming_dropped count=1", output)
 

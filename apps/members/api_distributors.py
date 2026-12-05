@@ -28,7 +28,7 @@ from ninja import Router, Schema
 from apps.common.masking import mask_mobile
 
 from .api_owner import member_site
-from . import services
+from . import legacy_access, services
 from .models import DistributorInvite
 
 PAGE_SIZE = 20
@@ -119,21 +119,25 @@ def _no_store(payload, status=200):
 # Shared with the owner's Santé Dashboard routes (apps/members/api_owner_contacts.py): the same answers.
 
 def list_response(site, state="all", q="", page=1):
+    legacy_access.require(site)
     state = state if state in STATES else "all"
     return _no_store(distributors_page(site, state, q, page))
 
 
 def add_response(site, data, via=""):
+    legacy_access.require(site)
     invite = services.add_distributor(site, data, None, via=via)
     invite = DistributorInvite.objects.select_related("claimed_member", "site").get(pk=invite.pk)
     return _no_store(_row(invite), 201)
 
 
 def import_response(site, text, via=""):
+    legacy_access.require(site)
     return _no_store(services.import_distributors(site, text, None, via=via), 200)
 
 
 def rank_response(site, invite_id, rank):
+    legacy_access.require(site)
     services.set_distributor_rank(site, invite_id, rank, None)
     invite = DistributorInvite.objects.select_related("claimed_member", "site").get(site=site, public_id=invite_id)
     return _no_store(_row(invite))

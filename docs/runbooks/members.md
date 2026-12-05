@@ -194,3 +194,27 @@ and deleting a contact that is in it. Rename is allowed.
   contacts, needs the switch on, and is safe to repeat. Output holds counts only.
 - Celery beat `inbox.reconcile_auto_groups` runs daily while the switch is on, for every store with a linked group, and logs counts only.
 - Staging: run after the release, the switch and the owner's links. Production: only at Coach Ed's gate.
+
+## Link a store owner to their own Legacy invite (`members_link_owner_invite`)
+Purpose: the Partnership rank is the rank of the invite a Member *claimed*. An owner whose invite was never claimed through
+the claim flow (row "Not yet claimed") shows no rank. This one-off command sets `claimed_member` and `claimed_at` on that
+invite, exactly as `claim.finish` marks it, and refreshes the auto-groups. It never changes the rank or any other invite field.
+The Member is always `site.owner_member`; the invite is the site's invite with that username (case-insensitive). Never matched by name.
+
+Refuses (nothing written, non-zero exit): no owner or a foreign-site owner, invite not found (another site's is never found),
+invite claimed by someone else, owner already claimed another invite of the site. Already linked to the same member exits 0.
+Prints WARNINGS (not refusals) when the member's mobile or username differs from the invite's. Output: ids, codes and counts only.
+
+Run from the `api` service shell (Railway SSH), never from a laptop against a hosted database. Dry run is the default:
+```
+python manage.py members_link_owner_invite --site <site_public_id> --username <invite_username>                      # dry run
+python manage.py members_link_owner_invite --site <site_public_id> --username <invite_username> --apply              # link only
+python manage.py members_link_owner_invite --site <site_public_id> --username <invite_username> --apply --as-claim   # link + member side
+python manage.py members_link_owner_invite --site <site_public_id> --username <invite_username> --reverse            # dry run of the undo
+python manage.py members_link_owner_invite --site <site_public_id> --username <invite_username> --reverse --apply
+```
+`--as-claim` also does the claim flow's member-side steps, reported separately in the dry run: the Member's Type becomes the invite's
+Type, and the username step (handle taken from the invite when the member has none and it is free, then confirmed). The downline
+username cascade is not run. `--reverse` undoes exactly the last `--apply` of this command from its audit row
+(`members_distributor_owner_linked` / `..._unlinked`, target = site, detail = ids and flags), and refuses a link it did not make.
+Production: only after Coach Ed's explicit go; dry run first.

@@ -535,7 +535,7 @@ class ReplyRoutingTests(DistCase):
         self.incoming(n(100))
         self.assertTrue(InquiryConversation.objects.filter(member=self.alice, contact_mobile=n(100)).exists())
 
-    def test_the_latest_text_within_seven_days_decides_whose_inbox(self):
+    def test_the_latest_text_of_any_age_decides_whose_inbox(self):
         self.sent(self.alice.pk, n(1), age=timedelta(hours=5))
         self.sent(None, n(1), purpose="store_reply", age=timedelta(hours=1))  # the owner texted later
         self.incoming(n(1))
@@ -544,9 +544,9 @@ class ReplyRoutingTests(DistCase):
         self.sent(self.bob.pk, n(2), age=timedelta(hours=1))  # a distributor texted later
         self.incoming(n(2), ref="in_2")
         self.assertEqual(InquiryConversation.objects.get(contact_mobile=n(2)).member_id, self.bob.pk)
-        self.sent(self.alice.pk, n(3), age=timedelta(days=8))  # too old: dropped, never stored
+        self.sent(self.alice.pk, n(3), age=timedelta(days=8))  # any age decides (SITE-INCOMING-NO-LIMIT)
         self.incoming(n(3), ref="in_3")
-        self.assertFalse(InquiryConversation.objects.filter(contact_mobile=n(3)).exists())
+        self.assertEqual(InquiryConversation.objects.get(contact_mobile=n(3)).member_id, self.alice.pk)
 
     def test_an_ex_distributors_ordinary_reply_is_stored_nowhere_on_either_phone(self):
         for token, number, ref in ((TOKEN, n(1), "in_site"), (PLATFORM_TOKEN, n(2), "in_plat")):

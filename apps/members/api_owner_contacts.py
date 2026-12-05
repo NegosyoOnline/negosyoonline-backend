@@ -16,7 +16,8 @@ differs from the dash route.
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
         | distributors/{invite_id}/rank/ {rank}  (the updated row; "" clears; 404 / 400 invalid_request as the dash route)
-        (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash)
+        (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash, and only the one
+        store of apps/members/legacy_access.py: any other store answers 404)
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own switches
 (STORE_CONTACTS_ENABLED, INQUIRIES_ENABLED and the tables answer 404 while off) and its Billing-only rule
@@ -37,7 +38,7 @@ from apps.inbox import contact_main_group as main_groups, contacts, contacts_own
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
-from . import api_distributors as legacy, owner_link
+from . import api_distributors as legacy, legacy_access, owner_link
 from .models import Member
 from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
@@ -195,6 +196,14 @@ def contact_main_group(request, contact_id: str, body: OwnerIn):
 
 # --- Legacy Distributor tab of the dash Contacts page (apps/members/api_distributors.py) ------------------
 
+def _legacy_gate(body):
+    """The owner gate, then the one store the Legacy Distributor tab is for (apps/members/legacy_access.py): any other
+    store's owner gets the same 404 as an unknown route."""
+    g = Gate(body, _members_on)
+    legacy_access.require(g.site)
+    return g
+
+
 class LegacyListBody(OwnerIn):
     state: str = "all"
     q: str = ""
@@ -211,18 +220,18 @@ class LegacyImportBody(OwnerIn):
 
 @router.post("/members/distributors/")
 def legacy_list(request, body: LegacyListBody):
-    return legacy.list_response(Gate(body, _members_on).site, body.state, body.q, body.page)
+    return legacy.list_response(_legacy_gate(body).site, body.state, body.q, body.page)
 
 
 @router.post("/members/distributors/add/")
 def legacy_add(request, body: LegacyAddBody):
-    g = Gate(body, _members_on)
+    g = _legacy_gate(body)
     return legacy.add_response(g.site, body.model_dump(exclude=_OWNER_KEYS), via=owner_link.AUDIT_LABEL)
 
 
 @router.post("/members/distributors/import/")
 def legacy_import(request, body: LegacyImportBody):
-    g = Gate(body, _members_on)
+    g = _legacy_gate(body)
     need(text=body.text)
     return legacy.import_response(g.site, body.text, via=owner_link.AUDIT_LABEL)
 
@@ -233,7 +242,7 @@ class LegacyRankBody(OwnerIn):
 
 @router.post("/members/distributors/{invite_id}/rank/")
 def legacy_rank(request, invite_id: str, body: LegacyRankBody):
-    g = Gate(body, _members_on)
+    g = _legacy_gate(body)
     return legacy.rank_response(g.site, invite_id, body.rank)
 
 

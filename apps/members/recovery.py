@@ -140,7 +140,7 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
                             actor_ref=actor_ref, actor_label=actor_label, ip=ip)
     if result is None:
         raise ApiError("not_found", "Not found.", status=404)
-    throttle.record(UPDATE_LIMIT[0], actor_key, window=UPDATE_LIMIT[2])
+    throttle.tally(UPDATE_LIMIT[0], actor_key, window=UPDATE_LIMIT[2])
     return contact_update_out(*result)
 
 

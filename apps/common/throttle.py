@@ -18,12 +18,12 @@ def hit(scope, key, *, limit, window):
 
 
 def check(scope, key, *, limit):
-    """Raise ApiError 429 when `limit` attempts are already counted. Counts nothing itself (pair with `record`)."""
+    """Raise ApiError 429 when `limit` attempts are already counted. Counts nothing itself (pair with `tally`)."""
     if (cache.get(f"throttle:{scope}:{key}") or 0) >= limit:
         raise ApiError("rate_limited", "Too many attempts. Please wait and try again.", status=429)
 
 
-def record(scope, key, *, window):
+def tally(scope, key, *, window):
     """Count one attempt, without raising."""
     cache_key = f"throttle:{scope}:{key}"
     cache.add(cache_key, 0, window)

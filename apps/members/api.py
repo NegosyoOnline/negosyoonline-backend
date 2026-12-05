@@ -24,7 +24,7 @@ from ninja import Router, Schema
 from apps.common.errors import ApiError
 from django.conf import settings
 
-from apps.members import claim, owner_link, promo, referral, services, sessions, signin, types
+from apps.members import claim, legacy_access, owner_link, promo, referral, services, sessions, signin, types
 from apps.storefront.services import served_sante_site
 
 router = Router()
@@ -64,7 +64,9 @@ def capabilities(member):
     """What this member may use. sms_marketing: a distributor, while DISTRIBUTOR_SMS_ENABLED is on.
     store_owner: the member linked as this store's owner (apps/members/owner_link.py)."""
     return {"sms_marketing": bool(settings.DISTRIBUTOR_SMS_ENABLED and types.is_distributor(member)),
-            "store_owner": owner_link.is_owner(member.site, member)}
+            "store_owner": owner_link.is_owner(member.site, member),
+            # The Legacy Distributor menu: the store owner of the one allowed store only (legacy_access.py).
+            "legacy_distributor": owner_link.is_owner(member.site, member) and legacy_access.is_allowed(member.site)}
 
 
 def _member_out(member):

@@ -135,7 +135,7 @@ def _links(model, other, family, values, add, user):
         if add:
             if link is None:
                 extra = {"order": len(existing) + 1} if model is m.ProductResearchLink else {}
-                model.objects.create(family=family, **{other: value}, created_by=user, updated_by=user, **extra)
+                model.objects.create(family=family, **{other: value}, created_by=editorial.by(user), updated_by=editorial.by(user), **extra)
                 did = True
             elif link.status == m.PIC_ARCHIVED:
                 editorial.restore(link, user)
@@ -182,7 +182,7 @@ def _apply_faqs(family, values, add, user):
         same = [f for f in own if f.question == faq.question and f.status != m.PIC_ARCHIVED]
         if add and not same:
             m.ProductFaq.objects.create(family=family, question=faq.question, answer_blocks=faq.answer_blocks,
-                                        category=faq.category, order=len(own) + 1, created_by=user, updated_by=user)
+                                        category=faq.category, order=len(own) + 1, created_by=editorial.by(user), updated_by=editorial.by(user))
             did = True
         elif not add:
             for found in same:
@@ -338,14 +338,14 @@ def media_create(request, body, user):
         if not url:
             raise v.bad("Give the Bunny Stream video link.", "url")
         row = m.PicMedia.objects.create(catalog=catalog(), key=f"video/{secrets.token_hex(12)}", name=name,
-                                        alt=alt, kind=kind, url=url, created_by=user)
+                                        alt=alt, kind=kind, url=url, created_by=editorial.by(user))
     elif kind in (m.PicMedia.IMAGE, m.PicMedia.DOCUMENT):
         key = v.media_key(body.get("key"), "key")
         if not key:
             raise v.bad("Upload a file, or give the key of one already in the store.", "key")
         if m.PicMedia.objects.filter(catalog=catalog(), key=key).exists():
             raise v.bad("That key is already in the library.", "key", code="duplicate", status=409)
-        row = m.PicMedia.objects.create(catalog=catalog(), key=key, name=name, alt=alt, kind=kind, created_by=user)
+        row = m.PicMedia.objects.create(catalog=catalog(), key=key, name=name, alt=alt, kind=kind, created_by=editorial.by(user))
     else:
         raise v.bad("Choose image, document or video.", "kind")
     return media_out(row)
@@ -377,7 +377,7 @@ def _media_upload(request, user):
     try:
         row = m.PicMedia.objects.create(
             catalog=catalog(), key=key, name=name, alt=alt, restricted=restrict, size=len(content),
-            kind=m.PicMedia.DOCUMENT if content_type == "application/pdf" else m.PicMedia.IMAGE, created_by=user)
+            kind=m.PicMedia.DOCUMENT if content_type == "application/pdf" else m.PicMedia.IMAGE, created_by=editorial.by(user))
     except Exception:
         (private_files.discard if restrict else media.discard)(key)
         raise

@@ -17,13 +17,13 @@ from apps.common.tests.test_tenant_isolation.owner_base import (
 )
 
 NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
-# What the guard expects from the URLconf today (19 + 18 + 2 + 10 + 7 + 13 + 10 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 = 203). The
+# What the guard expects from the URLconf today (17 + 18 + 2 + 1 + 7 + 16 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 + 3 = 188). The
 # "sites" count includes the member search and username routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
-    "sites": 17, "billing": 18, "sante": 2, "catalog": 10, "payments": 7, "pack_owner": 16,
-    "shop_owner": 10, "meta_ads": 4, "inquiries": 45, "member_notices": 6,
+    "sites": 17, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "pack_owner": 16,
+    "meta_ads": 4, "inquiries": 45, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
-    "education": 7,
+    "education": 7, "pim": 3,
 }
 
 
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 204)
+        self.assertEqual(len(OWNER_ROUTES), 188)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -116,8 +116,6 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("GET", "/sites/{site_id}/inquiries/conversations/{ref}/"),
             ("GET", "/sites/{site_id}/pack/orders/{order_id}/"),
             ("GET", "/sites/{site_id}/pack/orders/{order_id}/proofs/{proof_id}/"),
-            ("GET", "/sites/{site_id}/shop/orders/{order_id}/"),
-            ("GET", "/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/"),
             ("GET", "/sites/{site_id}/training/courses/{course_id}/"),
             ("GET", "/sites/{site_id}/training/courses/{course_id}/watch/"),
             ("GET", "/sites/{site_id}/training/lessons/{lesson_id}/video/"),
@@ -159,12 +157,6 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("POST", "/sites/{site_id}/payment-methods/accounts/{account_id}/"),
             ("POST", "/sites/{site_id}/product-articles/{article_id}/cover/"),
             ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/cancel/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/deliver/"),
-            ("POST", "/sites/{site_id}/shop/orders/{order_id}/ship/"),
-            ("POST", "/sites/{site_id}/shop/reviews/{review_id}/hide/"),
-            ("POST", "/sites/{site_id}/shop/reviews/{review_id}/show/"),
             ("POST", "/sites/{site_id}/training/courses/{course_id}/image/"),
             ("POST", "/sites/{site_id}/training/courses/{course_id}/modules/"),
             ("POST", "/sites/{site_id}/training/courses/{course_id}/modules/reorder/"),
@@ -219,6 +211,8 @@ class OwnerControlTests(TwoOwnersTestCase):
         for method, template in OWNER_ROUTES:
             if method != "GET" or app_of(template) == "catalog":  # Ben's site is not the catalog owner
                 continue
+            if "/members/distributors/" in template:  # Legacy: answered only to the allowed store, see below
+                continue
             with self.subTest(method=method, template=template):
                 response = self.call(method, template, self.ben_site_id, self.foreign_ids(template), client=self.ben)
                 # the Messenger start (302) and pick list (410) are not 200 for anyone, Ben included
@@ -226,6 +220,31 @@ class OwnerControlTests(TwoOwnersTestCase):
                 for value in (self.site_id, ana_ids["order_id"], ana_ids["account_id"], ana_shop["order_id"],
                               ana_ids["member_id"], ana_ids["invoice_id"], ana_ids["number"]):
                     self.assertNotIn(value.encode(), response.content)
+
+
+class LegacyDistributorGateTests(TwoOwnersTestCase):
+    """The Legacy Distributor routes answer only the allowed store (Ana's site here): any other store's own owner
+    gets the same 404 as a missing route, and nothing changes."""
+
+    def test_a_store_that_is_not_the_allowed_one_gets_404_from_its_own_owner(self):
+        before = self.state()
+        for method, template in OWNER_ROUTES:
+            if "/members/distributors/" not in template:
+                continue
+            with self.subTest(method=method, template=template):
+                response = self.call(method, template, self.ben_site_id, self.foreign_ids(template), client=self.ben)
+                self.assertEqual(response.status_code, 404, response.content)
+                self.assertEqual(response.json(), NOT_FOUND)
+                self.assertUnchanged(before, f"{method} {template}")
+
+    def test_with_no_allowed_store_configured_nobody_reaches_them(self):
+        with override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=""):
+            for method, template in OWNER_ROUTES:
+                if "/members/distributors/" not in template:
+                    continue
+                with self.subTest(method=method, template=template):
+                    response = self.call(method, template, self.site_id, self.own_ids(template))
+                    self.assertEqual(response.status_code, 404, response.content)
 
 
 class UsageSwitchTests(TwoOwnersTestCase):

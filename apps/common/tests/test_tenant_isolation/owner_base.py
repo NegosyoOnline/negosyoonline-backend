@@ -112,6 +112,10 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/product-articles/{article_id}/cover/"): 200,
     ("POST", "/sites/{site_id}/product-articles/{article_id}/images/"): 201,
     ("DELETE", "/sites/{site_id}/product-articles/{article_id}/"): 200,
+    # the catalog owner's Product Information editor: 404 for every site that is not the catalog owner
+    ("GET", "/sites/{site_id}/pim/{path:rest}"): 404,
+    ("POST", "/sites/{site_id}/pim/{path:rest}"): 404,
+    ("PATCH", "/sites/{site_id}/pim/{path:rest}"): 404,
     # training (the Subscriber's courses, modules, lessons and live trainings for their members)
     ("GET", "/sites/{site_id}/training/courses/"): 200,
     ("POST", "/sites/{site_id}/training/courses/"): 201,
@@ -186,15 +190,6 @@ OWNER_ROUTES = {
     ("PATCH", "/sites/{site_id}/sante/settings/"): 200,
     # catalog (one shared catalog: these routes get the foreign-site check only)
     ("GET", "/sites/{site_id}/catalog/products/"): 200,
-    ("POST", "/sites/{site_id}/catalog/products/"): 201,
-    ("POST", "/sites/{site_id}/catalog/products/order/"): 200,
-    ("PATCH", "/sites/{site_id}/catalog/products/{product_id}/"): 200,
-    ("GET", "/sites/{site_id}/catalog/products/{product_id}/revisions/"): 200,
-    ("POST", "/sites/{site_id}/catalog/products/{product_id}/image/"): 200,
-    ("DELETE", "/sites/{site_id}/catalog/products/{product_id}/image/"): 200,
-    ("GET", "/sites/{site_id}/catalog/categories/{category}/faq/"): 200,
-    ("PUT", "/sites/{site_id}/catalog/categories/{category}/faq/"): 200,
-    ("POST", "/sites/{site_id}/catalog/shipping-preview/"): 200,
     # payments
     ("GET", "/sites/{site_id}/payment-methods/"): 200,
     ("PATCH", "/sites/{site_id}/payment-methods/"): 200,
@@ -221,16 +216,6 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"): 200,
     # shop owner (the Subscriber's product orders; each call gets a fresh order in the state it needs)
-    ("GET", "/sites/{site_id}/shop/orders/"): 200,
-    ("GET", "/sites/{site_id}/shop/orders/{order_id}/"): 200,
-    ("GET", "/sites/{site_id}/shop/orders/{order_id}/proofs/{proof_id}/"): 200,
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/confirm-receipt/"): 200,
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/cancel/"): 200,
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/ship/"): 200,
-    ("POST", "/sites/{site_id}/shop/orders/{order_id}/deliver/"): 200,
-    ("GET", "/sites/{site_id}/shop/reviews/"): 200,
-    ("POST", "/sites/{site_id}/shop/reviews/{review_id}/hide/"): 200,
-    ("POST", "/sites/{site_id}/shop/reviews/{review_id}/show/"): 200,
     # meta_ads
     ("GET", "/sites/{site_id}/meta/"): 200,
     ("PUT", "/sites/{site_id}/meta/"): 200,
@@ -319,9 +304,9 @@ APP_PREFIXES = [
     ("/sites/{site_id}/pack/", "pack_owner"), ("/sites/{site_id}/meta/", "meta_ads"),
     ("/sites/{site_id}/sms-gateway/", "sms_line"),
     ("/sites/{site_id}/inquiries/", "inquiries"),
-    ("/sites/{site_id}/shop/", "shop_owner"),
     ("/sites/{site_id}/member-notices/", "member_notices"),
     ("/sites/{site_id}/product-articles/", "education"),
+    ("/sites/{site_id}/pim/", "pim"),
     ("/sites/{site_id}/training/", "training"),
     ("/sites/{site_id}/media/", "media"),
     ("/sites/{site_id}/domain/", "domains"),
@@ -414,6 +399,11 @@ class TwoOwnersTestCase(SitesApiTestCase):
         self.addCleanup(stored_pdf.stop)
         self.site_id = self.create_site()["id"]
         self.site = Site.objects.get(public_id=self.site_id)
+        # The Legacy Distributor routes answer only the one allowed store (LEGACY-DISTRIBUTOR-OWNER-ONLY): Ana's
+        # site plays that store here; Ben's site is any other store and gets the plain 404 there.
+        legacy_only_ana = override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=self.site_id)
+        legacy_only_ana.enable()
+        self.addCleanup(legacy_only_ana.disable)
         self.ben = self.other_client()
         self.ben_site_id = self.create_site(
             client=self.ben, subdomain="bens-store", display_name="Ben's"

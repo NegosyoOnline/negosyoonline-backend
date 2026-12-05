@@ -56,7 +56,7 @@ def sign_in_sms_first(site):
     return False
 
 
-def register_sms_transport(*, available, deliver_code, send_notice=None, precheck=None):
+def register_sms_transport(*, available, deliver_code, send_notice=None, precheck=None, would_refuse=None):
     """The SMS slice (PK2b) calls this once.
 
     available() -> bool: can a text go out at all.
@@ -66,9 +66,12 @@ def register_sms_transport(*, available, deliver_code, send_notice=None, prechec
     send_notice(site, mobile, body, idempotency_key) -> None: a security text.
     precheck(site, mobile) -> None: raises ApiError before any member lookup (a number that may not
         be texted, a daily ceiling), the same for every input.
+    would_refuse(site) -> bool: a sign-in text sent now would be refused after the prechecks (the phone
+        offline). Read without sending, so sign-in can answer the same offer for every input.
     """
     _sms_transport.update(
-        available=available, deliver_code=deliver_code, send_notice=send_notice, precheck=precheck
+        available=available, deliver_code=deliver_code, send_notice=send_notice, precheck=precheck,
+        would_refuse=would_refuse,
     )
 
 
