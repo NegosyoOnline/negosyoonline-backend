@@ -6,6 +6,7 @@ Shown only while MEMBERS_ENABLED is on (the switch that gates the owner distribu
 Santé template. Ids and codes only in logs and audit."""
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 
 from apps.common.errors import ApiError
 from apps.members import auto_groups as status_map
@@ -55,22 +56,27 @@ def block(invite):
     data = {
         "editable": True, "choice": choice, "choice_label": LABELS[choice], "group": GROUP_OF[choice],
         "choices": _options(), "pending_claim": invite.claimed_member_id is None,
+        "invite_id": invite.public_id,  # for the owner's rank route
+        "member_id": invite.claimed_member.public_id if invite.claimed_member_id else None,  # for the username route
+        "username": invite.claimed_member.referral_username if invite.claimed_member_id else "",
     }
     if data["pending_claim"]:  # an unclaimed invite sets the Legacy row only; the groups move once it is claimed
         data["note"] = NOTE_PENDING_CLAIM
     return data
 
 
-def mobiles_by_choice(site):
+def mobiles_by_choice(site, claimed_only=False):
     """{mobile: choice code} for every person of a Santé store that has a status: the same answer as `main_group` for each
     number (a claimed verified member's invite first, else an unclaimed invite, else a pack-only Member), read in a few
-    queries for the My Team Rank filter (MY-TEAM filters, Coach Ed, 2026-12-04). {} when the screen is not on."""
+    queries for the My Team Rank filter (MY-TEAM filters, Coach Ed, 2026-12-04). {} when the screen is not on.
+    `claimed_only` (MYTEAM-CLAIMED-ONLY, Coach Ed 2026-12-05) leaves out unclaimed Legacy invites: only claimed verified
+    members and pack-only Members remain."""
     if not _on(site):
         return {}
     found = {}
     invites = list(DistributorInvite.objects.filter(site=site).select_related("claimed_member").order_by("pk"))
     for invite in invites:
-        if invite.claimed_member_id is None and invite.mobile:
+        if not claimed_only and invite.claimed_member_id is None and invite.mobile:
             found.setdefault(invite.mobile, choice_of(invite))
     for invite in invites:
         member = invite.claimed_member
@@ -117,6 +123,30 @@ def mobiles_matching(site, kind=None, rank=None):
     return out
 
 
+def mobiles_by_username_or_email(site, query):
+    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): a `Q` on a contact's `mobile` that matches this site's people whose
+    username (a claimed or unclaimed Legacy invite's, or a Member's referral username) or email contains `query`, ignoring
+    case. The numbers stay in the database as subqueries (a broad query on a store with ~55k invites would otherwise be tens
+    of thousands of Python values). None for a query that is empty, a mobile number, or outside 2..80 characters, and when
+    the screen is not on. Used only by the My Team search."""
+    from apps.common.phones import normalise_ph_mobile
+
+    query = query.strip() if isinstance(query, str) else ""
+    if not 2 <= len(query) <= 80 or not _on(site):
+        return None
+    try:
+        normalise_ph_mobile(query)
+        return None
+    except ValueError:
+        pass
+    invites = DistributorInvite.objects.filter(site=site).filter(Q(username__icontains=query) | Q(email__icontains=query))
+    members = Member.objects.filter(site=site).filter(Q(referral_username__icontains=query) | Q(email__icontains=query))
+    return (Q(mobile__in=invites.exclude(mobile="").values("mobile"))
+            | Q(mobile__in=invites.filter(claimed_member__isnull=False).exclude(claimed_member__mobile="")
+                .values("claimed_member__mobile"))
+            | Q(mobile__in=members.exclude(mobile="").values("mobile")))
+
+
 def _pack_only_member(site, mobile):
     member = Member.objects.filter(site=site, mobile=mobile, mobile_state="verified").first()
     if member is None or member.membership_type == DISTRIBUTOR_TYPE or not status_map.has_verified_pack(member):
@@ -131,8 +161,10 @@ def main_group(scope, mobile):
     invite = invite_for(scope.site, mobile)
     if invite is not None:
         return block(invite)
-    if _pack_only_member(scope.site, mobile) is not None:
-        return {"editable": False, "choice": "member", "choice_label": "Member", "group": "Members", "note": NOTE_PACK_ONLY}
+    pack = _pack_only_member(scope.site, mobile)
+    if pack is not None:
+        return {"invite_id": None, "member_id": pack.public_id, "username": pack.referral_username, "editable": False,
+                "choice": "member", "choice_label": "Member", "group": "Members", "note": NOTE_PACK_ONLY}
     return None
 
 

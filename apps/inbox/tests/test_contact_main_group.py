@@ -91,7 +91,8 @@ class BlockTests(MainGroupCase):
     def test_a_pack_only_member_is_locked_with_a_note(self):
         member = self.member(kind="member", pack=True)
         block = self.detail(self.contact_of(member.mobile))
-        self.assertEqual(block, {"editable": False, "choice": "member", "choice_label": "Member", "group": "Members",
+        self.assertEqual(block, {"invite_id": None, "member_id": member.public_id, "username": member.referral_username,
+                                 "editable": False, "choice": "member", "choice_label": "Member", "group": "Members",
                                  "note": "Becomes a distributor by claiming from the Legacy list"})
 
     def test_everyone_else_has_none(self):
@@ -282,3 +283,43 @@ class ClaimedMemberMapTests(MainGroupCase):
                                          membership_type="member")
         self.assertIsNone(status_map.status(member))
         self.assertNotIn(member.pk, status_map.statuses_for_site(self.site))
+
+
+class ClaimedOnlyFilterTests(MainGroupCase):
+    """MYTEAM-CLAIMED-ONLY (Coach Ed, 2026-12-05): the My Team kind and rank filters list real accounts only."""
+
+    def matching(self, **kw):
+        from apps.inbox import contact_main_group
+        return set(contact_main_group.mobiles_matching(self.site, **kw))
+
+    def test_unclaimed_rows_are_absent_from_kind_and_rank_filters_claimed_ones_present(self):
+        _, un_d, _ = self.legacy(rank="director", claimed=False)
+        _, un_m, _ = self.legacy(kind="member", claimed=False)
+        _, cl_d, member_d = self.legacy(rank="director")
+        _, cl_m, member_m = self.legacy(kind="member")
+        pack = self.member(kind="member", pack=True)
+        self.assertNotIn(un_d.mobile, self.matching(kind="distributor"))
+        self.assertNotIn(un_d.mobile, self.matching(rank="director"))
+        self.assertNotIn(un_m.mobile, self.matching(kind="member"))
+        self.assertIn(member_d.mobile, self.matching(kind="distributor"))
+        self.assertIn(member_d.mobile, self.matching(rank="director"))
+        self.assertIn(member_m.mobile, self.matching(kind="member"))
+        self.assertIn(pack.mobile, self.matching(kind="member"))
+
+    def test_the_rank_chip_on_the_unfiltered_list_still_shows_unclaimed_rows(self):
+        from apps.inbox import contact_main_group
+        contact, invite, _ = self.legacy(rank="director", claimed=False)
+        self.assertEqual(contact_main_group.mobiles_by_choice(self.site)[invite.mobile], "director")
+        self.assertNotIn(invite.mobile, contact_main_group.mobiles_by_choice(self.site, claimed_only=True))
+        from apps.inbox import contacts, contacts_owner
+        scope = contacts.site_scope(self.site.account, self.site, via="test")
+        out = contacts_owner.listing_out(scope, "", "", "", 50, None, full_mobile=True)
+        row = next(r for r in out["results"] if r["id"] == contact.public_id)
+        self.assertEqual(row["rank"], "director")
+
+    def test_another_sites_claimed_member_never_appears(self):
+        _, _, ben_site = self.ben_site()
+        member = self.member(kind="member")
+        DistributorInvite.objects.create(site=ben_site, username="co1", mobile=member.mobile, claimed_member=member,
+                                         membership_type="member")
+        self.assertNotIn(member.mobile, self.matching(kind="member"))

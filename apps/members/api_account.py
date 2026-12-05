@@ -58,6 +58,49 @@ def save_sante_ref(request, body: SanteRefIn):
     return {"sante_ref_code": member.sante_ref_code}
 
 
+class UsernameIn(AccountIn):
+    referral_username: str = ""
+
+
+class UsernameOut(Schema):
+    referral_username: str
+
+
+@router.post("/account/username/", response=UsernameOut)
+def save_username(request, body: UsernameIn):
+    """The member's own Santé/Negosyo username (the referral-link handle), only while it is blank. 403
+    username_locked ("To change your username, contact your store owner.") once it is set; 400 invalid_request with
+    fields.referral_username when blank, over 80, holding a control character or already taken."""
+    site = _site(body.host)
+    member = _session(site, body.token).member
+    member = settings_.save_username(site, member, value=body.referral_username)
+    return {"referral_username": member.referral_username}
+
+
+class UsernameConfirmIn(AccountIn):
+    username: str = ""
+
+
+class UsernameConfirmOut(Schema):
+    username: str
+
+
+@router.post("/me/username/confirm/", response=UsernameConfirmOut)
+def confirm_username(request, body: UsernameConfirmIn):
+    """The Legacy distributor's one confirmation of their username after a claim made before the claim asked for it
+    (`username_step` true on /me/). Sets the handle and stamps username_confirmed_at. 400 invalid_request with
+    fields.username when blank, malformed or taken; 403 username_locked ("To change your username, contact your
+    store owner.") once confirmed, and for a member who is not a Legacy distributor."""
+    from apps.common import throttle
+    from apps.members import referral
+
+    site = _site(body.host)
+    member = _session(site, body.token).member
+    throttle.hit("member-username", member.pk, limit=30, window=3600)
+    member = referral.confirm_own(site, member.pk, body.username)
+    return {"username": member.referral_username}
+
+
 @router.post("/account/avatar/", response=AvatarOut)
 def save_avatar(request, body: Form[AccountIn], image: File[UploadedFile] = None):
     """Multipart: `host`, `token`, `visitor_ip` and the file `image` (JPEG, PNG or WebP, at most 5 MB).

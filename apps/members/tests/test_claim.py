@@ -6,6 +6,7 @@ from django.test import override_settings
 
 from apps.members import hooks, signin
 from apps.members.models import DistributorInvite, Member, MemberOtpChallenge
+from apps.operators.models import OperatorAuditEntry
 from apps.members.tests.base import BINDING, NOT_FOUND, OTHER_BINDING, OTHER_HOST, MembersTestCase
 
 MOBILE = "+639170000001"
@@ -44,6 +45,7 @@ class ClaimCase(MembersTestCase):
         return response.json()
 
     def finish(self, ticket, name="Dina D", email=EMAIL, **extra):
+        extra.setdefault("username", "TWC_Dist1")
         return self.claim("finish/", ticket=ticket, full_name=name, email=email, **extra)
 
 
@@ -72,30 +74,85 @@ class FlowTests(ClaimCase):
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["member"]["membership_type"], "distributor")
 
-    def test_a_claim_sets_the_referral_username_from_the_invite_and_overrides_an_earlier_one(self):
+    def test_a_claim_of_an_existing_member_sets_the_chosen_username(self):
         member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
-        Member.objects.filter(pk=member.pk).update(referral_username="earlier")
         self.ask()
         ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
         self.assertEqual(self.finish(ticket, email="x@example.test").status_code, 200)
         member.refresh_from_db()
         self.assertEqual(member.referral_username, "TWC_Dist1")
 
-    def test_a_claim_over_a_member_held_handle_logs_the_conflict_ids_only(self):
+    def test_a_claim_may_keep_the_handle_the_member_already_has(self):
+        member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        Member.objects.filter(pk=member.pk).update(referral_username="earlier")
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        self.assertEqual(self.finish(ticket, email="x@example.test", username="earlier").status_code, 200)
+        member.refresh_from_db()
+        self.assertEqual(member.referral_username, "earlier")
+        self.assertIsNotNone(member.username_confirmed_at)
+
+    def test_a_claim_over_a_member_held_handle_is_refused_and_the_prefill_is_blank(self):
         holder = self.new_member(email="h@buyer.test", mobile="09170000099", name="Holder")
         Member.objects.filter(pk=holder.pk).update(referral_username="twc_dist1")
-        ticket = self.to_ticket()["ticket"]
-        with self.assertLogs("apps.members.referral", "WARNING") as logs:
-            self.assertEqual(self.finish(ticket).status_code, 200)
-        text = "\n".join(logs.output).lower()
-        self.assertIn(holder.public_id, text)
-        self.assertNotIn("twc_dist1", text)
-        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).referral_username, "")
+        verified = self.to_ticket()
+        self.assertEqual(verified["username"], "")  # taken: no error, just blank
+        response = self.finish(verified["ticket"])
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"))
+        self.assertEqual(response.json()["error"]["fields"]["username"], ["This username is already taken."])
+        self.assertFalse(Member.objects.filter(site=self.site, mobile=MOBILE).exists())  # nothing was created
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.claimed_member)
+        self.assertEqual(self.finish(verified["ticket"], username="Dina2").status_code, 200)  # the ticket still works
 
-    def test_a_new_claimed_distributor_gets_the_invite_username(self):
+    def test_a_new_claimed_distributor_keeps_the_prefilled_invite_username_and_is_confirmed(self):
+        verified = self.to_ticket()
+        self.assertEqual(verified["username"], "TWC_Dist1")
+        done = self.finish(verified["ticket"], username=verified["username"])
+        self.assertEqual(done.status_code, 200)
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        self.assertEqual(member.referral_username, "TWC_Dist1")
+        self.assertIsNotNone(member.username_confirmed_at)
+        self.assertFalse(done.json()["member"]["username_step"])
+
+    def test_a_claim_with_a_new_username_leaves_the_invite_username_alone(self):
         ticket = self.to_ticket()["ticket"]
-        self.assertEqual(self.finish(ticket).status_code, 200)
-        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).referral_username, "TWC_Dist1")
+        self.assertEqual(self.finish(ticket, username="  Dina_New ").status_code, 200)
+        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).referral_username, "Dina_New")
+        self.invite.refresh_from_db()
+        self.assertEqual(self.invite.username, "TWC_Dist1")
+        entry = OperatorAuditEntry.objects.get(action="members_referral_username_changed")
+        self.assertEqual(entry.detail, {"site": self.site.public_id, "via": "claim"})
+        self.assertNotIn("dina_new", str(entry.detail).lower())
+
+    def test_format_and_taken_names_are_refused_at_the_claim(self):
+        other = DistributorInvite.objects.create(site=self.site, username="Other1", mobile="+639170000002")
+        holder = self.new_member(email="h@buyer.test", mobile="09170000098", name="Holder")
+        Member.objects.filter(pk=holder.pk).update(referral_username="Held1")
+        ticket = self.to_ticket()["ticket"]  # a refused finish keeps the ticket usable
+        for bad in ("", "   ", "x" * 81, "bad\x00name", "other1", "HELD1"):
+            response = self.finish(ticket, username=bad)
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"), repr(bad))
+            self.assertIn("username", response.json()["error"]["fields"], repr(bad))
+        self.assertEqual(other.claimed_member, None)
+
+    def test_the_prefill_is_the_members_existing_handle_when_valid(self):
+        member = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        Member.objects.filter(pk=member.pk).update(referral_username="earlier")
+        self.assertEqual(self.to_ticket()["username"], "earlier")
+
+    def test_the_prefill_is_blank_when_the_invite_username_is_invalid(self):
+        from apps.members import referral
+        self.invite.username = "x" * 81
+        self.assertEqual(referral.prefill(self.site, None, self.invite), "")
+        self.invite.username = "bad\x00name"
+        self.assertEqual(referral.prefill(self.site, None, self.invite), "")
+
+    def test_finish_without_a_username_is_400(self):
+        ticket = self.to_ticket()["ticket"]
+        response = self.claim("finish/", ticket=ticket, full_name="Dina D", email=EMAIL)
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"))
+        self.assertIn("username", response.json()["error"]["fields"])
 
     def _claim_with_stored_type(self, stored):
         DistributorInvite.objects.filter(pk=self.invite.pk).update(membership_type=stored)
@@ -344,3 +401,62 @@ class RankPayloadTests(ClaimCase):
         DistributorInvite.objects.filter(pk=self.invite.pk).update(claimed_member=member, claimed_at=self.invite.created_at)
         self.assertEqual(self.me(member)["rank"], "gold_ed")
         self.assertIsNone(self.me(self.member)["rank"])
+
+
+class UsernameConfirmTests(ClaimCase):
+    CONFIRM = "me/username/confirm/"
+
+    def claimed_session(self):
+        ticket = self.to_ticket()["ticket"]
+        return self.finish(ticket).json()["token"]
+
+    def test_a_claimed_member_with_an_unconfirmed_username_confirms_once(self):
+        token = self.claimed_session()
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        Member.objects.filter(pk=member.pk).update(username_confirmed_at=None)  # claimed before the step existed
+        self.assertTrue(self.post("me/", token=token).json()["member"]["username_step"])
+        response = self.post(self.CONFIRM, token=token, username=" Dina_Final ")
+        self.assertEqual((response.status_code, response.json()), (200, {"username": "Dina_Final"}))
+        member.refresh_from_db()
+        self.assertEqual(member.referral_username, "Dina_Final")
+        self.assertIsNotNone(member.username_confirmed_at)
+        self.assertFalse(self.post("me/", token=token).json()["member"]["username_step"])
+        again = self.post(self.CONFIRM, token=token, username="Another1")
+        self.assertEqual((again.status_code, again.json()["error"]["code"]), (403, "username_locked"))
+        self.assertEqual(again.json()["error"]["message"], "To change your username, contact your store owner.")
+        entry = OperatorAuditEntry.objects.filter(action="members_referral_username_changed").latest("pk")
+        self.assertEqual(entry.detail["via"], "confirm")
+
+    def test_confirm_checks_format_and_taken(self):
+        token = self.claimed_session()
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        Member.objects.filter(pk=member.pk).update(username_confirmed_at=None)
+        DistributorInvite.objects.create(site=self.site, username="Waiting1", mobile="+639170000031")
+        for bad in ("", "x" * 81, "waiting1"):
+            response = self.post(self.CONFIRM, token=token, username=bad)
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"), repr(bad))
+            self.assertIn("username", response.json()["error"]["fields"])
+        self.assertEqual(self.post(self.CONFIRM, token=token, username="TWC_Dist1").status_code, 200)  # own handle
+
+    def test_a_non_legacy_member_has_no_step_and_cannot_confirm(self):
+        from apps.members import sessions
+        member = self.new_member(email="plain@buyer.test", mobile="09170000055", name="Plain Pat")
+        _, raw = sessions.create_session(self.site, member)
+        self.assertFalse(self.post("me/", token=raw).json()["member"]["username_step"])
+        response = self.post(self.CONFIRM, token=raw, username="Plain1")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "username_locked"))
+        self.assertEqual(Member.objects.get(pk=member.pk).referral_username, "")
+
+    def test_the_owner_edit_leaves_the_stamp_alone(self):
+        from apps.members import referral
+        self.claimed_session()
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        Member.objects.filter(pk=member.pk).update(username_confirmed_at=None)
+        referral.owner_set_username(self.site, member.public_id, "OwnerSet1")
+        member.refresh_from_db()
+        self.assertEqual(member.referral_username, "OwnerSet1")
+        self.assertIsNone(member.username_confirmed_at)
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="members_referral_username_changed").latest("pk").detail["via"], "owner")
+
+    def test_needs_a_session(self):
+        self.assertEqual(self.post(self.CONFIRM, token="nope", username="x1").status_code, 401)

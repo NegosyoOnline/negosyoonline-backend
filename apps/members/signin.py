@@ -2,10 +2,10 @@
 decoy when there is no match) and the same padded timing (the API pads). Whether the SMS channel
 may be used is decided from the typed contact and the counters before any member lookup.
 
-The channel rule: an email matches only while it is verified or pending (an unverified email is no
-channel); a mobile matches a member whose number is no longer an unconfirmed onboarding one, and
-goes by the verified email whenever there is one, else by SMS, or by SMS when a template says
-text first. The SMS branch is the hook the SMS slice fills (hooks.register_sms_transport).
+The channel rule: the code goes to the contact typed. An email matches only while it is verified or
+pending (an unverified email is no channel) and gets an email; a mobile gets an SMS, with the verified
+email offered only if the SMS fails. A member whose number is an unconfirmed onboarding one is never
+texted: the verified email gets the code if there is one, else none. The SMS branch is the hook the SMS slice fills (hooks.register_sms_transport).
 """
 import time
 from dataclasses import dataclass
@@ -54,13 +54,14 @@ def _match(site, kind, value):
     m = Member.objects.filter(site=site, mobile=value).first()
     if m is None:
         return None
-    if m.email_state == "verified" and not hooks.sign_in_sms_first(site):  # the verified email is the default
-        return m, "email", m.email, None
     if m.source == "onboarding" and m.mobile_state == "pending":
-        return None  # no verified email: a typed, unconfirmed number gets no code; the buyer's way back is the secure link in the after-payment email
-    if m.email_state == "verified" and hooks.sign_in_sms_first(site):
-        return (m, "sms", m.mobile, "otp_email_fallback") if m.mobile_state in ("verified", "pending") else None
-    return m, "sms", m.mobile, "otp_no_fallback"
+        # A typed, unconfirmed onboarding number is not texted (it may be mistyped and belong to someone else):
+        # the verified email gets the code if there is one, else none; the buyer's way back is the secure link
+        # in the after-payment email.
+        return (m, "email", m.email, None) if m.email_state == "verified" else None
+    # The contact typed is the channel: a mobile gets an SMS. A verified email stays the member's own
+    # choice if the SMS fails (offer_email), never the default.
+    return m, "sms", m.mobile, ("otp_email_fallback" if m.email_state == "verified" else "otp_no_fallback")
 
 
 def _member_for(site, requested):
@@ -107,6 +108,8 @@ def request_code(site, raw, *, binding_raw, ip=None, defer=None):
     outcome = _deliver_signed_out(ch, code, category=category or "otp_no_fallback", defer=defer)
     if outcome in ("paused", "refused_not_test_number"):  # a race past the pre-checks
         raise messaging.outcome_error(outcome)
+    if outcome == "offer_email":  # the SMS could not be sent and the member has a verified email: their choice
+        return Answer("code", OFFER_EMAIL, offer_email=True)
     return Answer("code", GENERIC)  # a mail failure on this signed-out step answers the same
 
 

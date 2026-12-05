@@ -230,13 +230,31 @@ class MobileRequestTests(MembersTestCase):
         self.assertEqual(mail.outbox, [])
         self.assertEqual(MemberOtpChallenge.objects.get().channel, "sms")
 
-    def test_a_verified_email_is_the_default_channel_for_a_typed_mobile(self):
+    def test_a_typed_mobile_is_texted_not_emailed_even_with_a_verified_email(self):
         self.register()
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
-        self.request_code(MOBILE)
-        self.assertEqual((self.sent, len(mail.outbox)), ([], 1))
+        response = self.request_code(MOBILE)
+        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
+        self.assertEqual(self.sent[0][0], "+639171234567")
+        self.assertEqual(self.sent[0][2], "otp_email_fallback")  # an SMS failure may still offer the email
+        self.assertEqual(MemberOtpChallenge.objects.get().channel, "sms")
 
-    def test_a_verified_email_is_the_channel_even_when_the_typed_mobile_is_not_confirmed(self):
+    def test_a_typed_mobile_with_no_verified_email_has_no_fallback_category(self):
+        self.register()
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
+        self.request_code(MOBILE)
+        self.assertEqual(self.sent[0][2], "otp_no_fallback")
+
+    def test_a_pending_mobile_of_a_non_onboarding_member_is_texted(self):
+        self.register()
+        Member.objects.filter(pk=self.member.pk).update(source="distributor_claim", mobile_state="pending",
+                                                        email_state="verified")
+        self.request_code(MOBILE)
+        self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
+        self.assertEqual(self.sent[0][2], "otp_email_fallback")
+
+    def test_an_unconfirmed_onboarding_number_goes_to_the_verified_email_not_by_sms(self):
         self.register()
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="pending")
         response = self.request_code(MOBILE)
@@ -244,12 +262,46 @@ class MobileRequestTests(MembersTestCase):
         self.assertEqual((self.sent, len(mail.outbox)), ([], 1))
         self.assertEqual(MemberOtpChallenge.objects.get().channel, "email")
 
-    def test_a_template_that_texts_first_overrides_the_email(self):
+    def test_a_template_that_texts_first_changes_nothing_for_a_typed_mobile(self):
         self.register()
         hooks.register_sign_in_sms_first(lambda site: True)
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
         self.request_code(MOBILE)
         self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
+
+    def test_an_email_typed_is_still_emailed_with_the_mobile_confirmed(self):
+        self.register()
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
+        self.request_code(EMAIL)
+        self.assertEqual((self.sent, len(mail.outbox)), ([], 1))
+
+    def test_an_unknown_mobile_gets_the_same_answer_and_a_decoy(self):
+        self.register()
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
+        known = self.request_code(MOBILE)
+        unknown = self.request_code("09175550999", binding=OTHER_BINDING)
+        self.assertEqual((known.status_code, known.json()), (unknown.status_code, unknown.json()))
+        self.assertEqual(len(self.sent), 1)
+        decoy = MemberOtpChallenge.objects.get(requested_contact="+639175550999")
+        self.assertIsNone(decoy.member)
+
+    def test_an_sms_failure_with_a_verified_email_offers_the_email_and_accepting_sends_it(self):
+        self.register(outcome="offer_email")
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
+        response = self.request_code(MOBILE)
+        self.assertEqual(self.sent[0][2], "otp_email_fallback")
+        self.assertEqual(response.json(), {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True})
+        self.assertEqual(mail.outbox, [])  # never automatic: only an offer
+        self.age_challenges()
+        accepted = self.post("signin/accept-email/")
+        self.assertEqual((accepted.status_code, accepted.json()), (200, GENERIC))
+        self.assertEqual((len(mail.outbox), mail.outbox[0].to), (1, [EMAIL]))
+
+    def test_an_sms_failure_with_no_verified_email_answers_the_generic_line(self):
+        self.register(outcome="sms_unavailable")
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
+        response = self.request_code(MOBILE)
+        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
 
     def test_a_precheck_refusal_answers_before_any_member_lookup(self):
         from apps.common.errors import ApiError
@@ -287,7 +339,7 @@ class VerifyTests(MembersTestCase):
         self.assertEqual(body["member"], {
             "id": self.member.public_id, "full_name": "Maria Santos", "email": EMAIL,
             "mobile": "+639171234567", "email_verified": True, "mobile_verified": False,
-            "membership_type": "member", "rank": None, "sante_ref_code": "", "capabilities": {"sms_marketing": False, "store_owner": False},
+            "membership_type": "member", "rank": None, "sante_ref_code": "", "username_step": False, "capabilities": {"sms_marketing": False, "store_owner": False},
         })
         self.assertEqual(response["Cache-Control"], "no-store")
 

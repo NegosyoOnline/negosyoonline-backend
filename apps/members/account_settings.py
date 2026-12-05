@@ -91,6 +91,7 @@ def setup(member, legal):
 def snapshot(site, member):
     """The settings fields GET /account/ adds to the contact fields it always answered."""
     legal = legal_status(site, member)
+    handle = referral.ensure_username(member)
     return {
         "full_name": member.full_name,
         "gender": member.gender,
@@ -102,7 +103,8 @@ def snapshot(site, member):
         "member_since": member.created_at.isoformat(),
         "sante_member_id": sante_member_id(site, member),
         "sante_ref_code": member.sante_ref_code,
-        "referral_username": referral.ensure_username(member),  # read-only, as Partner HQ shows it
+        "referral_username": handle,
+        "username_locked": bool(handle),  # set once: only the store owner changes it afterwards
         "setup": setup(member, legal),
         "legal": legal,
     }
@@ -149,6 +151,16 @@ def save_sante_ref(site, member, *, value):
     except ValueError as error:
         raise _invalid("sante_ref_code", str(error)) from None
     Member.objects.filter(pk=member.pk, site=site).update(sante_ref_code=code, updated_at=timezone.now())
+    member.refresh_from_db()
+    return member
+
+
+def save_username(site, member, *, value):
+    """The member's own referral username (z8uq9mq7x3); rules and errors in referral.set_username."""
+    from apps.common import throttle
+
+    throttle.hit("member-username", member.pk, limit=30, window=3600)
+    referral.set_username(site, member, value)
     member.refresh_from_db()
     return member
 

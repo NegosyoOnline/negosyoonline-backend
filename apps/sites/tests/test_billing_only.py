@@ -138,6 +138,7 @@ TURNED_OFF = [
     ("GET", "/sites/{site_id}/members/{member_id}/recovery/"),
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/"),
     ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"),
+    ("POST", "/sites/{site_id}/members/{member_id}/username/"),
     # Owner help for members, content and inquiries (notices); each is reached through a Santé site.
     ("GET", "/sites/{site_id}/member-notices/"),
     ("POST", "/sites/{site_id}/member-notices/"),
