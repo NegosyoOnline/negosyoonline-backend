@@ -203,7 +203,7 @@ class Load:
             with transaction.atomic():
                 result = fn()
             for entry in self.pending:
-                self.record(*entry)
+                self.tally(*entry)
             return result
         except ApiError as refusal:
             self.fail(tab, row, describe(refusal))
@@ -213,7 +213,7 @@ class Load:
             self.pending = []
         return None
 
-    def record(self, kind, row, outcome, before):
+    def tally(self, kind, row, outcome, before):
         self.counts[kind][outcome] += 1
         label = (model_label(type(row)), row.pk)
         if outcome == "created":
@@ -286,7 +286,7 @@ class Load:
         for row in queryset.filter(is_sample=False).exclude(status=m.PIC_ARCHIVED).exclude(pk__in=keep_ids):
             before = dump(row)
             editorial.archive(row, ACTOR)
-            self.record(kind_name, row, "archived", before)
+            self.tally(kind_name, row, "archived", before)
 
     # reading the workbook ---------------------------------------------------------------------------------
     def media_refused(self, tab, row):
