@@ -233,6 +233,115 @@ class CodesStayOnTheNegosyoOnlinePhoneTests(LineCase):
 
 
 @lines_on
+class CodesGoToTheNamedSitePhoneWithoutAPlatformPhoneTests(LineCase):
+    """OTP-PHONE-SANTE-ACCOUNT (Coach Ed, 2026-12-05): with no platform phone, only the phone of
+    the store named by SMS_CODE_SITE_PUBLIC_ID carries codes; with a platform phone nothing changes."""
+
+    def setUp(self):
+        super().setUp()
+        self.named = override_settings(SMS_CODE_SITE_PUBLIC_ID=self.sites["d"].public_id)
+        self.named.enable()
+        self.addCleanup(self.named.disable)
+
+    def no_platform(self):
+        SmsDevice.objects.filter(pk=self.phone.pk).update(is_active=False)
+
+    def code(self, key="a"):
+        return send_sms(to=MOBILE, purpose="member_signin_code", text=CODE_TEXT, site=self.sites[key])
+
+    def test_the_named_stores_phone_takes_the_code_of_any_store_through_a_poll(self):
+        self.no_platform()
+        self.assertEqual(sms.code_phone(), self.phones["d"])
+        self.assertEqual(sms.line_for(self.sites["a"], sms.CODE), self.phones["d"])
+        other = self.queue(site=self.sites["a"])
+        own = self.queue(site=self.sites["d"])
+        self.assertEqual(self.handed(TOKENS["d"]), {other.public_id, own.public_id})
+        self.assertEqual(SmsMessage.objects.get(pk=other.pk).device, self.phones["d"])
+
+    def test_another_lined_store_never_gets_a_code_even_when_older(self):
+        self.no_platform()
+        self.assertLess(self.phones["a"].pk, self.phones["d"].pk)
+        waiting = self.queue(site=self.sites["a"])
+        self.assertEqual(self.handed(TOKENS["a"]), set())
+        self.assertEqual(self.handed(TOKENS["c"]), set())
+        self.assertEqual(self.state(waiting), (S.QUEUED, ""))
+
+    def test_gateway_online_for_a_code_follows_the_named_phones_last_poll(self):
+        self.no_platform()
+        self.offline("d")
+        self.assertFalse(sms.gateway_online(self.sites["a"], sms.CODE))
+        self.poll(token=TOKENS["d"])
+        self.assertTrue(sms.gateway_online(self.sites["a"], sms.CODE))
+
+    def test_send_sms_queues_the_code_for_the_named_phone(self):
+        self.no_platform()
+        result = self.code("a")
+        self.assertEqual(result.outcome, sms.QUEUED)
+        self.assertEqual(self.handed(TOKENS["d"]), {result.message.public_id})
+
+    def test_a_platform_phone_keeps_the_codes_and_the_named_phone_gets_none(self):
+        self.assertEqual(sms.code_phone(), self.phone)
+        waiting = self.queue(site=self.sites["a"])
+        self.assertEqual(self.handed(TOKENS["d"]), set())
+        self.assertEqual(self.handed(base.TOKEN), {waiting.public_id})
+
+    def assert_no_code_phone(self):
+        self.assertIsNone(sms.code_phone())
+        self.assertIsNone(sms.line_for(self.sites["a"], sms.CODE))
+        self.assertFalse(sms.gateway_online(self.sites["a"], sms.CODE))
+        waiting = self.queue(site=self.sites["a"])
+        for key in "abcd":
+            if SmsDevice.objects.get(pk=self.phones[key].pk).is_active:  # an inactive phone cannot poll
+                self.assertEqual(self.handed(TOKENS[key]), set())
+        self.assertEqual(self.state(waiting), (S.QUEUED, ""))
+
+    def test_the_named_store_with_no_active_phone_gives_none(self):
+        self.no_platform()
+        SmsDevice.objects.filter(pk=self.phones["d"].pk).update(is_active=False)
+        self.assert_no_code_phone()
+
+    def test_the_named_store_with_no_line_gives_none(self):
+        self.no_platform()
+        self.disable("d")
+        self.assert_no_code_phone()
+
+    def test_the_named_store_billing_ended_gives_none(self):
+        self.no_platform()
+        self.at["d"] = NOW_ENDED
+        self.assert_no_code_phone()
+
+    def test_the_switch_off_gives_none(self):
+        self.no_platform()
+        with override_settings(SMS_SITE_LINES_ENABLED=False):
+            self.assert_no_code_phone()
+
+    def test_the_named_store_deleted_gives_none(self):
+        self.no_platform()
+        type(self.sites["d"]).objects.filter(pk=self.sites["d"].pk).update(deleted_at=timezone.now())
+        self.assert_no_code_phone()
+
+    def test_an_empty_or_unknown_id_gives_none(self):
+        self.no_platform()
+        for value in ("", "site_unknown"):
+            with override_settings(SMS_CODE_SITE_PUBLIC_ID=value):
+                self.assert_no_code_phone()
+
+    def test_a_refused_code_is_gateway_offline(self):
+        self.no_platform()
+        self.disable("d")
+        with self.assertLogs("apps.notifications", level="ERROR"):
+            result = self.code("a")
+        self.assertEqual((result.outcome, result.reason), (sms.REFUSED, "gateway_offline"))
+
+    def test_the_site_phone_still_takes_its_own_non_code_texts(self):
+        self.no_platform()
+        own = self.queue(priority=base.P.STATUS, site=self.sites["a"])
+        other = self.queue(priority=base.P.STATUS, site=self.sites["d"])
+        self.assertEqual(self.handed(TOKENS["a"]), {own.public_id})
+        self.assertEqual(self.handed(TOKENS["d"]), {other.public_id})
+
+
+@lines_on
 class StorePhoneOfflineTests(LineCase):
     def test_a_store_text_with_its_own_phone_offline_is_refused_site_phone_offline(self):
         self.offline("a")

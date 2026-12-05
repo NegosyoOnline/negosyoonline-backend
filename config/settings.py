@@ -125,6 +125,11 @@ HQ_SUBSCRIBERS_ENABLED = os.environ.get("HQ_SUBSCRIBERS_ENABLED", "").strip() ==
 # Phones that belong to a Site (a dedicated SMS line). "1" lets a Site's texts use its own phone.
 # Off, every text uses the platform phone. Only defined here for now.
 SMS_SITE_LINES_ENABLED = os.environ.get("SMS_SITE_LINES_ENABLED", "").strip() == "1"
+# OTP-PHONE-SANTE-ACCOUNT (Coach Ed, 2026-12-05): with no platform phone, sign-in codes go through
+# the phone of this one store, the public id of "Sante Barley", owned by Coach Ed's account. The
+# default lives in code, so no Railway variable is needed; an empty value means no code store.
+SMS_CODE_SITE_DEFAULT = "site_1tqtmvvpn6ksqv3b8b16"
+SMS_CODE_SITE_PUBLIC_ID = os.environ.get("SMS_CODE_SITE_PUBLIC_ID", SMS_CODE_SITE_DEFAULT).strip()
 # A store's own phone forwards the texts it receives (SITE-PHONE-REPLIES): the server keeps only
 # replies to that store's own texts of the last 7 days. Off, a store phone is told not to forward
 # and `received` reads nothing. Needs SMS_INBOX_ENABLED and the store text switches as well.
