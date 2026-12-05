@@ -75,7 +75,7 @@ ADDRESS_FIELDS = (*ADDRESS_KEYS, "receiver_name", "receiver_mobile")
 
 class AddressIn(AccountIn):
     model_config = ConfigDict(extra="forbid")
-    state_version: int
+    state_version: int = 0  # 0 never matches an order (they start at 1), so a body without it answers 409 stale
     receiver_name: str = ""
     receiver_mobile: str = ""
     line: str = ""
