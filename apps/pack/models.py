@@ -103,6 +103,10 @@ class PackOrder(models.Model):
     delivery_confirmed_at = models.DateTimeField(null=True, blank=True)
     delivery_actor_ref = models.PositiveBigIntegerField(null=True, blank=True)
     delivery_actor_label = models.CharField(max_length=254, blank=True)
+    # Returned to sender (RTS-ADDITIVE-GO): one-way, only after shipping and never after delivery.
+    returned_at = models.DateTimeField(null=True, blank=True)
+    returned_actor_ref = models.PositiveBigIntegerField(null=True, blank=True)
+    returned_actor_label = models.CharField(max_length=254, blank=True)
     # The member whose referral link the buyer came by (z8uq9mnumq, first touch), copied from the visit.
     referred_by = models.ForeignKey(
         "members.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="referred_orders")
@@ -119,6 +123,11 @@ class PackOrder(models.Model):
             models.CheckConstraint(
                 condition=Q(delivery_confirmed_at__isnull=True) | Q(shipment_recorded_at__isnull=False),
                 name="pack_order_deliver_needs_ship",
+            ),
+            models.CheckConstraint(
+                condition=Q(returned_at__isnull=True)
+                | (Q(shipment_recorded_at__isnull=False) & Q(delivery_confirmed_at__isnull=True)),
+                name="pack_order_return_needs_ship_not_delivered",
             ),
             models.UniqueConstraint(fields=["site", "order_number"], name="pack_order_number_uniq"),
             models.UniqueConstraint(fields=["site", "idempotency_key"], name="pack_order_idem_uniq"),
@@ -164,6 +173,8 @@ class PackOrder(models.Model):
 
     @property
     def shipment_status(self):
+        if self.returned_at is not None:
+            return C.RETURNED
         if self.delivery_confirmed_at is not None:
             return C.DELIVERED
         return C.SHIPPED if self.shipment_recorded_at is not None else C.NOT_SHIPPED

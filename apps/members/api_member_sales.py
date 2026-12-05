@@ -12,7 +12,7 @@ token travels in the body):
         -> row + {member: {name, username, mobile, email, city, province}}
 
 row = {id, number, placed_at, member_name, package, total (integer centavos), status}. `status` is one of
-review, rejected, ready, shipped, delivered; the `status` filter and `counts` also know `verified`
+review, rejected, ready, shipped, delivered, returned; the `status` filter and `counts` also know `needs_attention` (a verified order whose member's account registration is still pending; it may also be ready, shipped or delivered, and the row says so in `needs_attention`), `rejected_rts` (rejected payments and returned orders) and `verified`
 (payment verified: ready + shipped + delivered). Counts ignore the filter and `q`. 10 rows to a page, newest
 first. The visible set is the owner's (owner_visible: no unpaid Xendit drafts). Another member's order, another
 site's order or an unknown id answers the plain 404. Never in an answer: birth date, street address, payment
@@ -20,12 +20,12 @@ proof or files, audit or staff notes, action links. The member's contact fields 
 MEMBER_FIELDS below.
 """
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from ninja import Router
 
 from apps.common.errors import ApiError
 from apps.pack import constants as C
-from apps.pack.models import PackOrder
+from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 
 from .api import AccountIn, _session, _site
@@ -33,13 +33,20 @@ from .api import AccountIn, _session, _site
 router = Router()
 
 PAGE_SIZE = 10
+REGISTRATION_PENDING = ("ready_to_register", "in_registration")  # the owner's to_register set
+_PENDING = Exists(SanteRegistration.objects.filter(
+    site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status__in=REGISTRATION_PENDING))
 STATUS_FILTERS = {
     "review": Q(payment_status=C.PENDING_REVIEW),
     "rejected": Q(payment_status=C.REJECTED),
     "verified": Q(payment_status=C.VERIFIED),
     "ready": Q(payment_status=C.VERIFIED, shipment_recorded_at__isnull=True),
-    "shipped": Q(shipment_recorded_at__isnull=False, delivery_confirmed_at__isnull=True),
+    "shipped": Q(shipment_recorded_at__isnull=False, delivery_confirmed_at__isnull=True, returned_at__isnull=True),
     "delivered": Q(delivery_confirmed_at__isnull=False),
+    # The owner's six cards: Needs attention (registration still pending; may overlap ready / shipped /
+    # delivered) and Rejected / RTS (rejected payments or returned to sender).
+    "needs_attention": Q(_PENDING, payment_status=C.VERIFIED, returned_at__isnull=True),
+    "rejected_rts": Q(payment_status=C.REJECTED) | Q(returned_at__isnull=False),
 }
 # The ONLY member details the detail answer carries: answer key -> how to read it from the Member.
 MEMBER_FIELDS = {
@@ -59,6 +66,8 @@ class SalesIn(AccountIn):
 
 
 def _status(order):
+    if order.returned_at is not None:
+        return "returned"
     if order.delivery_confirmed_at is not None:
         return "delivered"
     if order.shipment_recorded_at is not None:
@@ -72,11 +81,14 @@ def _row(order):
         "id": order.public_id, "number": order.order_number, "placed_at": order.created_at.isoformat(),
         "member_name": (member.full_name if member else "") or order.buyer_name,
         "package": order.package or None, "total": order.price_centavos, "status": _status(order),
+        "needs_attention": bool(getattr(order, "registration_pending", False)
+                                and order.payment_status == C.VERIFIED and order.returned_at is None),
     }
 
 
 def _mine(site, member):
-    return owner_visible(PackOrder.objects.select_related("member")).filter(site=site, referred_by=member)
+    return (owner_visible(PackOrder.objects.select_related("member")).filter(site=site, referred_by=member)
+            .annotate(registration_pending=_PENDING))
 
 
 def _gate(body):

@@ -75,7 +75,7 @@ class GateTests(OwnerOrdersCase):
             (f"pack/orders/{pid}/approve/", sv), (f"pack/orders/{pid}/reject/", {**sv, "reason_code": "proof_unreadable"}),
             (f"pack/orders/{pid}/shipment/", {**sv, "courier": "lbc", "tracking_number": "T1"}),
             (f"pack/orders/{pid}/shipment/correct/", {**sv, "courier": "lbc", "tracking_number": "T1"}),
-            (f"pack/orders/{pid}/delivery/", sv),
+            (f"pack/orders/{pid}/delivery/", sv), (f"pack/orders/{pid}/return/", sv),
             ("pack/registrations/", {}), (f"pack/registrations/{mid}/start/", sv),
             (f"pack/registrations/{mid}/registered/", {**sv, "sante_member_id": "SA-1234567"}),
             ("members/by-order/", {"ids": pid}), (f"members/{mid}/recovery/", {}),
@@ -155,7 +155,8 @@ class PackReadTests(OwnerOrdersCase):
         first, sub = pack_order(self.site)
         pack_order(self.site, status=PC.REJECTED)
         pack_order(self.site, status=PC.VERIFIED, shipped=True)
-        for f in ("all", "to_review", "rejected", "ready_to_ship", "shipped", "delivered", "nonsense"):
+        for f in ("all", "to_review", "rejected", "ready_to_ship", "shipped", "delivered", "needs_attention",
+                  "rejected_rts", "nonsense"):
             with self.subTest(filter=f):
                 mine = self.o("pack/orders/", filter=f)
                 self.assertEqual((mine.status_code, mine.json()), (200, self.dash_get(f"pack/orders/?filter={f}").json()))

@@ -79,7 +79,7 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual([r["id"] for r in data["rows"]],
                          [o.public_id for o in (delivered, shipped, ready, rejected, review)])
         self.assertEqual(data["counts"], {"review": 1, "rejected": 1, "verified": 3, "ready": 1, "shipped": 1,
-                                          "delivered": 1})
+                                          "delivered": 1, "needs_attention": 0, "rejected_rts": 1})
         self.assertEqual((data["shipping_enabled"], data["page"], data["has_more"]), (True, 1, False))
         self.assertEqual({r["id"]: r["status"] for r in data["rows"]},
                          {review.public_id: "review", rejected.public_id: "rejected", ready.public_id: "ready",
@@ -90,8 +90,40 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual(len(self.s(status="verified").json()["rows"]), 3)
         self.assertEqual(self.s(status="nope").status_code, 400)
         row = next(r for r in data["rows"] if r["id"] == review.public_id)
-        self.assertEqual(set(row), {"id", "number", "placed_at", "member_name", "package", "total", "status"})
+        self.assertEqual(set(row), {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention"})
         self.assertEqual((row["number"], row["package"], row["total"]), (review.order_number, "regular", review.price_centavos))
+
+    def test_six_cards_needs_attention_and_returned(self):
+        """Needs attention = verified order whose member's registration is still pending (may overlap
+        ready / shipped); Rejected / RTS = rejected payments + returned orders. Counts equal the rows."""
+        from django.utils import timezone
+
+        from apps.pack.models import SanteRegistration
+        ready = self.sale(status=PC.VERIFIED)
+        shipped = self.sale(status=PC.VERIFIED, shipped=True)
+        done = self.sale(status=PC.VERIFIED, delivered=True)
+        returned = self.sale(status=PC.VERIFIED, shipped=True)
+        PackOrder.objects.filter(pk=returned.pk).update(returned_at=timezone.now())
+        rejected = self.sale(status=PC.REJECTED)
+        review = self.sale()
+        for order, status in ((ready, "ready_to_register"), (shipped, "in_registration"), (done, "registered"),
+                              (returned, "ready_to_register"), (rejected, "ready_to_register"),
+                              (review, "waiting_for_accept")):
+            SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=status)
+        data = self.s().json()
+        self.assertEqual(data["counts"], {"review": 1, "rejected": 1, "verified": 4, "ready": 1, "shipped": 1,
+                                          "delivered": 1, "needs_attention": 2, "rejected_rts": 2})
+        want = {"needs_attention": {ready, shipped}, "rejected_rts": {rejected, returned}, "ready": {ready},
+                "shipped": {shipped}, "delivered": {done}, "review": {review}}
+        for key, orders in want.items():
+            rows = self.s(status=key).json()["rows"]
+            self.assertEqual({r["id"] for r in rows}, {o.public_id for o in orders}, key)
+            self.assertEqual(len(rows), data["counts"][key], key)
+        by_id = {r["id"]: r for r in data["rows"]}
+        self.assertEqual(by_id[returned.public_id]["status"], "returned")
+        self.assertTrue(by_id[shipped.public_id]["needs_attention"])
+        self.assertFalse(by_id[returned.public_id]["needs_attention"])
+        self.assertFalse(by_id[done.public_id]["needs_attention"])
 
     def test_search_and_paging(self):
         orders = [self.sale() for _ in range(12)]
@@ -133,7 +165,7 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual(data["member"], {"name": order.member.full_name, "username": "maria90",
                                           "mobile": order.member.mobile, "email": order.member.email,
                                           "city": "Quezon City", "province": "Metro Manila"})
-        self.assertEqual(set(data) - {"member"}, {"id", "number", "placed_at", "member_name", "package", "total", "status"})
+        self.assertEqual(set(data) - {"member"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention"})
         self.assertFalse(FORBIDDEN & set(keys(data)))
         text = str(data)
         for secret in ("Secret St", "Brgy X", "1990", "LBC123456", "REF123"):

@@ -87,6 +87,8 @@ def correct_shipment(account, site, order_id, *, state_version, courier, trackin
     kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
+        if order.returned_at is not None:
+            raise ApiError("returned_final", C.MSG_RETURNED_FINAL, status=409)
         if order.delivery_confirmed_at is not None:
             raise ApiError("delivered_final", C.MSG_DELIVERED_FINAL, status=409)
         if order.shipment_recorded_at is None:
@@ -111,6 +113,8 @@ def confirm_delivery(account, site, order_id, *, state_version, delivered_on=Non
             raise ApiError("not_shipped", C.MSG_NOT_SHIPPED, status=409)
         if order.delivery_confirmed_at is not None:
             raise ApiError("delivered_final", C.MSG_ALREADY_DELIVERED, status=409)
+        if order.returned_at is not None:
+            raise ApiError("returned_final", C.MSG_RETURNED_FINAL, status=409)
         day = _date(delivered_on)
         day = manila_today() if day is None else day
         if day is False or day < order.shipped_on or day > manila_today():
@@ -126,4 +130,25 @@ def confirm_delivery(account, site, order_id, *, state_version, delivered_on=Non
             actor_type=kind, actor_ref=ref, actor_label=label,
         )
         notices.after_commit(notices.order_delivered, order.pk)
+    return order
+
+
+def mark_returned(account, site, order_id, *, state_version, actor_label=None):
+    """Returned to sender: one-way, shipped and not delivered only. No refund, stock, payment,
+    registration or membership effect; what happens after a return is not built."""
+    kind, ref, label = subscriber_actor(account, actor_label)
+    with transaction.atomic():
+        order = _lock(site, order_id, state_version)
+        if order.shipment_recorded_at is None:
+            raise ApiError("not_shipped", C.MSG_NOT_SHIPPED, status=409)
+        if order.delivery_confirmed_at is not None:
+            raise ApiError("delivered_final", C.MSG_ALREADY_DELIVERED, status=409)
+        if order.returned_at is not None:
+            raise ApiError("returned_final", C.MSG_ALREADY_RETURNED, status=409)
+        order.returned_at = timezone.now()
+        order.returned_actor_ref, order.returned_actor_label = ref, label
+        _save(order, ["returned_at", "returned_actor_ref", "returned_actor_label"])
+        order.add_event(
+            C.EVENT_RETURNED, new={"returned": True}, actor_type=kind, actor_ref=ref, actor_label=label,
+        )
     return order

@@ -11,7 +11,7 @@ code or a JSON shape never differs from the dash route. One difference: the dash
     pack/orders/                                       {filter?}            -> {orders}
     pack/orders/{order}/                                                    -> detail
     pack/orders/{order}/proofs/{proof}/                                     -> the file
-    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery/  the dash's JSON fields
+    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return/  the dash's JSON fields
     pack/registrations/                                {filter?}            -> {registrations}
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
     members/by-order/                                  {ids}                -> {members}
@@ -155,6 +155,17 @@ def pack_order_deliver(request, order_id: str, body: PackDeliveryIn):
     g = Gate(body, _pack_on)
     need(state_version=body.state_version)
     return pack.deliver_order(g.account, g.site, order_id, body.state_version, body.delivered_on, g.label)
+
+
+class PackReturnIn(OwnerIn, pack.ReturnIn):
+    state_version: int | None = None
+
+
+@router.post("/pack/orders/{order_id}/return/")
+def pack_order_return(request, order_id: str, body: PackReturnIn):
+    g = Gate(body, _pack_on)
+    need(state_version=body.state_version)
+    return pack.return_order(g.account, g.site, order_id, body.state_version, g.label)
 
 
 # --- Santé registrations ----------------------------------------------------------------------
