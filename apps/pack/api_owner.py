@@ -10,6 +10,10 @@ negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
     POST .../pack/orders/{order_id}/shipment/correct/  (same body)
     POST .../pack/orders/{order_id}/delivery/          {state_version, delivered_on?}
     POST .../pack/orders/{order_id}/return/            {state_version}  (returned to sender; one-way, shipped and not delivered)
+    POST .../pack/orders/{order_id}/address/           {state_version, receiver_name, receiver_mobile, line, province, city,
+                                                       barangay, landmark, postal_code?, zip?}  (shipping details for a buyer who
+                                                       gave none; 200 = the order detail; 409 stale | address_on_file |
+                                                       wrong_status; 422 invalid_address with fields; see shipping_details.py)
 
 and the Subscriber's Santé registration work (ClickUp z8uq9meyqj), keyed by the member's public id:
 
@@ -41,7 +45,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.pack import constants as C, fulfillment, order_state, registration, review
+from apps.pack import constants as C, fulfillment, order_state, registration, review, shipping_details
 from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
@@ -108,6 +112,18 @@ class DeliveryIn(VersionIn):
 
 class ReturnIn(VersionIn):
     pass
+
+
+class AddressIn(VersionIn):
+    receiver_name: str = ""
+    receiver_mobile: str = ""
+    line: str = ""
+    province: str = ""
+    city: str = ""
+    barangay: str = ""
+    landmark: str = ""
+    postal_code: str = ""
+    zip: str = ""
 
 
 def _shipping_on():
@@ -307,6 +323,17 @@ def return_order(account, site, order_id, state_version, actor_label=None):
     return detail(_order(site, order_id))
 
 
+def add_order_address(account, site, order_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    kind, ref, label = review.subscriber_actor(account, actor_label)
+    shipping_details.add_for_buyer(
+        site, order, state_version=payload.state_version, data={k: getattr(payload, k) for k in shipping_details.FIELDS},
+        actor_type=kind, actor_ref=ref, actor_label=label,
+    )
+    return detail(_order(site, order_id))
+
+
 @router.get("/sites/{site_id}/pack/orders/")
 def orders_list(request, site_id: str, filter: str = "all"):
     return list_orders(request.pack_site, filter)
@@ -347,6 +374,11 @@ def order_correct_shipment(request, site_id: str, order_id: str, payload: Shipme
 @router.post("/sites/{site_id}/pack/orders/{order_id}/return/")
 def order_return(request, site_id: str, order_id: str, payload: ReturnIn):
     return return_order(request.account, request.pack_site, order_id, payload.state_version)
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/address/")
+def order_address(request, site_id: str, order_id: str, payload: AddressIn):
+    return add_order_address(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")

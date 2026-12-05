@@ -29,7 +29,7 @@ from cryptography.fernet import Fernet
 from apps.meta_ads.tests.base import CODE, KEY, PIXEL, TOKEN, FakeMeta, configure
 from apps.pack import constants as PACK
 from apps.pack.models import SanteRegistration
-from apps.pack.tests.owner_base import make_order
+from apps.pack.tests.owner_base import ADD_ADDRESS, make_order
 from apps.payments.models import SitePaymentAccount
 from apps.shop import constants as SHOP
 from apps.shop.models import ProductReview
@@ -220,6 +220,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"): 200,
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"): 200,
     ("GET", "/sites/{site_id}/pack/registrations/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"): 200,
@@ -522,7 +523,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
         return {"asset_id": asset.public_id}
 
     def make_children(self, site, payment=False, shop=False, shop_status=SHOP.PENDING_REVIEW,
-                      shop_shipped=False, pack_status=PACK.PENDING_REVIEW, pack_shipped=False, reg_status=None):
+                      shop_shipped=False, pack_status=PACK.PENDING_REVIEW, pack_shipped=False, reg_status=None,
+                      pack_address=True):
         """A shop order has its own ids: with shop=True order_id and proof_id name it, not the pack's."""
         review_id = MISSING_CHILD["review_id"]
         if shop:
@@ -532,7 +534,7 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 body="Fixture review", display_name="Maria S.",
             ).public_id
         else:
-            order, proof = make_order(site, status=pack_status, shipped=pack_shipped)
+            order, proof = make_order(site, status=pack_status, shipped=pack_shipped, address=pack_address)
             if reg_status:  # the member's Santé registration, for the pack registration routes
                 SanteRegistration.objects.create(
                     site=site, member=order.member, pack_order=order, status=reg_status,
@@ -578,8 +580,9 @@ class TwoOwnersTestCase(SitesApiTestCase):
         elif "{order_id}" in template:
             ids.update(self.make_children(
                 self.site,
-                pack_status=PACK.VERIFIED if template.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/return/")) else PACK.PENDING_REVIEW,
+                pack_status=PACK.VERIFIED if template.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/address/")) else PACK.PENDING_REVIEW,
                 pack_shipped=template.endswith(("/shipment/correct/", "/delivery/", "/return/")),
+                pack_address=not template.endswith("/address/"),  # the add-address route needs an order without one
             ))
         elif "/pack/registrations/{member_id}" in template:
             ids.update(self.make_children(
@@ -816,6 +819,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 body.update(courier="lbc", tracking_number="LBC123456")
             if template.endswith("/reject/"):
                 body["reason_code"] = "proof_unreadable"
+            if template.endswith("/address/"):
+                body.update(ADD_ADDRESS)
             if template.endswith("/registered/"):
                 body["sante_member_id"] = "SA-1234567"
             return body

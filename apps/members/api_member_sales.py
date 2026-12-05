@@ -12,7 +12,14 @@ token travels in the body):
         -> row + {member: {name, username, mobile, email, city, province}, address: {line, barangay, city, province, zip,
            landmark, receiver_name, receiver_mobile}}
 
-row = {id, number, placed_at, member_name, package, total (integer centavos), status}. `status` is one of
+    POST /storefront/v1/member/sales/{order_id}/address/   {state_version, receiver_name, receiver_mobile, line,
+        province, city, barangay, landmark, postal_code?, zip?}  (Coach Ed ORDERS-ADD-SHIPPING-WHO, 2026-12-05: the
+        referring member encodes shipping details for a buyer who gave none; the order is found only through
+        _mine, else the plain 404.) 200 = the detail answer above; 409 `stale` | `address_on_file` | `wrong_status`;
+        422 `invalid_address` {fields: {name: [message]}}. Audit actor: ("member", member.pk, masked mobile).
+
+row = {id, number, placed_at, member_name, package, total (integer centavos), status, needs_attention, state_version,
+missing_address (no shipping address stored on the order yet; the app shows the add action and sends state_version)}. `status` is one of
 review, rejected, ready, shipped, delivered, returned; the `status` filter and `counts` also know `needs_attention` (a verified order whose member's account registration is still pending; it may also be ready, shipped or delivered, and the row says so in `needs_attention`), `rejected_rts` (rejected payments and returned orders) and `verified`
 (payment verified: ready + shipped + delivered). Counts ignore the filter and `q`. 10 rows to a page, newest
 first. The visible set is the owner's (owner_visible: no unpaid Xendit drafts). Another member's order, another
@@ -25,12 +32,14 @@ out. The member's contact fields are the allow-list MEMBER_FIELDS and the addres
 from django.conf import settings
 from django.db.models import Q
 from ninja import Router
+from pydantic import ConfigDict
 
 from apps.common.errors import ApiError
-from apps.pack import constants as C, order_state
+from apps.pack import constants as C, order_state, shipping_details
 from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible
 
+from . import contacts
 from .api import AccountIn, _session, _site
 from .services import ADDRESS_KEYS
 
@@ -64,6 +73,20 @@ MEMBER_FIELDS = {
 ADDRESS_FIELDS = (*ADDRESS_KEYS, "receiver_name", "receiver_mobile")
 
 
+class AddressIn(AccountIn):
+    model_config = ConfigDict(extra="forbid")
+    state_version: int
+    receiver_name: str = ""
+    receiver_mobile: str = ""
+    line: str = ""
+    province: str = ""
+    city: str = ""
+    barangay: str = ""
+    landmark: str = ""
+    postal_code: str = ""
+    zip: str = ""
+
+
 class SalesIn(AccountIn):
     status: str = ""
     q: str = ""
@@ -86,7 +109,8 @@ def _row(order):
         "id": order.public_id, "number": order.order_number, "placed_at": order.created_at.isoformat(),
         "member_name": (member.full_name if member else "") or order.buyer_name,
         "package": order.package or None, "total": order.price_centavos, "status": _status(order),
-        "needs_attention": order_state.needs_attention(order),
+        "needs_attention": order_state.needs_attention(order), "state_version": order.state_version,
+        "missing_address": not shipping_details.on_file(order),
     }
 
 
@@ -129,9 +153,26 @@ def sales_detail(request, order_id: str, body: AccountIn):
     order = _mine(site, member).filter(public_id=order_id).first()
     if order is None:
         raise ApiError("not_found", "Not found.", status=404)
+    return _detail(order)
+
+
+def _detail(order):
     buyer = order.member
     stored = order.delivery_address if isinstance(order.delivery_address, dict) else {}
     return {
         **_row(order), "member": {k: (read(buyer) if buyer else "") for k, read in MEMBER_FIELDS.items()},
         "address": {k: str(stored.get(k) or "") for k in ADDRESS_FIELDS},
     }
+
+
+@router.post("/sales/{order_id}/address/")
+def sales_address(request, order_id: str, body: AddressIn):
+    site, member = _gate(body)
+    order = _mine(site, member).filter(public_id=order_id).first()
+    if order is None:
+        raise ApiError("not_found", "Not found.", status=404)
+    shipping_details.add_for_buyer(
+        site, order, state_version=body.state_version, data={k: getattr(body, k) for k in shipping_details.FIELDS},
+        actor_type="member", actor_ref=member.pk, actor_label=contacts.mask("mobile", member.mobile),
+    )
+    return _detail(_mine(site, member).get(pk=order.pk))

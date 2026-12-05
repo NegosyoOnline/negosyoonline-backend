@@ -143,13 +143,14 @@ EVENT_SHIPMENT_RECORDED, EVENT_SHIPMENT_CORRECTED, EVENT_DELIVERED = (
     "shipment_recorded", "shipment_corrected", "delivered",
 )
 EVENT_RETURNED = "returned"
+EVENT_ADDRESS_ADDED = "address_added"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_SUPERSEDED = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_paid_superseded",
 )
 ORDER_EVENT_KINDS = [
     (EVENT_PLACED, "Placed"), (EVENT_SHIPMENT_RECORDED, "Shipment recorded"),
     (EVENT_SHIPMENT_CORRECTED, "Shipment corrected"), (EVENT_DELIVERED, "Delivered"),
-    (EVENT_RETURNED, "Returned to sender"),
+    (EVENT_RETURNED, "Returned to sender"), (EVENT_ADDRESS_ADDED, "Shipping details added"),
     (EVENT_XENDIT_PAID, "Paid with Xendit"), (EVENT_XENDIT_EXPIRED, "Xendit payment expired"),
     (EVENT_XENDIT_MISMATCH, "Xendit amount mismatch"), (EVENT_XENDIT_SUPERSEDED, "Late Xendit payment"),
 ]

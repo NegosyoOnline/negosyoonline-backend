@@ -14,7 +14,7 @@ from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_routes import GOOD, new_member
 from apps.pack import constants as PC, notices as pack_notices, recovery_item
 from apps.pack.models import PackOrder, PackProofDecision, PackOrderEvent, SanteRegistration
-from apps.pack.tests.owner_base import OwnerTestCase, make_order as pack_order
+from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, make_order as pack_order
 from apps.shop import constants as SC, notices as shop_notices
 from apps.shop.models import ShopOrder
 from apps.shop.tests.owner_base import make_order as shop_order
@@ -76,6 +76,7 @@ class GateTests(OwnerOrdersCase):
             (f"pack/orders/{pid}/shipment/", {**sv, "courier": "lbc", "tracking_number": "T1"}),
             (f"pack/orders/{pid}/shipment/correct/", {**sv, "courier": "lbc", "tracking_number": "T1"}),
             (f"pack/orders/{pid}/delivery/", sv), (f"pack/orders/{pid}/return/", sv),
+            (f"pack/orders/{pid}/address/", {**sv, **ADD_ADDRESS}),
             ("pack/registrations/", {}), (f"pack/registrations/{mid}/start/", sv),
             (f"pack/registrations/{mid}/registered/", {**sv, "sante_member_id": "SA-1234567"}),
             ("members/by-order/", {"ids": pid}), (f"members/{mid}/recovery/", {}),
