@@ -680,6 +680,17 @@ class SearchUsernameTests(RankFilterTests):
         self.assertEqual(self.names(q="eliref"), ["Eli"])
         self.assertEqual(self.names(q="dee1006@buyer"), ["Dee"])
 
+    def test_helper_is_a_lazy_q_and_none_when_guarded(self):  # the IN is evaluated in SQL, no Python list of numbers
+        from apps.inbox import contact_main_group as groups
+        from django.db.models import Q
+        self.assertIsInstance(groups.mobiles_by_username_or_email(self.site, "dist"), Q)
+        for q in (None, "", "a", "x" * 81, "+639170001003", "09170001003"):
+            self.assertIsNone(groups.mobiles_by_username_or_email(self.site, q), q)
+
+    def test_claimed_member_found_by_invite_username_when_the_invite_number_differs(self):
+        DistributorInvite.objects.filter(username="u1003").update(username="Dist01", mobile="+639179990001")
+        self.assertEqual(self.names(q="DIST01"), ["Dora"])
+
     def test_name_and_mobile_matching_stay(self):
         self.assertEqual(self.names(q="Dora"), ["Dora"])
         self.assertEqual(self.names(q="170001002"), ["Dan"])

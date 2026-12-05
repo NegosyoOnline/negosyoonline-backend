@@ -326,8 +326,8 @@ def _digits(query):
 
 def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
     """(the contacts in `group` that match `query`, the number searched for or None). `mobiles`, when
-    given, keeps only the contacts with one of those numbers (the owner's "My referrals"). `also_mobiles` (MYTEAM-SEARCH-USERNAME)
-    adds the contacts with one of those numbers to a text (non-number) match: the My Team search by username or email."""
+    given, keeps only the contacts with one of those numbers (the owner's "My referrals"). `also_mobiles` (MYTEAM-SEARCH-USERNAME, a Q on mobile built from
+    subqueries, or None) adds the contacts it matches to a text (non-number) match: the My Team search by username or email."""
     contacts = scope.contacts
     if mobiles is not None:
         contacts = contacts.filter(mobile__in=mobiles)
@@ -347,8 +347,8 @@ def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
             contacts = contacts.filter(mobile=number)
         elif QUERY_MIN <= len(query) <= NAME_MAX:
             text = Q(first_name__icontains=query) | Q(last_name__icontains=query) | _digits(query)
-            if also_mobiles:
-                text |= Q(mobile__in=list(also_mobiles))
+            if also_mobiles is not None:
+                text |= also_mobiles
             contacts = contacts.filter(text)
         else:
             raise _invalid(query="Type at least 2 letters or a full number.")

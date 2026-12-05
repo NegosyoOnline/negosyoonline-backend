@@ -124,33 +124,27 @@ def mobiles_matching(site, kind=None, rank=None):
 
 
 def mobiles_by_username_or_email(site, query):
-    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the numbers of this site's people whose username (a claimed or unclaimed
-    Legacy invite's, or a Member's referral username) or email contains `query`, ignoring case. [] for a query that is
-    empty, a mobile number, or outside 2..80 characters, and when the screen is not on. Used only by the My Team search."""
+    """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): a `Q` on a contact's `mobile` that matches this site's people whose
+    username (a claimed or unclaimed Legacy invite's, or a Member's referral username) or email contains `query`, ignoring
+    case. The numbers stay in the database as subqueries (a broad query on a store with ~55k invites would otherwise be tens
+    of thousands of Python values). None for a query that is empty, a mobile number, or outside 2..80 characters, and when
+    the screen is not on. Used only by the My Team search."""
     from apps.common.phones import normalise_ph_mobile
 
     query = query.strip() if isinstance(query, str) else ""
     if not 2 <= len(query) <= 80 or not _on(site):
-        return []
+        return None
     try:
         normalise_ph_mobile(query)
-        return []
+        return None
     except ValueError:
         pass
-    found = set()
-    for invite in DistributorInvite.objects.filter(site=site).filter(
-        Q(username__icontains=query) | Q(email__icontains=query)
-    ).select_related("claimed_member"):
-        if invite.mobile:
-            found.add(invite.mobile)
-        member = invite.claimed_member
-        if member is not None and member.mobile:
-            found.add(member.mobile)
-    for mobile in Member.objects.filter(site=site).filter(
-        Q(referral_username__icontains=query) | Q(email__icontains=query)
-    ).exclude(mobile="").values_list("mobile", flat=True):
-        found.add(mobile)
-    return sorted(found)
+    invites = DistributorInvite.objects.filter(site=site).filter(Q(username__icontains=query) | Q(email__icontains=query))
+    members = Member.objects.filter(site=site).filter(Q(referral_username__icontains=query) | Q(email__icontains=query))
+    return (Q(mobile__in=invites.exclude(mobile="").values("mobile"))
+            | Q(mobile__in=invites.filter(claimed_member__isnull=False).exclude(claimed_member__mobile="")
+                .values("claimed_member__mobile"))
+            | Q(mobile__in=members.exclude(mobile="").values("mobile")))
 
 
 def _pack_only_member(site, mobile):
