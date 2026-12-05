@@ -86,6 +86,7 @@ class ComposeIn(Schema):
     model_config = ConfigDict(extra="forbid")
     member_id: str | None = None
     contact_id: str | None = None
+    prospect_mobile: str | None = None
     text: str
     idempotency_key: str
 
@@ -303,13 +304,16 @@ def sms_compose(request, site_id: str, payload: ComposeIn):
 
 
 def sms_compose_out(site, account, payload):
-    """`payload` has member_id, contact_id, text, idempotency_key (ComposeIn, or the owner's copy of it)."""
+    """`payload` has member_id, contact_id, prospect_mobile, text, idempotency_key (ComposeIn, or the owner's copy of it)."""
     _need_sms()
     if not KEY_RE.match(payload.idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
-    if (payload.member_id is None) == (payload.contact_id is None):
-        raise _invalid("member_id", "Send either member_id or contact_id.")
-    if payload.contact_id is not None:
+    prospect_mobile = getattr(payload, "prospect_mobile", None)
+    if sum(v is not None for v in (payload.member_id, payload.contact_id, prospect_mobile)) != 1:
+        raise _invalid("member_id", "Send one of member_id, contact_id or prospect_mobile.")
+    if prospect_mobile is not None:
+        code, data = sms_inbox.compose_prospect(site, account, prospect_mobile, payload.text, payload.idempotency_key)
+    elif payload.contact_id is not None:
         code, data = sms_inbox.compose_contact(site, account, payload.contact_id, payload.text, payload.idempotency_key)
     else:
         if not REF_RE.match(payload.member_id):
