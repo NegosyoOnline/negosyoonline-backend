@@ -343,6 +343,9 @@ class ReadersHandleNoMember(XenditPackCase):
         self.assertEqual(api_owner.orders_list(SimpleNamespace(pack_site=self.site), self.site.public_id)["orders"], [])
         detail = api_owner.detail(self.order)
         self.assertIn("mobile_masked", detail)
+        self.assertEqual(detail["contact_mobile"], self.order.contact_mobile)
+        self.assertTrue(detail["contact_mobile"])
+        self.assertNotIn("contact_mobile", api_owner.row(self.order), "the list row stays masked")
 
     def test_the_journey_recent_list_leaves_out_the_unpaid_order_but_the_funnel_counts_it(self):
         self.assertEqual(journey.recent_orders(self.site, None), [])

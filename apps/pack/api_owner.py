@@ -190,6 +190,7 @@ def _submission(sub, order):
 def detail(order):
     return {
         **row(order), "price_centavos": order.price_centavos, "currency": order.currency,
+        "contact_mobile": order.contact_mobile,  # the buyer's full mobile, detail only (ORDERS-DIST-FULL-DETAILS); the list row keeps mobile_masked
         "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
         "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
