@@ -81,6 +81,32 @@ def username_step(member):
     return member.username_confirmed_at is None and is_legacy(member)
 
 
+def _old_names(site, member):
+    """The usernames the member's downline rows may carry: the current handle and the username of the member's own
+    claimed invite(s), blanks dropped."""
+    names = [member.referral_username]
+    names += list(DistributorInvite.objects.filter(site=site, claimed_member=member).values_list("username", flat=True))
+    return [n for n in dict.fromkeys(names) if n]
+
+
+def _cascade(site, olds, new):
+    """USERNAME-CASCADE (ClickUp z8uq9mq8hm): in the caller's transaction, every invite of THIS site whose
+    sponsor_username or diamond_username equals one of `olds` (any case) takes `new`. Nothing else changes.
+    Returns {"invites_updated": count, "invite_ids": [public ids]} (ids and counts only, never a username), or {}
+    when no row changed."""
+    ids = set()
+    for old in olds:
+        if old == new:
+            continue
+        for field in ("sponsor_username", "diamond_username"):
+            rows = DistributorInvite.objects.filter(site=site, **{f"{field}__iexact": old}).exclude(**{field: new})
+            found = list(rows.values_list("pk", "public_id"))
+            if found:
+                DistributorInvite.objects.filter(pk__in=[pk for pk, _ in found]).update(**{field: new})
+                ids.update(public_id for _, public_id in found)
+    return {"invites_updated": len(ids), "invite_ids": sorted(ids)} if ids else {}
+
+
 def confirm(site, member, raw, *, via, invite=None):
     """Set the handle and stamp username_confirmed_at (the claim finish, or the confirm route). The caller holds the
     member row. Audits ids and `via` only, never the username."""
@@ -89,12 +115,14 @@ def confirm(site, member, raw, *, via, invite=None):
     name = check_free(site, raw, member=member, invite=invite, field="username")
     try:
         with transaction.atomic():
+            olds = _old_names(site, member)
             member.referral_username, member.username_confirmed_at = name, timezone.now()
             member.save(update_fields=["referral_username", "username_confirmed_at", "updated_at"])
+            cascade = _cascade(site, olds, name)
     except IntegrityError:
         raise _refusal(TAKEN, "username") from None
     audit.record(None, "members_referral_username_changed", target_type="member", target_id=member.public_id,
-                 detail={"site": site.public_id, "via": via})
+                 detail={"site": site.public_id, "via": via, **cascade})
     return member
 
 
@@ -111,12 +139,12 @@ def confirm_own(site, member_pk, raw):
         return confirm(site, row, raw, via="confirm")
 
 
-def _change_username(site, member_pk, raw, *, only_blank):
+def _change_username(site, member_pk, raw, *, only_blank, cascade=False):
     """The one write behind both username routes. Trimmed, 1-80 characters, no control characters; unique per
     site ignoring case, also against a distributor invite of the site that is unclaimed or claimed by someone else.
     Raises ApiError 400 invalid_request with field `referral_username` (the taken answer included), 403
     username_locked when `only_blank` and a handle is already set, 404 for a member of another site (or erased).
-    Returns (member row, changed); the callers audit (ids only, never the username)."""
+    Returns (member row, changed, cascade result or {}); the callers audit (ids only, never the username)."""
     from apps.common.errors import ApiError
     def refuse(message):
         return ApiError("invalid_request", "Some values are missing or invalid.",
@@ -132,23 +160,27 @@ def _change_username(site, member_pk, raw, *, only_blank):
         if not name or len(name) > USERNAME_MAX or has_control_chars(name):
             raise refuse(f"Enter a username of 1 to {USERNAME_MAX} characters.")
         if row.referral_username == name:
-            return row, False
+            return row, False, {}
         if _taken(site.pk, name, row):
             raise refuse(TAKEN)
+        result = {}
         try:
             with transaction.atomic():
+                olds = _old_names(site, row) if cascade else []
                 row.referral_username = name
                 row.save(update_fields=["referral_username", "updated_at"])
+                if cascade:
+                    result = _cascade(site, olds, name)
         except IntegrityError:
             raise refuse(TAKEN) from None
-    return row, True
+    return row, True, result
 
 
 def set_username(site, member, raw):
     """The member sets their own handle, only while it is blank (USERNAME-SET-ONCE, Coach Ed 2026-12-05)."""
     from apps.operators import audit
 
-    row, changed = _change_username(site, member.pk, raw, only_blank=True)
+    row, changed, _ = _change_username(site, member.pk, raw, only_blank=True)
     if changed:
         audit.record(None, "members_referral_username_changed", target_type="member", target_id=row.public_id,
                      detail={"site": site.public_id, "via": "account"})
@@ -163,10 +195,10 @@ def owner_set_username(site, member_public_id, raw):
         raise ApiError("not_found", "Not found.", status=404)
     from apps.operators import audit
 
-    row, changed = _change_username(site, member.pk, raw, only_blank=False)
+    row, changed, cascade = _change_username(site, member.pk, raw, only_blank=False, cascade=True)
     if changed:
         audit.record(None, "members_referral_username_changed", target_type="member",
-                     target_id=row.public_id, detail={"site": site.public_id, "via": "owner"})
+                     target_id=row.public_id, detail={"site": site.public_id, "via": "owner", **cascade})
     return row
 
 
