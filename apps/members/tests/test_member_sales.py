@@ -3,7 +3,7 @@ member's own closed sales are read-only, own-only and limited to one allow-list 
 from django.test import override_settings
 
 from apps.members import sessions
-from apps.members.api_member_sales import MEMBER_FIELDS
+from apps.members.api_member_sales import ADDRESS_FIELDS, MEMBER_FIELDS
 from apps.members.tests import test_owner_orders as oo
 from apps.members.tests.test_owner_orders import HOST, OwnerOrdersCase, SECRET
 from apps.members.tests.test_owner_routes import new_member
@@ -12,7 +12,7 @@ from apps.pack.models import PackOrder
 from apps.pack.tests.owner_base import make_order
 
 SALES = "/storefront/v1/member/sales/"
-FORBIDDEN = {"birth_date", "delivery_address", "address", "line", "barangay", "zip", "landmark", "submissions",
+FORBIDDEN = {"birth_date", "delivery_address", "submissions",
              "proofs", "events", "actions", "url", "notes", "actor_label", "recorded_by", "file_key"}
 NEUTRAL = {"error": {"code": "not_found", "message": "Not found."}}
 
@@ -157,6 +157,9 @@ class MemberSalesTests(OwnerOrdersCase):
         order = self.sale(status=PC.VERIFIED, shipped=True)
         order.member.delivery_address = {"line": "12 Secret St", "barangay": "Brgy X", "city": "Quezon City",
                                          "province": "Metro Manila", "zip": "1100", "landmark": "gate"}
+        order.delivery_address = {"line": "12 Secret St", "barangay": "Brgy X", "city": "Quezon City", "province": "Metro Manila",
+                                  "zip": "1100", "landmark": "gate", "receiver_name": "Rey Receiver", "receiver_mobile": "09171234567"}
+        order.save()
         order.member.birth_date = "1990-01-02"
         order.member.referral_username = "maria90"
         order.member.save()
@@ -165,10 +168,16 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual(data["member"], {"name": order.member.full_name, "username": "maria90",
                                           "mobile": order.member.mobile, "email": order.member.email,
                                           "city": "Quezon City", "province": "Metro Manila"})
-        self.assertEqual(set(data) - {"member"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention"})
+        self.assertEqual(set(data["address"]), set(ADDRESS_FIELDS))
+        self.assertEqual(data["address"], {"line": "12 Secret St", "barangay": "Brgy X", "city": "Quezon City",
+                                           "province": "Metro Manila", "zip": "1100", "landmark": "gate",
+                                           "receiver_name": "Rey Receiver", "receiver_mobile": "09171234567"})
+        self.assertEqual(data["member"]["mobile"], order.member.mobile)  # unmasked
+        self.assertNotIn("*", data["member"]["mobile"])
+        self.assertEqual(set(data) - {"member", "address"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention"})
         self.assertFalse(FORBIDDEN & set(keys(data)))
         text = str(data)
-        for secret in ("Secret St", "Brgy X", "1990", "LBC123456", "REF123"):
+        for secret in ("1990", "LBC123456", "REF123"):
             self.assertNotIn(secret, text)
 
     def test_switch_off_and_no_store(self):

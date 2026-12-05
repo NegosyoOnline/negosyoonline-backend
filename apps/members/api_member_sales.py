@@ -9,15 +9,18 @@ token travels in the body):
     POST /storefront/v1/member/sales/            {status?, q?, page?}
         -> {rows: [row], counts: {status: n}, shipping_enabled, page, has_more}
     POST /storefront/v1/member/sales/{order_id}/
-        -> row + {member: {name, username, mobile, email, city, province}}
+        -> row + {member: {name, username, mobile, email, city, province}, address: {line, barangay, city, province, zip,
+           landmark, receiver_name, receiver_mobile}}
 
 row = {id, number, placed_at, member_name, package, total (integer centavos), status}. `status` is one of
 review, rejected, ready, shipped, delivered, returned; the `status` filter and `counts` also know `needs_attention` (a verified order whose member's account registration is still pending; it may also be ready, shipped or delivered, and the row says so in `needs_attention`), `rejected_rts` (rejected payments and returned orders) and `verified`
 (payment verified: ready + shipped + delivered). Counts ignore the filter and `q`. 10 rows to a page, newest
 first. The visible set is the owner's (owner_visible: no unpaid Xendit drafts). Another member's order, another
-site's order or an unknown id answers the plain 404. Never in an answer: birth date, street address, payment
-proof or files, audit or staff notes, action links. The member's contact fields are the one allow-list
-MEMBER_FIELDS below.
+site's order or an unknown id answers the plain 404. Never in an answer: birth date, payment
+proof or files, audit or staff notes, action links. Coach Ed's ORDERS-DIST-FULL-DETAILS (2026-12-05): the distributor
+sees the buyer's full name, mobile (unmasked), email, username and the full shipping address, the same
+order.delivery_address the owner's order detail shows (street line included). Birth date and payment proof stay
+out. The member's contact fields are the allow-list MEMBER_FIELDS and the address the allow-list ADDRESS_FIELDS below.
 """
 from django.conf import settings
 from django.db.models import Exists, OuterRef, Q
@@ -29,6 +32,7 @@ from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 
 from .api import AccountIn, _session, _site
+from .services import ADDRESS_KEYS
 
 router = Router()
 
@@ -57,6 +61,8 @@ MEMBER_FIELDS = {
     "city": lambda m: (m.delivery_address or {}).get("city", ""),
     "province": lambda m: (m.delivery_address or {}).get("province", ""),
 }
+# The shipping address keys the detail answer carries (the owner's order detail shows the same stored dict).
+ADDRESS_FIELDS = (*ADDRESS_KEYS, "receiver_name", "receiver_mobile")
 
 
 class SalesIn(AccountIn):
@@ -126,4 +132,8 @@ def sales_detail(request, order_id: str, body: AccountIn):
     if order is None:
         raise ApiError("not_found", "Not found.", status=404)
     buyer = order.member
-    return {**_row(order), "member": {k: (read(buyer) if buyer else "") for k, read in MEMBER_FIELDS.items()}}
+    stored = order.delivery_address if isinstance(order.delivery_address, dict) else {}
+    return {
+        **_row(order), "member": {k: (read(buyer) if buyer else "") for k, read in MEMBER_FIELDS.items()},
+        "address": {k: str(stored.get(k) or "") for k in ADDRESS_FIELDS},
+    }
