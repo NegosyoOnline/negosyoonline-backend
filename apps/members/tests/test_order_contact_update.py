@@ -168,6 +168,28 @@ class OrderContactUpdateTests(OwnerOrdersCase):
         self.assertEqual(self.dash_contact(new_email="a@buyer.test").status_code, 200)
         self.err(self.dash_contact(new_email="b@buyer.test"), 429, "rate_limited")
 
+    def test_a_blank_field_keeps_the_existing_value(self):
+        self.assert_saved(self.dash_contact(new_mobile="09171234567", new_email=""), "subscriber", "ana@example.test",
+                          mobile="+639171234567")
+        self.assertEqual(self.member.email, self.old_email)
+        Member.objects.filter(pk=self.member.pk).update(mobile=self.old_mobile)
+        self.assert_saved(self.dash_contact(new_email="only@buyer.test", new_mobile="  "), "subscriber", "ana@example.test",
+                          email="only@buyer.test")
+        self.assertEqual(self.member.mobile, self.old_mobile)
+
+    def test_failed_attempts_do_not_use_up_the_limit(self):
+        cache.clear()
+        for _ in range(21):
+            self.err(self.dash_contact(), 422, "nothing_to_change")
+            self.err(self.dash_contact(new_email="not-an-email"), 422, "invalid_request")
+        self.assertEqual(self.dash_contact(new_email="fine@buyer.test").status_code, 200)
+
+    def test_twenty_successes_then_the_next_is_429(self):
+        cache.clear()
+        for i in range(20):
+            self.assertEqual(self.dash_contact(new_email=f"ok{i}@buyer.test").status_code, 200)
+        self.err(self.dash_contact(new_email="late@buyer.test"), 429, "rate_limited")
+
     def test_the_order_detail_carries_the_members_full_email_on_all_three_surfaces(self):
         self.credit(self.buyer)
         for detail in (self.get(f"/v1/sites/{self.site_id}/pack/orders/{self.order.public_id}/").json(),

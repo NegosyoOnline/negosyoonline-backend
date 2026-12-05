@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.common.masking import mask_email
 from apps.common.phones import normalise_ph_mobile
+from apps.common import throttle
 from apps.common.throttle import hit
 
 from . import contacts, holds, hooks, messaging, services as members, sessions
@@ -133,11 +134,13 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
 
     if not order_state.contact_update_allowed(order):
         raise ApiError("order_shipped", PC.MSG_CONTACT_SHIPPED, status=409)
-    hit(UPDATE_LIMIT[0], f"{actor_type}:{actor_ref}", limit=UPDATE_LIMIT[1], window=UPDATE_LIMIT[2])
+    actor_key = f"{actor_type}:{actor_ref}"
+    throttle.check(UPDATE_LIMIT[0], actor_key, limit=UPDATE_LIMIT[1])  # only successful updates count
     result = update_contact(site, order.member_id, new_mobile=new_mobile, new_email=new_email, actor_type=actor_type,
                             actor_ref=actor_ref, actor_label=actor_label, ip=ip)
     if result is None:
         raise ApiError("not_found", "Not found.", status=404)
+    throttle.record(UPDATE_LIMIT[0], actor_key, window=UPDATE_LIMIT[2])
     return contact_update_out(*result)
 
 
@@ -154,7 +157,7 @@ def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_ty
         exc.status = 422
         raise
     if not wanted:
-        raise ApiError("nothing_to_change", "Enter a new mobile number or email.", status=422)
+        raise ApiError("nothing_to_change", "Nothing to change: enter a new email or mobile, or leave both as they are.", status=422)
     now = timezone.now()
     with transaction.atomic():
         m = Member.objects.select_for_update().filter(pk=member_id, site=site).first()
