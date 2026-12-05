@@ -134,6 +134,10 @@ ACTIONS = {
     "domains_import_requested": KEPT,
     "domains_bridge_imported": KEPT,
     "domains_import_refused": KEPT,
+    # manage.py pim_load_workbook: a reviewed Product Information workbook loaded or reversed. The
+    # file hash, counts per kind and row ids only: never a value.
+    "pim_workbook_loaded": KEPT,
+    "pim_workbook_reversed": KEPT,
 }
 SIGN_IN_ACTIONS = ("admin_sign_in_ok", "admin_sign_in_failed", "admin_locked", "admin_sign_out")
 IDENTITY_TARGET = "admin_identity"

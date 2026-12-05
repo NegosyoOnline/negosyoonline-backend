@@ -1,0 +1,3689 @@
+{
+ "format": "pim-workbook/1",
+ "tabs": {
+  "Products": [
+   {
+    "_row": 4,
+    "Product name": "Fusion Coffee",
+    "Category": "drinks",
+    "Tagline": "Coffee with young barley grass",
+    "Short description": "A coffee drink mix with barley grass in individually portioned sachets.",
+    "About this product": "The Philippine catalog lists 10 sachets at 15 g each. This is a coffee blend, so use its own pack for sugars, allergens and serving information.",
+    "Full ingredients list": "Non-Dairy Creamer (Glucose Syrup Solids, Hydrogenated Vegetable Fat, Stabilisers [Dipotassium Phosphate (E340i), Sodium Tripolyphosphate (E451i)], Milk Protein, Emulsifiers [Mono- and Diglycerides of Fatty Acids (E471), Sodium Stearoyl Lactylate (E481)], Anti-caking Agent [Silicon Dioxide (E551)] and Colour [Riboflavin (E101i)]), Sugar, Coffee Powder, Organic Barley (Hordeum vulgare) Grass Leaf Powder, Steviol Glycosides",
+    "Serving size": "1 sachet (15 g)",
+    "Servings per pack": 10,
+    "Recommended use": "Empty one sachet into a cup and add about 150 mL of hot water. Stir well.",
+    "Storage": "Store at temperatures not exceeding 30°C.",
+    "Precautions": "Contains milk and barley. The package specifies adult use and excludes children and pregnant or breastfeeding women.\nConsider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Silver Star Resources Co., Inc. as manufacturer.\nSources\nhttps://www.santebarley.com/ph\nhttps://santebarley.com.ph/products/fusion-coffee\nhttps://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000012340305",
+    "Health intro": "Caffeine content and Nutrition Facts vary by coffee formulation. Check the pack.",
+    "Research summary": "EFSA reviews caffeine generally. The review gives no caffeine measurement or clinical outcome for Fusion Coffee.",
+    "Related products": "Boost Coffee, Barliccino Coffee",
+    "Keywords": "Fusion Coffee, Santé, Coffee drink mix",
+    "SEO title": "Fusion Coffee | Santé Product Information",
+    "SEO description": "A coffee drink mix with barley grass in individually portioned sachets."
+   },
+   {
+    "_row": 5,
+    "Product name": "Boost Coffee",
+    "Category": "drinks",
+    "Tagline": "Robusta coffee with barley and tongkat ali",
+    "Short description": "A robusta-based coffee mix with young barley grass and tongkat ali.",
+    "About this product": "Santé product training identifies the coffee and botanicals. The Philippine catalog lists 10 sachets at 15 g each.",
+    "Full ingredients list": "Non-Dairy Creamer (Glucose Syrup, Palm Oil [Hydrogenated Palm Oil], Milk Protein, Stabilizer [Dipotassium Phosphate], Anti-caking Agent [Silicon Dioxide]), Sugar, Spray Dried Coffee Powder, Organic Barley Grass Powder (Hordeum vulgare), Nature Identical Vanilla Flavor, Tongkat Ali Extract (Eurycoma longifolia)",
+    "Serving size": "1 sachet (15 g)",
+    "Servings per pack": 10,
+    "Recommended use": "Empty one sachet into a cup and add about 150 mL of hot water. Stir well.",
+    "Storage": "Store at temperatures not exceeding 30°C.",
+    "Precautions": "The label warns that the product may contain milk or milk products. The ingredient list includes milk protein. The package specifies adult use and excludes children and pregnant or breastfeeding women.\nConsider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack. Ask a clinician about botanical ingredients if pregnant, breastfeeding or taking medicines.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Integrated Manufacturing Services Providers, Inc. as manufacturer.\nSources\nhttps://www.santebarley.com/ph\nhttps://www.youtube.com/watch?v=cFCDaY_1oQ4",
+    "Health intro": "Tongkat ali is a botanical ingredient. Its presence in a coffee mix does not establish an effect on strength, hormones or sexual function.",
+    "Research summary": "Small studies used specific tongkat ali extracts. Their results cannot be applied to this coffee or its undisclosed dose.",
+    "Related products": "Fusion Coffee, Barliccino Coffee",
+    "Keywords": "Boost Coffee, Santé, Robusta coffee mix",
+    "SEO title": "Boost Coffee | Santé Product Information",
+    "SEO description": "A robusta-based coffee mix with young barley grass and tongkat ali."
+   },
+   {
+    "_row": 6,
+    "Product name": "Fit N' Trim",
+    "Category": "drinks",
+    "Tagline": "Green tea and lemon-flavored drink mix",
+    "Short description": "A green tea and lemon-flavored powdered beverage with barley grass and L-carnitine.",
+    "About this product": "Santé Philippines identifies young barley grass, green tea, lemon flavor and L-carnitine in its product training. The Philippine catalog shows 10 sachets at 7 g each.",
+    "Full ingredients list": "Dextrose (Bulking Agent), Organic Barley Grass Powder (Hordeum vulgare), Citric Acid (Acidity Regulator), L-Carnitine, Green Tea Powder Extract (Camellia sinensis), Calcium Phosphate (Anti-caking Agent), Vitamin C (Antioxidant), Nature Identical Lemon Flavor, Stevia Extract (Stevia rebaudiana), Carboxymethylcellulose (Emulsifier)",
+    "Serving size": "1 sachet (7 g)",
+    "Servings per pack": 10,
+    "Recommended use": "Mix one sachet in about 250 mL of cold water. Stir and add ice if desired.",
+    "Storage": "Store in a cool, dry place away from direct sunlight.",
+    "Precautions": "The package specifies adult use and excludes children and pregnant or breastfeeding women.\nConsider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Quality / manufacturing": "Source: supplied package artwork.\nSources\nhttps://www.santebarley.com/ph\nhttps://www.youtube.com/watch?v=n1wQuZszB7o",
+    "Health intro": "The supplied panel declares 75 mg vitamin C per 7 g sachet. Vitamin C contributes to normal immune function. Weight management depends on the overall diet and activity.",
+    "Research summary": "Green tea and L-carnitine reviews evaluated other preparations and doses. They do not establish weight loss from this drink.",
+    "Related products": "Santé FibrEnergy, Fusion Coffee",
+    "Keywords": "Fit N' Trim, Santé, Green tea and lemon",
+    "SEO title": "Fit N' Trim | Santé Product Information",
+    "SEO description": "A green tea and lemon-flavored powdered beverage with barley grass and L-carnitine."
+   },
+   {
+    "_row": 7,
+    "Product name": "Santé Beauty Collagen + Barley",
+    "Category": "beauty",
+    "Tagline": "Collagen and barley in a drink mix",
+    "Short description": "A portioned juice drink mix combining collagen and barley.",
+    "About this product": "The supplied 7-sachet box lists 10 g per serving and bovine collagen hydrolysate. The Nutrition Facts panel declares 3 g of sugars and 3 g of total protein per sachet.",
+    "Full ingredients list": "Isomaltulose Powder, Collagen Hydrolysate (Bovine), Barley Grass Powder (Hordeum vulgare), Calamansi Powder (Citrus × microcarpa), Acidulant (Citric Acid), Sweetener (Steviol Glycosides), Stabilizer (Carboxymethylcellulose), Anti Caking Agent (Tricalcium Phosphate), Cloudifier (Cloud Neutral [Maltodextrin, Titanium Dioxide and Tricalcium Phosphate])",
+    "Serving size": "1 sachet (10 g)",
+    "Servings per pack": 7,
+    "Recommended use": "Mix one sachet into 200 mL of cold water. Stir to dissolve and add ice if desired.",
+    "Storage": "Store at temperatures not exceeding 30°C. Keep away from direct heat and sunlight.",
+    "Precautions": "Contains bovine collagen. The package specifies adult use and excludes children and pregnant or breastfeeding women.\nRead the exact pack for the collagen source and allergen statement before use, especially if you have food allergies.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Silver Star Resources Co., Inc. as manufacturer.\nSources\nhttps://www.santebarley.com/ph\nhttps://partner.mysante.com/cesespeleta",
+    "Health intro": "Collagen is a structural protein. Studies of oral collagen supplements use specific preparations and doses.",
+    "Research summary": "A 2025 systematic review found pooled skin effects sensitive to study quality and funding. Findings do not establish a benefit for this blend.",
+    "Related products": "Santé Barley Powder, Santé Barley Canister",
+    "Keywords": "Santé Beauty Collagen + Barley, Santé, Collagen and barley drink mix",
+    "SEO title": "Santé Beauty Collagen + Barley | Santé Product Information",
+    "SEO description": "A portioned juice drink mix combining collagen and barley."
+   },
+   {
+    "_row": 8,
+    "Product name": "Santé Barley Powder",
+    "Category": "barley",
+    "Tagline": "Young barley grass in pre-portioned sachets",
+    "Short description": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes.",
+    "About this product": "Each sachet contains 3 g of mix. Both catalog SKUs are the with-stevia variant. The box size controls the number of portions.",
+    "Full ingredients list": "Organic Barley (Hordeum vulgare) Grass Powder with Stevia (Stevia rebaudiana)",
+    "Dietary labels": "Gluten-free (package declaration)",
+    "Serving size": "1 sachet (3 g)",
+    "Recommended use": "Mix one sachet in approximately 250–350 mL of cold water and drink immediately. Follow the directions on your pack.",
+    "Storage": "Store at temperatures not exceeding 30°C.",
+    "Precautions": "The package specifies adult use and excludes children and pregnant or breastfeeding women.\nIf you have a barley allergy, avoid use. If you need strict gluten avoidance, check the exact pack and ask the manufacturer about testing and cross-contact.\nIf you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Quality / manufacturing": "Sources\nhttps://www.santebarley.com/ph\nhttps://partner.mysante.com/cesespeleta\nhttps://santebarley.com.ph/products/sante-barley-powder-30-sachets-with-stevia\nProduct listing identifies New Zealand organic barley grass powder and stevia.\nNutrition source: user-supplied package panel. The table uses only percentages printed as %DV.\nSupplied side panels show different FDA number markings across packs. Verify the current physical pack against the public registry before publication.",
+    "Health intro": "A balanced diet can include a variety of vegetables, fruits and other foods. This product is an optional way to include young barley grass in that routine.",
+    "Research summary": "A 2026 review found that young barley preparations vary in composition. Laboratory work and small, short human studies explored selected markers. This evidence does not establish a clinical benefit for the Santé formulation.",
+    "Related products": "Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ",
+    "Keywords": "Santé Barley Powder, Santé, Stevia",
+    "SEO title": "Santé Barley Powder | Santé Product Information",
+    "SEO description": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes."
+   },
+   {
+    "_row": 9,
+    "Product name": "Santé Barley Canister",
+    "Category": "barley",
+    "Tagline": "Measure and mix young barley grass at home",
+    "Short description": "A 200 g canister of powdered young barley grass, available with stevia or no added sweetener.",
+    "About this product": "Both 200 g labels list a 3 g serving and about 67 servings. Nutrition rows with a variant name apply to that variant only.",
+    "Full ingredients list": "With stevia: Organic Barley (Hordeum vulgare) Grass Leaf Powder with Stevia (Stevia rebaudiana).\n\nNo added sweetener: Organic Barley (Hordeum vulgare) Grass Leaf Powder.",
+    "Dietary labels": "Gluten-free (package declaration)",
+    "Serving size": "3 g",
+    "Servings per pack": 67,
+    "Recommended use": "Mix one heaping scoop or teaspoon (about 3 g) in about 250 mL of cold water. Stir and follow the directions on your canister.",
+    "Storage": "Store at temperatures not exceeding 30°C.",
+    "Precautions": "The package specifies adult use and excludes children and pregnant or breastfeeding women.\nIf you have a barley allergy, avoid use. If you need strict gluten avoidance, check the exact pack and ask the manufacturer about testing and cross-contact.\nIf you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Quality / manufacturing": "The supplied canister artwork displays IDCP Halal and BioGro Organic marks (5920). The printed FDA numbers and presentation details conflict with the public records reviewed. Confirm the current registration against physical packaging before publishing it.\nSources\nhttps://www.santebarley.com/ph\nhttps://partner.mysante.com/cesespeleta\nhttps://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000009038244\nhttps://verification.fda.gov.ph/food_products_2view.php?ACCOUNTCODE=4000011091996",
+    "Health intro": "A balanced diet can include a variety of vegetables, fruits and other foods. This product is an optional way to include young barley grass in that routine.",
+    "Research summary": "A 2026 review found that young barley preparations vary in composition. Laboratory work and small, short human studies explored selected markers. This evidence does not establish a clinical benefit for the Santé formulation.",
+    "Related products": "Santé Barley Powder, Santé Barley Capsules, Santé Barley Max NZ",
+    "Keywords": "Santé Barley Canister, Santé, 200 g",
+    "SEO title": "Santé Barley Canister | Santé Product Information",
+    "SEO description": "A 200 g canister of powdered young barley grass, available with stevia or no added sweetener."
+   },
+   {
+    "_row": 10,
+    "Product name": "Santé Barley Capsules",
+    "Category": "barley",
+    "Tagline": "Young barley grass in capsule form",
+    "Short description": "A capsule format containing young barley grass from New Zealand.",
+    "About this product": "The box contains 60 servings. One serving is one 500 mg capsule.",
+    "Full ingredients list": "Empty Vegetable Capsule (Shell), Organic Barley (Hordeum vulgare) Grass Powder",
+    "Dietary labels": "Gluten-free (package declaration)",
+    "Serving size": "1 capsule (500 mg)",
+    "Servings per pack": 60,
+    "Recommended use": "The box directs use once daily before meals or as recommended by a physician. One serving is one 500 mg capsule.",
+    "Precautions": "If you have a barley allergy, avoid use. If you need strict gluten avoidance, check the exact pack and ask the manufacturer about testing and cross-contact.\nIf you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Quality / manufacturing": "Sources\nhttps://partner.mysante.com/cesespeleta\nhttps://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000008524795\nhttps://ameuropharma.com/view.php?client_name=SANTE+INTERNATIONAL,+INC.\nNutrition source: user-supplied package panel. The table uses only percentages printed as %DV.\nBox identifies BioGro for the barley grass and displays an IDCP Halal mark. The matching FDA record is linked in Certifications.",
+    "Health intro": "A balanced diet can include a variety of vegetables, fruits and other foods. This product is an optional way to include young barley grass in that routine.",
+    "Research summary": "A 2026 review found that young barley preparations vary in composition. Laboratory work and small, short human studies explored selected markers. This evidence does not establish a clinical benefit for the Santé formulation.",
+    "Related products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Max NZ",
+    "Keywords": "Santé Barley Capsules, Santé, 500 mg",
+    "SEO title": "Santé Barley Capsules | Santé Product Information",
+    "SEO description": "A capsule format containing young barley grass from New Zealand."
+   },
+   {
+    "_row": 11,
+    "Product name": "Daily-C",
+    "Category": "essentials",
+    "Tagline": "Vitamin C in a 500 mg capsule",
+    "Short description": "Ascorbic acid as sodium ascorbate, in a 100-capsule pack.",
+    "About this product": "The manufacturer lists 500 mg vitamin C for the catalog strength. Check the carton for the active strength, excipients and directions. Daily-C Plus is a separate formulation.",
+    "Recommended use": "The carton directs one capsule daily or as prescribed by the physician. Refer to the package insert.",
+    "Storage": "Store at temperatures not exceeding 30°C. Protect from light.",
+    "Precautions": "Keep out of reach of children.\nAsk a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Am-Europharma Corporation as manufacturer.\nSources\nhttps://partner.mysante.com/cesespeleta\nhttps://ameuropharma.com/view.php?client_name=SANTE+INTERNATIONAL,+INC.\nManufacturer-listed registration DRHR-1072. Public sources differ on sodium ascorbate equivalent. Use the approved insert for the exact capsule.",
+    "Health intro": "Vitamin C contributes to normal immune function and collagen formation. These are established nutrient functions. See the Research tab for the NIH reference.",
+    "Research summary": "NIH nutrition guidance describes vitamin C’s physiological roles. Supplement doses should reflect individual needs.",
+    "Related products": "Calcium-Cee",
+    "Keywords": "Daily-C, Santé, 500 mg",
+    "SEO title": "Daily-C | Santé Product Information",
+    "SEO description": "Ascorbic acid as sodium ascorbate, in a 100-capsule pack."
+   },
+   {
+    "_row": 12,
+    "Product name": "Santé FibrEnergy",
+    "Category": "drinks",
+    "Tagline": "Portioned powdered drink in a 10-sachet pack",
+    "Short description": "A specialty drink in individual sachets.",
+    "About this product": "The supplied 10-sachet box lists a 21 g serving with 2 g of dietary fiber and 5 g of sugars. It includes oats, chia, barley and milk ingredients.",
+    "Full ingredients list": "Sugar, Non-Dairy Creamer (Glucose Syrup, Palm Oil [Hydrogenated Palm Oil], Milk Proteins, Dipotassium Phosphate as Stabilizer, Mono and Diglycerides Fatty Acid as Emulsifier and Anti-caking Agent), Instant Oats, Instant Malt Extract Cereals, Full Cream Milk Powder, Chia Seeds (Salvia hispanica), Santé Barley Organic Barley Grass Powder (Hordeum vulgare), Carboxymethylcellulose as Emulsifier, Nature Identical Vanilla Flavor, Iodized Salt",
+    "Serving size": "1 sachet (21 g)",
+    "Servings per pack": 10,
+    "Recommended use": "Mix one sachet in about 150 mL of hot water. Stir and wait about three minutes for the chia seeds to swell.",
+    "Storage": "Store in a cool, dry place away from direct sunlight. Do not store above 30°C.",
+    "Precautions": "Contains milk ingredients. The package says it may contain cereals containing gluten. The package advises against use during pregnancy or breastfeeding and against overconsumption by children.\nThe launch formulation lists milk and cereal ingredients. Check the current allergen statement before use if you avoid milk or gluten.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Integrated Manufacturing Services Providers, Inc. as manufacturer.\nSources\nhttps://journalnews.com.ph/sante-fibrenergy-improving-your-health-reinventing-your-energy-drink/\nHistorical launch formulation and packaging. Confirm against the current Philippine pack.",
+    "Health intro": "The supplied panel declares 2 g dietary fiber per 21 g sachet. Evidence from fiber studies depends on fiber type and dose.",
+    "Research summary": "Fiber trials use specific types and doses. They do not establish a digestive benefit for this product.",
+    "Related products": "Fit N' Trim, Barliccino Coffee",
+    "Keywords": "Santé FibrEnergy, Santé, Powdered drink mix",
+    "SEO title": "Santé FibrEnergy | Santé Product Information",
+    "SEO description": "A specialty drink in individual sachets."
+   },
+   {
+    "_row": 13,
+    "Product name": "Barliccino Coffee",
+    "Category": "drinks",
+    "Tagline": "Cappuccino coffee mix with barley and stevia",
+    "Short description": "A cappuccino-style coffee mix with Santé barley and stevia.",
+    "About this product": "The supplied 10-sachet box lists 12 g per serving. It contains barley, milk and milk products.",
+    "Full ingredients list": "Non-Dairy Creamer (Glucose Syrup Solids, Hydrogenated Vegetable Fat, Stabilisers [Dipotassium Phosphate (E340i), Sodium Tripolyphosphate (E451i)], Milk Protein, Emulsifiers [Mono- and Diglycerides of Fatty Acids (E471), Sodium Stearoyl Lactylate (E481)], Anti-caking Agent [Silicon Dioxide (E551)] and Colour [Riboflavin (E101i)]), Coffee Powder, Foamer (Glucose Syrup, Hydrogenated Coconut Oil, Milk Powder, Stabiliser [Dipotassium Phosphate (E340i)], Emulsifier [Sodium Stearoyl Lactylate (E481)] and Artificial Flavour), Organic Barley Grass (Hordeum vulgare) Powder, Nature-Identical Cappuccino Flavour, Cocoa Powder, Carboxymethylcellulose, Stevia Leaf Extract Powder, Iodized Salt, Tricalcium Phosphate",
+    "Serving size": "1 sachet (12 g)",
+    "Servings per pack": 10,
+    "Recommended use": "Empty one sachet into a cup and add about 150 mL of hot water. Stir well.",
+    "Storage": "Store in a cool, dry place away from direct sunlight.",
+    "Precautions": "Contains barley, milk and milk products. The package specifies adult use and excludes children and pregnant or breastfeeding women.\nConsider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Silver Star Resources Co., Inc. as manufacturer.\nSources\nhttps://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000008944890",
+    "Health intro": "Check the exact pack for sugars, allergens and caffeine when choosing a coffee mix.",
+    "Research summary": "Caffeine safety information is general guidance. It provides no product-specific results or caffeine measurement.",
+    "Related products": "Fusion Coffee, Boost Coffee",
+    "Keywords": "Barliccino Coffee, Santé, Cappuccino coffee mix",
+    "SEO title": "Barliccino Coffee | Santé Product Information",
+    "SEO description": "A cappuccino-style coffee mix with Santé barley and stevia."
+   },
+   {
+    "_row": 14,
+    "Product name": "Calcium-Cee",
+    "Category": "essentials",
+    "Tagline": "Vitamin C as calcium ascorbate",
+    "Short description": "A 500 mg ascorbic acid capsule supplied as calcium ascorbate.",
+    "About this product": "The manufacturer lists 500 mg ascorbic acid and identifies calcium ascorbate as the source. The pack contains 100 capsules.",
+    "Recommended use": "The carton directs one capsule daily or as prescribed by the physician. Refer to the package insert.",
+    "Storage": "Store at temperatures not exceeding 30°C. Protect from light.",
+    "Precautions": "Keep out of reach of children.\nAsk a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products. Ask a pharmacist before combining with other mineral or vitamin products.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Am-Europharma Corporation as manufacturer.\nSources\nhttps://ameuropharma.com/view.php?client_name=SANTE+INTERNATIONAL,+INC.\nManufacturer-listed registration DRHR-1103.",
+    "Health intro": "Vitamin C contributes to normal immune function and collagen formation. These are established nutrient functions. See the Research tab for the NIH reference.",
+    "Research summary": "Vitamin C physiology is established. The vitamin C strength does not indicate the elemental calcium amount.",
+    "Related products": "Daily-C",
+    "Keywords": "Calcium-Cee, Santé, 500 mg",
+    "SEO title": "Calcium-Cee | Santé Product Information",
+    "SEO description": "A 500 mg ascorbic acid capsule supplied as calcium ascorbate."
+   },
+   {
+    "_row": 15,
+    "Product name": "Santé Barley Max NZ",
+    "Category": "barley",
+    "Tagline": "Young barley grass in 100 g packs",
+    "Short description": "A powdered barley product with with-stevia and no-added-sweetener options in the catalog.",
+    "About this product": "Both 100 g packages list a 3 g serving, about 33 servings, and variant-specific ingredients. Package artwork differs on some nutrient and barcode details. Check the matching physical canister for those values.",
+    "Full ingredients list": "With stevia: Organic Barley (Hordeum vulgare) Grass Leaf Powder with Stevia (Stevia rebaudiana).\n\nNo added sweetener: Organic Barley (Hordeum vulgare) Grass Leaf Powder.",
+    "Dietary labels": "Gluten-free (package declaration)",
+    "Serving size": "3 g",
+    "Servings per pack": 33,
+    "Recommended use": "Mix one heaping scoop or teaspoon (about 3 g) in about 250 mL of cold water. Stir well and consume immediately.",
+    "Storage": "Store at temperatures not exceeding 30°C.",
+    "Precautions": "The package specifies adult use and excludes children and pregnant or breastfeeding women.\nIf you have a barley allergy, avoid use. If you need strict gluten avoidance, check the exact pack and ask the manufacturer about testing and cross-contact.\nIf you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Quality / manufacturing": "Sources\nhttps://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000009241804\nThe FDA record describes a with-stevia sachet and box presentation. Check the 100 g pack for its own registration.\n100 g pack artwork lists variant-specific FDA numbers. Verify these against the physical labels and registry before publication.",
+    "Health intro": "A balanced diet can include a variety of vegetables, fruits and other foods. This product is an optional way to include young barley grass in that routine.",
+    "Research summary": "A 2026 review found that young barley preparations vary in composition. Laboratory work and small, short human studies explored selected markers. This evidence does not establish a clinical benefit for the Santé formulation.",
+    "Related products": "Santé Barley Canister, Santé Barley Powder, Santé Barley Capsules",
+    "Keywords": "Santé Barley Max NZ, Santé, 100 g",
+    "SEO title": "Santé Barley Max NZ | Santé Product Information",
+    "SEO description": "A powdered barley product with with-stevia and no-added-sweetener options in the catalog."
+   },
+   {
+    "_row": 16,
+    "Product name": "Moments Sanitary Napkin",
+    "Category": "essentials",
+    "Tagline": "Day pads for menstrual care",
+    "Short description": "A pack of 10 external sanitary pads for menstrual flow.",
+    "About this product": "The day pack contains 10 pads with wings. The supplied artwork specifies a length of 24.5 cm.",
+    "Recommended use": "Unwrap an individual pad, remove the release paper, attach the pad to underwear and fold the wings around the sides. Change regularly and dispose of in a bin.",
+    "Precautions": "Discontinue use if irritation develops. Keep the plastic bag away from infants and children.\nFor external, single use. Change regularly. If irritation persists, stop using the product and seek advice.",
+    "Quality / manufacturing": "Source: supplied package artwork.\nSources\nhttps://www.santebarley.com/ph",
+    "Health intro": "Good menstrual hygiene includes regular pad changes and handwashing.",
+    "Research summary": "CDC guidance addresses disposable pads generally. It does not establish comparative performance for these pads.",
+    "Related products": "Moments Anion Night Pads",
+    "Keywords": "Moments Sanitary Napkin, Santé, Day pad",
+    "SEO title": "Moments Sanitary Napkin | Santé Product Information",
+    "SEO description": "A pack of 10 external sanitary pads for menstrual flow."
+   },
+   {
+    "_row": 17,
+    "Product name": "Natureal Toothpaste",
+    "Category": "essentials",
+    "Tagline": "Fresh mint toothpaste in a 100 mL tube",
+    "Short description": "A toothpaste for routine brushing. The product listing describes barley grass, aloe vera, tea tree oil and chamomile.",
+    "About this product": "The carton lists barley grass, aloe vera, tea tree oil and chamomile, and its ingredient panel lists no fluoride compound.",
+    "Full ingredients list": "Sorbitol, Water, Hydrated Silica, Coco Fatty Alcohol Sulfate, Flavor, Xanthan Gum, Stevia (leaves of Stevia rebaudiana), Organic Barley (Hordeum vulgare L.) Grass Leaf Powder, Menthol, Monoammonium Glycyrrhizinate, Tea Tree Oil (leaves of Melaleuca alternifolia), Chamomile Extract (flowers of Matricaria chamomilla), Aloe Vera Extract (leaves of Aloe vera), C.I. 77891",
+    "Recommended use": "Brush thoroughly, preferably after meals or at least twice daily, or as directed by your dentist. Spit out after brushing.",
+    "Precautions": "Do not swallow. Discontinue if irritation develops. Ask a dentist about cavity prevention if you use fluoride-free toothpaste.",
+    "Quality / manufacturing": "Source: supplied package artwork. Package lists Exal Industries Corporation as manufacturer.\nSources\nhttps://partner.mysante.com/cesespeleta\nhttps://santebarley.com.ph/products/sante-natureal-toothpaste-100ml-fresh-mint-with-barley-aloe-vera",
+    "Health intro": "Brushing is part of routine oral hygiene. Cavity-prevention evidence depends in part on fluoride content.",
+    "Research summary": "Cochrane reviewed fluoride toothpastes. It does not establish a cavity-prevention benefit for this fluoride-free formula.",
+    "Keywords": "Natureal Toothpaste, Santé, 100 mL",
+    "SEO title": "Natureal Toothpaste | Santé Product Information",
+    "SEO description": "A toothpaste for routine brushing. The product listing describes barley grass, aloe vera, tea tree oil and chamomile."
+   },
+   {
+    "_row": 18,
+    "Product name": "Moments Anion Night Pads",
+    "Category": "essentials",
+    "Tagline": "Night pads for menstrual care",
+    "Short description": "A pack of five external sanitary pads designed for nighttime use.",
+    "About this product": "The night pack contains five pads with wings. The supplied artwork specifies a length of 32 cm.",
+    "Recommended use": "Unwrap an individual pad, remove the release paper, attach the pad to underwear and fold the wings around the sides. Change as needed and dispose of in a bin.",
+    "Precautions": "Discontinue use if irritation develops. Keep the plastic bag away from infants and children.\nFor external, single use. Change regularly. If irritation persists, stop using the product and seek advice.",
+    "Quality / manufacturing": "Source: supplied package artwork.\nSources\nhttps://www.santebarley.com/ph",
+    "Health intro": "Night pads are a menstrual hygiene option. Follow the pack and change regularly.",
+    "Research summary": "CDC guidance applies to disposable pads generally. The Anion product name does not establish a health effect.",
+    "Related products": "Moments Sanitary Napkin",
+    "Keywords": "Moments Anion Night Pads, Santé, Night pad",
+    "SEO title": "Moments Anion Night Pads | Santé Product Information",
+    "SEO description": "A pack of five external sanitary pads designed for nighttime use."
+   }
+  ],
+  "Variants": [
+   {
+    "_row": 4,
+    "SKU": "SPHB01001",
+    "Catalog name": "Fusion Coffee",
+    "Product": "Fusion Coffee",
+    "Variant label": "15 g × 10 sachets",
+    "Packaging": "Box",
+    "Sachets": 10,
+    "Servings": 10
+   },
+   {
+    "_row": 5,
+    "SKU": "SPHB01002",
+    "Catalog name": "Boost Coffee",
+    "Product": "Boost Coffee",
+    "Variant label": "15 g × 10 sachets",
+    "Packaging": "Box",
+    "Sachets": 10,
+    "Servings": 10
+   },
+   {
+    "_row": 6,
+    "SKU": "SPHB03001",
+    "Catalog name": "Fit N' Trim",
+    "Product": "Fit N' Trim",
+    "Variant label": "7 g × 10 sachets",
+    "Packaging": "Box",
+    "Sachets": 10,
+    "Servings": 10
+   },
+   {
+    "_row": 7,
+    "SKU": "SPHK06001",
+    "Catalog name": "Santé Beauty Collagen + Barley",
+    "Product": "Santé Beauty Collagen + Barley",
+    "Variant label": "10 g × 7 sachets",
+    "Packaging": "Box",
+    "Sachets": 7,
+    "Servings": 7
+   },
+   {
+    "_row": 8,
+    "SKU": "SPHN01001",
+    "Catalog name": "Santé Barley Powder (10 sachets) with Stevia",
+    "Product": "Santé Barley Powder",
+    "Variant label": "10 sachets, With Stevia",
+    "Packaging": "Box",
+    "Sachets": 10,
+    "Servings": 10
+   },
+   {
+    "_row": 9,
+    "SKU": "SPHN01003",
+    "Catalog name": "Santé Barley Powder (30 sachets) with Stevia",
+    "Product": "Santé Barley Powder",
+    "Variant label": "30 sachets, With Stevia",
+    "Packaging": "Box",
+    "Sachets": 30,
+    "Servings": 30
+   },
+   {
+    "_row": 10,
+    "SKU": "SPHN01005",
+    "Catalog name": "Santé Barley Canister (200g) with Stevia",
+    "Product": "Santé Barley Canister",
+    "Variant label": "200 g, With Stevia",
+    "Packaging": "Canister",
+    "Servings": 67
+   },
+   {
+    "_row": 11,
+    "SKU": "SPHN01006",
+    "Catalog name": "Santé Barley Canister (200g) No Added Sweetener",
+    "Product": "Santé Barley Canister",
+    "Variant label": "200 g, No Added Sweetener",
+    "Packaging": "Canister",
+    "Servings": 67
+   },
+   {
+    "_row": 12,
+    "SKU": "SPHN02001",
+    "Catalog name": "Santé Barley Capsules",
+    "Product": "Santé Barley Capsules",
+    "Variant label": "500 mg × 60 capsules",
+    "Packaging": "Box with blister packs",
+    "Servings": 60
+   },
+   {
+    "_row": 13,
+    "SKU": "SPHN03003",
+    "Catalog name": "Daily-C (500mg x 100 capsules)",
+    "Product": "Daily-C",
+    "Variant label": "500 mg × 100 capsules",
+    "Packaging": "Box with blister packs"
+   },
+   {
+    "_row": 14,
+    "SKU": "SPHO01001",
+    "Catalog name": "Santé FibrEnergy (10 Sachet)",
+    "Product": "Santé FibrEnergy",
+    "Variant label": "21 g × 10 sachets",
+    "Packaging": "Box",
+    "Sachets": 10,
+    "Servings": 10
+   },
+   {
+    "_row": 15,
+    "SKU": "SPHO02001",
+    "Catalog name": "Barliccino Coffee (10 Sachet)",
+    "Product": "Barliccino Coffee",
+    "Variant label": "12 g × 10 sachets",
+    "Packaging": "Box",
+    "Sachets": 10,
+    "Servings": 10
+   },
+   {
+    "_row": 16,
+    "SKU": "SPHO03001",
+    "Catalog name": "Calcium-Cee (500mg x 100 capsules)",
+    "Product": "Calcium-Cee",
+    "Variant label": "500 mg × 100 capsules"
+   },
+   {
+    "_row": 17,
+    "SKU": "SPHO04001",
+    "Catalog name": "Santé Barley Max NZ (100g) with Stevia",
+    "Product": "Santé Barley Max NZ",
+    "Variant label": "100 g, With Stevia",
+    "Servings": 33
+   },
+   {
+    "_row": 18,
+    "SKU": "SPHO04003",
+    "Catalog name": "Santé Barley Max NZ (100g) No Added Sweetener",
+    "Product": "Santé Barley Max NZ",
+    "Variant label": "100 g, No Added Sweetener",
+    "Servings": 33
+   },
+   {
+    "_row": 19,
+    "SKU": "SPHP01001",
+    "Catalog name": "Moments Sanitary Napkin (10 pads)",
+    "Product": "Moments Sanitary Napkin",
+    "Variant label": "10 pads",
+    "Packaging": "Pack"
+   },
+   {
+    "_row": 20,
+    "SKU": "SPHP03001",
+    "Catalog name": "Natureal Toothpaste 100ml",
+    "Product": "Natureal Toothpaste",
+    "Variant label": "Fresh Mint, 100 mL",
+    "Packaging": "Tube"
+   },
+   {
+    "_row": 21,
+    "SKU": "SPHPO1002",
+    "Catalog name": "Moments Anion Night Pads (5 pads)",
+    "Product": "Moments Anion Night Pads",
+    "Variant label": "5 pads, Night",
+    "Packaging": "Pack"
+   }
+  ],
+  "Highlights": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Highlight text": "Coffee with young barley grass",
+    "Icon": "info"
+   },
+   {
+    "_row": 5,
+    "Product": "Fusion Coffee",
+    "Highlight text": "10 × 15 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 6,
+    "Product": "Boost Coffee",
+    "Highlight text": "Robusta coffee with barley and tongkat ali",
+    "Icon": "info"
+   },
+   {
+    "_row": 7,
+    "Product": "Boost Coffee",
+    "Highlight text": "10 × 15 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 8,
+    "Product": "Fit N' Trim",
+    "Highlight text": "Green tea and lemon-flavored drink mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 9,
+    "Product": "Fit N' Trim",
+    "Highlight text": "10 × 7 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Highlight text": "Collagen and barley in a drink mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Highlight text": "7 × 10 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Powder",
+    "Highlight text": "Young barley grass in pre-portioned sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Powder",
+    "Highlight text": "10 or 30 × 3 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Canister",
+    "Highlight text": "Measure and mix young barley grass at home",
+    "Icon": "info"
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Canister",
+    "Highlight text": "With stevia or no added sweetener",
+    "Icon": "info"
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Capsules",
+    "Highlight text": "Young barley grass in capsule form",
+    "Icon": "info"
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Capsules",
+    "Highlight text": "60 capsules",
+    "Icon": "info"
+   },
+   {
+    "_row": 18,
+    "Product": "Daily-C",
+    "Highlight text": "Vitamin C in a 500 mg capsule",
+    "Icon": "info"
+   },
+   {
+    "_row": 19,
+    "Product": "Daily-C",
+    "Highlight text": "100 capsules",
+    "Icon": "info"
+   },
+   {
+    "_row": 20,
+    "Product": "Santé FibrEnergy",
+    "Highlight text": "Portioned powdered drink in a 10-sachet pack",
+    "Icon": "info"
+   },
+   {
+    "_row": 21,
+    "Product": "Santé FibrEnergy",
+    "Highlight text": "10 × 21 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 22,
+    "Product": "Barliccino Coffee",
+    "Highlight text": "Cappuccino coffee mix with barley and stevia",
+    "Icon": "info"
+   },
+   {
+    "_row": 23,
+    "Product": "Barliccino Coffee",
+    "Highlight text": "10 × 12 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 24,
+    "Product": "Calcium-Cee",
+    "Highlight text": "Vitamin C as calcium ascorbate",
+    "Icon": "info"
+   },
+   {
+    "_row": 25,
+    "Product": "Calcium-Cee",
+    "Highlight text": "100 capsules",
+    "Icon": "info"
+   },
+   {
+    "_row": 26,
+    "Product": "Santé Barley Max NZ",
+    "Highlight text": "Young barley grass in 100 g packs",
+    "Icon": "info"
+   },
+   {
+    "_row": 27,
+    "Product": "Santé Barley Max NZ",
+    "Highlight text": "With stevia or no added sweetener",
+    "Icon": "info"
+   },
+   {
+    "_row": 28,
+    "Product": "Moments Sanitary Napkin",
+    "Highlight text": "Day pads for menstrual care",
+    "Icon": "info"
+   },
+   {
+    "_row": 29,
+    "Product": "Moments Sanitary Napkin",
+    "Highlight text": "10 pads",
+    "Icon": "info"
+   },
+   {
+    "_row": 30,
+    "Product": "Natureal Toothpaste",
+    "Highlight text": "Fresh mint toothpaste in a 100 mL tube",
+    "Icon": "info"
+   },
+   {
+    "_row": 31,
+    "Product": "Natureal Toothpaste",
+    "Highlight text": "Fresh mint toothpaste",
+    "Icon": "info"
+   },
+   {
+    "_row": 32,
+    "Product": "Moments Anion Night Pads",
+    "Highlight text": "Night pads for menstrual care",
+    "Icon": "info"
+   },
+   {
+    "_row": 33,
+    "Product": "Moments Anion Night Pads",
+    "Highlight text": "5 pads",
+    "Icon": "info"
+   }
+  ],
+  "Benefits": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Benefit title": "Portioned coffee mix",
+    "Benefit text": "Individual sachets make it easy to prepare one cup according to the label.",
+    "Icon": "info"
+   },
+   {
+    "_row": 5,
+    "Product": "Boost Coffee",
+    "Benefit title": "Portioned coffee mix",
+    "Benefit text": "Each sachet contains a measured portion of mix.",
+    "Icon": "info"
+   },
+   {
+    "_row": 6,
+    "Product": "Fit N' Trim",
+    "Benefit title": "Portioned drink mix",
+    "Benefit text": "Individual sachets make it simple to prepare the labeled portion.",
+    "Icon": "info"
+   },
+   {
+    "_row": 7,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Benefit title": "Portioned drink mix",
+    "Benefit text": "Each sachet contains a measured portion of the collagen and barley drink mix.",
+    "Icon": "info"
+   },
+   {
+    "_row": 8,
+    "Product": "Santé Barley Powder",
+    "Benefit title": "Pre-portioned preparation",
+    "Benefit text": "Each 3 g sachet provides a measured portion for mixing.",
+    "Icon": "info"
+   },
+   {
+    "_row": 9,
+    "Product": "Santé Barley Canister",
+    "Benefit title": "Choice of sweetener",
+    "Benefit text": "Choose the with-stevia or no-added-sweetener canister based on your preference.",
+    "Icon": "info"
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Barley Capsules",
+    "Benefit title": "Capsule format",
+    "Benefit text": "The capsule format requires no drink preparation. Follow the pack for directions.",
+    "Icon": "info"
+   },
+   {
+    "_row": 11,
+    "Product": "Daily-C",
+    "Benefit title": "Normal vitamin C functions",
+    "Benefit text": "Vitamin C contributes to normal immune function and collagen formation.",
+    "Icon": "info"
+   },
+   {
+    "_row": 12,
+    "Product": "Santé FibrEnergy",
+    "Benefit title": "Individual sachets",
+    "Benefit text": "The box contains 10 individually portioned sachets.",
+    "Icon": "info"
+   },
+   {
+    "_row": 13,
+    "Product": "Barliccino Coffee",
+    "Benefit title": "Cappuccino-style preparation",
+    "Benefit text": "The mix combines cappuccino coffee, barley and stevia.",
+    "Icon": "info"
+   },
+   {
+    "_row": 14,
+    "Product": "Calcium-Cee",
+    "Benefit title": "Normal vitamin C functions",
+    "Benefit text": "Vitamin C contributes to normal immune function and collagen formation.",
+    "Icon": "info"
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Max NZ",
+    "Benefit title": "Choice of sweetener",
+    "Benefit text": "The catalog lists with-stevia and no-added-sweetener versions.",
+    "Icon": "info"
+   },
+   {
+    "_row": 16,
+    "Product": "Moments Sanitary Napkin",
+    "Benefit title": "External menstrual protection",
+    "Benefit text": "The day pad absorbs menstrual flow when worn in underwear.",
+    "Icon": "info"
+   },
+   {
+    "_row": 17,
+    "Product": "Natureal Toothpaste",
+    "Benefit title": "Routine brushing",
+    "Benefit text": "The toothpaste is intended for routine cleaning as part of oral hygiene.",
+    "Icon": "info"
+   },
+   {
+    "_row": 18,
+    "Product": "Moments Anion Night Pads",
+    "Benefit title": "Nighttime menstrual protection",
+    "Benefit text": "The night pad absorbs menstrual flow when worn in underwear.",
+    "Icon": "info"
+   }
+  ],
+  "Quick Facts": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Label": "Form",
+    "Value": "Coffee drink mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 5,
+    "Product": "Fusion Coffee",
+    "Label": "Pack",
+    "Value": "10 × 15 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 6,
+    "Product": "Boost Coffee",
+    "Label": "Form",
+    "Value": "Robusta coffee mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 7,
+    "Product": "Boost Coffee",
+    "Label": "Pack",
+    "Value": "10 × 15 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 8,
+    "Product": "Fit N' Trim",
+    "Label": "Flavor",
+    "Value": "Green tea and lemon",
+    "Icon": "info"
+   },
+   {
+    "_row": 9,
+    "Product": "Fit N' Trim",
+    "Label": "Pack",
+    "Value": "10 × 7 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Label": "Form",
+    "Value": "Collagen and barley drink mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Label": "Pack",
+    "Value": "7 × 10 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Powder",
+    "Label": "Sweetener",
+    "Value": "Stevia",
+    "Icon": "info"
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Powder",
+    "Label": "Pack options",
+    "Value": "10 or 30 × 3 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Canister",
+    "Label": "Net weight",
+    "Value": "200 g (about 67 servings per canister)",
+    "Icon": "info"
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Canister",
+    "Label": "Variant options",
+    "Value": "With stevia or no added sweetener",
+    "Icon": "info"
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Capsules",
+    "Label": "Capsule strength",
+    "Value": "500 mg",
+    "Icon": "info"
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Capsules",
+    "Label": "Pack",
+    "Value": "60 capsules (60 servings)",
+    "Icon": "info"
+   },
+   {
+    "_row": 18,
+    "Product": "Daily-C",
+    "Label": "Vitamin C per capsule",
+    "Value": "500 mg",
+    "Icon": "info"
+   },
+   {
+    "_row": 19,
+    "Product": "Daily-C",
+    "Label": "Pack",
+    "Value": "100 capsules",
+    "Icon": "info"
+   },
+   {
+    "_row": 20,
+    "Product": "Santé FibrEnergy",
+    "Label": "Form",
+    "Value": "Powdered drink mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 21,
+    "Product": "Santé FibrEnergy",
+    "Label": "Pack",
+    "Value": "10 × 21 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 22,
+    "Product": "Barliccino Coffee",
+    "Label": "Style",
+    "Value": "Cappuccino coffee mix",
+    "Icon": "info"
+   },
+   {
+    "_row": 23,
+    "Product": "Barliccino Coffee",
+    "Label": "Pack",
+    "Value": "10 × 12 g sachets",
+    "Icon": "info"
+   },
+   {
+    "_row": 24,
+    "Product": "Calcium-Cee",
+    "Label": "Vitamin C per capsule",
+    "Value": "500 mg",
+    "Icon": "info"
+   },
+   {
+    "_row": 25,
+    "Product": "Calcium-Cee",
+    "Label": "Pack",
+    "Value": "100 capsules",
+    "Icon": "info"
+   },
+   {
+    "_row": 26,
+    "Product": "Santé Barley Max NZ",
+    "Label": "Net weight",
+    "Value": "100 g",
+    "Icon": "info"
+   },
+   {
+    "_row": 27,
+    "Product": "Santé Barley Max NZ",
+    "Label": "Variant options",
+    "Value": "With stevia or no added sweetener",
+    "Icon": "info"
+   },
+   {
+    "_row": 28,
+    "Product": "Moments Sanitary Napkin",
+    "Label": "Pad length",
+    "Value": "24.5 cm (day pad with wings)",
+    "Icon": "info"
+   },
+   {
+    "_row": 29,
+    "Product": "Moments Sanitary Napkin",
+    "Label": "Pack",
+    "Value": "10 pads",
+    "Icon": "info"
+   },
+   {
+    "_row": 30,
+    "Product": "Natureal Toothpaste",
+    "Label": "Net volume",
+    "Value": "100 mL",
+    "Icon": "info"
+   },
+   {
+    "_row": 31,
+    "Product": "Natureal Toothpaste",
+    "Label": "Form",
+    "Value": "Fresh mint toothpaste",
+    "Icon": "info"
+   },
+   {
+    "_row": 32,
+    "Product": "Moments Anion Night Pads",
+    "Label": "Pad length",
+    "Value": "32 cm (night pad with wings)",
+    "Icon": "info"
+   },
+   {
+    "_row": 33,
+    "Product": "Moments Anion Night Pads",
+    "Label": "Pack",
+    "Value": "5 pads",
+    "Icon": "info"
+   }
+  ],
+  "Nutrition": [
+   {
+    "_row": 4,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Calories",
+    "Amount": 0,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 5,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Calories from Fat",
+    "Amount": 0,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 6,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Total Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 7,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Saturated Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 8,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Trans Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 9,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Cholesterol",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Sodium",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Sugars",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Protein",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Vitamin B1",
+    "Amount": 17,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Niacin",
+    "Amount": 180,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Iron",
+    "Amount": 150,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 18,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Zinc",
+    "Amount": 12,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 19,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Magnesium",
+    "Amount": 520,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 20,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Calcium",
+    "Amount": 2.1,
+    "Unit": "mg"
+   },
+   {
+    "_row": 21,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Chlorophyll",
+    "Amount": 4.92,
+    "Unit": "mg"
+   },
+   {
+    "_row": 22,
+    "Product": "Santé Barley Capsules",
+    "Nutrient": "Carotenoids",
+    "Amount": 0.35,
+    "Unit": "mg"
+   },
+   {
+    "_row": 23,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Calories",
+    "Amount": 11,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 24,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Calories from Fat",
+    "Amount": 0,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 25,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Total Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 26,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Saturated Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 27,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Trans Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 28,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Cholesterol",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 29,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Sodium",
+    "Amount": 2,
+    "Unit": "mg"
+   },
+   {
+    "_row": 30,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 2,
+    "Unit": "g"
+   },
+   {
+    "_row": 31,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 32,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Sugars",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 33,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Protein",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 34,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Potassium (with stevia)",
+    "Amount": 83,
+    "Unit": "mg"
+   },
+   {
+    "_row": 35,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Potassium (no added sweetener)",
+    "Amount": 86,
+    "Unit": "mg"
+   },
+   {
+    "_row": 36,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Iron",
+    "Amount": 0.2,
+    "Unit": "mg"
+   },
+   {
+    "_row": 37,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Vitamin A (with stevia)",
+    "Amount": 21,
+    "Unit": "mcg RE"
+   },
+   {
+    "_row": 38,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Vitamin A (no added sweetener)",
+    "Amount": 16,
+    "Unit": "mcg RE"
+   },
+   {
+    "_row": 39,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Vitamin C (with stevia)",
+    "Amount": 1,
+    "Unit": "mg"
+   },
+   {
+    "_row": 40,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Vitamin C (no added sweetener)",
+    "Amount": 2,
+    "Unit": "mg"
+   },
+   {
+    "_row": 41,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Vitamin B3",
+    "Amount": 0.1,
+    "Unit": "mg"
+   },
+   {
+    "_row": 42,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Vitamin B9",
+    "Amount": 0.3,
+    "Unit": "mcg DFE"
+   },
+   {
+    "_row": 43,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Magnesium",
+    "Amount": 3,
+    "Unit": "mg"
+   },
+   {
+    "_row": 44,
+    "Product": "Santé Barley Canister",
+    "Nutrient": "Zinc",
+    "Amount": 0.1,
+    "Unit": "mg"
+   },
+   {
+    "_row": 45,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Calories",
+    "Amount": 10,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 46,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Calories from Fat",
+    "Amount": 0,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 47,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Total Fat",
+    "Amount": 0,
+    "Unit": "g",
+    "% Daily Value": 0
+   },
+   {
+    "_row": 48,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Saturated Fat",
+    "Amount": 0,
+    "Unit": "g",
+    "% Daily Value": 0
+   },
+   {
+    "_row": 49,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Trans Fat",
+    "Amount": 0,
+    "Unit": "g",
+    "% Daily Value": 0
+   },
+   {
+    "_row": 50,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Cholesterol",
+    "Amount": 0,
+    "Unit": "mg",
+    "% Daily Value": 0
+   },
+   {
+    "_row": 51,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Sodium",
+    "Amount": 5,
+    "Unit": "mg",
+    "% Daily Value": 0
+   },
+   {
+    "_row": 52,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 2,
+    "Unit": "g",
+    "% Daily Value": 1
+   },
+   {
+    "_row": 53,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 1,
+    "Unit": "g",
+    "% Daily Value": 4
+   },
+   {
+    "_row": 54,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Sugars",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 55,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Protein (label: less than 1 g)",
+    "Unit": "g"
+   },
+   {
+    "_row": 56,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Vitamin B1",
+    "Amount": 50,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 57,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Vitamin B2",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 58,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Vitamin B3",
+    "Amount": 30,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 59,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Vitamin B6",
+    "Amount": 3,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 60,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Vitamin B9",
+    "Amount": 0,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 61,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Vitamin C",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 62,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Calcium",
+    "Amount": 14,
+    "Unit": "mg"
+   },
+   {
+    "_row": 63,
+    "Product": "Santé Barley Powder",
+    "Nutrient": "Iron",
+    "Amount": 530,
+    "Unit": "mcg"
+   },
+   {
+    "_row": 64,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Calories",
+    "Amount": 64,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 65,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Total Fat",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 66,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Saturated Fat",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 67,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Sodium",
+    "Amount": 17,
+    "Unit": "mg"
+   },
+   {
+    "_row": 68,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 12,
+    "Unit": "g"
+   },
+   {
+    "_row": 69,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 70,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Sugars",
+    "Amount": 8,
+    "Unit": "g"
+   },
+   {
+    "_row": 71,
+    "Product": "Fusion Coffee",
+    "Nutrient": "Protein",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 72,
+    "Product": "Boost Coffee",
+    "Nutrient": "Calories",
+    "Amount": 67,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 73,
+    "Product": "Boost Coffee",
+    "Nutrient": "Total Fat",
+    "Amount": 2,
+    "Unit": "g"
+   },
+   {
+    "_row": 74,
+    "Product": "Boost Coffee",
+    "Nutrient": "Saturated Fat",
+    "Amount": 2,
+    "Unit": "g"
+   },
+   {
+    "_row": 75,
+    "Product": "Boost Coffee",
+    "Nutrient": "Sodium",
+    "Amount": 125,
+    "Unit": "mg"
+   },
+   {
+    "_row": 76,
+    "Product": "Boost Coffee",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 11,
+    "Unit": "g"
+   },
+   {
+    "_row": 77,
+    "Product": "Boost Coffee",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 78,
+    "Product": "Boost Coffee",
+    "Nutrient": "Sugars",
+    "Amount": 5,
+    "Unit": "g"
+   },
+   {
+    "_row": 79,
+    "Product": "Boost Coffee",
+    "Nutrient": "Protein (label: less than 2 g)",
+    "Unit": "g"
+   },
+   {
+    "_row": 80,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Calories",
+    "Amount": 27,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 81,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Total Fat (label: less than 1 g)",
+    "Unit": "g"
+   },
+   {
+    "_row": 82,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Sodium",
+    "Amount": 4,
+    "Unit": "mg"
+   },
+   {
+    "_row": 83,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 6,
+    "Unit": "g"
+   },
+   {
+    "_row": 84,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 2,
+    "Unit": "g"
+   },
+   {
+    "_row": 85,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Sugars",
+    "Amount": 4,
+    "Unit": "g"
+   },
+   {
+    "_row": 86,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Protein (label: less than 1 g)",
+    "Unit": "g"
+   },
+   {
+    "_row": 87,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Vitamin C",
+    "Amount": 75,
+    "Unit": "mg"
+   },
+   {
+    "_row": 88,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Calories",
+    "Amount": 38,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 89,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Total Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 90,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Saturated Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 91,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Sodium",
+    "Amount": 9,
+    "Unit": "mg"
+   },
+   {
+    "_row": 92,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 7,
+    "Unit": "g"
+   },
+   {
+    "_row": 93,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 94,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Sugars",
+    "Amount": 3,
+    "Unit": "g"
+   },
+   {
+    "_row": 95,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Nutrient": "Protein",
+    "Amount": 3,
+    "Unit": "g"
+   },
+   {
+    "_row": 96,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Calories",
+    "Amount": 98,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 97,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Total Fat",
+    "Amount": 4,
+    "Unit": "g"
+   },
+   {
+    "_row": 98,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Saturated Fat",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 99,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Sodium",
+    "Amount": 133,
+    "Unit": "mg"
+   },
+   {
+    "_row": 100,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 15,
+    "Unit": "g"
+   },
+   {
+    "_row": 101,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 2,
+    "Unit": "g"
+   },
+   {
+    "_row": 102,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Soluble Fiber (label: less than 1 g)",
+    "Unit": "g"
+   },
+   {
+    "_row": 103,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Sugars",
+    "Amount": 5,
+    "Unit": "g"
+   },
+   {
+    "_row": 104,
+    "Product": "Santé FibrEnergy",
+    "Nutrient": "Protein",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 105,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Calories",
+    "Amount": 52.32,
+    "Unit": "kcal"
+   },
+   {
+    "_row": 106,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Total Fat",
+    "Amount": 1.63,
+    "Unit": "g"
+   },
+   {
+    "_row": 107,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Saturated Fat",
+    "Amount": 1.62,
+    "Unit": "g"
+   },
+   {
+    "_row": 108,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Sodium",
+    "Amount": 39.48,
+    "Unit": "mg"
+   },
+   {
+    "_row": 109,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 7.63,
+    "Unit": "g"
+   },
+   {
+    "_row": 110,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 111,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Sugars",
+    "Amount": 1.63,
+    "Unit": "g"
+   },
+   {
+    "_row": 112,
+    "Product": "Barliccino Coffee",
+    "Nutrient": "Protein",
+    "Amount": 1.78,
+    "Unit": "g"
+   },
+   {
+    "_row": 113,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Total Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 114,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Saturated Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 115,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Trans Fat",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 116,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Cholesterol",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 117,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Sodium",
+    "Amount": 0,
+    "Unit": "mg"
+   },
+   {
+    "_row": 118,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Total Carbohydrate",
+    "Amount": 2,
+    "Unit": "g"
+   },
+   {
+    "_row": 119,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Dietary Fiber",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 120,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Sugars",
+    "Amount": 1,
+    "Unit": "g"
+   },
+   {
+    "_row": 121,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Protein",
+    "Amount": 0,
+    "Unit": "g"
+   },
+   {
+    "_row": 122,
+    "Product": "Santé Barley Max NZ",
+    "Nutrient": "Zinc",
+    "Amount": 0.1,
+    "Unit": "mg"
+   },
+   {
+    "_row": 123,
+    "Product": "Fit N' Trim",
+    "Nutrient": "Calcium",
+    "Amount": 45,
+    "Unit": "mg"
+   }
+  ],
+  "Usage Steps": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Step title": "Use as directed",
+    "Step text": "Empty one sachet into a cup and add about 150 mL of hot water. Stir well."
+   },
+   {
+    "_row": 5,
+    "Product": "Boost Coffee",
+    "Step title": "Use as directed",
+    "Step text": "Empty one sachet into a cup and add about 150 mL of hot water. Stir well."
+   },
+   {
+    "_row": 6,
+    "Product": "Fit N' Trim",
+    "Step title": "Use as directed",
+    "Step text": "Mix one sachet in about 250 mL of cold water. Stir and add ice if desired."
+   },
+   {
+    "_row": 7,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Step title": "Use as directed",
+    "Step text": "Mix one sachet into 200 mL of cold water. Stir to dissolve and add ice if desired."
+   },
+   {
+    "_row": 8,
+    "Product": "Santé Barley Powder",
+    "Step title": "Use as directed",
+    "Step text": "Mix one sachet in approximately 250–350 mL of cold water and drink immediately. Follow the directions on your pack."
+   },
+   {
+    "_row": 9,
+    "Product": "Santé Barley Canister",
+    "Step title": "Use as directed",
+    "Step text": "Mix one heaping scoop or teaspoon (about 3 g) in about 250 mL of cold water. Stir and follow the directions on your canister."
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Barley Capsules",
+    "Step title": "Use as directed",
+    "Step text": "The box directs use once daily before meals or as recommended by a physician. One serving is one 500 mg capsule."
+   },
+   {
+    "_row": 11,
+    "Product": "Daily-C",
+    "Step title": "Use as directed",
+    "Step text": "The carton directs one capsule daily or as prescribed by the physician. Refer to the package insert."
+   },
+   {
+    "_row": 12,
+    "Product": "Santé FibrEnergy",
+    "Step title": "Use as directed",
+    "Step text": "Mix one sachet in about 150 mL of hot water. Stir and wait about three minutes for the chia seeds to swell."
+   },
+   {
+    "_row": 13,
+    "Product": "Barliccino Coffee",
+    "Step title": "Use as directed",
+    "Step text": "Empty one sachet into a cup and add about 150 mL of hot water. Stir well."
+   },
+   {
+    "_row": 14,
+    "Product": "Calcium-Cee",
+    "Step title": "Use as directed",
+    "Step text": "The carton directs one capsule daily or as prescribed by the physician. Refer to the package insert."
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Max NZ",
+    "Step title": "Use as directed",
+    "Step text": "Mix one heaping scoop or teaspoon (about 3 g) in about 250 mL of cold water. Stir well and consume immediately."
+   },
+   {
+    "_row": 16,
+    "Product": "Moments Sanitary Napkin",
+    "Step title": "Use as directed",
+    "Step text": "Unwrap an individual pad, remove the release paper, attach the pad to underwear and fold the wings around the sides. Change regularly and dispose of in a bin."
+   },
+   {
+    "_row": 17,
+    "Product": "Natureal Toothpaste",
+    "Step title": "Use as directed",
+    "Step text": "Brush thoroughly, preferably after meals or at least twice daily, or as directed by your dentist. Spit out after brushing."
+   },
+   {
+    "_row": 18,
+    "Product": "Moments Anion Night Pads",
+    "Step title": "Use as directed",
+    "Step text": "Unwrap an individual pad, remove the release paper, attach the pad to underwear and fold the wings around the sides. Change as needed and dispose of in a bin."
+   }
+  ],
+  "Ingredients": [
+   {
+    "_row": 4,
+    "Ingredient name": "Young barley grass",
+    "Role": "Grass powder or botanical ingredient",
+    "Short description": "Young leaves of Hordeum vulgare.",
+    "Details": "Composition depends on cultivar, harvest and processing. The ingredient differs from barley grain. See the young barley review.",
+    "Precautions": "If you have a barley allergy, avoid use. If you need strict gluten avoidance, check the exact pack and ask the manufacturer about testing and cross-contact."
+   },
+   {
+    "_row": 5,
+    "Ingredient name": "Stevia",
+    "Role": "Sweetener",
+    "Short description": "A sweetening ingredient used in several powder and coffee variants.",
+    "Details": "Its presence alone cannot establish the sugar content of a finished mix."
+   },
+   {
+    "_row": 6,
+    "Ingredient name": "Coffee",
+    "Role": "Coffee base",
+    "Short description": "The flavor base for coffee beverages.",
+    "Details": "Coffee can contribute caffeine. Refer to the specific blend for quantity.",
+    "Precautions": "Consider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack."
+   },
+   {
+    "_row": 7,
+    "Ingredient name": "Tongkat ali",
+    "Role": "Botanical ingredient",
+    "Short description": "Eurycoma longifolia.",
+    "Details": "Published studies using specific extracts cannot establish the effects of a coffee blend."
+   },
+   {
+    "_row": 8,
+    "Ingredient name": "Green tea",
+    "Role": "Tea component",
+    "Short description": "An ingredient from Camellia sinensis.",
+    "Details": "Natural caffeine and catechin amounts depend on preparation."
+   },
+   {
+    "_row": 9,
+    "Ingredient name": "Lemon flavor",
+    "Role": "Flavoring",
+    "Short description": "Provides the lemon flavor in the green tea drink mix."
+   },
+   {
+    "_row": 10,
+    "Ingredient name": "L-carnitine",
+    "Role": "Added ingredient",
+    "Short description": "A compound involved in fatty-acid transport.",
+    "Details": "Trials of supplemental carnitine used specific formulations and amounts."
+   },
+   {
+    "_row": 11,
+    "Ingredient name": "Collagen",
+    "Role": "Protein ingredient",
+    "Short description": "A structural protein ingredient in the drink mix.",
+    "Details": "Check the finished product label for source and amount."
+   },
+   {
+    "_row": 12,
+    "Ingredient name": "Sodium ascorbate",
+    "Role": "Vitamin C source",
+    "Short description": "The sodium salt of ascorbic acid.",
+    "Details": "Check the approved insert for the active ingredient declaration and seek advice if following a sodium restriction."
+   },
+   {
+    "_row": 13,
+    "Ingredient name": "Calcium ascorbate",
+    "Role": "Vitamin C source",
+    "Short description": "The calcium salt of ascorbic acid.",
+    "Details": "The vitamin C mass and elemental calcium mass are different measures."
+   },
+   {
+    "_row": 14,
+    "Ingredient name": "Aloe vera",
+    "Role": "Botanical ingredient in toothpaste",
+    "Short description": "An ingredient listed for the toothpaste formula."
+   },
+   {
+    "_row": 15,
+    "Ingredient name": "Tea tree oil",
+    "Role": "Botanical ingredient in toothpaste",
+    "Short description": "An ingredient listed for the toothpaste formula."
+   },
+   {
+    "_row": 16,
+    "Ingredient name": "Chamomile extract",
+    "Role": "Botanical ingredient in toothpaste",
+    "Short description": "An ingredient listed for the toothpaste formula."
+   },
+   {
+    "_row": 17,
+    "Ingredient name": "Oats",
+    "Role": "Cereal ingredient",
+    "Short description": "Oats are listed for the FibrEnergy launch formulation."
+   },
+   {
+    "_row": 18,
+    "Ingredient name": "Chia seeds",
+    "Role": "Seed ingredient",
+    "Short description": "Chia seeds are listed for the FibrEnergy launch formulation."
+   },
+   {
+    "_row": 19,
+    "Ingredient name": "Vegetable capsule shell",
+    "Role": "Capsule shell",
+    "Short description": "The box lists an empty vegetable capsule as the shell."
+   }
+  ],
+  "Product Ingredients": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Ingredient name": "Coffee",
+    "Order": 1
+   },
+   {
+    "_row": 5,
+    "Product": "Fusion Coffee",
+    "Ingredient name": "Young barley grass",
+    "Order": 2
+   },
+   {
+    "_row": 6,
+    "Product": "Boost Coffee",
+    "Ingredient name": "Coffee",
+    "Order": 1
+   },
+   {
+    "_row": 7,
+    "Product": "Boost Coffee",
+    "Ingredient name": "Young barley grass",
+    "Order": 2
+   },
+   {
+    "_row": 8,
+    "Product": "Boost Coffee",
+    "Ingredient name": "Tongkat ali",
+    "Order": 3
+   },
+   {
+    "_row": 9,
+    "Product": "Fit N' Trim",
+    "Ingredient name": "Young barley grass",
+    "Order": 1
+   },
+   {
+    "_row": 10,
+    "Product": "Fit N' Trim",
+    "Ingredient name": "Green tea",
+    "Order": 2
+   },
+   {
+    "_row": 11,
+    "Product": "Fit N' Trim",
+    "Ingredient name": "Lemon flavor",
+    "Order": 3
+   },
+   {
+    "_row": 12,
+    "Product": "Fit N' Trim",
+    "Ingredient name": "L-carnitine",
+    "Order": 4
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Ingredient name": "Young barley grass",
+    "Order": 1
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Ingredient name": "Collagen",
+    "Order": 2
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Powder",
+    "Ingredient name": "Young barley grass",
+    "Order": 1
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Powder",
+    "Ingredient name": "Stevia",
+    "Order": 2
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Canister",
+    "Ingredient name": "Young barley grass",
+    "Order": 1
+   },
+   {
+    "_row": 18,
+    "Product": "Daily-C",
+    "Ingredient name": "Sodium ascorbate",
+    "Order": 1
+   },
+   {
+    "_row": 19,
+    "Product": "Barliccino Coffee",
+    "Ingredient name": "Coffee",
+    "Order": 1
+   },
+   {
+    "_row": 20,
+    "Product": "Barliccino Coffee",
+    "Ingredient name": "Young barley grass",
+    "Order": 2
+   },
+   {
+    "_row": 21,
+    "Product": "Barliccino Coffee",
+    "Ingredient name": "Stevia",
+    "Order": 3
+   },
+   {
+    "_row": 22,
+    "Product": "Calcium-Cee",
+    "Ingredient name": "Calcium ascorbate",
+    "Order": 1
+   },
+   {
+    "_row": 23,
+    "Product": "Santé Barley Max NZ",
+    "Ingredient name": "Young barley grass",
+    "Order": 1
+   },
+   {
+    "_row": 24,
+    "Product": "Natureal Toothpaste",
+    "Ingredient name": "Young barley grass",
+    "Order": 1
+   },
+   {
+    "_row": 25,
+    "Product": "Natureal Toothpaste",
+    "Ingredient name": "Aloe vera",
+    "Order": 2
+   },
+   {
+    "_row": 26,
+    "Product": "Natureal Toothpaste",
+    "Ingredient name": "Tea tree oil",
+    "Order": 3
+   },
+   {
+    "_row": 27,
+    "Product": "Natureal Toothpaste",
+    "Ingredient name": "Chamomile extract",
+    "Order": 4
+   },
+   {
+    "_row": 28,
+    "Product": "Santé FibrEnergy",
+    "Ingredient name": "Oats",
+    "Order": 1
+   },
+   {
+    "_row": 29,
+    "Product": "Santé FibrEnergy",
+    "Ingredient name": "Chia seeds",
+    "Order": 2
+   },
+   {
+    "_row": 30,
+    "Product": "Santé FibrEnergy",
+    "Ingredient name": "Young barley grass",
+    "Order": 3
+   },
+   {
+    "_row": 31,
+    "Product": "Santé Barley Capsules",
+    "Ingredient name": "Vegetable capsule shell",
+    "Order": 1
+   },
+   {
+    "_row": 32,
+    "Product": "Santé Barley Capsules",
+    "Ingredient name": "Young barley grass",
+    "Order": 2
+   }
+  ],
+  "FAQs": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Question": "Is this plain barley powder?",
+    "Answer": "It is a coffee mix with barley grass. Check its own ingredient and allergen panel.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 5,
+    "Product": "Fusion Coffee",
+    "Question": "How do I check caffeine and allergens?",
+    "Answer": "Use the current package or ask Santé for the exact variant’s caffeine and allergen information.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 6,
+    "Product": "Boost Coffee",
+    "Question": "What makes Boost different from Fusion?",
+    "Answer": "Santé lists tongkat ali in Boost. Both are coffee mixes with barley grass. Check the exact pack for the complete ingredients.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 7,
+    "Product": "Boost Coffee",
+    "Question": "How do I check caffeine and allergens?",
+    "Answer": "Use the current package or ask Santé for the exact variant’s caffeine and allergen information.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 8,
+    "Product": "Fit N' Trim",
+    "Question": "Can I use this for weight loss?",
+    "Answer": "Choose it as a beverage if it suits your diet. The research on green tea and L-carnitine uses other formulations, and a weight-loss effect has not been established for this product.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 9,
+    "Product": "Fit N' Trim",
+    "Question": "How do I check caffeine and allergens?",
+    "Answer": "Use the current package or ask Santé for the exact variant’s caffeine and allergen information.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Question": "Does the drink improve skin hydration?",
+    "Answer": "Studies use different collagen products and report mixed results. The effect of this Santé blend has not been established. Check the pack for collagen source and allergens.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Barley Powder",
+    "Question": "Do the 10- and 30-sachet boxes differ?",
+    "Answer": "Both listed versions are with stevia and use 3 g sachets. They differ in the number of sachets.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Powder",
+    "Question": "Can I use this if I have diabetes, kidney disease, high blood pressure or gout?",
+    "Answer": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it. Continue prescribed treatment. Product research does not establish a treatment benefit.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Canister",
+    "Question": "Which canister has no added sweetener?",
+    "Answer": "Choose the label that says No Added Sweetener. The other 200 g variant contains stevia. Check the nutrition panel if total sugars matter to you.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Canister",
+    "Question": "Can I use this if I have diabetes, kidney disease, high blood pressure or gout?",
+    "Answer": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it. Continue prescribed treatment. Product research does not establish a treatment benefit.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Capsules",
+    "Question": "Is one capsule the same as one sachet?",
+    "Answer": "The catalog lists 500 mg per capsule and 3 g of mix per with-stevia sachet. Use the directions for each format.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Capsules",
+    "Question": "Can I use this if I have diabetes, kidney disease, high blood pressure or gout?",
+    "Answer": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it. Continue prescribed treatment. Product research does not establish a treatment benefit.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 17,
+    "Product": "Daily-C",
+    "Question": "Is this Daily-C Plus?",
+    "Answer": "This 500 mg SKU is Daily-C. Daily-C Plus is a separate ascorbic acid and zinc product.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 18,
+    "Product": "Barliccino Coffee",
+    "Question": "How do I check caffeine and allergens?",
+    "Answer": "Use the current package or ask Santé for the exact variant’s caffeine and allergen information.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 19,
+    "Product": "Calcium-Cee",
+    "Question": "Does 500 mg mean 500 mg of calcium?",
+    "Answer": "The 500 mg refers to vitamin C. Ask the manufacturer or your pharmacist for the elemental calcium amount if it matters to your diet.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 20,
+    "Product": "Santé Barley Max NZ",
+    "Question": "Do both 100 g variants have stevia?",
+    "Answer": "The catalog lists one with stevia and one without added sweetener. Check the variant label before purchase.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 21,
+    "Product": "Santé Barley Max NZ",
+    "Question": "Can I use this if I have diabetes, kidney disease, high blood pressure or gout?",
+    "Answer": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it. Continue prescribed treatment. Product research does not establish a treatment benefit.",
+    "FAQ group": "Safety"
+   },
+   {
+    "_row": 22,
+    "Product": "Moments Sanitary Napkin",
+    "Question": "How often should I change a day pad?",
+    "Answer": "Change it every few hours, sooner when flow is heavier, and follow the package instructions.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 23,
+    "Product": "Natureal Toothpaste",
+    "Question": "Does Naturéal contain fluoride?",
+    "Answer": "The product listing describes it as fluoride-free. Check your tube and ask your dentist which toothpaste suits your cavity risk.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 24,
+    "Product": "Moments Anion Night Pads",
+    "Question": "Does the Anion name mean the pad treats infections?",
+    "Answer": "Use it as an external menstrual pad. If you have symptoms of infection, seek medical advice.",
+    "FAQ group": "Product information"
+   },
+   {
+    "_row": 25,
+    "Product": "Santé Barley Canister",
+    "Question": "Which version contains stevia?",
+    "Answer": "The with-stevia variant contains stevia. Check the no-added-sweetener variant label for its own ingredient declaration.",
+    "FAQ group": "Ingredients"
+   },
+   {
+    "_row": 26,
+    "Product": "Santé Barley Max NZ",
+    "Question": "Which version contains stevia?",
+    "Answer": "Some values differ by variant. The label lists no added sweetener for one 100 g canister and stevia for the other.",
+    "FAQ group": "Ingredients"
+   },
+   {
+    "_row": 27,
+    "Product": "Santé Barley Canister",
+    "Question": "Are the Nutrition Facts the same for both canisters?",
+    "Answer": "Both labels list 11 kcal, 1 g dietary fiber and 1 g sugars per 3 g serving. The with-stevia label lists 83 mg potassium, 21 mcg RE vitamin A and 1 mg vitamin C. The no-added-sweetener label lists 86 mg potassium, 16 mcg RE vitamin A and 2 mg vitamin C.",
+    "FAQ group": "Nutrition"
+   },
+   {
+    "_row": 28,
+    "Product": "Santé Barley Powder",
+    "Question": "Which sachets does the nutrition table cover?",
+    "Answer": "The table uses the matching panels for the catalog’s 10- and 30-sachet boxes with stevia. A serving is one 3 g sachet. Each panel declares 10 kcal, 1 g dietary fiber and less than 1 g protein.",
+    "FAQ group": "Nutrition"
+   },
+   {
+    "_row": 29,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Question": "What is the collagen source?",
+    "Answer": "The supplied pack lists bovine collagen hydrolysate. The 3 g of protein in Nutrition Facts is total protein; the label does not give a separate collagen quantity.",
+    "FAQ group": "Nutrition"
+   },
+   {
+    "_row": 30,
+    "Product": "Santé FibrEnergy",
+    "Question": "How much dietary fiber is in one sachet?",
+    "Answer": "The supplied panel lists 2 g of dietary fiber per 21 g sachet. It also lists milk ingredients and warns that it may contain cereals containing gluten.",
+    "FAQ group": "Nutrition"
+   },
+   {
+    "_row": 31,
+    "Product": "Barliccino Coffee",
+    "Question": "Does stevia mean the coffee is sugar-free?",
+    "Answer": "The package lists stevia and declares 1.63 g of sugars per 12 g serving. It also declares milk and barley allergens.",
+    "FAQ group": "Nutrition"
+   }
+  ],
+  "Distributor Talk": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A coffee drink mix with barley grass in individually portioned sachets."
+   },
+   {
+    "_row": 5,
+    "Product": "Fusion Coffee",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Is this plain barley powder?",
+    "Approved response (questions only)": "It is a coffee mix with barley grass. Check its own ingredient and allergen panel."
+   },
+   {
+    "_row": 6,
+    "Product": "Boost Coffee",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A robusta-based coffee mix with young barley grass and tongkat ali."
+   },
+   {
+    "_row": 7,
+    "Product": "Boost Coffee",
+    "Type": "Customer question",
+    "Talking point OR customer question": "What makes Boost different from Fusion?",
+    "Approved response (questions only)": "Santé lists tongkat ali in Boost. Both are coffee mixes with barley grass. Check the exact pack for the complete ingredients."
+   },
+   {
+    "_row": 8,
+    "Product": "Fit N' Trim",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A green tea and lemon-flavored powdered beverage with barley grass and L-carnitine."
+   },
+   {
+    "_row": 9,
+    "Product": "Fit N' Trim",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Can I use this for weight loss?",
+    "Approved response (questions only)": "Choose it as a beverage if it suits your diet. The research on green tea and L-carnitine uses other formulations, and a weight-loss effect has not been established for this product."
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A portioned juice drink mix combining collagen and barley."
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Does the drink improve skin hydration?",
+    "Approved response (questions only)": "Studies use different collagen products and report mixed results. The effect of this Santé blend has not been established. Check the pack for collagen source and allergens."
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Powder",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes."
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Powder",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Do the 10- and 30-sachet boxes differ?",
+    "Approved response (questions only)": "Both listed versions are with stevia and use 3 g sachets. They differ in the number of sachets."
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Canister",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A 200 g canister of powdered young barley grass, available with stevia or no added sweetener."
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Canister",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Which canister has no added sweetener?",
+    "Approved response (questions only)": "Choose the label that says No Added Sweetener. The other 200 g variant contains stevia. Check the nutrition panel if total sugars matter to you."
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Capsules",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A capsule format containing young barley grass from New Zealand."
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Capsules",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Is one capsule the same as one sachet?",
+    "Approved response (questions only)": "The catalog lists 500 mg per capsule and 3 g of mix per with-stevia sachet. Use the directions for each format."
+   },
+   {
+    "_row": 18,
+    "Product": "Daily-C",
+    "Type": "Talking point",
+    "Talking point OR customer question": "Ascorbic acid as sodium ascorbate, in a 100-capsule pack."
+   },
+   {
+    "_row": 19,
+    "Product": "Daily-C",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Is this Daily-C Plus?",
+    "Approved response (questions only)": "This 500 mg SKU is Daily-C. Daily-C Plus is a separate ascorbic acid and zinc product."
+   },
+   {
+    "_row": 20,
+    "Product": "Santé FibrEnergy",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A specialty drink in individual sachets."
+   },
+   {
+    "_row": 21,
+    "Product": "Santé FibrEnergy",
+    "Type": "Customer question",
+    "Talking point OR customer question": "How much dietary fiber is in one sachet?",
+    "Approved response (questions only)": "The supplied label declares 2 g per 21 g sachet. Check the current pack if the label has changed."
+   },
+   {
+    "_row": 22,
+    "Product": "Barliccino Coffee",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A cappuccino-style coffee mix with Santé barley and stevia."
+   },
+   {
+    "_row": 23,
+    "Product": "Barliccino Coffee",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Does stevia mean the coffee is sugar-free?",
+    "Approved response (questions only)": "The supplied label declares 1.63 g of sugars per 12 g serving and lists stevia. It also declares milk and barley allergens."
+   },
+   {
+    "_row": 24,
+    "Product": "Calcium-Cee",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A 500 mg ascorbic acid capsule supplied as calcium ascorbate."
+   },
+   {
+    "_row": 25,
+    "Product": "Calcium-Cee",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Does 500 mg mean 500 mg of calcium?",
+    "Approved response (questions only)": "The 500 mg refers to vitamin C. Ask the manufacturer or your pharmacist for the elemental calcium amount if it matters to your diet."
+   },
+   {
+    "_row": 26,
+    "Product": "Santé Barley Max NZ",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A powdered barley product with with-stevia and no-added-sweetener options in the catalog."
+   },
+   {
+    "_row": 27,
+    "Product": "Santé Barley Max NZ",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Do both 100 g variants have stevia?",
+    "Approved response (questions only)": "The catalog lists one with stevia and one without added sweetener. Check the variant label before purchase."
+   },
+   {
+    "_row": 28,
+    "Product": "Moments Sanitary Napkin",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A pack of 10 external sanitary pads for menstrual flow."
+   },
+   {
+    "_row": 29,
+    "Product": "Moments Sanitary Napkin",
+    "Type": "Customer question",
+    "Talking point OR customer question": "How often should I change a day pad?",
+    "Approved response (questions only)": "Change it every few hours, sooner when flow is heavier, and follow the package instructions."
+   },
+   {
+    "_row": 30,
+    "Product": "Natureal Toothpaste",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A toothpaste for routine brushing. The product listing describes barley grass, aloe vera, tea tree oil and chamomile."
+   },
+   {
+    "_row": 31,
+    "Product": "Natureal Toothpaste",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Does Naturéal contain fluoride?",
+    "Approved response (questions only)": "The product listing describes it as fluoride-free. Check your tube and ask your dentist which toothpaste suits your cavity risk."
+   },
+   {
+    "_row": 32,
+    "Product": "Moments Anion Night Pads",
+    "Type": "Talking point",
+    "Talking point OR customer question": "A pack of five external sanitary pads designed for nighttime use."
+   },
+   {
+    "_row": 33,
+    "Product": "Moments Anion Night Pads",
+    "Type": "Customer question",
+    "Talking point OR customer question": "Does the Anion name mean the pad treats infections?",
+    "Approved response (questions only)": "Use it as an external menstrual pad. If you have symptoms of infection, seek medical advice."
+   }
+  ],
+  "Claims Guide": [
+   {
+    "_row": 4,
+    "Product": "Fusion Coffee",
+    "Type": "Recommended",
+    "Claim text": "A coffee drink mix with barley grass in individually portioned sachets."
+   },
+   {
+    "_row": 5,
+    "Product": "Fusion Coffee",
+    "Type": "Avoid",
+    "Claim text": "Claims that coffee with barley controls blood sugar or prevents heart disease."
+   },
+   {
+    "_row": 6,
+    "Product": "Boost Coffee",
+    "Type": "Recommended",
+    "Claim text": "A robusta-based coffee mix with young barley grass and tongkat ali."
+   },
+   {
+    "_row": 7,
+    "Product": "Boost Coffee",
+    "Type": "Avoid",
+    "Claim text": "Claims that the coffee raises testosterone, treats erectile dysfunction or guarantees stamina."
+   },
+   {
+    "_row": 8,
+    "Product": "Fit N' Trim",
+    "Type": "Recommended",
+    "Claim text": "A green tea and lemon-flavored powdered beverage with barley grass and L-carnitine."
+   },
+   {
+    "_row": 9,
+    "Product": "Fit N' Trim",
+    "Type": "Avoid",
+    "Claim text": "Fat burning, guaranteed weight loss, or treatment for obesity."
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Type": "Recommended",
+    "Claim text": "A portioned juice drink mix combining collagen and barley."
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Type": "Avoid",
+    "Claim text": "Guaranteed wrinkle reduction, skin whitening or reversal of aging."
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Powder",
+    "Type": "Recommended",
+    "Claim text": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes."
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Powder",
+    "Type": "Avoid",
+    "Claim text": "Lowers blood sugar, blood pressure or uric acid; treats gout; detoxifies kidneys; reverses kidney disease; or replaces prescribed medicines."
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Powder",
+    "Type": "Disclaimer",
+    "Claim text": "Use pack directions. Keep prescribed treatment and check with a clinician before use if you have a chronic condition or take medication."
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Canister",
+    "Type": "Recommended",
+    "Claim text": "A 200 g canister of powdered young barley grass, available with stevia or no added sweetener."
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Canister",
+    "Type": "Avoid",
+    "Claim text": "Lowers blood sugar, blood pressure or uric acid; treats gout; detoxifies kidneys; reverses kidney disease; or replaces prescribed medicines."
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Canister",
+    "Type": "Disclaimer",
+    "Claim text": "Use pack directions. Keep prescribed treatment and check with a clinician before use if you have a chronic condition or take medication."
+   },
+   {
+    "_row": 18,
+    "Product": "Santé Barley Capsules",
+    "Type": "Recommended",
+    "Claim text": "A capsule format containing young barley grass from New Zealand."
+   },
+   {
+    "_row": 19,
+    "Product": "Santé Barley Capsules",
+    "Type": "Avoid",
+    "Claim text": "Lowers blood sugar, blood pressure or uric acid; treats gout; detoxifies kidneys; reverses kidney disease; or replaces prescribed medicines."
+   },
+   {
+    "_row": 20,
+    "Product": "Santé Barley Capsules",
+    "Type": "Disclaimer",
+    "Claim text": "Use pack directions. Keep prescribed treatment and check with a clinician before use if you have a chronic condition or take medication."
+   },
+   {
+    "_row": 21,
+    "Product": "Daily-C",
+    "Type": "Recommended",
+    "Claim text": "Ascorbic acid as sodium ascorbate, in a 100-capsule pack."
+   },
+   {
+    "_row": 22,
+    "Product": "Daily-C",
+    "Type": "Avoid",
+    "Claim text": "Prevents infections, treats gout or is safe at any dose."
+   },
+   {
+    "_row": 23,
+    "Product": "Santé FibrEnergy",
+    "Type": "Recommended",
+    "Claim text": "A specialty drink in individual sachets."
+   },
+   {
+    "_row": 24,
+    "Product": "Santé FibrEnergy",
+    "Type": "Avoid",
+    "Claim text": "Treats constipation, suppresses appetite or provides an unverified grams-of-fiber amount."
+   },
+   {
+    "_row": 25,
+    "Product": "Barliccino Coffee",
+    "Type": "Recommended",
+    "Claim text": "A cappuccino-style coffee mix with Santé barley and stevia."
+   },
+   {
+    "_row": 26,
+    "Product": "Barliccino Coffee",
+    "Type": "Avoid",
+    "Claim text": "Sugar-free or suitable for diabetes based only on stevia."
+   },
+   {
+    "_row": 27,
+    "Product": "Calcium-Cee",
+    "Type": "Recommended",
+    "Claim text": "A 500 mg ascorbic acid capsule supplied as calcium ascorbate."
+   },
+   {
+    "_row": 28,
+    "Product": "Calcium-Cee",
+    "Type": "Avoid",
+    "Claim text": "Provides 500 mg of elemental calcium or treats osteoporosis."
+   },
+   {
+    "_row": 29,
+    "Product": "Santé Barley Max NZ",
+    "Type": "Recommended",
+    "Claim text": "A powdered barley product with with-stevia and no-added-sweetener options in the catalog."
+   },
+   {
+    "_row": 30,
+    "Product": "Santé Barley Max NZ",
+    "Type": "Avoid",
+    "Claim text": "Lowers blood sugar, blood pressure or uric acid; treats gout; detoxifies kidneys; reverses kidney disease; or replaces prescribed medicines."
+   },
+   {
+    "_row": 31,
+    "Product": "Santé Barley Max NZ",
+    "Type": "Disclaimer",
+    "Claim text": "Use pack directions. Keep prescribed treatment and check with a clinician before use if you have a chronic condition or take medication."
+   },
+   {
+    "_row": 32,
+    "Product": "Moments Sanitary Napkin",
+    "Type": "Recommended",
+    "Claim text": "A pack of 10 external sanitary pads for menstrual flow."
+   },
+   {
+    "_row": 33,
+    "Product": "Moments Sanitary Napkin",
+    "Type": "Avoid",
+    "Claim text": "Treats infections, reduces cramps or provides guaranteed protection."
+   },
+   {
+    "_row": 34,
+    "Product": "Natureal Toothpaste",
+    "Type": "Recommended",
+    "Claim text": "A toothpaste for routine brushing. The product listing describes barley grass, aloe vera, tea tree oil and chamomile."
+   },
+   {
+    "_row": 35,
+    "Product": "Natureal Toothpaste",
+    "Type": "Avoid",
+    "Claim text": "Treats gum disease, cures sensitivity or provides the same cavity protection as fluoride toothpaste."
+   },
+   {
+    "_row": 36,
+    "Product": "Moments Anion Night Pads",
+    "Type": "Recommended",
+    "Claim text": "A pack of five external sanitary pads designed for nighttime use."
+   },
+   {
+    "_row": 37,
+    "Product": "Moments Anion Night Pads",
+    "Type": "Avoid",
+    "Claim text": "Negative ions treat infections, balance hormones or relieve cramps."
+   }
+  ],
+  "Health Topics": [
+   {
+    "_row": 4,
+    "Topic name": "Immune Health",
+    "Icon": "shield",
+    "Short description": "How nutrition contributes to normal immune function.",
+    "Intro": "Immune function depends on a range of nutrients and normal physiological processes. Vitamin C has an established role.",
+    "Why it matters": "A varied diet helps meet nutrient needs. Product claims require evidence for the nutrient and amount in that product."
+   },
+   {
+    "_row": 5,
+    "Topic name": "Cellular Protection",
+    "Icon": "sparkle",
+    "Short description": "The difference between antioxidant activity and clinical benefit.",
+    "Intro": "Vitamin C has an established antioxidant role in the body. Plant extracts can also show activity in laboratory assays.",
+    "Why it matters": "An antioxidant assay does not measure a person’s risk of illness or show that a finished product protects cells in practice."
+   },
+   {
+    "_row": 6,
+    "Topic name": "Heart Health",
+    "Icon": "heart",
+    "Short description": "Diet and cardiovascular health.",
+    "Intro": "Eating patterns, physical activity and medical care all matter for cardiovascular health.",
+    "Why it matters": "Barley grain fiber studies and young leaf studies use different ingredients and measures.",
+    "General precautions": "Keep taking prescribed blood pressure and cholesterol medicines as directed."
+   },
+   {
+    "_row": 7,
+    "Topic name": "Blood Sugar Health",
+    "Icon": "pulse",
+    "Short description": "How foods and beverages fit an individual glucose management plan.",
+    "Intro": "Blood glucose response depends on the meal, portion, individual and treatment plan.",
+    "Why it matters": "Short studies of a glucose response provide limited information about long-term diabetes management.",
+    "General precautions": "If you have diabetes, take medicines as prescribed and ask your care team about changes to your routine."
+   },
+   {
+    "_row": 8,
+    "Topic name": "Gut Health",
+    "Icon": "gut",
+    "Short description": "Fiber, foods and digestive health.",
+    "Intro": "Different types and amounts of fiber have different effects on digestive function.",
+    "Why it matters": "The fiber amount on a pack is more informative than a general plant-ingredient claim."
+   },
+   {
+    "_row": 9,
+    "Topic name": "Kidney Health",
+    "Icon": "kidney",
+    "Short description": "Nutrition decisions for people with kidney disease.",
+    "Intro": "Depending on kidney function, care may include individual limits for sodium, potassium, phosphorus or fluid.",
+    "Why it matters": "The exact product composition matters when following a kidney diet.",
+    "General precautions": "Ask your kidney care team or renal dietitian to review the exact pack before adding a product."
+   },
+   {
+    "_row": 10,
+    "Topic name": "Uric Acid and Gout",
+    "Icon": "info",
+    "Short description": "Urate and gout care.",
+    "Intro": "Gout is associated with urate crystal deposition. Treatment decisions depend on a clinician’s assessment.",
+    "Why it matters": "Changes in urate in a small study do not by themselves establish fewer flares or a product benefit.",
+    "General precautions": "Keep taking prescribed urate-lowering therapy as directed."
+   },
+   {
+    "_row": 11,
+    "Topic name": "Skin Nutrition",
+    "Icon": "drop",
+    "Short description": "Nutrition and skin research.",
+    "Intro": "Oral collagen studies use products with different doses and sources.",
+    "Why it matters": "Study quality and commercial funding can affect interpretation."
+   },
+   {
+    "_row": 12,
+    "Topic name": "Weight Management",
+    "Icon": "info",
+    "Short description": "The role of overall eating and activity habits in weight management.",
+    "Intro": "Research on isolated green tea preparations and L-carnitine does not predict what a mixed beverage will do.",
+    "Why it matters": "Choice of beverage should consider the whole diet and the declared serving."
+   },
+   {
+    "_row": 13,
+    "Topic name": "Caffeine",
+    "Icon": "cup",
+    "Short description": "Understanding caffeine in drinks.",
+    "Intro": "Caffeine occurs naturally in coffee and tea. Amounts vary by preparation.",
+    "Why it matters": "Total intake, individual sensitivity and timing matter when choosing caffeinated drinks.",
+    "General precautions": "Consider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack."
+   },
+   {
+    "_row": 14,
+    "Topic name": "Oral Hygiene",
+    "Icon": "shield",
+    "Short description": "Brushing and oral hygiene.",
+    "Intro": "Fluoride toothpaste has evidence for cavity prevention. Ask a dentist about the right toothpaste for your needs.",
+    "Why it matters": "Botanical content alone cannot establish cavity or gum-disease outcomes."
+   },
+   {
+    "_row": 15,
+    "Topic name": "Menstrual Hygiene",
+    "Icon": "drop",
+    "Short description": "Healthy use of external menstrual pads.",
+    "Intro": "Regular pad changes, handwashing and proper disposal are part of menstrual hygiene.",
+    "Why it matters": "Choose for fit, feel and flow, and follow the pack directions.",
+    "General precautions": "For external, single use. Change regularly. If irritation persists, stop using the product and seek advice."
+   }
+  ],
+  "Product Topics": [
+   {
+    "_row": 4,
+    "Product": "Santé Barley Powder",
+    "Topic name": "Cellular Protection",
+    "Relevance summary": "Young barley leaf is studied for naturally occurring plant compounds.",
+    "What research says": "Researchers observed antioxidant activity in assays and explored oxidative markers in small studies.",
+    "Evidence limitations": "Laboratory activity and biomarker changes do not demonstrate a consumer health outcome.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents cell damage, disease or aging.",
+    "Featured": "Yes"
+   },
+   {
+    "_row": 5,
+    "Product": "Santé Barley Powder",
+    "Topic name": "Blood Sugar Health",
+    "Relevance summary": "Young leaf powder has been studied for post-meal glucose.",
+    "What research says": "A small study in healthy volunteers explored a short-term glucose response to a specific leaf powder.",
+    "Evidence limitations": "A short-term response with another formulation cannot establish diabetes management or long-term glycemic benefit.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers blood sugar; reverses diabetes; replaces medication.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 6,
+    "Product": "Santé Barley Powder",
+    "Topic name": "Kidney Health",
+    "Relevance summary": "Kidney nutrition education for customers considering supplements.",
+    "What research says": "NIDDK recommends individually tailored nutrition for people with chronic kidney disease.",
+    "Evidence limitations": "This is general clinical guidance. Kidney benefit and suitability for this product were not established.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Detoxifies kidneys, improves creatinine or reverses kidney disease.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 7,
+    "Product": "Santé Barley Powder",
+    "Topic name": "Uric Acid and Gout",
+    "Relevance summary": "Gout and urate education for customers considering supplements.",
+    "What research says": "The ACR guideline addresses evidence-based gout care.",
+    "Evidence limitations": "No reliable finished-product evidence establishes urate lowering or fewer gout flares.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers uric acid, dissolves crystals or treats gout.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 8,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Immune Health",
+    "Relevance summary": "Nutrition background for young barley grass.",
+    "What research says": "Laboratory work has explored how selected extracts affect immune signaling.",
+    "Evidence limitations": "No Santé-specific benefit for immunity or infection has been established.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Boosts immunity against infections.",
+    "Featured": "Yes"
+   },
+   {
+    "_row": 9,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Cellular Protection",
+    "Relevance summary": "Young barley leaf is studied for naturally occurring plant compounds.",
+    "What research says": "Researchers observed antioxidant activity in assays and explored oxidative markers in small studies.",
+    "Evidence limitations": "Laboratory activity and biomarker changes do not demonstrate a consumer health outcome.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents cell damage, disease or aging.",
+    "Featured": "Yes"
+   },
+   {
+    "_row": 10,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Heart Health",
+    "Relevance summary": "Young barley leaf research has explored selected cardiovascular markers.",
+    "What research says": "Small studies looked at LDL oxidation or lipid markers. Grain beta-glucan is studied separately.",
+    "Evidence limitations": "Extracts and grain fiber differ from this finished product. Cardiovascular events and blood pressure benefits are unproven.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers cholesterol or blood pressure; prevents heart disease.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 11,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Blood Sugar Health",
+    "Relevance summary": "Young leaf powder has been studied for post-meal glucose.",
+    "What research says": "A small study in healthy volunteers explored a short-term glucose response to a specific leaf powder.",
+    "Evidence limitations": "A short-term response with another formulation cannot establish diabetes management or long-term glycemic benefit.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers blood sugar; reverses diabetes; replaces medication.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 12,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Gut Health",
+    "Relevance summary": "Leaf preparations may differ in fiber content and composition.",
+    "What research says": "Fiber evidence depends on the fiber type and dose.",
+    "Evidence limitations": "The finished product’s fiber content and effects require verification.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Treats constipation or cleanses the colon.",
+    "Featured": "Yes"
+   },
+   {
+    "_row": 13,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Kidney Health",
+    "Relevance summary": "Kidney nutrition education for customers considering supplements.",
+    "What research says": "NIDDK recommends individually tailored nutrition for people with chronic kidney disease.",
+    "Evidence limitations": "This is general clinical guidance. Kidney benefit and suitability for this product were not established.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Detoxifies kidneys, improves creatinine or reverses kidney disease.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 14,
+    "Product": "Santé Barley Canister",
+    "Topic name": "Uric Acid and Gout",
+    "Relevance summary": "Gout and urate education for customers considering supplements.",
+    "What research says": "The ACR guideline addresses evidence-based gout care.",
+    "Evidence limitations": "No reliable finished-product evidence establishes urate lowering or fewer gout flares.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers uric acid, dissolves crystals or treats gout.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 15,
+    "Product": "Santé Barley Capsules",
+    "Topic name": "Cellular Protection",
+    "Relevance summary": "Young barley leaf is studied for naturally occurring plant compounds.",
+    "What research says": "Researchers observed antioxidant activity in assays and explored oxidative markers in small studies.",
+    "Evidence limitations": "Laboratory activity and biomarker changes do not demonstrate a consumer health outcome.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents cell damage, disease or aging.",
+    "Featured": "Yes"
+   },
+   {
+    "_row": 16,
+    "Product": "Santé Barley Max NZ",
+    "Topic name": "Cellular Protection",
+    "Relevance summary": "Young barley leaf is studied for naturally occurring plant compounds.",
+    "What research says": "Researchers observed antioxidant activity in assays and explored oxidative markers in small studies.",
+    "Evidence limitations": "Laboratory activity and biomarker changes do not demonstrate a consumer health outcome.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents cell damage, disease or aging.",
+    "Featured": "Yes"
+   },
+   {
+    "_row": 17,
+    "Product": "Santé Barley Max NZ",
+    "Topic name": "Blood Sugar Health",
+    "Relevance summary": "Young leaf powder has been studied for post-meal glucose.",
+    "What research says": "A small study in healthy volunteers explored a short-term glucose response to a specific leaf powder.",
+    "Evidence limitations": "A short-term response with another formulation cannot establish diabetes management or long-term glycemic benefit.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers blood sugar; reverses diabetes; replaces medication.",
+    "Precautions": "If you have diabetes, kidney disease, hypertension or gout, ask your clinician to review the exact pack and your medications before using it.",
+    "Featured": "No"
+   },
+   {
+    "_row": 18,
+    "Product": "Fusion Coffee",
+    "Topic name": "Caffeine",
+    "Relevance summary": "Beverage choice and total caffeine intake.",
+    "What research says": "EFSA evaluated caffeine intake across dietary sources.",
+    "Evidence limitations": "Caffeine per serving for this SKU was not confirmed.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Claims of a specific caffeine amount or guaranteed energy.",
+    "Precautions": "Consider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Featured": "No"
+   },
+   {
+    "_row": 19,
+    "Product": "Boost Coffee",
+    "Topic name": "Caffeine",
+    "Relevance summary": "Beverage choice and total caffeine intake.",
+    "What research says": "EFSA evaluated caffeine intake across dietary sources.",
+    "Evidence limitations": "Caffeine per serving for this SKU was not confirmed.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Claims of a specific caffeine amount or guaranteed energy.",
+    "Precautions": "Consider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Featured": "No"
+   },
+   {
+    "_row": 20,
+    "Product": "Barliccino Coffee",
+    "Topic name": "Caffeine",
+    "Relevance summary": "Beverage choice and total caffeine intake.",
+    "What research says": "EFSA evaluated caffeine intake across dietary sources.",
+    "Evidence limitations": "Caffeine per serving for this SKU was not confirmed.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Claims of a specific caffeine amount or guaranteed energy.",
+    "Precautions": "Consider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Featured": "No"
+   },
+   {
+    "_row": 21,
+    "Product": "Fit N' Trim",
+    "Topic name": "Caffeine",
+    "Relevance summary": "Beverage choice and total caffeine intake.",
+    "What research says": "EFSA evaluated caffeine intake across dietary sources.",
+    "Evidence limitations": "Caffeine per serving for this SKU was not confirmed.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Claims of a specific caffeine amount or guaranteed energy.",
+    "Precautions": "Consider caffeine from all sources. If pregnant, caffeine-sensitive, or advised to limit caffeine, check with a clinician and verify the amount on the exact pack.",
+    "Featured": "No"
+   },
+   {
+    "_row": 22,
+    "Product": "Fit N' Trim",
+    "Topic name": "Weight Management",
+    "Relevance summary": "Research context for ingredients in the mix.",
+    "What research says": "Green tea showed little or no meaningful weight-loss effect in the Cochrane review. Carnitine studies used different doses.",
+    "Evidence limitations": "The mix and dose are different from those studied.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Burns fat or guarantees weight loss.",
+    "Featured": "No"
+   },
+   {
+    "_row": 23,
+    "Product": "Santé Beauty Collagen + Barley",
+    "Topic name": "Skin Nutrition",
+    "Relevance summary": "Evidence context for oral collagen.",
+    "What research says": "A 2025 review found pooled skin effects that were not supported in non-industry-funded or higher-quality subgroup analyses.",
+    "Evidence limitations": "The Santé product was not evaluated in the cited review.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Reverses aging or guarantees smoother skin.",
+    "Featured": "No"
+   },
+   {
+    "_row": 24,
+    "Product": "Santé FibrEnergy",
+    "Topic name": "Gut Health",
+    "Relevance summary": "What to look for in a specialty drink.",
+    "What research says": "Meta-analysis suggests effects vary by specific fiber and dose.",
+    "Evidence limitations": "The label declares 2 g dietary fiber per sachet. The cited supplements differ in fiber type and dose; the product effect has not been established.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Treats constipation.",
+    "Featured": "No"
+   },
+   {
+    "_row": 25,
+    "Product": "Daily-C",
+    "Topic name": "Immune Health",
+    "Relevance summary": "Vitamin C has an established role in normal immune function.",
+    "Key nutrients (name: note)": "Vitamin C: 500 mg per capsule per manufacturer",
+    "What research says": "NIH summarizes vitamin C physiology and dietary evidence.",
+    "Evidence limitations": "General nutrient function does not establish a product effect on infections.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents or treats viral infection.",
+    "Precautions": "Ask a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Featured": "No"
+   },
+   {
+    "_row": 26,
+    "Product": "Daily-C",
+    "Topic name": "Cellular Protection",
+    "Relevance summary": "Vitamin C is a physiological antioxidant.",
+    "Key nutrients (name: note)": "Vitamin C: 500 mg per capsule per manufacturer",
+    "What research says": "NIH describes its antioxidant role and other normal functions.",
+    "Evidence limitations": "General nutrient physiology does not establish prevention of chronic disease.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents chronic disease or reverses cell damage.",
+    "Precautions": "Ask a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Featured": "No"
+   },
+   {
+    "_row": 27,
+    "Product": "Daily-C",
+    "Topic name": "Uric Acid and Gout",
+    "Relevance summary": "General gout education for customers considering vitamin C.",
+    "What research says": "The ACR guideline conditionally recommends against adding vitamin C specifically for gout.",
+    "Evidence limitations": "The recommendation addresses gout and does not replace individualized medical advice.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers urate or treats gout.",
+    "Precautions": "Ask a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Featured": "No"
+   },
+   {
+    "_row": 28,
+    "Product": "Calcium-Cee",
+    "Topic name": "Immune Health",
+    "Relevance summary": "Vitamin C has an established role in normal immune function.",
+    "Key nutrients (name: note)": "Vitamin C: 500 mg per capsule per manufacturer",
+    "What research says": "NIH summarizes vitamin C physiology and dietary evidence.",
+    "Evidence limitations": "General nutrient function does not establish a product effect on infections.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents or treats viral infection.",
+    "Precautions": "Ask a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Featured": "No"
+   },
+   {
+    "_row": 29,
+    "Product": "Calcium-Cee",
+    "Topic name": "Cellular Protection",
+    "Relevance summary": "Vitamin C is a physiological antioxidant.",
+    "Key nutrients (name: note)": "Vitamin C: 500 mg per capsule per manufacturer",
+    "What research says": "NIH describes its antioxidant role and other normal functions.",
+    "Evidence limitations": "General nutrient physiology does not establish prevention of chronic disease.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents chronic disease or reverses cell damage.",
+    "Precautions": "Ask a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Featured": "No"
+   },
+   {
+    "_row": 30,
+    "Product": "Calcium-Cee",
+    "Topic name": "Uric Acid and Gout",
+    "Relevance summary": "General gout education for customers considering vitamin C.",
+    "What research says": "The ACR guideline conditionally recommends against adding vitamin C specifically for gout.",
+    "Evidence limitations": "The recommendation addresses gout and does not replace individualized medical advice.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Lowers urate or treats gout.",
+    "Precautions": "Ask a clinician or pharmacist before use if you have kidney disease, a history of kidney stones, iron overload or take other vitamin C products.",
+    "Featured": "No"
+   },
+   {
+    "_row": 31,
+    "Product": "Natureal Toothpaste",
+    "Topic name": "Oral Hygiene",
+    "Relevance summary": "Routine brushing with a toothpaste listed as fluoride-free.",
+    "What research says": "Cochrane compared fluoride concentrations and caries outcomes.",
+    "Evidence limitations": "The review does not validate this product for cavity prevention.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Prevents cavities as well as fluoride toothpaste.",
+    "Featured": "No"
+   },
+   {
+    "_row": 32,
+    "Product": "Moments Sanitary Napkin",
+    "Topic name": "Menstrual Hygiene",
+    "Relevance summary": "External pads for menstrual flow.",
+    "What research says": "CDC advises changing pads every few hours, sooner if needed.",
+    "Evidence limitations": "Guidance is about pad use generally and establishes no brand-specific therapeutic effect.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Treats infection or menstrual pain.",
+    "Precautions": "For external, single use. Change regularly. If irritation persists, stop using the product and seek advice.",
+    "Featured": "No"
+   },
+   {
+    "_row": 33,
+    "Product": "Moments Anion Night Pads",
+    "Topic name": "Menstrual Hygiene",
+    "Relevance summary": "External pads for menstrual flow.",
+    "What research says": "CDC advises changing pads every few hours, sooner if needed.",
+    "Evidence limitations": "Guidance is about pad use generally and establishes no brand-specific therapeutic effect.",
+    "Research proves THIS product's benefit?": "No",
+    "Claims to avoid": "Treats infection or menstrual pain.",
+    "Precautions": "For external, single use. Change regularly. If irritation persists, stop using the product and seek advice.",
+    "Featured": "No"
+   }
+  ],
+  "Research": [
+   {
+    "_row": 4,
+    "Title": "Young Barley (Hordeum vulgare L.) Preparations: From Phytochemical Complexity to Clinical Relevance",
+    "Authors": "Wojciech Rzeski; Weronika Rzeska",
+    "Year": 2026,
+    "Journal": "Molecules",
+    "DOI": "10.3390/molecules31122190",
+    "PubMed ID": "42357586",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13304514/",
+    "Study type": "narrative_review",
+    "Scope": "plant_source",
+    "Population": "Laboratory models, animals and small human studies",
+    "Formulation studied": "Young grass and leaf or juice preparations",
+    "Summary": "Reviews composition and clinical translation.",
+    "Findings": "Preparations contain variable flavonoids and pigments; human work on some markers is preliminary.",
+    "Limitations": "Small studies and heterogeneous preparations. No validated efficacy for the linked Santé products.",
+    "Linked products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ",
+    "Linked topics": "Immune Health, Cellular Protection, Heart Health, Blood Sugar Health, Gut Health"
+   },
+   {
+    "_row": 5,
+    "Title": "Insoluble Fiber in Young Barley Leaf Suppresses the Increment of Postprandial Blood Glucose Level by Increasing the Digesta Viscosity",
+    "Authors": "Akira Takano et al.",
+    "Year": 2013,
+    "Journal": "Evidence-Based Complementary and Alternative Medicine",
+    "DOI": "10.1155/2013/137871",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3857754/",
+    "Study type": "human_clinical",
+    "Scope": "different_formulation",
+    "Population": "Healthy Japanese volunteers and rats",
+    "Formulation studied": "Specific young barley leaf powder or fractions",
+    "Summary": "Investigates short-term post-meal glucose and a proposed fiber mechanism.",
+    "Findings": "The human experiment suggested an effect in participants with a greater baseline glucose response. Viscosity work included animal testing.",
+    "Limitations": "Acute outcome in healthy volunteers. Different preparation and no evidence about diabetes treatment.",
+    "Linked products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ",
+    "Linked topics": "Blood Sugar Health, Gut Health"
+   },
+   {
+    "_row": 6,
+    "Title": "Effects of young barley leaf extract and antioxidative vitamins on LDL oxidation and free radical scavenging activities in type 2 diabetes",
+    "Authors": "Y M Yu et al.",
+    "Year": 2002,
+    "Journal": "Diabetes & Metabolism",
+    "PubMed ID": "11976562",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/11976562/",
+    "Study type": "human_clinical",
+    "Scope": "different_formulation",
+    "Population": "Adults with type 2 diabetes",
+    "Formulation studied": "Young leaf extract, antioxidant vitamins or both",
+    "Summary": "Explored oxidative biomarkers under short-term supplementation.",
+    "Findings": "Reported changes in laboratory measures of LDL oxidation and radical scavenging.",
+    "Limitations": "Biomarkers, small sample and specific extract. No clinical diabetes or heart outcome for Santé products.",
+    "Linked products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ",
+    "Linked topics": "Cellular Protection, Heart Health"
+   },
+   {
+    "_row": 7,
+    "Title": "A systematic review and meta-analysis of randomized controlled trials of the effect of barley β-glucan on LDL-C, non-HDL-C and apoB",
+    "Authors": "Ho et al.",
+    "Year": 2016,
+    "Journal": "European Journal of Clinical Nutrition",
+    "DOI": "10.1038/ejcn.2016.89",
+    "PubMed ID": "27273067",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/27273067/",
+    "Study type": "meta_analysis",
+    "Scope": "different_formulation",
+    "Population": "Adults in controlled feeding or supplementation trials",
+    "Formulation studied": "Barley grain β-glucan preparations",
+    "Summary": "Provides grain-fiber evidence for comparison with young leaves.",
+    "Findings": "Some cholesterol markers declined at the tested doses.",
+    "Limitations": "Uses grain-fiber preparations. The findings cannot be transferred to young barley grass.",
+    "Linked products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ",
+    "Linked topics": "Heart Health"
+   },
+   {
+    "_row": 8,
+    "Title": "Healthy Eating for Adults with Chronic Kidney Disease",
+    "Authors": "NIDDK",
+    "URL": "https://www.niddk.nih.gov/health-information/kidney-disease/chronic-kidney-disease-ckd/healthy-eating-adults-chronic-kidney-disease",
+    "Study type": "other",
+    "Scope": "general",
+    "Population": "Adults with chronic kidney disease",
+    "Summary": "Clinical nutrition education.",
+    "Findings": "Nutrient goals depend on kidney function and clinical advice.",
+    "Limitations": "No assessment of any linked product’s kidney benefits or mineral amounts.",
+    "Linked products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ, Daily-C, Calcium-Cee",
+    "Linked topics": "Kidney Health"
+   },
+   {
+    "_row": 9,
+    "Title": "2020 American College of Rheumatology Guideline for the Management of Gout",
+    "Authors": "John D FitzGerald et al.",
+    "Year": 2020,
+    "Journal": "Arthritis & Rheumatology",
+    "DOI": "10.1002/art.41247",
+    "PubMed ID": "32391934",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10563586/",
+    "Study type": "other",
+    "Scope": "general",
+    "Population": "Adults with gout",
+    "Summary": "Clinical guideline based on evidence review and consensus.",
+    "Findings": "Conditionally recommends against adding vitamin C supplementation for gout.",
+    "Limitations": "The guideline does not evaluate any Santé product or young barley preparation.",
+    "Linked products": "Santé Barley Powder, Santé Barley Canister, Santé Barley Capsules, Santé Barley Max NZ, Daily-C, Calcium-Cee",
+    "Linked topics": "Uric Acid and Gout"
+   },
+   {
+    "_row": 10,
+    "Title": "Vitamin C: Fact Sheet for Health Professionals",
+    "Authors": "NIH Office of Dietary Supplements",
+    "URL": "https://ods.od.nih.gov/factsheets/VitaminC-HealthProfessional/",
+    "Study type": "other",
+    "Scope": "nutrient",
+    "Population": "General human nutrition",
+    "Formulation studied": "Vitamin C",
+    "Summary": "Summarizes requirements, functions and safety.",
+    "Findings": "Supports established vitamin C roles in immunity, collagen synthesis and antioxidant function.",
+    "Limitations": "General nutrient information. The exact label and clinical context guide use.",
+    "Linked products": "Daily-C, Calcium-Cee",
+    "Linked topics": "Immune Health, Cellular Protection, Kidney Health"
+   },
+   {
+    "_row": 11,
+    "Title": "Scientific Opinion on the safety of caffeine",
+    "Authors": "EFSA Panel on Dietetic Products, Nutrition and Allergies",
+    "Year": 2015,
+    "Journal": "EFSA Journal",
+    "DOI": "10.2903/j.efsa.2015.4102",
+    "URL": "https://www.efsa.europa.eu/en/topics/topic/caffeine",
+    "Study type": "other",
+    "Scope": "nutrient",
+    "Population": "General healthy population and specific life stages",
+    "Formulation studied": "Caffeine from dietary sources",
+    "Summary": "Reviews caffeine exposure and safety.",
+    "Findings": "Total exposure and life stage matter.",
+    "Limitations": "No measurement of the caffeine content of the linked Santé drinks.",
+    "Linked products": "Fusion Coffee, Boost Coffee, Barliccino Coffee, Fit N' Trim",
+    "Linked topics": "Caffeine"
+   },
+   {
+    "_row": 12,
+    "Title": "Efficacy of Tongkat Ali (Eurycoma longifolia) on erectile function improvement",
+    "Authors": "Kotirum et al.",
+    "Year": 2015,
+    "Journal": "Complementary Therapies in Medicine",
+    "DOI": "10.1016/j.ctim.2015.07.009",
+    "PubMed ID": "26365449",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/26365449/",
+    "Study type": "meta_analysis",
+    "Scope": "different_formulation",
+    "Population": "Adult male participants in a small number of trials",
+    "Formulation studied": "Specific tongkat ali extracts",
+    "Summary": "Explores limited evidence for isolated extracts.",
+    "Findings": "Evidence from small trials varied by population.",
+    "Limitations": "The extracts, dose and outcomes do not establish benefit for Boost Coffee.",
+    "Linked products": "Boost Coffee"
+   },
+   {
+    "_row": 13,
+    "Title": "Effects of L-carnitine supplementation on weight loss and body composition",
+    "Authors": "Talenezhad et al.",
+    "Year": 2020,
+    "Journal": "Clinical Nutrition ESPEN",
+    "PubMed ID": "32359762",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/32359762/",
+    "Study type": "meta_analysis",
+    "Scope": "ingredient",
+    "Population": "Adults in 37 randomized trials",
+    "Formulation studied": "L-carnitine supplementation",
+    "Summary": "Assessed weight and body composition across controlled studies.",
+    "Findings": "Reported small average changes in some measures.",
+    "Limitations": "Mixed populations and supplement doses. No evidence of effectiveness for Fit N’ Trim.",
+    "Linked products": "Fit N' Trim",
+    "Linked topics": "Weight Management"
+   },
+   {
+    "_row": 14,
+    "Title": "Green tea for weight loss and weight maintenance in overweight or obese adults",
+    "Authors": "Jurgens et al.",
+    "Year": 2012,
+    "Journal": "Cochrane Database of Systematic Reviews",
+    "DOI": "10.1002/14651858.CD008650.pub2",
+    "URL": "https://www.cochrane.org/evidence/CD008650_green-tea-weight-loss-and-weight-maintenance-overweight-or-obese-adults",
+    "Study type": "systematic_review",
+    "Scope": "different_formulation",
+    "Population": "Overweight or obese adults",
+    "Formulation studied": "Green tea preparations",
+    "Summary": "Assesses weight and maintenance outcomes.",
+    "Findings": "Any average weight effect was small and unlikely to be clinically important.",
+    "Limitations": "The preparations studied differed from this drink.",
+    "Linked products": "Fit N' Trim",
+    "Linked topics": "Weight Management"
+   },
+   {
+    "_row": 15,
+    "Title": "Effects of Collagen Supplements on Skin Aging: A Systematic Review and Meta-Analysis of Randomized Controlled Trials",
+    "Authors": "Myung and Park",
+    "Year": 2025,
+    "Journal": "The American Journal of Medicine",
+    "PubMed ID": "40324552",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/40324552/",
+    "Study type": "meta_analysis",
+    "Scope": "different_formulation",
+    "Population": "Adults in randomized trials",
+    "Formulation studied": "Various collagen supplements",
+    "Summary": "Evaluates wrinkles, hydration and elasticity.",
+    "Findings": "Pooled effects depended on funding and quality; relevant subgroup analyses found no clear benefit.",
+    "Limitations": "No evidence that the linked blended product produces these outcomes.",
+    "Linked products": "Santé Beauty Collagen + Barley",
+    "Linked topics": "Skin Nutrition"
+   },
+   {
+    "_row": 16,
+    "Title": "The Effect of Fiber Supplementation on Chronic Constipation in Adults: An Updated Systematic Review and Meta-Analysis of Randomized Controlled Trials",
+    "Authors": "van der Schoot et al.",
+    "Year": 2022,
+    "Journal": "American Journal of Clinical Nutrition",
+    "PubMed ID": "35816465",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9535527/",
+    "Study type": "meta_analysis",
+    "Scope": "different_formulation",
+    "Population": "Adults with chronic constipation",
+    "Formulation studied": "Multiple specific fiber supplements",
+    "Summary": "Analyzes fiber type and dose.",
+    "Findings": "Effects varied by fiber, amount and outcome.",
+    "Limitations": "The review did not evaluate the FibrEnergy formulation.",
+    "Linked products": "Santé FibrEnergy",
+    "Linked topics": "Gut Health"
+   },
+   {
+    "_row": 17,
+    "Title": "Fluoride toothpastes of different concentrations for preventing dental caries",
+    "Authors": "Walsh et al.",
+    "Year": 2019,
+    "Journal": "Cochrane Database of Systematic Reviews",
+    "DOI": "10.1002/14651858.CD007868.pub3",
+    "URL": "https://doi.org/10.1002/14651858.CD007868.pub3",
+    "Study type": "systematic_review",
+    "Scope": "different_formulation",
+    "Population": "Children, adolescents and adults",
+    "Formulation studied": "Toothpastes at various fluoride concentrations",
+    "Summary": "Evaluates concentration-specific evidence for cavity prevention.",
+    "Findings": "Fluoride toothpaste reduces caries compared with non-fluoride toothpaste in studied settings.",
+    "Limitations": "Does not evaluate Naturéal or prove a benefit from its botanical ingredients.",
+    "Linked products": "Natureal Toothpaste",
+    "Linked topics": "Oral Hygiene"
+   },
+   {
+    "_row": 18,
+    "Title": "Healthy Habits: Menstrual Hygiene",
+    "Authors": "CDC",
+    "URL": "https://portugues.cdc.gov/hygiene/about/menstrual-hygiene.html",
+    "Study type": "other",
+    "Scope": "general",
+    "Population": "People who menstruate",
+    "Formulation studied": "Disposable pad hygiene guidance",
+    "Summary": "Covers handwashing, changing and disposal.",
+    "Findings": "Change pads every few hours and more often with heavier flow.",
+    "Limitations": "General hygiene guidance without brand-specific performance or therapeutic evidence.",
+    "Linked products": "Moments Sanitary Napkin, Moments Anion Night Pads",
+    "Linked topics": "Menstrual Hygiene"
+   }
+  ],
+  "Certifications": [
+   {
+    "_row": 4,
+    "Certificate name": "Philippine FDA food product registration — Fusion coffee mix",
+    "Issuer": "Philippine FDA",
+    "Number": "FR-4000012340305",
+    "Issued (YYYY-MM-DD)": "2024-05-10",
+    "Expires (YYYY-MM-DD)": "2029-05-10",
+    "Verify URL": "https://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000012340305",
+    "Scope": "product",
+    "Linked products": "Fusion Coffee"
+   },
+   {
+    "_row": 5,
+    "Certificate name": "Philippine FDA food supplement registration — barley capsules",
+    "Issuer": "Philippine FDA",
+    "Number": "FR-4000008524795",
+    "Expires (YYYY-MM-DD)": "2027-12-08",
+    "Verify URL": "https://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000008524795",
+    "Scope": "product",
+    "Linked products": "Santé Barley Capsules"
+   },
+   {
+    "_row": 6,
+    "Certificate name": "Philippine FDA food product registration — Barliccino",
+    "Issuer": "Philippine FDA",
+    "Number": "FR-4000008944890",
+    "Issued (YYYY-MM-DD)": "2024-05-10",
+    "Expires (YYYY-MM-DD)": "2029-05-10",
+    "Verify URL": "https://verification.fda.gov.ph/All_FoodProductsview.php?ACCOUNTCODE=FR-4000008944890",
+    "Scope": "product",
+    "Linked products": "Barliccino Coffee"
+   }
+  ],
+  "Videos": [],
+  "Marketing Resources": [
+   {
+    "_row": 4,
+    "Title": "Fusion Coffee product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A coffee drink mix with barley grass in individually portioned sachets. 10 × 15 g sachets. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Fusion Coffee"
+   },
+   {
+    "_row": 5,
+    "Title": "Boost Coffee product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A robusta-based coffee mix with young barley grass and tongkat ali. 10 × 15 g sachets. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Boost Coffee"
+   },
+   {
+    "_row": 6,
+    "Title": "Fit N' Trim product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A green tea and lemon-flavored powdered beverage with barley grass and L-carnitine. 10 × 7 g sachets. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Fit N' Trim"
+   },
+   {
+    "_row": 7,
+    "Title": "Santé Beauty Collagen + Barley product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A portioned juice drink mix combining collagen and barley. 7 × 10 g sachets. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Santé Beauty Collagen + Barley"
+   },
+   {
+    "_row": 8,
+    "Title": "Santé Barley Powder product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes. 10 or 30 × 3 g sachets. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Santé Barley Powder"
+   },
+   {
+    "_row": 9,
+    "Title": "Santé Barley Canister product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A 200 g canister of powdered young barley grass, available with stevia or no added sweetener. With stevia or no added sweetener. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Santé Barley Canister"
+   },
+   {
+    "_row": 10,
+    "Title": "Santé Barley Capsules product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A capsule format containing young barley grass from New Zealand. 60 capsules. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Santé Barley Capsules"
+   },
+   {
+    "_row": 11,
+    "Title": "Daily-C product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "Ascorbic acid as sodium ascorbate, in a 100-capsule pack. 100 capsules. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Daily-C"
+   },
+   {
+    "_row": 12,
+    "Title": "Santé FibrEnergy product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A specialty drink in individual sachets. 10 sachets × 21 g. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Santé FibrEnergy"
+   },
+   {
+    "_row": 13,
+    "Title": "Barliccino Coffee product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A cappuccino-style coffee mix with Santé barley and stevia. 10 sachets × 12 g. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Barliccino Coffee"
+   },
+   {
+    "_row": 14,
+    "Title": "Calcium-Cee product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A 500 mg ascorbic acid capsule supplied as calcium ascorbate. 100 capsules. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Calcium-Cee"
+   },
+   {
+    "_row": 15,
+    "Title": "Santé Barley Max NZ product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A powdered barley product with with-stevia and no-added-sweetener options in the catalog. With stevia or no added sweetener. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Santé Barley Max NZ"
+   },
+   {
+    "_row": 16,
+    "Title": "Moments Sanitary Napkin product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A pack of 10 external sanitary pads for menstrual flow. 10 pads. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Moments Sanitary Napkin"
+   },
+   {
+    "_row": 17,
+    "Title": "Natureal Toothpaste product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A toothpaste for routine brushing. The product listing describes barley grass, aloe vera, tea tree oil and chamomile. Fresh mint toothpaste. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Natureal Toothpaste"
+   },
+   {
+    "_row": 18,
+    "Title": "Moments Anion Night Pads product caption",
+    "Type": "Caption",
+    "Description": "Product and pack information for distributor use.",
+    "Caption / copy text": "A pack of five external sanitary pads designed for nighttime use. 5 pads. Check the pack for directions.",
+    "Visible to members too?": "No",
+    "Linked products": "Moments Anion Night Pads"
+   }
+  ]
+ }
+}

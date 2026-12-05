@@ -14,6 +14,7 @@ CALLERS = (
     APP.parent / "billing", APP.parent / "sante", APP.parent / "inbox",
     APP.parent / "statements", APP.parent / "invoices", APP.parent / "lifecycle", APP.parent / "pack",
     APP.parent / "shop", APP.parent / "domains", APP.parent / "sites", APP.parent / "members",
+    APP.parent / "education",
 )
 
 

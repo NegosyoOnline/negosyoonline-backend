@@ -41,9 +41,17 @@ class OwnerActor:
         self.account, self.site = account, site
 
 
+class SystemActor:
+    """A management command that loads reviewed content (manage.py pim_load_workbook): not a person,
+    so every `*_by` column stays null. The command records its own run as an OperatorAuditEntry."""
+
+    is_active = True
+    is_staff = True
+
+
 def by(actor):
-    """What goes into a `*_by` staff column: the HQ User itself, null for the owner."""
-    return None if isinstance(actor, OwnerActor) else actor
+    """What goes into a `*_by` staff column: the HQ User itself, null for the owner or the loader."""
+    return None if isinstance(actor, (OwnerActor, SystemActor)) else actor
 
 
 def require_staff(user):
