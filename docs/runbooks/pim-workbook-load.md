@@ -39,28 +39,38 @@ rejected too and name it. Nothing is guessed or fixed.
   `customer_questions`; Claims Guide rows become one claims distributor item per family; Related products
   point at the first variant of the named product; a study linked to a product and to a topic becomes a
   reference of that product topic; a certificate with no linked product is linked to every loaded product.
-- The categories (`barley`, `drinks`, `essentials`, `beauty`) must already exist and be published in the
-  editor. The command creates no category; a family whose category is missing is rejected.
+- The four categories are made sure first, matched by code within the Santé catalog (non-sample rows only).
+  One that exists is left exactly as it is, whatever its name, and reported `unchanged`. A missing one is
+  created and published: `barley` "Santé Barley" (order 1), `drinks` "Santé Special Drinks" (2),
+  `essentials` "Santé Essentials" (3), `beauty` "Santé Beauty" (4); slug from the name, icon the model
+  default, description and banner blank (names from the approved store design, storefront `education.ts`).
+  Created categories are in the manifest, so `--reverse` removes them. A code held only by a sample row
+  stays rejected on the families.
 
 ## Steps
 
-Local (fresh database, Santé catalog seeded with `catalog_seed_sante`, the four categories published):
+Local (fresh database, Santé catalog seeded with `catalog_seed_sante`; no categories needed):
 
 1. Dry run. It runs the whole load through the editor's rules and rolls it back:
    `uv run python manage.py pim_load_workbook apps/education/data/pim_workbook_2026-12-06.json`
-2. Check the counts per kind and the rejected rows (expected on an empty PIC: 15 families, 18 variants, 16 ingredients,
+2. Check the counts per kind and the rejected rows (expected on an empty PIC: 4 categories, 15 families, 18 variants, 16 ingredients,
    12 topics, 15 studies with 42 product links, 30 product topics, 28 FAQs, 15 claims items, 15 marketing
    resources, 3 certifications; zero rejected).
-3. Apply: add `--apply` (and `--manifest PATH`; the default is a file in the current folder). It refuses
+3. Apply: add `--apply` (and `--manifest PATH`; the default is a file in the current folder; `--manifest -`
+   prints it to stdout, see below). It refuses
    while any row is rejected unless `--allow-rejected`, writes in one transaction, publishes, writes the
    manifest and one `OperatorAuditEntry` (`pim_workbook_loaded`: file sha256, counts, ids; no content).
 4. Verify: member product pages and the owner editor (Dashboard > Product Information) show the content;
    a second run reports everything `unchanged` and writes no manifest or audit entry.
-5. Reverse (only if needed): `pim_load_workbook --reverse MANIFEST.json` restores every updated or
+5. Reverse (only if needed): `pim_load_workbook --reverse MANIFEST.json` (`--reverse -` reads stdin) restores every updated or
    archived row from its before-state and deletes the created rows, in one transaction. Rows edited by
    hand after the load are overwritten or deleted; reverse before anyone edits.
 
 Staging and production: the same steps through `railway ssh`, one environment at a time, each only on
-Coach Ed's word, dry run first and its output shown to him. Keep the manifest outside the repository
-(it holds product content only, no secrets). Quote the whole remote command as in `catalog-seed.md`. A dry
+Coach Ed's word, dry run first and its output shown to him. The container's files may not survive, so
+apply with `--apply --manifest -`: the manifest is printed after the report between `===== BEGIN MANIFEST
+=====` and `===== END MANIFEST =====`. Save that block to a local file first thing, in the Supervisor's
+records, before anything else. To reverse, feed it back: `... --reverse - < manifest.json` (run the remote
+command with its stdin attached, e.g. `railway ssh ... -- 'uv run python manage.py pim_load_workbook
+--reverse -' < manifest.json`). The manifest holds product content only, no secrets; never commit it. Quote the whole remote command as in `catalog-seed.md`. A dry
 run advances database sequences on PostgreSQL (the rows are rolled back); that is harmless.

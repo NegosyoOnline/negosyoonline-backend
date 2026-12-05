@@ -35,9 +35,10 @@ MANIFEST_FORMAT = "pim-manifest/1"
 ACTOR = editorial.SystemActor()
 
 # The kinds, in the order a load reports them, and the tab each row of the workbook belongs to.
-KIND_ORDER = ("ingredients", "topics", "families", "variants", "research", "product-research", "product-topics",
-              "faqs", "distributor-items", "marketing-resources", "certifications")
+KIND_ORDER = ("categories", "ingredients", "topics", "families", "variants", "research", "product-research",
+              "product-topics", "faqs", "distributor-items", "marketing-resources", "certifications")
 TAB_KIND = {
+    "Categories": "categories",
     "Products": "families", "Highlights": "families", "Benefits": "families", "Quick Facts": "families",
     "Nutrition": "families", "Usage Steps": "families", "Product Ingredients": "families",
     "Distributor Talk": "families", "Variants": "variants", "Ingredients": "ingredients",
@@ -45,6 +46,10 @@ TAB_KIND = {
     "Product Topics": "product-topics", "Research": "research", "Certifications": "certifications",
     "Marketing Resources": "marketing-resources", "Videos": "families",
 }
+# The four Santé categories (apps/catalog/services.py CATEGORIES), named as the approved store design names
+# them (storefront education.ts CATEGORIES). Created only when no non-sample row has the code.
+CATEGORIES = (("barley", "Santé Barley"), ("drinks", "Santé Special Drinks"),
+              ("essentials", "Santé Essentials"), ("beauty", "Santé Beauty"))
 MEDIA_COLUMNS = {
     "Products": ("About image (file name)", "Primary product image (file name)", "Gallery images (file names)",
                  "Nutrition label image (file name)"),
@@ -309,6 +314,7 @@ class Load:
 
     def run(self):
         self.read_products()
+        self.load_categories()
         self.load_ingredients()
         self.load_topics()
         self.gather_sections()
@@ -528,6 +534,29 @@ class Load:
             return True
         return False
 
+    def load_categories(self):
+        """Make sure the four categories exist. One that exists (non-sample) is left exactly as it is, whatever
+        its name; a missing one is created and published. A code held only by a sample is left to the families,
+        which are rejected naming it."""
+        for order, (code, name) in enumerate(CATEGORIES, start=1):
+            found = list(m.ProductCategory.objects.filter(catalog=self.catalog, code=code))
+            if any(not c.is_sample for c in found):
+                self.counts["categories"]["unchanged"] += 1
+                continue
+            if found:
+                continue
+            self.pending = []
+            try:
+                with transaction.atomic():
+                    self.upsert("categories", None, {"code": code, "slug": slugify(name), "name": name, "order": order})
+                for entry in self.pending:
+                    self.tally(*entry)
+            except (ApiError, IntegrityError) as refusal:
+                self.notes.append(f"Category '{code}' was not created: "
+                                  f"{describe(refusal) if isinstance(refusal, ApiError) else 'conflict'}")
+            finally:
+                self.pending = []
+
     def load_ingredients(self):
         seen = {}
         for position, row in enumerate(self.rows("Ingredients"), start=1):
@@ -602,7 +631,7 @@ class Load:
                     if not real:
                         held = " (the only row with this code is a sample)" if found else ""
                         raise v.bad(f"The category '{code}' does not exist in the Santé catalog{held}. "
-                                    "Create and publish it in the editor first.", "Category")
+                                    "Publish it in the editor first.", "Category")
                     categories[code] = real[0]
                 existing = self.find("families", "name", row["Product name"], "Products", row)
                 body = {"name": row["Product name"], "category": categories[code].pk, "order": entry.position}

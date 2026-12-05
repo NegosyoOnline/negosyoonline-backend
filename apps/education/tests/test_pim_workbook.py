@@ -141,7 +141,7 @@ class DryRunAndApplyTests(LoadBase):
         audit = OperatorAuditEntry.objects.get(action="pim_workbook_loaded")
         self.assertEqual(audit.detail["counts"]["families"]["created"], 1)
         manifest = json.loads((self.directory / "manifest.json").read_text())
-        self.assertEqual(len(manifest["created"]), sum(self.counts().values()))
+        self.assertEqual(len(manifest["created"]), sum(self.counts().values()) + 2)  # + the two missing categories
 
     def test_second_run_is_unchanged_and_writes_nothing(self):
         self.apply(small())

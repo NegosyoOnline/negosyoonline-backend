@@ -15,6 +15,7 @@ created ones. Text only; no media, no private files. Output never holds a secret
 See docs/runbooks/pim-workbook-load.md.
 """
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,9 +41,11 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true", help="write; without it, a dry run")
         parser.add_argument("--allow-rejected", action="store_true",
                             help="with --apply: load the accepted rows although some rows are rejected")
-        parser.add_argument("--manifest", default="", help="where --apply writes the manifest (default: here)")
+        parser.add_argument("--manifest", default="",
+                            help="where --apply writes the manifest (default: a file here; '-' prints it to stdout)")
         parser.add_argument("--operator", default="", help="username of an active staff user, for the audit entry")
-        parser.add_argument("--reverse", default="", metavar="MANIFEST", help="undo a load from its manifest")
+        parser.add_argument("--reverse", default="", metavar="MANIFEST",
+                            help="undo a load from its manifest ('-' reads stdin)")
 
     def handle(self, *args, **options):
         try:
@@ -68,7 +71,8 @@ class Command(BaseCommand):
         apply = options["apply"]
         operator = self.operator(options) if apply else None
         manifest_path = None
-        if apply:
+        to_stdout = options["manifest"] == "-"
+        if apply and not to_stdout:
             manifest_path = Path(options["manifest"] or f"pim_load_manifest_{sha[:12]}_"
                                  f"{datetime.now(timezone.utc):%Y%m%d%H%M%S}.json")
             if manifest_path.exists():
@@ -84,17 +88,25 @@ class Command(BaseCommand):
                               "(no manifest, no audit entry).")
         elif applied:
             manifest = pim_workbook.manifest_of(load, sha)
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            text = json.dumps(manifest, ensure_ascii=False, indent=1) + "\n"
+            if not to_stdout:
+                manifest_path.write_text(text, encoding="utf-8")
             counts = {kind: dict(load.counts[kind]) for kind in pim_workbook.KIND_ORDER}
             audit.record(operator, "pim_workbook_loaded", target_type=TARGET, target_id=sha[:32], detail={
                 "file_sha256": sha, "counts": counts, "rejected": len(load.rejected),
                 "created": [{"model": label, "id": pk} for label, pk in load.created],
                 "updated": [{"model": label, "id": pk} for (label, pk) in load.updated]})
-            self.stdout.write(f"\nManifest written: {manifest_path}  (keep it: --reverse needs it)")
+            if to_stdout:
+                self.stdout.write("\n===== BEGIN MANIFEST =====\n" + text + "===== END MANIFEST =====\n"
+                                  "Save everything between the two lines to a file now: --reverse needs it.")
+            else:
+                self.stdout.write(f"\nManifest written: {manifest_path}  (keep it: --reverse needs it)")
 
     def reverse(self, options):
         try:
-            manifest = json.loads(Path(options["reverse"]).read_text(encoding="utf-8"))
+            raw = (sys.stdin.read() if options["reverse"] == "-"
+                   else Path(options["reverse"]).read_text(encoding="utf-8"))
+            manifest = json.loads(raw)
         except (OSError, ValueError):
             raise CommandError("The manifest could not be read.") from None
         restored, deleted, missing = pim_workbook.reverse(manifest)
