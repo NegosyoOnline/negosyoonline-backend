@@ -241,7 +241,8 @@ class ListAndDetailTests(ShipCase):
         order, _ = make_order(self.site, status=C.VERIFIED)
         body = self.get(self.url(f"{order.public_id}/")).json()
         self.assertIsNone(body["shipment"])
-        self.assertNotIn(order.member.email, str(body))
+        self.assertEqual(body["member_contact"]["email"], order.member.email)  # ORDERS-LOCAL-FEEDBACK-5: the store side sees the member's email to help them sign in
+        self.assertNotIn("buyer_email", body)
 
 
 class ConstraintTests(OwnerTestCase):
@@ -293,3 +294,63 @@ class MemberReadTests(OwnerTestCase):
         order.courier, order.courier_other_name = "other", "Hand delivery"
         order.save()
         self.assertEqual(self.cards(order)[0]["courier"], "Hand delivery")
+
+
+class AttentionAndBookingTests(ShipCase):
+    """ORDERS-LOCAL-FEEDBACK-4: Needs attention / Ready to ship by registration and delivery details; booking refused."""
+
+    def ids(self, name):
+        return {o["id"] for o in self.get(self.url(f"?filter={name}")).json()["orders"]}
+
+    def pending(self, order, status="ready_to_register"):
+        from apps.pack.models import SanteRegistration
+        SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=status)
+
+    def test_cards_by_registration_and_address(self):
+        ready, _ = make_order(self.site, status=C.VERIFIED)
+        no_address, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        blank, _ = make_order(self.site, status=C.VERIFIED)
+        PackOrder.objects.filter(pk=blank.pk).update(
+            delivery_address={"receiver_name": "A", "line": "  ", "city": "Naga", "province": "Cebu", "landmark": "x"})
+        pend, _ = make_order(self.site, status=C.VERIFIED)
+        self.pending(pend, "in_registration")
+        done_reg, _ = make_order(self.site, status=C.VERIFIED)
+        self.pending(done_reg, "registered")
+        shipped_no_address, _ = make_order(self.site, status=C.VERIFIED, shipped=True, address=False)
+        review_no_address, _ = make_order(self.site, address=False)
+        self.assertEqual(self.ids("ready_to_ship"), {ready.public_id, done_reg.public_id})
+        self.assertEqual(self.ids("needs_attention"), {no_address.public_id, blank.public_id, pend.public_id})
+        self.assertNotIn(shipped_no_address.public_id, self.ids("needs_attention") | self.ids("ready_to_ship"))
+        self.assertEqual(self.ids("shipped"), {shipped_no_address.public_id})
+        self.assertEqual(self.ids("to_review"), {review_no_address.public_id})
+        rows = {o["id"]: o for o in self.get(self.url()).json()["orders"]}
+        flags = lambda o: (rows[o.public_id]["needs_attention"], rows[o.public_id]["missing_address"],
+                           rows[o.public_id]["registration_pending"], rows[o.public_id]["can_book"])
+        self.assertEqual(flags(ready), (False, False, False, True))
+        self.assertEqual(flags(no_address), (True, True, False, False))
+        self.assertEqual(flags(pend), (True, False, True, False))
+        self.assertEqual(flags(shipped_no_address), (False, True, False, False))
+        detail = self.get(self.url(f"{no_address.public_id}/")).json()
+        self.assertEqual((detail["needs_attention"], detail["can_book"]), (True, False))
+
+    def test_booking_is_refused_while_registration_is_pending(self):
+        order, _ = make_order(self.site, status=C.VERIFIED)
+        self.pending(order)
+        res = self.ship(order)
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json()["error"]["code"], "registration_pending")
+        self.assertEqual(res.json()["error"]["message"], C.MSG_REGISTRATION_PENDING)
+        self.assertIsNone(self.reload(order).shipment_recorded_at)
+
+    def test_booking_is_refused_without_a_delivery_address(self):
+        order, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        res = self.ship(order)
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json()["error"]["code"], "missing_address")
+        self.assertEqual(res.json()["error"]["message"], C.MSG_MISSING_ADDRESS)
+        self.assertIsNone(self.reload(order).shipment_recorded_at)
+
+    def test_booking_works_once_registered_and_addressed(self):
+        order, _ = make_order(self.site, status=C.VERIFIED)
+        self.pending(order, "registered")
+        self.assertEqual(self.ship(order).status_code, 200)

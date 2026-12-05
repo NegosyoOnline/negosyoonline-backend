@@ -142,12 +142,15 @@ EVENT_PLACED = "placed"
 EVENT_SHIPMENT_RECORDED, EVENT_SHIPMENT_CORRECTED, EVENT_DELIVERED = (
     "shipment_recorded", "shipment_corrected", "delivered",
 )
+EVENT_RETURNED = "returned"
+EVENT_ADDRESS_ADDED = "address_added"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_SUPERSEDED = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_paid_superseded",
 )
 ORDER_EVENT_KINDS = [
     (EVENT_PLACED, "Placed"), (EVENT_SHIPMENT_RECORDED, "Shipment recorded"),
     (EVENT_SHIPMENT_CORRECTED, "Shipment corrected"), (EVENT_DELIVERED, "Delivered"),
+    (EVENT_RETURNED, "Returned to sender"), (EVENT_ADDRESS_ADDED, "Shipping details added"),
     (EVENT_XENDIT_PAID, "Paid with Xendit"), (EVENT_XENDIT_EXPIRED, "Xendit payment expired"),
     (EVENT_XENDIT_MISMATCH, "Xendit amount mismatch"), (EVENT_XENDIT_SUPERSEDED, "Late Xendit payment"),
 ]
@@ -160,12 +163,17 @@ COURIERS = [
     ("2go", "2GO"), ("grab", "Grab"), ("lalamove", "Lalamove"), (COURIER_OTHER, "Other"),
 ]
 COURIER_LABELS = dict(COURIERS)
-NOT_SHIPPED, SHIPPED, DELIVERED = "not_shipped", "shipped", "delivered"
+NOT_SHIPPED, SHIPPED, DELIVERED, RETURNED = "not_shipped", "shipped", "delivered", "returned"
+MSG_CONTACT_SHIPPED = "This order has shipped, so the buyer's details can no longer be updated."
 MSG_NOT_SHIPPABLE = "Shipping opens after the payment is verified."
+MSG_REGISTRATION_PENDING = "Register the member before booking the courier."
+MSG_MISSING_ADDRESS = "The buyer hasn't given a delivery address yet."
 MSG_ALREADY_SHIPPED = "The shipment is already recorded."
 MSG_NOT_SHIPPED = "Record the shipment first."
 MSG_DELIVERED_FINAL = "Delivery is confirmed; the shipment can no longer change."
 MSG_ALREADY_DELIVERED = "Delivery is already confirmed."
+MSG_ALREADY_RETURNED = "This order is already marked returned to sender."
+MSG_RETURNED_FINAL = "The order is returned to sender; the shipment can no longer change."
 MSG_CHECK_SHIPMENT = "Check the highlighted fields."
 MSG_SHIP = {
     "courier": "Choose the courier.", "courier_other_name": "Enter the courier name.",

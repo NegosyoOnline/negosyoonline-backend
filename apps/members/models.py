@@ -88,6 +88,9 @@ class Member(models.Model):
     sante_ref_code = models.CharField(max_length=64, blank=True, default="", db_default="")
     # When a Legacy distributor confirmed their username (claim finish or the post-claim confirm step); null until then.
     username_confirmed_at = models.DateTimeField(null=True, blank=True)
+    # The member's first sign-in (the first session ever created for them); set once, never moved. The owner's
+    # Orders page uses it to tell "has signed in to the dashboard" from "not yet".
+    first_signed_in_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 

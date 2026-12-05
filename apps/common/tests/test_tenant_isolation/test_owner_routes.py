@@ -17,10 +17,10 @@ from apps.common.tests.test_tenant_isolation.owner_base import (
 )
 
 NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
-# What the guard expects from the URLconf today (21 + 18 + 2 + 1 + 7 + 13 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 + 3 = 189). The
-# "sites" count includes the 5 member-recovery routes under /sites/{site_id}/members/ and the 4 owner-link routes.
+# What the guard expects from the URLconf today (17 + 18 + 2 + 1 + 7 + 16 + 4 + 45 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 + 3 = 188). The
+# "sites" count includes the member search and username routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
-    "sites": 21, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "pack_owner": 13,
+    "sites": 17, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "pack_owner": 16,
     "meta_ads": 4, "inquiries": 45, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
     "education": 7, "pim": 3,
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 189)
+        self.assertEqual(len(OWNER_ROUTES), 188)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -114,7 +114,6 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("GET", "/sites/{site_id}/inquiries/comment-rules/{ref}/"),
             ("GET", "/sites/{site_id}/inquiries/comments/{ref}/"),
             ("GET", "/sites/{site_id}/inquiries/conversations/{ref}/"),
-            ("GET", "/sites/{site_id}/members/{member_id}/recovery/"),
             ("GET", "/sites/{site_id}/pack/orders/{order_id}/"),
             ("GET", "/sites/{site_id}/pack/orders/{order_id}/proofs/{proof_id}/"),
             ("GET", "/sites/{site_id}/training/courses/{course_id}/"),
@@ -144,12 +143,13 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("POST", "/sites/{site_id}/media/{asset_id}/video/token/"),
             ("POST", "/sites/{site_id}/member-notices/{notice_id}/image/"),
             ("POST", "/sites/{site_id}/members/distributors/{invite_id}/rank/"),
-            ("POST", "/sites/{site_id}/members/{member_id}/recovery/"),
-            ("POST", "/sites/{site_id}/members/{member_id}/recovery/check/"),
             ("POST", "/sites/{site_id}/members/{member_id}/username/"),
+            ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/approve/"),
+            ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/reject/"),
+            ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/"),
             ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"),
             ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"),

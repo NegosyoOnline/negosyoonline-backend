@@ -1,7 +1,7 @@
 """The Subscriber's Membership Pack order review (port of the pack-orders part of TWCinc's
 negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
 
-    GET  .../pack/orders/?filter=to_review|rejected|all   -> {orders: [row]} newest 200
+    GET  .../pack/orders/?filter=to_review|needs_attention|ready_to_ship|shipped|delivered|rejected_rts|rejected|all   -> {orders: [row]} newest 200
     GET  .../pack/orders/{order_id}/                      -> detail with submissions, decisions
     GET  .../pack/orders/{order_id}/proofs/{proof_id}/    -> the proof file itself
     POST .../pack/orders/{order_id}/approve/  {state_version}
@@ -9,6 +9,15 @@ negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
     POST .../pack/orders/{order_id}/shipment/          {state_version, courier, courier_other_name?, tracking_number, shipped_on?}
     POST .../pack/orders/{order_id}/shipment/correct/  (same body)
     POST .../pack/orders/{order_id}/delivery/          {state_version, delivered_on?}
+    POST .../pack/orders/{order_id}/return/            {state_version}  (returned to sender; one-way, shipped and not delivered)
+    POST .../pack/orders/{order_id}/contact/           {new_email?, new_mobile?} (at least one)  (the store side updates the order member's
+                                                       email and mobile so they can sign in; 200 {email, mobile, email_state, mobile_state,
+                                                       saved_message}; 422 nothing_to_change | same_contact | invalid fields; 409
+                                                       contact_in_use | member_closed | order_shipped (shipped, delivered or returned); 404 order with no member; see members/recovery.py)
+    POST .../pack/orders/{order_id}/address/           {state_version, receiver_name, receiver_mobile, line, province, city,
+                                                       barangay, landmark, postal_code?, zip?}  (shipping details for a buyer who
+                                                       gave none; 200 = the order detail; 409 stale | address_on_file |
+                                                       wrong_status; 422 invalid_address with fields; see shipping_details.py)
 
 and the Subscriber's Santé registration work (ClickUp z8uq9meyqj), keyed by the member's public id:
 
@@ -30,16 +39,18 @@ site answers 404; then the Billing-only rule (403 `billing_only`). While PACK_EN
 route answers 404, signed in or not. A write with an old `state_version` answers 409 `stale`.
 """
 from django.conf import settings
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpResponse
 from ninja import Router, Schema
 from pydantic import ConfigDict
 
 from apps.accounts.api import signed_in
+from apps.accounts.sessions import client_ip
 from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.pack import constants as C, fulfillment, registration, review
+from apps.pack import constants as C, fulfillment, order_state, registration, review, shipping_details
 from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
@@ -49,12 +60,18 @@ from apps.sites.services import site_for
 WRITE_LIMIT = ("pack-write-acct", 60, 600)  # TWCinc's numbers
 LINK_LIMIT = ("pack-link-acct", 120, 600)
 LIST_MAX = 200
-VERIFIED_NOT_SHIPPED = {"payment_status": C.VERIFIED, "shipment_recorded_at__isnull": True}
+# Registration still to do for the order's member (the owner's "to_register" set, below).
+REGISTRATION_PENDING = order_state.REGISTRATION_PENDING
+
+
 FILTERS = {
-    "to_review": {"payment_status": C.PENDING_REVIEW}, "rejected": {"payment_status": C.REJECTED},
-    "ready_to_ship": VERIFIED_NOT_SHIPPED,
-    "shipped": {"shipment_recorded_at__isnull": False, "delivery_confirmed_at__isnull": True},
-    "delivered": {"delivery_confirmed_at__isnull": False},
+    "to_review": Q(payment_status=C.PENDING_REVIEW), "rejected": Q(payment_status=C.REJECTED),
+    "ready_to_ship": None,  # order_state.ready_to_ship_q(), built per call (it holds a subquery)
+    "shipped": Q(shipment_recorded_at__isnull=False, delivery_confirmed_at__isnull=True, returned_at__isnull=True),
+    "delivered": Q(delivery_confirmed_at__isnull=False),
+    "needs_attention": None,  # order_state.needs_attention_q(), built per call
+    # Rejected payments or orders returned to sender (RTS-ADDITIVE-GO).
+    "rejected_rts": Q(payment_status=C.REJECTED) | Q(returned_at__isnull=False),
 }
 PROOF_FILE_NAMES = {
     "image/jpeg": "proof.jpg", "image/png": "proof.png", "image/webp": "proof.webp",
@@ -98,6 +115,28 @@ class DeliveryIn(VersionIn):
     delivered_on: str = ""
 
 
+class ReturnIn(VersionIn):
+    pass
+
+
+class ContactIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    new_email: str = ""
+    new_mobile: str = ""
+
+
+class AddressIn(VersionIn):
+    receiver_name: str = ""
+    receiver_mobile: str = ""
+    line: str = ""
+    province: str = ""
+    city: str = ""
+    barangay: str = ""
+    landmark: str = ""
+    postal_code: str = ""
+    zip: str = ""
+
+
 def _shipping_on():
     if not settings.PACK_SHIPPING_ENABLED:
         raise ApiError("not_found", "Not found.", status=404)
@@ -125,7 +164,14 @@ def row(order):
         "state_version": order.state_version, "price_centavos": order.price_centavos,
         "package": order.package, "package_label": dict(C.PACKAGE_CHOICES).get(order.package, ""),
         "item": C.item_of(order.package), "sante_member_id": order.sante_member_id,
-        "shipment_status": order.shipment_status, "shipping_enabled": settings.PACK_SHIPPING_ENABLED,
+        "shipment_status": order.shipment_status,
+        # The Needs attention card: verified, not returned, and registration pending or (not shipped, no address).
+        "needs_attention": order_state.needs_attention(order),
+        "registration_pending": order_state.registration_pending(order),
+        "missing_address": not order_state.has_delivery_details(order),
+        "can_book": order_state.can_book(order),
+        "returned_at": order.returned_at.isoformat() if order.returned_at else None,
+        "shipping_enabled": settings.PACK_SHIPPING_ENABLED,
         "courier": order.courier_name, "tracking_number": order.tracking_number,
         "shipped_on": order.shipped_on.isoformat() if order.shipped_on else None,
         "delivered_on": order.delivered_on.isoformat() if order.delivered_on else None,
@@ -143,6 +189,8 @@ def _shipment(order):
         "delivered_on": order.delivered_on.isoformat() if order.delivered_on else None,
         "delivery_confirmed_at": order.delivery_confirmed_at.isoformat() if order.delivery_confirmed_at else None,
         "delivery_confirmed_by": order.delivery_actor_label,
+        "returned_at": order.returned_at.isoformat() if order.returned_at else None,
+        "returned_by": order.returned_actor_label,
     }
 
 
@@ -166,9 +214,22 @@ def _submission(sub, order):
     }
 
 
+def _member_contact(order):
+    m = order.member
+    if m is None:
+        return None
+    return {"name": m.full_name, "email": m.email, "mobile": m.mobile, "email_state": m.email_state,
+            "mobile_state": m.mobile_state,
+            "has_signed_in": m.first_signed_in_at is not None,
+            "can_update": order_state.contact_update_allowed(order)}
+
+
 def detail(order):
     return {
         **row(order), "price_centavos": order.price_centavos, "currency": order.currency,
+        "contact_mobile": order.contact_mobile,  # the buyer's full mobile, detail only (ORDERS-DIST-FULL-DETAILS); the list row keeps mobile_masked
+        "contact_update_allowed": order_state.contact_update_allowed(order),  # false once shipped, delivered or returned (ORDERS-LOCAL-FEEDBACK-6)
+        "member_contact": _member_contact(order),  # the member's full email and mobile now (ORDERS-LOCAL-FEEDBACK-5), None before a member exists
         "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
         "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
@@ -185,17 +246,30 @@ def detail(order):
 # The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py):
 # `account` is the Subscriber's Account, `actor_label` the audit label that replaces its email there.
 
+def order_filter(name):
+    """The Q of one filter key; an unknown key shows everything (as before)."""
+    if name == "needs_attention":
+        return order_state.needs_attention_q()
+    if name == "ready_to_ship":
+        return order_state.ready_to_ship_q()
+    return FILTERS.get(name) or Q()
+
+
 def list_orders(site, filter="all"):
     orders = (
         owner_visible(PackOrder.objects.select_related("member"))
-        .filter(site=site, **FILTERS.get(filter, {}))
+        .filter(order_filter(filter), site=site)
+        .annotate(registration_pending=Exists(SanteRegistration.objects.filter(
+            site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status__in=REGISTRATION_PENDING,
+        )))
         .order_by("-created_at", "-pk")[:LIST_MAX]
     )
     return {"orders": [row(o) for o in orders]}
 
 
 def order_out(site, order_id):
-    return detail(_order(site, order_id))
+    order = _order(site, order_id)
+    return {**detail(order), "registration": _order_registration(site, order)}
 
 
 def proof_file(account, site, order_id, proof_id):
@@ -264,6 +338,36 @@ def deliver_order(account, site, order_id, state_version, delivered_on, actor_la
     return detail(_order(site, order_id))
 
 
+def return_order(account, site, order_id, state_version, actor_label=None):
+    _shipping_on()
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    fulfillment.mark_returned(account, site, order.pk, state_version=state_version, actor_label=actor_label)
+    return detail(_order(site, order_id))
+
+
+def add_order_address(account, site, order_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    kind, ref, label = review.subscriber_actor(account, actor_label)
+    shipping_details.add_for_buyer(
+        site, order, state_version=payload.state_version, data={k: getattr(payload, k) for k in shipping_details.FIELDS},
+        actor_type=kind, actor_ref=ref, actor_label=label,
+    )
+    return detail(_order(site, order_id))
+
+
+def update_order_contact(account, site, order_id, payload, actor_label=None, ip=None):
+    """The member's email and mobile, set by the store side (ORDERS-LOCAL-FEEDBACK-5); see members/recovery.py."""
+    from apps.members import recovery
+
+    order = _order(site, order_id)
+    kind, ref, label = review.subscriber_actor(account, actor_label)
+    return recovery.update_order_member_contact(
+        site, order, new_mobile=payload.new_mobile, new_email=payload.new_email,
+        actor_type=kind, actor_ref=ref, actor_label=label, ip=ip)
+
+
 @router.get("/sites/{site_id}/pack/orders/")
 def orders_list(request, site_id: str, filter: str = "all"):
     return list_orders(request.pack_site, filter)
@@ -299,6 +403,21 @@ def order_ship(request, site_id: str, order_id: str, payload: ShipmentIn):
 @router.post("/sites/{site_id}/pack/orders/{order_id}/shipment/correct/")
 def order_correct_shipment(request, site_id: str, order_id: str, payload: ShipmentIn):
     return correct_order_shipment(request.account, request.pack_site, order_id, payload)
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/return/")
+def order_return(request, site_id: str, order_id: str, payload: ReturnIn):
+    return return_order(request.account, request.pack_site, order_id, payload.state_version)
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/address/")
+def order_address(request, site_id: str, order_id: str, payload: AddressIn):
+    return add_order_address(request.account, request.pack_site, order_id, payload)
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/contact/")
+def order_contact(request, site_id: str, order_id: str, payload: ContactIn):
+    return update_order_contact(request.account, request.pack_site, order_id, payload, ip=client_ip(request))
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")
@@ -368,6 +487,15 @@ def registration_row(reg):
     if reg.status in ENCODING_STATUSES:
         out["details"] = _encoding_details(reg)
     return out
+
+
+def _order_registration(site, order):
+    """This order's registration as registration_row shows it (same data-minimisation), or None."""
+    reg = (
+        SanteRegistration.objects.select_related("member", "pack_order", "registered_notice")
+        .filter(site=site, pack_order=order, status__in=REG_FILTERS["all"]).order_by("-pk").first()
+    )
+    return registration_row(reg) if reg is not None else None
 
 
 def _registration(site, member_id):
