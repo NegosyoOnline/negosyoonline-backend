@@ -306,9 +306,12 @@ def serve(request, actor, rest, audit=None):
     try:
         editorial.require_staff(actor)
         parts = [p for p in rest.split("/") if p]
-        answer, status = _route(request, actor, parts)
         if audit is not None and request.method not in ("GET", "HEAD"):
-            audit(request, parts, answer)
+            with transaction.atomic():  # the owner's write and its audit row stand or fall together
+                answer, status = _route(request, actor, parts)
+                audit(request, parts, answer)
+        else:
+            answer, status = _route(request, actor, parts)
         return answer if hasattr(answer, "status_code") else _respond(answer, status)
     except ApiError as refusal:
         return _error(refusal)

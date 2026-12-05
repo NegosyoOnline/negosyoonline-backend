@@ -228,6 +228,15 @@ class WorkflowTests(OwnerPimCase):
         self.assertEqual(bad.status_code, 403)
 
 
+class AuditAtomicTests(OwnerPimCase):
+    def test_a_failed_audit_rolls_the_write_back(self):
+        with mock.patch("apps.education.api_owner_pim.AccountAuditEvent.objects.create", side_effect=RuntimeError("x")):
+            response = self.api("post", "categories/", {"code": "x", "slug": "x", "name": "X"})
+        self.assertEqual(response.status_code, 500)
+        self.assertFalse(m.ProductCategory.objects.exists())
+        self.assertEqual(self.events(), [])
+
+
 class HqStillWorksTests(OwnerPimCase):
     def test_hq_actor_still_records_the_user_and_a_non_staff_user_is_refused(self):
         from django.contrib.auth import get_user_model
