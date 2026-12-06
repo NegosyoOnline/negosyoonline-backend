@@ -169,3 +169,20 @@ Local checks use SQLite. Set `SANTE_SETTINGS_ENABLED=1` and `SANTE_CATALOG_ENABL
 `manage.py migrate`, then the dry run, then, to try the write on the local database only, the
 `--apply` line with a local staff user. Never run it against a shared database without the
 steps above.
+
+## Packed sizes and shipping quantity (SHOP-SHIPPING-DATA-LOADER)
+
+`catalog_shipping_sizes_sante` fills length, width, height and shipping quantity (1) of 13
+Santé products (data: TWCinc `app/shops/management/commands/encode_sante_dimensions.py` SHEET;
+the five SPHO products are left null on purpose). The volume slot is derived
+(L x W x H / 317.4, rounded up to 0.1), `weight_kg` is never touched, and each product set gets
+a revision. No migration.
+
+1. Dry run, writes nothing, prints before and after per product and any MISSING or CONFLICT:
+   `uv run python manage.py catalog_shipping_sizes_sante`
+2. Check the output (13 products, slots 1.9 1.9 1.1 1.5 1.2 3.0 3.4 3.4 1.6 1.7 1.7 0.9 1.6).
+3. Write: `uv run python manage.py catalog_shipping_sizes_sante --apply --operator <staff username>`
+   A product with other sizes already set is a CONFLICT and is skipped; `--overwrite` replaces
+   it. A second run changes nothing.
+
+Staging is run by the Supervisor after the release; production only with Coach Ed's go.
