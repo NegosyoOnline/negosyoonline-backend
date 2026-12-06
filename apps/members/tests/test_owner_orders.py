@@ -440,10 +440,14 @@ class AffiliateShopOwnerTests(OwnerOrdersCase):
         self.assertEqual(other.status_code, 422)
         res = self.o(base + "ship/", state_version=body["state_version"], courier="other",
                      courier_other_name="Own Rider", tracking_no="T1")
-        self.assertEqual((res.status_code, res.json()["courier"]), (200, "Own Rider"), res.content)
+        self.assertEqual(
+            (res.status_code, res.json()["courier"], res.json()["courier_other_name"], res.json()["courier_label"]),
+            (200, "other", "Own Rider", "Own Rider"), res.content,
+        )
         self.assertIsNotNone(res.json()["shipment_recorded_at"])
         fixed = self.o(base + "shipment/correct/", state_version=res.json()["state_version"], courier="lbc", tracking_no="LBC9")
-        self.assertEqual((fixed.status_code, fixed.json()["courier"], fixed.json()["tracking_no"]), (200, "LBC", "LBC9"))
+        self.assertEqual((fixed.status_code, fixed.json()["courier"], fixed.json()["tracking_no"]), (200, "lbc", "LBC9"))
+        self.assertEqual(fixed.json()["courier_label"], "LBC")
         back = self.o(base + "return/", state_version=fixed.json()["state_version"])
         self.assertEqual((back.status_code, back.json()["status"]), (200, "returned"), back.content)
         self.assertIsNotNone(back.json()["returned_at"])
