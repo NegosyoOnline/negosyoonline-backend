@@ -56,7 +56,7 @@ from apps.meta_ads.models import MetaDelivery, MetaOrderContext
 from apps.operators import audit
 from apps.pack.models import (
     CheckoutToken, PackAgreementAcceptance, PackEnrollmentAuthorization, PackOrder,
-    PackOrderEvent, PackProofDecision, PackProofSubmission, PackRegisteredNotice, PackVisit,
+    PackOrderEvent, PackPaymentResolution, PackProofDecision, PackProofSubmission, PackRegisteredNotice, PackVisit,
     SanteRegistration, SanteRegistrationEvent,
 )
 from apps.sites.models import Site
@@ -183,6 +183,7 @@ class Command(BaseCommand):
         # What can still point at an order or its member goes first, leaf to root.
         registrations = SanteRegistration.objects.filter(pack_order_id__in=order_ids)
         steps = [
+            ("pack_payment_resolutions", PackPaymentResolution._base_manager.filter(**by_order)),
             ("pack_proof_decisions", PackProofDecision._base_manager.filter(**by_order)),
             ("pack_proof_submissions", proofs),
             ("pack_order_events", PackOrderEvent._base_manager.filter(**by_order)),

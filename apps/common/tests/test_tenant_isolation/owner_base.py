@@ -212,6 +212,11 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"): 200,
+    ("GET", "/sites/{site_id}/pack/payment-problems/"): 200,
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/recheck/"): 503,  # no Xendit key in the fixture
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/accept/"): 200,
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/contact/"): 200,
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/close/"): 200,
     ("GET", "/sites/{site_id}/pack/registrations/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"): 200,
@@ -563,6 +568,13 @@ class TwoOwnersTestCase(SitesApiTestCase):
             ))
         elif "{review_id}" in template:
             ids["review_id"] = self.make_children(self.site, shop=True)["review_id"]
+        elif "/pack/payment-problems/{order_id}" in template:  # a Xendit order held for review, made anew
+            from apps.pack.tests.test_payment_problems import problem_order
+
+            ids.update(self.make_children(self.site))
+            ids["order_id"] = problem_order(
+                self.site, PACK.CASE_CONTACT if template.endswith("/contact/") else PACK.CASE_AMOUNT
+            ).public_id
         elif "{order_id}" in template:
             ids.update(self.make_children(
                 self.site,
@@ -784,6 +796,14 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 body["note"] = "Out of stock"
             if template.endswith("/ship/"):
                 body["courier"] = "J&T"
+            return body
+        if "/pack/payment-problems/" in template:
+            body = {"state_version": 1, "reason": "Checked with the buyer."}
+            if template.endswith("/contact/"):
+                self.creates += 1
+                body.update(new_email=f"new-contact-{self.creates}@buyer.test")
+            if template.endswith("/close/"):
+                body.update(outcome="refunded", xendit_reference="refund-ref-001")
             return body
         if "/pack/" in template:
             body = {"state_version": 1}

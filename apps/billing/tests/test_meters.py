@@ -215,15 +215,44 @@ class MetersTests(SitesApiTestCase):
         self.at(trial + days(2))
         self.assertEqual(self.body()["orders"]["count"], 3)
 
-    def test_rejected_and_expired_pack_orders_are_left_out(self):
+    def test_rejected_bank_and_every_unpaid_xendit_pack_order_are_left_out(self):
         trial = self.subscription.trial_start_at
-        pack_order(self.site, trial + days(1), status=pack_constants.REJECTED)
-        pack_order(self.site, trial + days(1), status=pack_constants.XENDIT_EXPIRED)
-        pack_order(self.site, trial + days(1), status=pack_constants.VERIFIED)
-        pack_order(self.site, trial + days(1), status=pack_constants.PENDING_REVIEW)
-        pack_order(self.site, trial + days(1), status=pack_constants.XENDIT_MISMATCH)
+        for status in (pack_constants.REJECTED, *pack_constants.XENDIT_UNPAID):
+            pack_order(self.site, trial + days(1), status=status)
+        self.at(trial + days(2))
+        self.assertEqual(self.body()["orders"]["count"], 0)
+
+    def test_paid_and_pending_pack_orders_count(self):
+        trial = self.subscription.trial_start_at
+        pack_order(self.site, trial + days(1), status=pack_constants.VERIFIED)  # bank, verified
+        pack_order(self.site, trial + days(1), status=pack_constants.PENDING_REVIEW)  # bank, awaiting review
+        xendit = pack_order(self.site, trial + days(1), status=pack_constants.VERIFIED)
+        PackOrder.objects.filter(pk=xendit.pk).update(
+            payment_method=pack_constants.XENDIT, xendit_external_id="np-1-verified"
+        )  # Xendit, verified
+        pack_order(self.site, trial + days(1), status=pack_constants.XENDIT_MISMATCH)  # not counted
         self.at(trial + days(2))
         self.assertEqual(self.body()["orders"]["count"], 3)
+
+    def test_a_mismatch_accepted_as_paid_counts_in_its_created_period(self):
+        from types import SimpleNamespace
+
+        from apps.pack import resolution
+
+        trial = self.subscription.trial_start_at
+        order = pack_order(self.site, trial + days(1), status=pack_constants.XENDIT_MISMATCH)
+        PackOrder.objects.filter(pk=order.pk).update(
+            payment_method=pack_constants.XENDIT, xendit_external_id="np-1-meter"
+        )
+        order.refresh_from_db()
+        order.add_event(pack_constants.EVENT_XENDIT_MISMATCH, new={"amount": "1000", "currency": "PHP"})
+        self.at(trial + days(2))
+        self.assertEqual(self.body()["orders"]["count"], 0)
+        resolution.accept(
+            SimpleNamespace(pk=1, email="owner@store.test"), self.site, order.public_id,
+            state_version=order.state_version, reason="Accepted the amount received.",
+        )
+        self.assertEqual(self.body()["orders"]["count"], 1)
 
     def test_it_writes_nothing(self):
         before = (Subscription.objects.count(), MediaAsset.objects.count(), ShopOrder.objects.count())
