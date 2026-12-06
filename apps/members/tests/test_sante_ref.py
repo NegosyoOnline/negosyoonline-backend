@@ -72,3 +72,24 @@ class AccountReferralUsernameTests(AccountSettingsBase):
         self.assertEqual(self.call("account/").json()["sante_ref_code"], "")
         self.call("account/profile/", full_name="Maria", gender="", birth_date="")
         self.assertEqual(Member.objects.get(pk=self.member.pk).referral_username, "twc_maria")
+
+
+class MeAvatarFieldsTests(AccountSettingsBase):
+    def test_no_avatar_is_false_and_empty(self):
+        member = self.call("me/").json()["member"]
+        self.assertIs(member["has_avatar"], False)
+        self.assertEqual(member["avatar_v"], "")
+
+    def test_avatar_key_gives_flag_and_a_12_hex_version_that_changes_with_the_key(self):
+        Member.objects.filter(pk=self.member.pk).update(avatar_key="private/site/1/avatars/aaa.jpg")
+        first = self.call("me/")
+        member = first.json()["member"]
+        self.assertIs(member["has_avatar"], True)
+        self.assertRegex(member["avatar_v"], r"^[0-9a-f]{12}$")
+        Member.objects.filter(pk=self.member.pk).update(avatar_key="private/site/1/avatars/bbb.jpg")
+        second = self.call("me/").json()["member"]
+        self.assertNotEqual(second["avatar_v"], member["avatar_v"])
+
+    def test_the_storage_key_never_appears(self):
+        Member.objects.filter(pk=self.member.pk).update(avatar_key="private/site/1/avatars/aaa.jpg")
+        self.assertNotIn("avatars/aaa", self.call("me/").content.decode())
