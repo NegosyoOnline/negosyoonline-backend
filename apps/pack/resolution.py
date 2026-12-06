@@ -108,7 +108,7 @@ def reported(order, case, event=None):
             "invoice_id": order.xendit_invoice_id}
 
 
-def _record(order, actor, *, case, action, event_kind, reason, old_status, rep, reference="", source_event=None, extra=None):
+def _write(order, actor, *, case, action, event_kind, reason, old_status, rep, reference="", source_event=None, extra=None):
     kind, ref, label = actor
     PackPaymentResolution.objects.create(
         site_id=order.site_id, order=order, source_event=source_event, case=case, action=action,
@@ -236,7 +236,7 @@ def recheck(account, site, order_id, *, state_version, reason, actor_label=None)
         old, rep = order.payment_status, reported(order, case)
         outcome, _ = xendit.apply_state(site, state)
         order.refresh_from_db()
-        _record(
+        _write(
             order, actor, case=case, action=C.ACTION_RECHECKED, event_kind=C.EVENT_PROBLEM_RECHECKED, reason=text,
             old_status=old, rep=rep, extra={"xendit_status": state.status, "outcome": outcome},
         )
@@ -259,7 +259,7 @@ def accept(account, site, order_id, *, state_version, reason, actor_label=None):
         outcome, _ = xendit.confirm_paid(order, _paid_state(rep), timezone.now())
         if outcome == "applied":
             order.refresh_from_db()
-            _record(order, actor, case=case, action=C.ACTION_ACCEPTED, event_kind=C.EVENT_PROBLEM_ACCEPTED,
+            _write(order, actor, case=case, action=C.ACTION_ACCEPTED, event_kind=C.EVENT_PROBLEM_ACCEPTED,
                     reason=text, old_status=old, rep=rep)
             return _outcome(order, C.ACTION_ACCEPTED, case)
     # No member could be made: the order is now an M2 (the hold event stays, committed above).
@@ -336,7 +336,7 @@ def fix_contact(account, site, order_id, *, state_version, reason, new_mobile=""
         if outcome != "applied":
             raise ApiError("contact_conflict", C.MSG_PROBLEM_STILL_CONFLICT, status=409)
         order.refresh_from_db()
-        _record(order, actor, case=case, action=C.ACTION_CONTACT_FIXED, event_kind=C.EVENT_PROBLEM_CONTACT_FIXED,
+        _write(order, actor, case=case, action=C.ACTION_CONTACT_FIXED, event_kind=C.EVENT_PROBLEM_CONTACT_FIXED,
                 reason=text, old_status=old, rep=rep, extra={"changed": sorted(clean)})
     return _outcome(order, C.ACTION_CONTACT_FIXED, case)
 
@@ -362,7 +362,7 @@ def close(account, site, order_id, *, state_version, outcome, xendit_reference, 
                 raise ApiError("not_found", "Not found.", status=404)
             if event.resolutions.exists():
                 raise _wrong_status()
-            _record(order, actor, case=C.CASE_LATE, action=C.ACTION_LATE_REFUNDED, event_kind=C.EVENT_PROBLEM_LATE_REFUNDED,
+            _write(order, actor, case=C.CASE_LATE, action=C.ACTION_LATE_REFUNDED, event_kind=C.EVENT_PROBLEM_LATE_REFUNDED,
                     reason=text, reference=reference, old_status=order.payment_status,
                     rep=reported(order, C.CASE_LATE, event), source_event=event)
             return _outcome(order, C.ACTION_LATE_REFUNDED, C.CASE_LATE, resolved=True)
@@ -372,6 +372,6 @@ def close(account, site, order_id, *, state_version, outcome, xendit_reference, 
         old, rep = order.payment_status, reported(order, case)
         order.payment_status = C.XENDIT_CLOSED
         _save(order, ["payment_status"])
-        _record(order, actor, case=case, action=C.CLOSE_OUTCOMES[outcome], event_kind=C.EVENT_PROBLEM_CLOSED,
+        _write(order, actor, case=case, action=C.CLOSE_OUTCOMES[outcome], event_kind=C.EVENT_PROBLEM_CLOSED,
                 reason=text, reference=reference, old_status=old, rep=rep)
     return _outcome(order, C.CLOSE_OUTCOMES[outcome], case)

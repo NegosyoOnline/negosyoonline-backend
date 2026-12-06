@@ -23,7 +23,7 @@ from apps.pack import records
 from apps.pack.management.commands import pack_delete_test_order as command
 from apps.pack.models import (
     CheckoutToken, ImmutableRecordError, PackAgreementAcceptance, PackBuyerNotice,
-    PackEnrollmentAuthorization, PackOrder, PackOrderEvent, PackProofDecision, PackProofSubmission,
+    PackEnrollmentAuthorization, PackOrder, PackOrderEvent, PackPaymentResolution, PackProofDecision, PackProofSubmission,
     PackRegisteredNotice, PackVisit, SanteRegistration, SanteRegistrationEvent,
 )
 from apps.pack.tests.owner_base import make_order
@@ -40,7 +40,7 @@ STAGING = override_settings(
 # Every model that points at a Pack order or a Member, directly or through what the command
 # deletes, and who handles it. A new foreign key anywhere fails `test_every_reference_is_covered`.
 HANDLED = {
-    "pack.PackVisit", "pack.PackProofSubmission", "pack.PackProofDecision", "pack.PackOrderEvent",
+    "pack.PackVisit", "pack.PackPaymentResolution", "pack.PackProofSubmission", "pack.PackProofDecision", "pack.PackOrderEvent",
     "pack.PackAgreementAcceptance", "pack.PackEnrollmentAuthorization", "pack.SanteRegistration",
     "meta_ads.MetaOrderContext", "pack.SanteRegistrationEvent", "pack.PackRegisteredNotice",
     "members.MemberSession", "members.MemberOtpChallenge", "members.MemberRecoveryCheck",
@@ -50,7 +50,7 @@ HANDLED = {
     "training.LessonProgress", "shop.ShopOrder",
 }
 APPEND_ONLY = [
-    PackProofSubmission, PackProofDecision, PackOrderEvent, PackAgreementAcceptance,
+    PackProofSubmission, PackProofDecision, PackPaymentResolution, PackOrderEvent, PackAgreementAcceptance,
     PackEnrollmentAuthorization, SanteRegistrationEvent,
 ]
 
@@ -107,6 +107,10 @@ class DeleteTestOrderTests(TestCase):
         )
         PackOrderEvent.objects.create(
             site=site, order=order, kind="proof_submitted", actor_type="member",
+        )
+        PackPaymentResolution.objects.create(
+            site=site, order=order, case="amount_mismatch", action="rechecked", result_status="xendit_mismatch",
+            reason="Checked Xendit again.", price_centavos=order.price_centavos, actor_type="subscriber",
         )
         records.write_acceptance(order, self.version, now)
         records.write_enrollment(order, now)
@@ -212,7 +216,8 @@ class DeleteTestOrderTests(TestCase):
     def test_apply_covers_every_related_table(self):
         counts = self.run_json("--apply")
         for key in (
-            "pack_proof_decisions", "pack_proof_submissions", "pack_order_events", "pack_agreement_acceptances",
+            "pack_payment_resolutions", "pack_proof_decisions", "pack_proof_submissions", "pack_order_events",
+            "pack_agreement_acceptances",
             "pack_enrollment_authorizations", "sante_registration_events", "pack_registered_notices",
             "sante_registrations", "checkout_tokens", "pack_visits", "meta_order_contexts",
             "member_security_holds", "member_contact_audits", "member_recovery_checks", "member_sessions",
