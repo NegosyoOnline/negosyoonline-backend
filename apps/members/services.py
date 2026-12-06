@@ -392,6 +392,110 @@ def add_distributor(site, data, actor, via=""):
     return invite
 
 
+EDIT_KEYS = ("first_name", "last_name", "mobile", "username", "rank", "sponsor_username", "diamond_username")
+CLAIMED_MOBILE = "This member changes their mobile number in their own Account."
+
+
+def edit_distributor(site, invite_public_id, data, actor, via=""):
+    """Owner edits one list row (data keys: first_name, last_name, mobile, username, rank, sponsor_username,
+    diamond_username; an OMITTED key keeps the current value, a blank mobile keeps the mobile, rank "" clears the rank,
+    a blank username/sponsor/diamond follows Add: username is required, sponsor/diamond blank clears). Same validation
+    and field errors as add_distributor (distributor_import.clean; field keys are the request keys); username unique per
+    site case-insensitively and mobile unique per site, each with the row's own allowed. UNCLAIMED row: every field is
+    editable; a username change cascades in the same transaction (referral._cascade: the site's invites whose
+    sponsor_username/diamond_username equal the old username, any case, take the new one). CLAIMED row: name, rank,
+    sponsor and diamond are editable; a username change also moves the claimed Member's referral_username through
+    referral._change_username (same checks and cascade, field error key `username`), and a mobile that differs from the
+    current one (the invite's or the Member's) answers 400 fields.mobile. A
+    rank change goes through set_distributor_rank (audit, claimed member's auto-groups). Raises ApiError 404 not_found
+    (missing or another site's invite). A save that changes nothing answers the row and writes no audit entry. Audit
+    members_distributor_edited holds the invite public_id, the changed model field names, via, and for a cascade
+    invites_updated/invite_ids: never a username, mobile or name."""
+    from apps.members import distributor_import as di
+    from apps.members import referral
+
+    given = {k: (data[k] or "").strip() for k in EDIT_KEYS if k in data and data[k] is not None}
+    with transaction.atomic():
+        site = Site.objects.select_for_update().get(pk=site.pk)
+        invite = DistributorInvite.objects.select_for_update().filter(site=site, public_id=invite_public_id).first()
+        if invite is None:
+            raise ApiError("not_found", "Not found.", status=404)
+        claimed = invite.claimed_at is not None
+        member = invite.claimed_member if claimed else None
+        keep_mobile = not given.get("mobile")  # omitted or blank: keep the current number
+        if "first_name" in given or "last_name" in given:
+            full_name = " ".join(p for p in (given.get("first_name", ""), given.get("last_name", "")) if p)
+        else:
+            full_name = invite.full_name
+        row = {"username": given.get("username", invite.username),
+               "mobile": invite.mobile if keep_mobile else given["mobile"], "email": "", "type": "",
+               "rank": given["rank"] if "rank" in given else (invite.rank or ""),
+               "sponsor": given.get("sponsor_username", invite.sponsor_username),
+               "diamond": given.get("diamond_username", invite.diamond_username), "full_name": full_name}
+        got, refused = di.clean(row)
+        if refused:
+            field, message = _ADD_FIELD_ERRORS[refused]
+            if refused == "invalid_row":  # the first value over its limit
+                field = next((f for f, v in (("sponsor_username", row["sponsor"]), ("diamond_username", row["diamond"]))
+                              if len(v) > 80), "username")
+                if len(full_name) > 120:
+                    field = "first_name"
+            raise _invalid(field, message)
+        taken = {}
+        if got["username"] != invite.username:
+            if not claimed:  # a claimed row's name is checked by referral._change_username below
+                other = DistributorInvite.objects.filter(site=site, username__iexact=got["username"]).exclude(pk=invite.pk).first()
+                if other is not None:
+                    taken["username"] = (["Already claimed by the distributor; not changed."] if other.claimed_at is not None
+                                         else ["This username is already in your list."])
+        if not keep_mobile and got["mobile"] != invite.mobile:
+            if claimed:
+                if got["mobile"] != getattr(member, "mobile", None):
+                    taken["mobile"] = [CLAIMED_MOBILE]
+            elif DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exclude(pk=invite.pk).exists():
+                taken["mobile"] = ["This mobile number is already in your list."]
+        if taken:
+            raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
+        old_username = invite.username
+        cascade, handle_audit, changed = {}, None, []
+        if claimed and got["username"] != old_username:
+            # CLAIMED-FIELDS (Manager 2026-12-07): the member's handle moves with the row, through the owner username code
+            # (same checks, same cascade over the member's handle and invite username), all in this transaction.
+            try:
+                member_row, handle_changed, cascade = referral._change_username(
+                    site, member.pk, got["username"], only_blank=False, cascade=True)
+            except ApiError as exc:
+                if exc.status == 400 and "referral_username" in (exc.fields or {}):
+                    raise ApiError("invalid_request", "Some values are missing or invalid.",
+                                   fields={"username": exc.fields["referral_username"]}) from None
+                raise
+            if handle_changed:
+                handle_audit = member_row.public_id
+            else:  # the handle already is the new name: still move the invite's old name's downline
+                cascade = referral._cascade(site, [old_username], got["username"])
+        for field, value in (("full_name", got["full_name"]), ("mobile", invite.mobile if claimed else got["mobile"]),
+                             ("username", got["username"]), ("sponsor_username", got["sponsor"]),
+                             ("diamond_username", got["diamond"])):
+            if getattr(invite, field) != value:
+                setattr(invite, field, value)
+                changed.append(field)
+        if changed:
+            invite.save(update_fields=[*changed, "updated_at"])
+            if "username" in changed and not claimed:
+                cascade = referral._cascade(site, [old_username], got["username"])
+        if handle_audit:
+            audit.record(None, "members_referral_username_changed", target_type="member", target_id=handle_audit,
+                         detail={"site": site.public_id, "via": "owner", **cascade})
+        if got["rank"] != (invite.rank or None):
+            set_distributor_rank(site, invite_public_id, got["rank"], actor)  # audited, refreshes a claimed member's groups
+            invite.refresh_from_db(fields=["rank"])
+            changed.append("rank")
+        if changed:
+            audit.record(actor, "members_distributor_edited", target_type="site", target_id=site.public_id,
+                         detail={"invite": invite.public_id, "fields": changed, **({"via": via} if via else {}), **cascade})
+    return invite
+
+
 def import_distributors(site, text, actor, shown=200, via=""):
     """Owner uploads a CSV (the file's text) in one atomic call. Returns {counts: {new, updated, unchanged, refused},
     refused: [{line, reason}] (the first `shown`), refused_count}. Audit holds the counts only."""
