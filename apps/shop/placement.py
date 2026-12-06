@@ -204,7 +204,9 @@ def place(site, *, lines, member_token="", ship_mode="", address=None, receiver=
             ship = priced.shipping
             order = ShopOrder.objects.create(
                 site=locked, order_number=_next_number(locked),
-                buyer_kind=C.MEMBER if buyer.member is not None else C.GUEST, member=buyer.member,
+                buyer_kind=(
+                    C.AFFILIATE_BUYER_KIND if buyer.affiliate else C.MEMBER if buyer.member is not None else C.GUEST
+                ), member=buyer.member,
                 ship_mode=mode, credited_member=buyer.member if mode == C.DIFFERENT else None,
                 receiver_name=name, receiver_mobile=mobile, contact_email=email,
                 delivery_address=delivery, payment_status=C.PENDING_REVIEW,
