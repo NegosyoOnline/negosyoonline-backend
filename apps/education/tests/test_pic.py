@@ -221,6 +221,54 @@ class OptionalSectionTests(PicBase):
         self.assertEqual(body["faqs"], [{"q": "Q?", "a_blocks": [{"type": "p", "text": "A"}], "category": None}])
 
 
+class FeaturedVideoTests(PicBase):
+    URL = "https://iframe.mediadelivery.net/embed/000000/00000000-0000-0000-0000-00000000000"
+
+    def setUp(self):
+        super().setUp()
+        for key in ("video/a", "video/b", "video/c"):
+            m.PicMedia.objects.create(catalog=self.catalog, key=key, name=key.upper(), kind="video",
+                                      url=f"{self.URL}{key[-1]}")
+
+    def videos(self, content, overrides=None, case="x"):
+        self.n = getattr(self, "n", 0) + 1
+        fam = self.family(self.category(slug=f"cat{self.n}", code=f"C{self.n}"), slug=f"fam{self.n}", content=content)
+        self.variant(fam, code=f"V{self.n}", slug=f"var{self.n}", overrides=overrides or {})
+        return [(v["title"], v["url"], v["featured"]) for v in self.detail(f"var{self.n}").json()["videos"]]
+
+    def test_featured_only_shows_on_its_own(self):
+        self.assertEqual(self.videos({"featured_video": "video/a"}), [("VIDEO/A", f"{self.URL}a", True)])
+
+    def test_featured_also_listed_appears_once_first_with_its_text(self):
+        got = self.videos({"featured_video": "video/b", "videos": [
+            {"key": "video/a", "title": "One"}, {"key": "video/b", "title": "Two"}, {"key": "video/c", "title": "Three"}]})
+        self.assertEqual(got, [("Two", f"{self.URL}b", True), ("One", f"{self.URL}a", False),
+                               ("Three", f"{self.URL}c", False)])
+
+    def test_featured_leads_other_videos_in_order(self):
+        got = self.videos({"featured_video": "video/c", "videos": [{"key": "video/a"}, {"key": "video/b"}]})
+        self.assertEqual([(t, f) for t, _, f in got], [("VIDEO/C", True), ("VIDEO/A", False), ("VIDEO/B", False)])
+
+    def test_variant_override_beats_family(self):
+        got = self.videos({"featured_video": "video/a", "videos": [{"key": "video/b"}]},
+                          {"set": {"featured_video": "video/c"}})
+        self.assertEqual([(t, f) for t, _, f in got], [("VIDEO/C", True), ("VIDEO/B", False)])
+
+    def test_variant_hidden_featured_video_drops_it(self):
+        got = self.videos({"featured_video": "video/a", "videos": [{"key": "video/b"}]}, {"hidden": ["featured_video"]})
+        self.assertEqual([(t, f) for t, _, f in got], [("VIDEO/B", False)])
+
+    def test_invalid_featured_key_is_ignored(self):
+        for bad in ("video/gone", "https://x.example/v", 5):
+            got = self.videos({"featured_video": bad, "videos": [{"key": "video/b"}]})
+            self.assertEqual([(t, f) for t, _, f in got], [("VIDEO/B", False)], bad)
+
+    def test_no_featured_leaves_output_unchanged(self):
+        got = self.videos({"videos": [{"key": "video/b"}, {"key": "video/a"}]})
+        self.assertEqual([(t, f) for t, _, f in got], [("VIDEO/B", False), ("VIDEO/A", False)])
+        self.assertEqual(self.videos({}, case="none"), [])
+
+
 class TopicResearchTests(PicBase):
     def setUp(self):
         super().setUp()
