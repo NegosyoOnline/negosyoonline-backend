@@ -35,7 +35,7 @@ def _action(parts):
     if parts[0] == "bulk-assign":
         return "bulk-assign"
     if parts[0] == "media":
-        return "media"
+        return "media-video" if parts[1:3] == ["video", "upload"] else "media"
     if len(parts) == 1:
         return "create"
     if len(parts) == 2:
@@ -53,7 +53,7 @@ def _audit(request, parts, answer):
             kind = str(json.loads(request.body or b"{}").get("target") or "")[:40]
         except (ValueError, AttributeError):
             kind = ""
-    elif action == "media":
+    elif action in ("media", "media-video"):
         kind = "media"
     elif len(parts) > 1 and parts[1].isdigit():
         row_id = int(parts[1])
@@ -62,6 +62,8 @@ def _audit(request, parts, answer):
     if isinstance(answer, dict):
         if action in ("create", "new-variant", "duplicate", "media") and isinstance(answer.get("id"), int):
             row_id = answer["id"]
+        if action == "media-video" and isinstance(answer.get("media"), dict):
+            row_id = answer["media"].get("id")
         status = answer.get("status") if isinstance(answer.get("status"), str) else None
     AccountAuditEvent.objects.create(
         account=request.account, event=f"pic.{action}",
