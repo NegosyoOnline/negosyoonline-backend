@@ -251,3 +251,55 @@ class HqStillWorksTests(OwnerPimCase):
         ben_site = Site.objects.get(public_id=self.ben_site_id)
         with self.assertRaises(Exception):
             editorial.require_staff(editorial.OwnerActor(self.account, ben_site))
+
+
+class VariantNameTests(OwnerPimCase):
+    def variant(self):
+        cat = self.category()
+        fam = self.ok(self.api("post", "families/", {"category": cat["id"], "slug": "stevia", "name": "Stevia"}), 201)
+        make_product(code="B-200", name="Product B-200")
+        return self.ok(self.api("post", f"families/{fam['id']}/new-variant/", {"slug": "can", "sku": "B-200"}), 201)
+
+    def test_owner_rename_writes_catalog_revision_and_audit_without_names(self):
+        from apps.catalog.models import CatalogProduct, CatalogProductRevision
+        var = self.variant()
+        product = CatalogProduct.objects.get(public_id=var["product"]["id"])
+        before = product.revision
+        got = self.ok(self.api("patch", f"variants/{var['id']}/", {"name": "  Owner Name "}))
+        self.assertEqual(got["product"]["name"], "Owner Name")
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.revision), ("Owner Name", before + 1))
+        rev = CatalogProductRevision.objects.get(product=product, revision=before + 1)
+        self.assertEqual((rev.name, rev.source, rev.changed_by_account_id, rev.changed_by_site_id),
+                         ("Owner Name", "owner", self.account.pk, self.site.pk))
+        event = self.events()[-1]
+        self.assertEqual(event.event, "pic.save")
+        self.assertNotIn("Owner Name", json.dumps(event.detail))
+
+    def test_validation_message_on_the_name_field(self):
+        var = self.variant()
+        for bad in ("", "  ", "x" * 121):
+            response = self.api("patch", f"variants/{var['id']}/", {"name": bad})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["error"]["field"], "name")
+            self.assertEqual(response.json()["error"]["message"], "Use 1 to 120 characters.")
+
+    def test_gates_still_404(self):
+        var = self.variant()
+        body = {"name": "Nope"}
+        self.error(self.api("patch", f"variants/{var['id']}/", body, client=self.ben, site_id=self.ben_site_id),
+                   404, "not_found")
+        with override_settings(MEMBERS_ENABLED=False):
+            self.error(self.api("patch", f"variants/{var['id']}/", body), 404, "not_found")
+        from apps.catalog.models import CatalogProduct
+        self.assertEqual(CatalogProduct.objects.get(public_id=var["product"]["id"]).name, "Product B-200")
+
+    def test_past_order_lines_keep_their_name(self):
+        from apps.payments.tests.base import use_local_private_store
+        from apps.shop.models import ShopOrderLine
+        from apps.shop.tests.owner_base import make_order
+        use_local_private_store(self)
+        var = self.variant()
+        order, _ = make_order(self.site)
+        self.ok(self.api("patch", f"variants/{var['id']}/", {"name": "After"}))
+        self.assertEqual(ShopOrderLine.objects.get(order=order).name, "Fixture A")

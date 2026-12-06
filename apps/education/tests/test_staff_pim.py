@@ -1004,3 +1004,83 @@ class GatedFileRouteTests(PicBase):
 FOLDER_MARK = restricted.FOLDER
 EMAIL_UNUSED = EMAIL
 pic_unused = pic
+
+
+class VariantNameTests(PimBase):
+    """PRODUCT-NAME-EDITABLE: a variant PATCH may carry `name`, which is the catalog product's."""
+
+    def name_of(self, var):
+        return var["product"]["name"]
+
+    def test_validation_and_trim(self):
+        _, _, var = self.tree()
+        url = f"variants/{var['id']}/"
+        for bad in ("", "   ", "x" * 121, 5, None):
+            with self.subTest(bad=bad):
+                error = self.refused(self.api("PATCH", url, {"name": bad}), 400, "invalid_request", "name")
+                self.assertEqual(error["message"], "Use 1 to 120 characters.")
+        self.refused(self.api("PATCH", url, {"name": "<b>x</b>"}), 400, "invalid_request", "name")
+        got = self.ok(self.api("PATCH", url, {"name": "  New Name  "}))
+        self.assertEqual(self.name_of(got), "New Name")
+        self.assertEqual(self.ok(self.api("PATCH", url, {"name": "x" * 120}))["product"]["name"], "x" * 120)
+
+    def test_a_new_variant_still_has_no_name(self):
+        cat = self.category()
+        fam = self.family(cat)
+        make_product(code="B-9", name="Product B-9")
+        self.refused(self.api("POST", "variants/", {"family": fam["id"], "slug": "z", "sku": "B-9", "name": "X"}),
+                     400, "invalid_request", "name")
+
+    def test_rename_bumps_the_revision(self):
+        from apps.catalog.models import CatalogProduct, CatalogProductRevision
+        _, _, var = self.tree()
+        product = CatalogProduct.objects.get(public_id=var["product"]["id"])
+        before = product.revision
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"name": "Renamed"}))
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.revision), ("Renamed", before + 1))
+        # HQ staff has no catalog revision source: no revision row is written for it
+        self.assertFalse(CatalogProductRevision.objects.filter(product=product, revision=before + 1).exists())
+
+    def test_same_name_is_not_a_change(self):
+        from apps.catalog.models import CatalogProduct
+        _, _, var = self.tree(published=True)
+        product = CatalogProduct.objects.get(public_id=var["product"]["id"])
+        revision = product.revision
+        got = self.ok(self.api("PATCH", f"variants/{var['id']}/", {"name": "Product B-200"}))
+        product.refresh_from_db()
+        self.assertEqual((product.revision, got["status"]), (revision, "published"))
+
+    def test_published_snapshot_is_refreshed_and_the_page_stays_live(self):
+        _, _, var = self.tree(published=True)
+        got = self.ok(self.api("PATCH", f"variants/{var['id']}/", {"name": "Fresh Name"}))
+        row = m.ProductVariant.objects.get(pk=var["id"])
+        self.assertEqual(row.published_data["product"]["name"], "Fresh Name")
+        self.assertEqual(row.status, "draft")  # the editorial rule: an edit goes back to draft ...
+        self.assertIsNotNone(row.published_at)  # ... but the live page stays live
+        self.assertEqual(got["product"]["name"], "Fresh Name")
+
+    def test_list_label_and_search_show_the_new_name(self):
+        _, _, var = self.tree()
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"name": "Zebra Blend"}))
+        rows = self.ok(self.get("variants/?q=Zebra"))["rows"]
+        self.assertEqual([r["id"] for r in rows], [var["id"]])
+        self.assertIn("Zebra Blend", rows[0]["label"])
+
+    def test_archived_variant_refuses_a_rename(self):
+        _, _, var = self.tree()
+        self.move("variants", var, "archived")
+        self.refused(self.api("PATCH", f"variants/{var['id']}/", {"name": "Late"}), 409, "invalid_transition")
+
+
+class VariantNamePicTests(PicBase):
+    def test_member_pic_pages_show_the_new_name_without_republish(self):
+        from apps.education import staff_pim
+        from apps.education.staff_kinds import KINDS
+        cat = self.category()
+        fam = self.family(cat)
+        row = self.variant(fam, name="Old Name")
+        staff_pim._write(KINDS["variants"], str(row.pk), {"name": "New Name"}, self.staff)
+        body = self.detail().json()
+        self.assertEqual(body["name"], "New Name")
+        self.assertNotIn("Old Name", json.dumps(body))

@@ -173,10 +173,34 @@ def _unique(kind, row, attrs, fks):
                         code="slug_taken" if fields == ("slug",) else "duplicate", status=409)
 
 
+def _rename_product(row, name, user):
+    """Write a variant's name to its catalog product (one shared catalog: every Santé site reads it).
+    Bumps the product revision; the owner's write also appends the catalog revision row (HQ staff
+    has no catalog revision source, so none is written for it). The variant's live snapshot gets
+    the new name at once, so member pages need no republish. True when the name changed."""
+    from apps.catalog import services as catalog_services
+    from apps.catalog.models import CatalogProduct
+
+    product = CatalogProduct.objects.select_for_update().get(pk=row.product_id)
+    if product.name == name:
+        return False
+    product.name = name
+    product.revision += 1
+    product.save(update_fields=["name", "revision", "updated_at"])
+    if isinstance(user, editorial.OwnerActor):
+        catalog_services._append_revision(product, **catalog_services._owner_writer(user.account, user.site))
+    if row.published_data:
+        row.published_data = {**row.published_data, "product": {**row.published_data["product"], "name": name}}
+        row.save(update_fields=["published_data"])
+    row.product = product
+    return True
+
+
 def _save(kind, row, body, user):
     """Create (row None) or update one row. The caller holds the transaction. A changed row goes
     back to draft through editorial.mark_edited (by/at recorded, the live snapshot untouched)."""
     attrs, fks, many = _clean(kind, body, row)
+    new_name = attrs.pop("_product_name", None)  # variants: the linked catalog product's name
     _unique(kind, row, attrs, fks)
     state = {"attrs": attrs, "fks": fks, "many": many, "row": row}
     if kind.check:
@@ -188,9 +212,11 @@ def _save(kind, row, body, user):
         row.save()
         changed = True
     else:
-        if row.status == m.PIC_ARCHIVED and (attrs or fks or many):
+        if row.status == m.PIC_ARCHIVED and (attrs or fks or many or new_name is not None):
             raise ApiError("invalid_transition", "An archived row must be restored to draft first.", status=409)
         changed = False
+        if new_name is not None and _rename_product(row, new_name, user):
+            changed = True
         for name, value in {**attrs, **fks}.items():
             if getattr(row, name) != value:
                 setattr(row, name, value)
