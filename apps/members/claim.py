@@ -16,10 +16,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.errors import ApiError
+from apps.common.phones import is_ph_mobile
 from apps.members import contacts, messaging, otp, referral, services, sessions, signin
 from apps.members.models import (
     DISTRIBUTOR_TYPE, PENDING, VERIFIED, DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge,
 )
+from apps.members.types import AFFILIATE
 from apps.sites.models import Site
 
 GENERIC = "If these details match an invited distributor, we sent a code to the mobile number."
@@ -34,7 +36,7 @@ def _clean(username, mobile):
     if not 1 <= len(username) <= USERNAME_MAX:
         raise ApiError("invalid_request", "Some values are missing or invalid.",
                        fields={"username": ["Enter your username."]})
-    return username, contacts.clean_mobile(mobile)
+    return username, contacts.clean_mobile(mobile, international=True)
 
 
 def _requested(mobile):
@@ -99,7 +101,46 @@ def verify(site, *, binding_raw, code, ip=None):
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=ch.target).first()
     return {"ticket": ticket, "full_name": invite.full_name, "email": invite.email,
-            "username": referral.prefill(site, existing, invite)}
+            "username": referral.prefill(site, existing, invite),
+            "email_proof_required": not is_ph_mobile(ch.target)}
+
+
+EMAIL_SENT = "If this email can be used, we sent a code to it."
+
+
+def _claim_proof(site, pk, binding_raw):
+    return MemberOtpChallenge.objects.filter(
+        pk=pk, site=site, purpose="claim", binding_hash=otp.binding_hash(binding_raw), used_at__isnull=False).first()
+
+
+def request_email_code(site, *, ticket, email, binding_raw, ip=None):
+    """Overseas mobile only (not +63): the claim also needs a verified email. Sends a code to `email` (the engine's
+    email_verify purpose, this browser binding). One neutral answer: an email another member of this site holds, or any
+    other refusal, gets a decoy and the same line."""
+    otp.throttle_signed_out(site, ip)
+    pk = _open_ticket(site, ticket, binding_raw)
+    proof = _claim_proof(site, pk, binding_raw)
+    if proof is None or is_ph_mobile(proof.target):
+        raise _refused()
+    email = contacts.clean_email(email)
+    otp.check_send_allowed(site, purpose="email_verify", requested=email, binding_raw=binding_raw)
+    existing = Member.objects.filter(site=site, mobile=proof.target).first()
+    taken = services.contact_taken(site, "email", email) and not (existing is not None and existing.email == email)
+    ch, code = otp.open_challenge(site, purpose="email_verify", channel="email", target=email, requested=email,
+                                  binding_raw=binding_raw, decoy=taken, reuse_code=True)
+    if code is not None:
+        messaging.deliver_code(ch, code)
+    return EMAIL_SENT
+
+
+def verify_email_code(site, *, ticket, code, binding_raw, ip=None):
+    """The emailed code of request_email_code. A wrong or expired code is the engine's error."""
+    otp.throttle_verify(ip)
+    pk = _open_ticket(site, ticket, binding_raw)
+    if _claim_proof(site, pk, binding_raw) is None:
+        raise otp.error("expired")
+    otp.verify_challenge(site, purpose="email_verify", binding_raw=binding_raw, code=code)
+    return "verified"
 
 
 def _refused():
@@ -142,17 +183,31 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
             if invite is None:
                 raise _refused()  # claimed already (a row is claimed once), or gone
             existing = Member.objects.select_for_update().filter(site=site, mobile=proof.target).first()
+            email_proof = None
+            if not is_ph_mobile(proof.target):  # an overseas mobile: the email must be verified by its own code first
+                email_proof = MemberOtpChallenge.objects.filter(
+                    site=site, purpose="email_verify", channel="email", target=email, used_at__isnull=False,
+                    used_at__gte=proof.used_at, binding_hash=otp.binding_hash(binding_raw)).first()
+                if email_proof is None:
+                    raise _refused()
             if existing is not None:
-                member = _switch(site, existing, proof, now, ip)
+                member = _switch(site, existing, proof, now, ip, keep_type=invite.membership_type == AFFILIATE)
             else:
                 if services.contact_taken(site, "email", email):
                     raise _refused()
                 member = services.create_member(
                     site, full_name=name, mobile=proof.target, email=email, source="distributor_claim",
                     claim_proof=proof, email_state=PENDING)
-            if member.membership_type != invite.membership_type:  # the claim keeps the Type stored on the invite
+            if existing is not None and invite.membership_type == AFFILIATE and existing.membership_type != AFFILIATE:
+                # NEVER downgrade: an affiliate invite claimed by someone who already is a member or a distributor
+                # keeps their type; the invite is still marked claimed and the answer says so (member.claim_kept_type).
+                member.claim_kept_type = True
+            elif member.membership_type != invite.membership_type:  # the claim keeps the Type stored on the invite
                 member.membership_type = invite.membership_type
                 member.save(update_fields=["membership_type", "updated_at"])
+            if email_proof is not None and member.email == email and member.email_state != VERIFIED:
+                member.email_state, member.email_verified_at = VERIFIED, email_proof.used_at
+                member.save(update_fields=["email_state", "email_verified_at", "updated_at"])
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
             # The username is final here (USERNAME-FINAL-AT-ONBOARDING): the member's own choice, prefilled from the
@@ -169,11 +224,13 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
     return member, raw
 
 
-def _switch(site, member, proof, now, ip):
+def _switch(site, member, proof, now, ip, keep_type=False):
     """An existing member of this site with that mobile becomes a distributor. Their name, email and orders stay
     as they are; the code just proved the number."""
-    member.membership_type = DISTRIBUTOR_TYPE
-    fields = ["membership_type", "updated_at"]
+    fields = ["updated_at"]
+    if not keep_type:  # an affiliate invite never changes the type of someone already on the site
+        member.membership_type = DISTRIBUTOR_TYPE
+        fields.append("membership_type")
     if member.mobile_state == PENDING:
         member.mobile_state, member.mobile_verified_at = VERIFIED, proof.used_at
         fields += ["mobile_state", "mobile_verified_at"]
