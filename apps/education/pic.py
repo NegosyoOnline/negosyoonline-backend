@@ -611,6 +611,7 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
                     "publications": pub_cards}
     highlights = [h for h in (_highlight(i) for i in _on(_val(fam, var, "highlights") or []))
                   if isinstance(h, str) and h][:5]
+    advantages = [t for t in (_highlight(i) for i in _on(_val(fam, var, "advantages") or [])) if isinstance(t, str) and t]
     short = _txt(_val(fam, var, "short_description") or var["product"].get("short_description"))
     return {
         "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
@@ -618,7 +619,7 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
         "short_description": _txt(_val(fam, var, "short_description") or var["product"].get("short_description")),
         "is_sample": row.is_sample,
         "category": {"slug": cat["slug"], "name": cat["name"]},
-        "gallery": _gallery(fam, var), "highlights": highlights, "quick_facts": _quick_facts(fam, var, cat),
+        "gallery": _gallery(fam, var), "highlights": highlights, "advantages": advantages, "quick_facts": _quick_facts(fam, var, cat),
         "order": order_out(var["order_url"], ref_code), "about": _about(fam, var),
         "health": _health_out(fam, var, row.family_id),
         "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),

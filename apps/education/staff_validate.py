@@ -213,6 +213,7 @@ ICON_OR_BLANK = choice(PIC_ICONS, blank=True)
 CONTENT = {
     "about": obj({"blocks": blocks, "image_key": media_key}),
     "highlights": rows({"text": text(200, required=True), "icon": ICON_OR_BLANK, "enabled": boolean}, 12),
+    "advantages": rows({"text": text(300, required=True), "enabled": boolean}, 12),
     "quick_facts": rows({"label": text(60, required=True), "value": text(120, required=True),
                          "icon": ICON_OR_BLANK, "enabled": boolean}, 20),
     "nutrition": obj({

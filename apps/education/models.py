@@ -103,7 +103,7 @@ class ProductCategory(EditorialRow):
 
 class ProductFamily(EditorialRow):
     """The shared content of one formulation. `content` holds the repeatable and long sections
-    (about, highlights, quick_facts, nutrition, dietary, full_list, usage, quality, health_intro,
+    (about, highlights, advantages, quick_facts, nutrition, dietary, full_list, usage, quality, health_intro,
     research_summary) as ordered JSON; variants inherit them unless they override."""
     catalog = models.ForeignKey("catalog.Catalog", on_delete=models.PROTECT, related_name="pic_families")
     category = models.ForeignKey(ProductCategory, on_delete=models.PROTECT, related_name="families")
