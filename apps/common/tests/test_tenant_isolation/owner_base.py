@@ -91,6 +91,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/members/distributors/"): 201,
     ("POST", "/sites/{site_id}/members/distributors/import/"): 200,
     ("POST", "/sites/{site_id}/members/distributors/{invite_id}/rank/"): 200,
+    ("PATCH", "/sites/{site_id}/members/distributors/{invite_id}/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/username/"): 200,
     # the owner link to the Santé member (ClickUp z8uq9mpr5g)
     ("GET", "/sites/{site_id}/owner-link/"): 200,
@@ -721,6 +722,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return {"username": f"renamed{self.creates}"}
         if template.endswith("/rank/"):
             return {"rank": "gold_ed"}
+        if template.endswith("/members/distributors/{invite_id}/"):
+            return {"first_name": "Edited"}
         if "/contacts/" in template:
             self.creates += 1
             number = f"+639171{self.creates:06d}"

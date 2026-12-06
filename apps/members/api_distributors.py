@@ -19,6 +19,20 @@ while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ra
     POST .../members/distributors/{invite_id}/rank/ body {rank: a code of `ranks`, or "" (or null) to clear}
         -> the updated row (200); 404 not_found for a missing or another site's invite, 400 invalid_request {fields: {rank}}
         for an unknown code; claimed and unclaimed rows alike (services.set_distributor_rank: audited, refreshes a claimed member's auto-groups). No export, never a full mobile. Cache-Control: no-store.
+    PATCH .../members/distributors/{invite_id}/ body {first_name, last_name, mobile, username, rank, sponsor_username,
+        diamond_username}  (LEGACY-DIST-EDIT z8uq9mqbt2, LEGACY-DIST-TABLE-REWORK; services.edit_distributor)
+        -> the updated row (200, mobile_masked only). An omitted key keeps its value; a blank mobile keeps the mobile; rank ""
+        clears. Validation and messages as Add/import; field error keys are the request keys; username unique per site
+        (case-insensitive, the row's own allowed), mobile unique per site (the row's own allowed). Unclaimed row: all fields;
+        a username change cascades to every site invite whose sponsor/diamond username equals the old one (any case).
+        Claimed row: name, rank, sponsor, diamond; a username change also moves the member's referral_username (same code as
+        members/{member_id}/username/, cascade included); a different mobile answers 400 fields.mobile "This member
+        changes their mobile number in their own Account." 404 not_found (missing or another site's invite). A save with no
+        change answers 200 and writes no audit entry. Audit members_distributor_edited holds the invite id, the changed
+        model field names, via and, for a cascade, invites_updated/invite_ids: never a username, mobile or name.
+        Cache-Control: no-store.
+    The owner storefront routes (api_owner_contacts.py) answer the same rows with a full `mobile` added (the claimed
+    Member's number, else the invite's); the dash/HQ rows never carry it.
 """
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
@@ -55,6 +69,17 @@ class AddIn(Schema):
     diamond_username: str = ""
 
 
+class EditIn(Schema):
+    """An omitted key keeps the row's value (callers pass only the keys that were sent)."""
+    first_name: str | None = None
+    last_name: str | None = None
+    mobile: str | None = None
+    username: str | None = None
+    rank: str | None = None  # a code of services.RANKS; "" clears
+    sponsor_username: str | None = None
+    diamond_username: str | None = None
+
+
 class ImportIn(Schema):
     text: str
 
@@ -72,10 +97,10 @@ def _names(site, invites):
     return dict(found.values_list("low", "full_name"))
 
 
-def _row(invite, names=None):
+def _row(invite, names=None, full_mobile=False):
     member = invite.claimed_member
     names = names if names is not None else _names(invite.site, [invite])
-    return {
+    row = {
         "invite_id": invite.public_id,
         "username": invite.username,
         "name": invite.full_name or (member.full_name if member else ""),
@@ -91,9 +116,12 @@ def _row(invite, names=None):
         "diamond_username": invite.diamond_username,
         "diamond_name": names.get(invite.diamond_username.lower()) or None,
     }
+    if full_mobile:  # the owner storefront routes only (Coach Ed, LEGACY-DIST-TABLE-REWORK); dash/HQ stay masked
+        row["mobile"] = member.mobile if member else invite.mobile
+    return row
 
 
-def distributors_page(site, state="all", q="", page=1):
+def distributors_page(site, state="all", q="", page=1, full_mobile=False):
     found = DistributorInvite.objects.filter(site=site).select_related("claimed_member")
     if state == "claimed":
         found = found.filter(claimed_at__isnull=False)
@@ -106,7 +134,7 @@ def distributors_page(site, state="all", q="", page=1):
     window = list(found.order_by(Lower("username"), "pk")[(page - 1) * PAGE_SIZE:page * PAGE_SIZE + 1])
     names = _names(site, window)
     return {"counts": _counts(site), "ranks": [{"code": c, "label": l} for c, l in services.RANKS],
-            "distributors": [_row(i, names) for i in window[:PAGE_SIZE]],
+            "distributors": [_row(i, names, full_mobile) for i in window[:PAGE_SIZE]],
             "page": page, "has_more": len(window) > PAGE_SIZE}
 
 
@@ -118,17 +146,17 @@ def _no_store(payload, status=200):
 
 # Shared with the owner's Santé Dashboard routes (apps/members/api_owner_contacts.py): the same answers.
 
-def list_response(site, state="all", q="", page=1):
+def list_response(site, state="all", q="", page=1, full_mobile=False):
     legacy_access.require(site)
     state = state if state in STATES else "all"
-    return _no_store(distributors_page(site, state, q, page))
+    return _no_store(distributors_page(site, state, q, page, full_mobile))
 
 
-def add_response(site, data, via=""):
+def add_response(site, data, via="", full_mobile=False):
     legacy_access.require(site)
     invite = services.add_distributor(site, data, None, via=via)
     invite = DistributorInvite.objects.select_related("claimed_member", "site").get(pk=invite.pk)
-    return _no_store(_row(invite), 201)
+    return _no_store(_row(invite, full_mobile=full_mobile), 201)
 
 
 def import_response(site, text, via=""):
@@ -136,11 +164,18 @@ def import_response(site, text, via=""):
     return _no_store(services.import_distributors(site, text, None, via=via), 200)
 
 
-def rank_response(site, invite_id, rank):
+def rank_response(site, invite_id, rank, full_mobile=False):
     legacy_access.require(site)
     services.set_distributor_rank(site, invite_id, rank, None)
     invite = DistributorInvite.objects.select_related("claimed_member", "site").get(site=site, public_id=invite_id)
-    return _no_store(_row(invite))
+    return _no_store(_row(invite, full_mobile=full_mobile))
+
+
+def edit_response(site, invite_id, data, via="", full_mobile=False):
+    legacy_access.require(site)
+    services.edit_distributor(site, invite_id, data, None, via=via)
+    invite = DistributorInvite.objects.select_related("claimed_member", "site").get(site=site, public_id=invite_id)
+    return _no_store(_row(invite, full_mobile=full_mobile))
 
 
 @router.get("/sites/{site_id}/members/distributors/")
@@ -161,3 +196,8 @@ def distributor_import(request, site_id: str, payload: ImportIn):
 @router.post("/sites/{site_id}/members/distributors/{invite_id}/rank/")
 def distributor_rank(request, site_id: str, invite_id: str, payload: RankIn):
     return rank_response(request.member_site, invite_id, payload.rank)
+
+
+@router.patch("/sites/{site_id}/members/distributors/{invite_id}/")
+def distributor_edit(request, site_id: str, invite_id: str, payload: EditIn):
+    return edit_response(request.member_site, invite_id, payload.dict(exclude_unset=True))

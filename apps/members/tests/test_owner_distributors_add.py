@@ -1,4 +1,8 @@
-"""The owner's add-one and CSV upload of distributors, sponsor and diamond names (ClickUp z8uq9mn1t8, OWN-1 fix round)."""
+"""The owner's add-one and CSV upload of distributors, sponsor and diamond names (ClickUp z8uq9mn1t8, OWN-1 fix round),
+and the row edit PATCH (LEGACY-DIST-EDIT / TABLE-REWORK / CLAIMED-FIELDS: all seven fields, the username cascade, the
+claimed-row handle move and mobile refusal)."""
+from unittest import mock
+
 from django.test import override_settings
 from django.utils import timezone
 
@@ -174,3 +178,209 @@ class ImportTests(AddCase):
     def test_another_site_is_untouched(self):
         self.upload(self.FILE)
         self.assertEqual(DistributorInvite.objects.filter(site=self.ben_site).count(), 0)
+
+
+class EditTests(AddCase):
+    """LEGACY-DIST-EDIT (ClickUp z8uq9mqbt2): PATCH .../members/distributors/{invite_id}/ on an unclaimed row."""
+
+    def edit_url(self, invite, site_id=None):
+        return f"/v1/sites/{site_id or self.site_id}/members/distributors/{invite.public_id}/"
+
+    def row(self, **kw):
+        return DistributorInvite.objects.create(site=self.site, username="Tom01", mobile="+639170000101", full_name="Tom Old",
+                                                rank="gold_ed", sponsor_username="boss", diamond_username="dia1",
+                                                membership_type="member", **kw)
+
+    def test_edit_changes_name_and_mobile_and_the_list_shows_them(self):
+        invite = self.row()
+        response = self.patch(self.edit_url(invite), {"first_name": "Tomas", "last_name": "Reyes", "mobile": "0917 000 0202"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        row = response.json()
+        self.assertEqual((row["name"], row["mobile_masked"], row["invite_id"]), ("Tomas Reyes", "+63917***0202", invite.public_id))
+        self.assertNotIn("+639170000202", response.content.decode())
+        listed = self.data()["distributors"][0]
+        self.assertEqual((listed["name"], listed["mobile_masked"]), ("Tomas Reyes", "+63917***0202"))
+        invite.refresh_from_db()
+        self.assertEqual((invite.full_name, invite.mobile), ("Tomas Reyes", "+639170000202"))
+
+    def test_audit_holds_changed_field_names_only(self):
+        invite = self.row()
+        self.patch(self.edit_url(invite), {"first_name": "Tomas", "last_name": "Reyes", "mobile": "09170000202"})
+        entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
+        self.assertEqual(entry.detail, {"invite": invite.public_id, "fields": ["full_name", "mobile"]})
+        text = str(entry.detail) + str(entry.target_id)
+        for secret in ("0202", "Tomas", "Reyes"):
+            self.assertNotIn(secret, text)
+        self.patch(self.edit_url(invite), {"first_name": "Tomas", "last_name": "Reyes", "mobile": "09170000303"})
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="members_distributor_edited").last().detail["fields"], ["mobile"])
+
+    def test_no_change_answers_200_and_writes_no_audit(self):
+        invite = self.row()
+        response = self.patch(self.edit_url(invite), {"first_name": "Tom", "last_name": "Old", "mobile": "0917 000 0101"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["name"], "Tom Old")
+        self.assertEqual(self.audits("members_distributor_edited"), 0)
+
+    def test_name_only_save_keeps_the_mobile_whether_omitted_or_blank(self):
+        invite = self.row()
+        for body in ({"first_name": "Tomas", "last_name": "Reyes"}, {"first_name": "Toma", "last_name": "Reyes", "mobile": ""},
+                     {"first_name": "Tom", "last_name": "Reyes", "mobile": "  "}):
+            response = self.patch(self.edit_url(invite), body)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["mobile_masked"], "+63917***0101")
+        invite.refresh_from_db()
+        self.assertEqual((invite.full_name, invite.mobile), ("Tom Reyes", "+639170000101"))
+        self.assertEqual(self.audits("members_distributor_edited"), 3)
+
+    def test_the_rows_own_mobile_passes_and_another_rows_is_refused(self):
+        invite = self.row()
+        DistributorInvite.objects.create(site=self.site, username="other", mobile="+639170000555")
+        self.assertEqual(self.patch(self.edit_url(invite), {"first_name": "Tim", "mobile": "09170000101"}).status_code, 200)
+        body = self.error(self.patch(self.edit_url(invite), {"first_name": "Tim", "mobile": "09170000555"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["mobile"], ["This mobile number is already in your list."])
+        invite.refresh_from_db()
+        self.assertEqual(invite.mobile, "+639170000101")
+
+    def test_bad_mobile_and_long_name_give_the_add_form_errors(self):
+        invite = self.row()
+        body = self.error(self.patch(self.edit_url(invite), {"first_name": "A", "mobile": "123"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["mobile"], ["Enter a valid Philippine mobile number."])
+        body = self.error(self.patch(self.edit_url(invite), {"first_name": "A" * 130, "mobile": "09170000101"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["first_name"], ["A value is too long."])
+        self.assertEqual(self.audits("members_distributor_edited"), 0)
+
+    def claimed(self, username="mia", mobile="+639170000009", handle="miahandle"):
+        member = Member.objects.create(site=self.site, full_name="Mia", mobile=mobile, email="m@x.test",
+                                       membership_type="distributor", referral_username=handle)
+        invite = DistributorInvite.objects.create(site=self.site, username=username, mobile=mobile, full_name="Mia",
+                                                  claimed_at=timezone.now(), claimed_member=member)
+        return invite, member
+
+    def test_claimed_mobile_is_refused_but_its_own_numbers_pass(self):
+        invite, member = self.claimed()
+        body = self.error(self.patch(self.edit_url(invite), {"first_name": "X", "mobile": "09179990001"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["mobile"], ["This member changes their mobile number in their own Account."])
+        invite.refresh_from_db()
+        self.assertEqual((invite.full_name, invite.mobile), ("Mia", "+639170000009"))
+        self.assertEqual(self.audits("members_distributor_edited"), 0)
+        member.mobile = "+639170000010"
+        member.save(update_fields=["mobile"])
+        for same in ("09170000009", "09170000010", ""):  # the invite's, the member's (the list shows it), blank
+            self.assertEqual(self.patch(self.edit_url(invite), {"first_name": "Mia", "mobile": same}).status_code, 200)
+        invite.refresh_from_db()
+        self.assertEqual(invite.mobile, "+639170000009")
+
+    def test_claimed_name_rank_sponsor_and_diamond_are_editable_and_rank_refreshes_groups(self):
+        invite, member = self.claimed()
+        with mock.patch("apps.members.services._auto_groups") as groups:
+            response = self.patch(self.edit_url(invite), {"first_name": "Mia", "last_name": "Lopez", "rank": "director",
+                                                          "sponsor_username": "boss2", "diamond_username": "dia2"})
+        self.assertEqual(response.status_code, 200, response.content)
+        row = response.json()
+        self.assertEqual((row["name"], row["rank"], row["sponsor_username"], row["diamond_username"]),
+                         ("Mia Lopez", "director", "boss2", "dia2"))
+        groups.assert_called_once_with(member)
+        entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
+        self.assertEqual(entry.detail["fields"], ["full_name", "sponsor_username", "diamond_username", "rank"])
+        self.assertEqual(self.audits("members_distributor_rank_changed"), 1)
+
+    def test_claimed_username_moves_the_members_handle_the_invite_and_the_downline(self):
+        invite, member = self.claimed(username="abundance9", handle="abundance9")
+        down = DistributorInvite.objects.create(site=self.site, username="d1", mobile="+639170000301", sponsor_username="Abundance9",
+                                                diamond_username="ABUNDANCE9")
+        other_site = DistributorInvite.objects.create(site=self.ben_site, username="x1", mobile="+639170000302",
+                                                      sponsor_username="abundance9")
+        response = self.patch(self.edit_url(invite), {"username": "wellnessbeyond"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["username"], "wellnessbeyond")
+        member.refresh_from_db(); invite.refresh_from_db(); down.refresh_from_db(); other_site.refresh_from_db()
+        self.assertEqual((member.referral_username, invite.username), ("wellnessbeyond", "wellnessbeyond"))
+        self.assertEqual((down.sponsor_username, down.diamond_username), ("wellnessbeyond", "wellnessbeyond"))
+        self.assertEqual(other_site.sponsor_username, "abundance9")
+        edited = OperatorAuditEntry.objects.get(action="members_distributor_edited")
+        self.assertEqual(edited.detail["invites_updated"], 1)
+        self.assertEqual(edited.detail["invite_ids"], [down.public_id])
+        handle = OperatorAuditEntry.objects.get(action="members_referral_username_changed")
+        self.assertEqual(handle.detail["invite_ids"], [down.public_id])
+        for entry in (edited, handle):
+            self.assertNotIn("wellness", str(entry.detail))
+            self.assertNotIn("abundance", str(entry.detail))
+
+    def test_claimed_username_taken_or_bad_is_a_username_field_error(self):
+        invite, member = self.claimed(username="abundance9", handle="abundance9")
+        DistributorInvite.objects.create(site=self.site, username="Taken1", mobile="+639170000303")
+        for name in ("taken1", "TAKEN1"):
+            body = self.error(self.patch(self.edit_url(invite), {"username": name}), 400, "invalid_request")
+            self.assertEqual(list(body["fields"]), ["username"])
+        body = self.error(self.patch(self.edit_url(invite), {"username": "   "}), 400, "invalid_request")
+        self.assertEqual(list(body["fields"]), ["username"])
+        member.refresh_from_db(); invite.refresh_from_db()
+        self.assertEqual((member.referral_username, invite.username), ("abundance9", "abundance9"))
+        self.assertEqual(self.audits("members_distributor_edited"), 0)
+
+    def test_unclaimed_username_edit_cascades_case_insensitively_and_other_site_is_untouched(self):
+        invite = self.row()
+        down = DistributorInvite.objects.create(site=self.site, username="d1", mobile="+639170000301", sponsor_username="TOM01",
+                                                diamond_username="tom01")
+        unrelated = DistributorInvite.objects.create(site=self.site, username="d2", mobile="+639170000304", sponsor_username="boss")
+        foreign = DistributorInvite.objects.create(site=self.ben_site, username="x1", mobile="+639170000302",
+                                                   sponsor_username="Tom01")
+        response = self.patch(self.edit_url(invite), {"username": "NewName"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["username"], "NewName")
+        for r in (invite, down, unrelated, foreign):
+            r.refresh_from_db()
+        self.assertEqual((invite.username, down.sponsor_username, down.diamond_username), ("NewName", "NewName", "NewName"))
+        self.assertEqual((unrelated.sponsor_username, foreign.sponsor_username), ("boss", "Tom01"))
+        entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
+        self.assertEqual(entry.detail, {"invite": invite.public_id, "fields": ["username"], "invites_updated": 1,
+                                        "invite_ids": [down.public_id]})
+
+    def test_unclaimed_username_is_unique_per_site_ignoring_case_and_its_own_case_change_passes(self):
+        invite = self.row()
+        DistributorInvite.objects.create(site=self.site, username="Other", mobile="+639170000305")
+        DistributorInvite.objects.create(site=self.ben_site, username="Free1", mobile="+639170000306")
+        body = self.error(self.patch(self.edit_url(invite), {"username": "OTHER"}), 400, "invalid_request")
+        self.assertEqual(body["fields"]["username"], ["This username is already in your list."])
+        self.assertEqual(self.patch(self.edit_url(invite), {"username": "tom01"}).status_code, 200)  # own name, new case
+        self.assertEqual(self.patch(self.edit_url(invite), {"username": "Free1"}).status_code, 200)  # other site's name is free
+        blank = self.error(self.patch(self.edit_url(invite), {"username": ""}), 400, "invalid_request")
+        self.assertEqual(blank["fields"]["username"], ["Enter the username."])
+
+    def test_rank_sponsor_diamond_edit_clear_and_omitted_keep(self):
+        invite = self.row()
+        row = self.patch(self.edit_url(invite), {"rank": "director", "sponsor_username": "s2"}).json()
+        self.assertEqual((row["rank"], row["sponsor_username"], row["diamond_username"], row["name"]),
+                         ("director", "s2", "dia1", "Tom Old"))
+        row = self.patch(self.edit_url(invite), {"rank": "", "diamond_username": ""}).json()
+        self.assertEqual((row["rank"], row["sponsor_username"], row["diamond_username"]), (None, "s2", ""))
+        body = self.error(self.patch(self.edit_url(invite), {"rank": "emperor"}), 400, "invalid_request")
+        self.assertEqual(list(body["fields"]), ["rank"])
+        body = self.error(self.patch(self.edit_url(invite), {"sponsor_username": "s" * 81}), 400, "invalid_request")
+        self.assertEqual(list(body["fields"]), ["sponsor_username"])
+        invite.refresh_from_db()
+        self.assertEqual((invite.rank, invite.sponsor_username, invite.membership_type), (None, "s2", "member"))
+
+    def test_type_is_still_ignored_and_dash_rows_stay_masked(self):
+        invite = self.row()
+        response = self.patch(self.edit_url(invite), {"first_name": "T", "type": "distributor"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("mobile", response.json())
+        invite.refresh_from_db()
+        self.assertEqual(invite.membership_type, "member")
+
+    def test_gates_and_isolation(self):
+        invite = self.row()
+        foreign = DistributorInvite.objects.create(site=self.ben_site, username="b1", mobile="+639170000888", full_name="Ben One")
+        body = {"first_name": "Z", "mobile": "09170000999"}
+        self.error(self.patch(self.edit_url(invite), body, client=self.ben), 404, "not_found")
+        self.error(self.patch(self.edit_url(invite, self.ben_site_id), body), 404, "not_found")
+        self.error(self.patch(self.edit_url(foreign), body), 404, "not_found")  # another site's invite id on my site
+        self.error(self.patch(f"/v1/sites/{self.site_id}/members/distributors/inv_missing/", body), 404, "not_found")
+        with override_settings(MEMBERS_ENABLED=False):
+            self.error(self.patch(self.edit_url(invite), body), 404, "not_found")
+        with override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID="site_someoneelse"):
+            self.error(self.patch(self.edit_url(invite), body), 404, "not_found")
+        foreign.refresh_from_db(); invite.refresh_from_db()
+        self.assertEqual((foreign.full_name, invite.full_name), ("Ben One", "Tom Old"))
