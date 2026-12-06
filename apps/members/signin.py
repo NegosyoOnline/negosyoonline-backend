@@ -167,9 +167,16 @@ def text_instead(site, *, binding_raw, ip=None):
         precheck(site, ch.target)
     refused = _sms_refused(site)  # before any member lookup, the same for every input
     member = _member_for(site, ch.requested_contact)  # never ch.member
-    if member is not None and not is_ph_mobile(member.mobile) and member.email_state == "verified":
-        return accept_email(site, binding_raw=binding_raw, ip=None)  # an overseas mobile is never texted
     answer = Answer("code", OFFER_EMAIL, offer_email=True) if refused else Answer("code", GENERIC)
+    if member is not None and not is_ph_mobile(member.mobile) and member.email_state == "verified":
+        # An overseas mobile is never texted: the code goes to the verified email, and the answer is the
+        # one every other input gets here (the throttle above was counted once).
+        new, code = otp.open_challenge(site, purpose="signin", channel="email", target=member.email,
+                                       requested=ch.requested_contact, binding_raw=binding_raw, member=member,
+                                       resend_wait=False, channel_wait=hooks.sign_in_sms_first(site), reuse_code=True)
+        if code is not None:
+            _send_email_later(new, code, None)
+        return answer
     if member is None or member.mobile_state not in ("verified", "pending"):
         otp.open_challenge(site, purpose="signin", channel="sms", target=ch.target, requested=ch.requested_contact,
                            binding_raw=binding_raw, decoy=True, resend_wait=False,

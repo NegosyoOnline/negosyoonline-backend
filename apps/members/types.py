@@ -1,10 +1,9 @@
 """Membership type helpers. BE-2 and the storefront import `is_distributor` from here.
 
 AFFILIATE (Coach Ed, 2026-12-07, LEGACY-AFFILIATES-AND-AFFILIATE-SHOP): a legacy TWC affiliate is its own kind, never a
-Santé member or distributor. The value lives in this one constant; it joins Member/DistributorInvite.membership_type
-choices with a choices-only migration that waits for Coach Ed's OK (.claude/pending/0016_membership_type_affiliate.patch).
-Choices are not enforced by the database, so storing the value works before that migration. Nothing in these paths runs
-full_clean on membership_type; one that did would refuse "affiliate" until the choices change lands."""
+Santé member or distributor. The value lives in this one constant; it is in the Member/DistributorInvite.membership_type
+choices through migration 0016_membership_type_affiliate (approved for local and staging only, AFFILIATES-INTL-MIGRATIONS-OK).
+Choices are not enforced by the database; full_clean on membership_type accepts "affiliate" now that 0016 is in place."""
 from apps.common.errors import ApiError
 from apps.members.models import DISTRIBUTOR_TYPE
 

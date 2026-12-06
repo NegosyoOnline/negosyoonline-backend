@@ -474,3 +474,36 @@ class OverseasSigninTests(MembersTestCase):
         Member.objects.filter(pk=self.member.pk).update(email_state="pending")
         self.assertEqual(self.request_code(OVERSEAS).status_code, 200)
         self.assertEqual(len(self.sms), 1)
+
+    def _text_instead_answer(self, contact, binding, refused):
+        from unittest import mock
+
+        from apps.members import hooks, otp, signin
+
+        hooks._sms_transport.clear()
+        hooks.register_sms_transport(available=lambda: True, deliver_code=lambda c, code, cat: self.sms.append(code) or "queued",
+                                     precheck=None, would_refuse=lambda site: refused)
+        self.request_code(contact, binding=binding)
+        self.age_challenges()
+        with mock.patch.object(otp, "throttle_signed_out", wraps=otp.throttle_signed_out) as throttle:
+            answer = signin.text_instead(self.site, binding_raw=binding, ip="198.51.100.7")
+        return answer, throttle
+
+    def _check_text_instead_overseas(self, refused):
+        from django.core import mail
+
+        known, throttle = self._text_instead_answer(OVERSEAS, "overseas-binding-0123456789abcdefgh", refused)
+        self.assertEqual(throttle.call_count, 1)  # the signed-out throttle counted once, with the ip
+        self.assertEqual(throttle.call_args.args[1], "198.51.100.7")
+        unknown, _ = self._text_instead_answer("+971509999999", "unknown-binding-0123456789abcdefghi", refused)
+        self.assertEqual(known, unknown)  # no response difference between a member and a stranger
+        self.assertEqual(self.sms, [])  # an overseas mobile is never texted
+        self.assertEqual(mail.outbox[-1].to, [self.member.email])
+        verified = self.post("signin/verify/", binding="overseas-binding-0123456789abcdefgh", code=self.last_code())
+        self.assertEqual(verified.status_code, 200, verified.content)
+
+    def test_text_instead_overseas_member_answers_like_an_unknown_input_sms_available(self):
+        self._check_text_instead_overseas(refused=False)
+
+    def test_text_instead_overseas_member_answers_like_an_unknown_input_sms_refused(self):
+        self._check_text_instead_overseas(refused=True)
