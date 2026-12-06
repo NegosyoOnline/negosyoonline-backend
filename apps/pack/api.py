@@ -217,7 +217,7 @@ class PaymentStatusOut(Schema):
 
 STATUS_NAMES = {
     C.AWAITING_XENDIT: "waiting", C.VERIFIED: "paid", C.XENDIT_EXPIRED: "expired",
-    C.XENDIT_MISMATCH: "mismatch", C.PENDING_REVIEW: "under_review", C.REJECTED: "needs_attention",
+    C.XENDIT_MISMATCH: "mismatch", C.XENDIT_CLOSED: "not_accepted", C.PENDING_REVIEW: "under_review", C.REJECTED: "needs_attention",
 }
 
 

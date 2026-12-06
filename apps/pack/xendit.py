@@ -212,6 +212,12 @@ def apply_state(site, state, *, now=None):
         return "ignored", order.pk
     if not paid_like:
         return "ignored", order.pk  # PENDING, FAILED and the rest: the event row is the record
+    if order.payment_status == C.XENDIT_CLOSED:
+        # The Subscriber closed this order as not accepted (terminal): money arriving now is recorded as a
+        # late payment for the Subscriber's payment-problem list and changes nothing on the order.
+        order.add_event(C.EVENT_XENDIT_SUPERSEDED, new={"invoice_id": state.invoice_id, "order_closed": True})
+        _problem(order, "closed_order_paid")
+        return "superseded", order.pk
     live = order.payment_status in C.LIVE_STATUSES
     member = order.member  # None for a Xendit order not paid yet: the member is made below, on payment
     if member is not None:
@@ -243,9 +249,17 @@ def apply_state(site, state, *, now=None):
             )
         _problem(order, "amount_mismatch")
         return "amount_mismatch", order.pk
-    # The correct amount, from awaiting_xendit, xendit_expired or xendit_mismatch: paid. The member of a
-    # Xendit order is created now (never before the payment); a contact someone else took meanwhile, or an
-    # order whose earlier member had its contacts released, goes to "Under review", never a silent merge.
+    return confirm_paid(order, state, now)
+
+
+def confirm_paid(order, state, now):
+    """The correct amount, from awaiting_xendit, xendit_expired or xendit_mismatch: paid. The member of a
+    Xendit order is created now (never before the payment); a contact someone else took meanwhile, or an
+    order whose earlier member had its contacts released, goes to "Under review", never a silent merge.
+    Shared with the Subscriber's payment-problem tool (apps.pack.resolution), which accepts a payment the
+    Subscriber decided to keep. `state` needs invoice_id, paid_at, payment_method and payment_channel.
+    Returns (outcome, order pk) like apply_state; "contact_conflict" leaves the order held."""
+    member = order.member
     if member is None:
         member, refusal = buyer.attach_member(order)
         if member is None:
@@ -291,6 +305,12 @@ def _hold_for_review(order, detail):
         order.payment_status = C.XENDIT_MISMATCH
         _save(order, ["payment_status"])
         order.add_event(C.EVENT_XENDIT_MISMATCH, old={"payment_status": old}, new=detail)
+    else:
+        # Held for a wrong amount, now the right amount arrived with a contact problem: the latest
+        # mismatch event is what the Subscriber's payment-problem list classifies by.
+        last = order.events.filter(kind=C.EVENT_XENDIT_MISMATCH).order_by("-pk").first()
+        if last is None or "reason" not in last.new:
+            order.add_event(C.EVENT_XENDIT_MISMATCH, old={"payment_status": order.payment_status}, new=detail)
     _problem(order, "contact_conflict")
     return "contact_conflict", order.pk
 

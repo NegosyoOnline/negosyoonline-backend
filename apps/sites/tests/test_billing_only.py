@@ -66,6 +66,11 @@ TURNED_OFF = [
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/delivery/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"),
+    ("GET", "/sites/{site_id}/pack/payment-problems/"),
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/recheck/"),
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/accept/"),
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/contact/"),
+    ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/close/"),
     ("GET", "/sites/{site_id}/pack/registrations/"),
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"),
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"),
@@ -165,6 +170,7 @@ OTHER_WHEN_WORKING = {("POST", "/sites/{site_id}/meta/test/"): 409}
 GATE_ONLY_PREFIXES = (
     "/sites/{site_id}/training/", "/sites/{site_id}/media/", "/sites/{site_id}/members/",
     "/sites/{site_id}/member-notices/", "/sites/{site_id}/inquiries/",
+    "/sites/{site_id}/pack/payment-problems/",  # z8uq9mbbkk: gated by the pack router's sign-in step
 )
 STAYS_ON = [
     ("GET", "/sites/{site_id}/"),

@@ -93,13 +93,17 @@ PENDING_REVIEW, REJECTED, VERIFIED = "pending_review", "rejected", "verified"
 # is `verified` (payment_method "xendit", paid_at set), so shipping, registration and the member panel
 # read it like any verified order. `xendit_mismatch`: Xendit reported another amount or currency.
 AWAITING_XENDIT, XENDIT_EXPIRED, XENDIT_MISMATCH = "awaiting_xendit", "xendit_expired", "xendit_mismatch"
+# `xendit_closed` (z8uq9mbbkk, Coach Ed 2026-12-06): the Subscriber closed a payment problem as not
+# accepted. Terminal, not live (the buyer may order again), hidden like the other unpaid statuses; only
+# apps.pack.resolution moves an order into it, and nothing moves it out.
+XENDIT_CLOSED = "xendit_closed"
 PAYMENT_STATUSES = [
     (PENDING_REVIEW, "Under review"), (REJECTED, "Needs attention"), (VERIFIED, "Verified"),
     (AWAITING_XENDIT, "Waiting for payment"), (XENDIT_EXPIRED, "Payment not completed"),
-    (XENDIT_MISMATCH, "Under review"),
+    (XENDIT_MISMATCH, "Under review"), (XENDIT_CLOSED, "Closed"),
 ]
 LIVE_STATUSES = (PENDING_REVIEW, REJECTED, VERIFIED, AWAITING_XENDIT, XENDIT_MISMATCH)
-XENDIT_UNPAID = (AWAITING_XENDIT, XENDIT_EXPIRED, XENDIT_MISMATCH)  # a Xendit order whose onboarding stays closed
+XENDIT_UNPAID = (AWAITING_XENDIT, XENDIT_EXPIRED, XENDIT_MISMATCH, XENDIT_CLOSED)  # a Xendit order whose onboarding stays closed
 INVOICE_SECONDS = 24 * 3600
 EXTERNAL_PREFIX = "np-"  # np-{site row id}-{24 hex}: our own reference at Xendit
 RETURN_PATH = "/funnel/membership-pack/checkout/return/"
@@ -147,12 +151,20 @@ EVENT_ADDRESS_ADDED = "address_added"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_SUPERSEDED = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_paid_superseded",
 )
+# One order event per payment-problem action (z8uq9mbbkk), next to its PackPaymentResolution row.
+(EVENT_PROBLEM_RECHECKED, EVENT_PROBLEM_ACCEPTED, EVENT_PROBLEM_CONTACT_FIXED, EVENT_PROBLEM_CLOSED,
+ EVENT_PROBLEM_LATE_REFUNDED) = (
+    "xendit_rechecked", "xendit_accepted", "xendit_contact_fixed", "xendit_closed", "xendit_late_refunded",
+)
 ORDER_EVENT_KINDS = [
     (EVENT_PLACED, "Placed"), (EVENT_SHIPMENT_RECORDED, "Shipment recorded"),
     (EVENT_SHIPMENT_CORRECTED, "Shipment corrected"), (EVENT_DELIVERED, "Delivered"),
     (EVENT_RETURNED, "Returned to sender"), (EVENT_ADDRESS_ADDED, "Shipping details added"),
     (EVENT_XENDIT_PAID, "Paid with Xendit"), (EVENT_XENDIT_EXPIRED, "Xendit payment expired"),
     (EVENT_XENDIT_MISMATCH, "Xendit amount mismatch"), (EVENT_XENDIT_SUPERSEDED, "Late Xendit payment"),
+    (EVENT_PROBLEM_RECHECKED, "Xendit checked again"), (EVENT_PROBLEM_ACCEPTED, "Payment accepted"),
+    (EVENT_PROBLEM_CONTACT_FIXED, "Buyer contact fixed, payment accepted"),
+    (EVENT_PROBLEM_CLOSED, "Payment closed"), (EVENT_PROBLEM_LATE_REFUNDED, "Late payment refunded"),
 ]
 
 # Shipment by hand (PK-SHIP). The courier list is TWCinc's (negosyoonline_orders/models.py), a draft
@@ -252,3 +264,25 @@ SEND_IP_LIMIT = ("pack-otp-ip", 10, 3600)
 TOKEN_SEND_LIMIT = ("pack-otp-token", 5, 3600)
 ACCESS_IP_LIMIT = ("pack-access-ip", 20, 3600)
 RENEW_LIMIT = ("pack-access-renew", 3, 3600)
+
+
+# Payment problems the Subscriber resolves (z8uq9mbbkk). Cases: M1 a wrong amount or currency, M2 the right
+# amount but the buyer's contact is taken, L a late payment (an xendit_paid_superseded event, order unchanged).
+CASE_AMOUNT, CASE_CONTACT, CASE_LATE = "amount_mismatch", "contact_conflict", "late_payment"
+CASES = [(CASE_AMOUNT, "Wrong amount"), (CASE_CONTACT, "Buyer contact taken"), (CASE_LATE, "Late payment")]
+ACTION_RECHECKED, ACTION_ACCEPTED, ACTION_CONTACT_FIXED = "rechecked", "accepted_as_paid", "contact_fixed_accepted"
+ACTION_CLOSED_REFUNDED, ACTION_CLOSED_NOT_COLLECTED, ACTION_LATE_REFUNDED = (
+    "closed_refunded", "closed_not_collected", "late_refunded",
+)
+RESOLUTION_ACTIONS = [
+    (ACTION_RECHECKED, "Checked Xendit again"), (ACTION_ACCEPTED, "Accepted as paid"),
+    (ACTION_CONTACT_FIXED, "Buyer contact fixed, accepted"), (ACTION_CLOSED_REFUNDED, "Closed: refunded in Xendit"),
+    (ACTION_CLOSED_NOT_COLLECTED, "Closed: not collected"), (ACTION_LATE_REFUNDED, "Late payment refunded in Xendit"),
+]
+CLOSE_OUTCOMES = {"refunded": ACTION_CLOSED_REFUNDED, "not_collected": ACTION_CLOSED_NOT_COLLECTED}
+PROBLEM_REASON_MIN, PROBLEM_REASON_MAX, PROBLEM_REFERENCE_MAX = 10, 500, 100
+MSG_PROBLEM_REASON = "Write a reason of at least 10 characters."
+MSG_PROBLEM_REFERENCE = "Enter the Xendit reference."
+MSG_PROBLEM_WRONG_CASE = "That action does not apply to this payment problem."
+MSG_PROBLEM_STILL_CONFLICT = "The buyer's mobile or email is still used by another member. Fix the buyer's contact first."
+MSG_XENDIT_UNAVAILABLE = "Xendit could not be reached. Try again in a moment."

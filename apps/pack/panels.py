@@ -96,7 +96,7 @@ def mobile_check(member):
 
 PACK_TONES = {
     "pending_review": "rev", "rejected": "att", "verified": "ok", "awaiting_xendit": "rev",
-    "xendit_expired": "att", "xendit_mismatch": "rev",
+    "xendit_expired": "att", "xendit_mismatch": "rev", "xendit_closed": "att",
 }
 METHOD_LABEL = C.METHOD_LABELS[C.PAYMENT_METHOD]
 
