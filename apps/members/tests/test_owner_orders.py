@@ -88,7 +88,7 @@ class GateTests(OwnerOrdersCase):
             (f"pack/orders/{pid}/contact/", {"new_email": "x@y.test"}),
             ("shop/orders/", {}), (f"shop/orders/{sid}/", {}), (f"shop/orders/{sid}/proofs/{sproof.public_id}/", {}),
             (f"shop/orders/{sid}/confirm-receipt/", sv), (f"shop/orders/{sid}/cancel/", {**sv, "note": "x"}),
-            (f"shop/orders/{sid}/ship/", {**sv, "courier": "LBC"}), (f"shop/orders/{sid}/deliver/", sv),
+            (f"shop/orders/{sid}/ship/", {**sv, "courier": "LBC", "tracking_no": "T1"}), (f"shop/orders/{sid}/deliver/", sv),
         ]
 
     def assert_closed(self, response, label):
@@ -306,7 +306,7 @@ class ShopTests(OwnerOrdersCase):
         self.assertEqual(res.status_code, 409)
         res = self.o(f"shop/orders/{order.public_id}/confirm-receipt/", state_version=order.state_version)
         self.assertEqual(res.status_code, 200, res.content)
-        res = self.o(f"shop/orders/{order.public_id}/ship/", state_version=res.json()["state_version"], courier="J&T", tracking_no="T1")
+        res = self.o(f"shop/orders/{order.public_id}/ship/", state_version=res.json()["state_version"], courier="jnt", tracking_no="T1")
         self.assertEqual(res.status_code, 200, res.content)
         res = self.o(f"shop/orders/{order.public_id}/deliver/", state_version=res.json()["state_version"])
         self.assertEqual((res.status_code, res.json()["status"]), (200, "delivered"))
@@ -420,3 +420,54 @@ class PaymentProblemGatewayTests(OwnerOrdersCase):
                 self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "billing_only"))
         order.refresh_from_db()
         self.assertEqual(order.payment_status, PC.XENDIT_MISMATCH)
+
+
+class AffiliateShopOwnerTests(OwnerOrdersCase):
+    """Affiliate Shop, owner side: shipment from the shared courier list, correct, return to sender,
+    and the free-shipping minimum setting."""
+
+    def _paid(self):
+        order, _ = shop_order(self.site)
+        res = self.o(f"shop/orders/{order.public_id}/confirm-receipt/", state_version=order.state_version)
+        return order, res.json()
+
+    def test_ship_correct_return_and_deliver_rules(self):
+        order, body = self._paid()
+        base = f"shop/orders/{order.public_id}/"
+        bad = self.o(base + "ship/", state_version=body["state_version"], courier="pigeon", tracking_no="T1")
+        self.assertEqual((bad.status_code, bad.json()["error"]["code"]), (422, "invalid_courier"))
+        other = self.o(base + "ship/", state_version=body["state_version"], courier="other", tracking_no="T1")
+        self.assertEqual(other.status_code, 422)
+        res = self.o(base + "ship/", state_version=body["state_version"], courier="other",
+                     courier_other_name="Own Rider", tracking_no="T1")
+        self.assertEqual((res.status_code, res.json()["courier"]), (200, "Own Rider"), res.content)
+        self.assertIsNotNone(res.json()["shipment_recorded_at"])
+        fixed = self.o(base + "shipment/correct/", state_version=res.json()["state_version"], courier="lbc", tracking_no="LBC9")
+        self.assertEqual((fixed.status_code, fixed.json()["courier"], fixed.json()["tracking_no"]), (200, "LBC", "LBC9"))
+        back = self.o(base + "return/", state_version=fixed.json()["state_version"])
+        self.assertEqual((back.status_code, back.json()["status"]), (200, "returned"), back.content)
+        self.assertIsNotNone(back.json()["returned_at"])
+        again = self.o(base + "return/", state_version=back.json()["state_version"])
+        self.assertEqual(again.status_code, 409)
+        late = self.o(base + "deliver/", state_version=back.json()["state_version"])
+        self.assertEqual(late.status_code, 409)
+        edit = self.o(base + "shipment/correct/", state_version=back.json()["state_version"], courier="lbc", tracking_no="X")
+        self.assertEqual((edit.status_code, edit.json()["error"]["code"]), (409, "returned_final"))
+
+    def test_return_needs_a_shipped_order(self):
+        order, body = self._paid()
+        res = self.o(f"shop/orders/{order.public_id}/return/", state_version=body["state_version"])
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (409, "not_shipped"))
+
+    def test_free_shipping_minimum_setting(self):
+        from apps.shop.models import ShopSettings
+
+        self.assertEqual(self.o("shop/settings/").json(), {"free_shipping_minimum_centavos": 0})
+        res = self.o("shop/settings/update/", free_shipping_minimum_centavos=150000)
+        self.assertEqual((res.status_code, res.json()), (200, {"free_shipping_minimum_centavos": 150000}))
+        self.assertEqual(self.o("shop/settings/").json(), {"free_shipping_minimum_centavos": 150000})
+        self.assertEqual(self.o("shop/settings/update/", free_shipping_minimum_centavos=-1).status_code, 422)
+        self.assertEqual(self.o("shop/settings/update/").status_code, 400)
+        self.assertEqual(self.o("shop/settings/", token=self.buyer_token).status_code, 404)
+        self.assertEqual(self.o("shop/settings/update/", token=self.buyer_token, free_shipping_minimum_centavos=5).status_code, 404)
+        self.assertEqual(ShopSettings.objects.get(site=self.site).free_shipping_min_centavos, 150000)

@@ -47,7 +47,7 @@ HANDLED = {
     "members.MemberContactAudit", "members.MemberAddressEvent", "members.MemberSecurityHold",
     "members.MemberLegalAcceptance",
     "members.MemberNotification", "pack.PackOrder", "pack.PackBuyerNotice",
-    "training.LessonProgress", "shop.ShopOrder",
+    "training.LessonProgress", "shop.ShopOrder", "shop.ShopRecipient",
 }
 APPEND_ONLY = [
     PackProofSubmission, PackProofDecision, PackPaymentResolution, PackOrderEvent, PackAgreementAcceptance,
@@ -197,7 +197,7 @@ class DeleteTestOrderTests(TestCase):
         # Exactly one order's worth is gone from every table: the order, its rows and its member.
         for label, count in before.items():
             gone = count - after[label]
-            expected = 0 if label == "meta_ads.MetaDelivery" else (1 if label != "shop.ShopOrder" else 0)
+            expected = 0 if label == "meta_ads.MetaDelivery" else (1 if label not in ("shop.ShopOrder", "shop.ShopRecipient") else 0)
             self.assertEqual(gone, expected, label)
         self.assertFalse(PackOrder.objects.filter(pk=self.order.pk).exists())
         self.assertFalse(Member.objects.filter(pk=self.member.pk).exists())

@@ -5,8 +5,13 @@ mounted under /storefront/v1/member/shop/ by one line in apps/storefront/api.py.
     POST payment/         {host, token, visitor_ip}                          -> {methods, accounts}  (the seam: transfer + proof only)
     POST quote/           {host, token, visitor_ip, lines, address?}         -> the priced cart
     POST orders/place/    multipart: host, token, visitor_ip, lines (JSON), address (JSON), receiver_name,
-                          receiver_mobile, contact_email, fingerprint, submit_key, account_id,
-                          reference_number, amount_sent, proof (file)         -> {order_id, order_number, replay}
+                          receiver_mobile, contact_email, fingerprint, submit_key
+                                                                             -> {order_id, order_number, replay, invoice_url}
+                          Payment is Xendit only: the client redirects to invoice_url; a proof is refused (422).
+    POST orders/{order}/pay/  {host, token, visitor_ip}                     -> {invoice_url}  (Try again for an invoice-less order)
+    POST recipients/      {host, token, visitor_ip}                          -> {recipients}
+    POST recipients/add/  {..., name, mobile, address}                       -> the recipient
+    POST recipients/{id}/archive/  {host, token, visitor_ip}                 -> {archived}
     POST orders/          {host, token, visitor_ip}                          -> {orders}  (the affiliate's own)
     POST orders/{order}/  {host, token, visitor_ip}                          -> the order
 
@@ -29,7 +34,7 @@ from apps.common.throttle import hit
 from apps.members import sessions
 from apps.members.api import _ip, _site
 from apps.payments import services as payments
-from apps.shop import affiliate, constants as C, placement, quote
+from apps.shop import affiliate, constants as C, placement, quote, recipients, xendit
 from apps.shop.api_owner import fulfilment_status
 from apps.shop.models import ShopOrder
 
@@ -88,18 +93,10 @@ def products(request, body: ShopIn):
 
 @router.post("/shop/payment/")
 def payment(request, body: ShopIn):
-    """The payment seam. Only the bank / e-wallet transfer with a proof is open; Xendit and the
-    other methods wait for Coach Ed's answer (the page reads this list, so adding one is a change here)."""
+    """The payment seam: Xendit only for an affiliate (Coach Ed, 2026-12-07). `available` is whether the
+    store has a working key; the page reads this list, so another method is a change here."""
     site, _member = context(body)
-    accounts = list(payments.active_accounts(site)) if payments.any_method(site) else []
-    return {
-        "methods": [{"kind": "transfer", "needs_proof": True}] if accounts else [],
-        "accounts": [
-            {"id": a.public_id, "kind": a.kind, "provider_name": a.provider_name,
-             "account_name": a.account_name, "account_number": a.account_number}
-            for a in accounts
-        ],
-    }
+    return {"methods": [{"kind": "xendit", "needs_proof": False}], "available": bool(payments.api_key_for(site))}
 
 
 class QuoteIn(ShopIn):
@@ -125,9 +122,6 @@ class PlaceIn(ShopIn):
     contact_email: str = ""
     fingerprint: str = ""
     submit_key: str = ""
-    account_id: str = ""
-    reference_number: str = ""
-    amount_sent: str = ""
 
 
 def _json(raw, kind):
@@ -152,26 +146,44 @@ def place(request, body: Form[PlaceIn], proof: File[UploadedFile] = None):
             "receiver_name": body.receiver_name, "receiver_mobile": body.receiver_mobile,
             "contact_email": body.contact_email,
         },
-        data={
-            "account_id": body.account_id, "reference_number": body.reference_number,
-            "amount_sent": body.amount_sent,
-        },
-        upload=proof, ip=ip,
+        data={}, upload=proof, ip=ip,
     )
     return {
         "order_id": placed.order.public_id, "order_number": placed.order.order_number,
-        "replay": placed.replay,
+        "replay": placed.replay, "invoice_url": xendit.continue_url(placed.order),
     }
+
+
+@router.post("/shop/orders/{order_id}/pay/")
+def order_pay(request, order_id: str, body: ShopIn):
+    site, member = context(body)
+    order = _own(site, member).filter(public_id=order_id).first()
+    if order is None:
+        raise _not_found()
+    if xendit.can_pay_again(order):
+        order = xendit.pay_again(order)
+    elif xendit.continue_url(order) is None and not order.xendit_invoice_url:
+        order = xendit.retry_invoice(order)
+    return {"invoice_url": xendit.continue_url(order)}
 
 
 def _own(site, member):
     return ShopOrder.objects.filter(site=site, member=member)
 
 
+# The four values the page reads (raw payment_status stays next to it).
+PAYMENT_STATE = {
+    C.AWAITING_XENDIT: "awaiting_payment", C.XENDIT_MISMATCH: "awaiting_payment",
+    C.VERIFIED: "verified", C.XENDIT_EXPIRED: "expired", C.XENDIT_CLOSED: "expired",
+    C.CANCELLED: "cancelled", C.PENDING_REVIEW: "awaiting_payment",
+}
+
+
 def _row(order):
     return {
         "id": order.public_id, "order_number": order.order_number,
         "status": fulfilment_status(order), "payment_status": order.payment_status,
+        "payment_state": PAYMENT_STATE.get(order.payment_status, "awaiting_payment"),
         "subtotal_centavos": order.subtotal_centavos,
         "shipping_charged_centavos": order.shipping_charged_centavos,
         "total_centavos": order.total_centavos, "currency": order.currency,
@@ -197,12 +209,17 @@ def order_detail(request, order_id: str, body: ShopIn):
     order = _own(site, member).filter(public_id=order_id).first()
     if order is None:
         raise _not_found()
+    order = xendit.read_once(order)  # the return page: ask Xendit itself, never the browser
     return {
         **_row(order),
+        "invoice_url": xendit.continue_url(order),
+        "can_pay_again": xendit.can_pay_again(order),
+        "payment_method": order.payment_method,
         "receiver_name": order.receiver_name, "receiver_mobile": order.receiver_mobile,
         "delivery_address": order.delivery_address,
         "courier": order.courier, "tracking_no": order.tracking_no,
         "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
+        "returned": order.returned_at is not None,
         "cancel_note": order.cancel_note,
         "lines": [
             {"code": l.code, "name": l.name, "quantity": l.quantity, "srp_centavos": l.srp_centavos,
@@ -211,3 +228,31 @@ def order_detail(request, order_id: str, body: ShopIn):
             for l in order.lines.all()
         ],
     }
+
+
+# -- the saved recipients (TWCinc's recipient book): the affiliate's own, this site only -------------------
+
+class RecipientIn(ShopIn):
+    name: str = ""
+    mobile: str = ""
+    address: dict = {}
+
+
+@router.post("/shop/recipients/")
+def recipients_list(request, body: ShopIn):
+    site, member = context(body)
+    return {"recipients": [recipients.row(r) for r in recipients.active(site, member)]}
+
+
+@router.post("/shop/recipients/add/")
+def recipients_add(request, body: RecipientIn):
+    site, member = context(body)
+    hit(C.RECIPIENT_LIMIT[0], member.pk, limit=C.RECIPIENT_LIMIT[1], window=C.RECIPIENT_LIMIT[2])
+    return recipients.row(recipients.add(site, member, body.name, body.mobile, body.address))
+
+
+@router.post("/shop/recipients/{recipient_id}/archive/")
+def recipients_archive(request, recipient_id: str, body: ShopIn):
+    site, member = context(body)
+    recipients.archive(site, member, recipient_id)
+    return {"archived": True}
