@@ -392,6 +392,52 @@ def add_distributor(site, data, actor, via=""):
     return invite
 
 
+def edit_distributor(site, invite_public_id, data, actor, via=""):
+    """Owner changes the name and mobile of one UNCLAIMED list row (data: first_name, last_name, mobile; anything else in
+    data is ignored, so username, type, rank, sponsor and diamond never change). Same validation and field errors as
+    add_distributor (distributor_import.clean). Raises ApiError 404 not_found (missing or another site's invite), 409
+    already_claimed (a claimed row is never changed), 400 invalid_request (field errors; a mobile used by another row of
+    the site is refused, the row's own is allowed; an omitted or blank mobile keeps the current number). A save that changes nothing answers the row and writes no audit
+    entry. Audit members_distributor_edited holds the invite public_id, the names of the changed fields and the via label:
+    never the mobile or the name."""
+    from apps.members import distributor_import as di
+
+    given = {k: (data.get(k) or "").strip() for k in ("mobile", "first_name", "last_name")}
+    with transaction.atomic():
+        site = Site.objects.select_for_update().get(pk=site.pk)
+        invite = DistributorInvite.objects.select_for_update().filter(site=site, public_id=invite_public_id).first()
+        if invite is None:
+            raise ApiError("not_found", "Not found.", status=404)
+        if invite.claimed_at is not None:
+            raise ApiError("already_claimed", "This distributor has already claimed the account; it cannot be edited.",
+                           status=409)
+        keep_mobile = not given["mobile"]  # omitted or blank: keep the current number (no validation, no dedupe)
+        row = {"username": invite.username, "mobile": invite.mobile if keep_mobile else given["mobile"], "email": "", "type": "", "rank": "",
+               "sponsor": "", "diamond": "",
+               "full_name": " ".join(p for p in (given["first_name"], given["last_name"]) if p)}
+        got, refused = di.clean(row)
+        if refused:
+            field, message = _ADD_FIELD_ERRORS[refused]
+            if refused == "invalid_row":  # only the name can be over its limit here
+                field = "first_name"
+            raise _invalid(field, message)
+        if not keep_mobile and DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exclude(pk=invite.pk).exists():
+            raise ApiError("invalid_request", "Some values are missing or invalid.",
+                           fields={"mobile": ["This mobile number is already in your list."]})
+        changed = []
+        if invite.full_name != got["full_name"]:
+            invite.full_name = got["full_name"]
+            changed.append("full_name")
+        if invite.mobile != got["mobile"]:
+            invite.mobile = got["mobile"]
+            changed.append("mobile")
+        if changed:
+            invite.save(update_fields=[*changed, "updated_at"])
+            audit.record(actor, "members_distributor_edited", target_type="site", target_id=site.public_id,
+                         detail={"invite": invite.public_id, "fields": changed, **({"via": via} if via else {})})
+    return invite
+
+
 def import_distributors(site, text, actor, shown=200, via=""):
     """Owner uploads a CSV (the file's text) in one atomic call. Returns {counts: {new, updated, unchanged, refused},
     refused: [{line, reason}] (the first `shown`), refused_count}. Audit holds the counts only."""

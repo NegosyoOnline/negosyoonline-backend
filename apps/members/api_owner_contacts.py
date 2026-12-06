@@ -15,6 +15,8 @@ differs from the dash route.
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
+        | distributors/{invite_id}/edit/ {first_name, last_name, mobile}  (an unclaimed row's name and mobile; the updated row;
+          404 / 409 already_claimed / 400 invalid_request as the dash PATCH route; LEGACY-DIST-EDIT)
         | distributors/{invite_id}/rank/ {rank}  (the updated row; "" clears; 404 / 400 invalid_request as the dash route)
         (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash, and only the one
         store of apps/members/legacy_access.py: any other store answers 404)
@@ -244,6 +246,16 @@ class LegacyRankBody(OwnerIn):
 def legacy_rank(request, invite_id: str, body: LegacyRankBody):
     g = _legacy_gate(body)
     return legacy.rank_response(g.site, invite_id, body.rank)
+
+
+class LegacyEditBody(OwnerIn, legacy.EditIn):
+    pass
+
+
+@router.post("/members/distributors/{invite_id}/edit/")
+def legacy_edit(request, invite_id: str, body: LegacyEditBody):
+    g = _legacy_gate(body)
+    return legacy.edit_response(g.site, invite_id, body.model_dump(exclude=_OWNER_KEYS), via=owner_link.AUDIT_LABEL)
 
 
 class MemberUsernameBody(OwnerIn):

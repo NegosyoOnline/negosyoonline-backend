@@ -19,6 +19,13 @@ while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ra
     POST .../members/distributors/{invite_id}/rank/ body {rank: a code of `ranks`, or "" (or null) to clear}
         -> the updated row (200); 404 not_found for a missing or another site's invite, 400 invalid_request {fields: {rank}}
         for an unknown code; claimed and unclaimed rows alike (services.set_distributor_rank: audited, refreshes a claimed member's auto-groups). No export, never a full mobile. Cache-Control: no-store.
+    PATCH .../members/distributors/{invite_id}/ body {first_name, last_name, mobile}  (LEGACY-DIST-EDIT, ClickUp z8uq9mqbt2)
+        -> the updated row (200, mobile_masked only); edits the name and mobile of an UNCLAIMED row only (services.edit_distributor);
+        username, type, rank, sponsor and diamond are never changed, even if sent. 404 not_found (missing or another site's
+        invite), 409 already_claimed (claimed row, unchanged), 400 invalid_request {fields: {mobile | first_name}} (the Add
+        form's messages; "This mobile number is already in your list." when another row has it, the row's own passes).
+        An omitted or blank mobile keeps the current number (no mobile error). A save with no change answers 200 with the row and writes no audit entry. Audit members_distributor_edited holds the
+        invite id, the changed field names and via, never the mobile or name. Cache-Control: no-store.
 """
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
@@ -53,6 +60,12 @@ class AddIn(Schema):
     rank: str = ""
     sponsor_username: str = ""
     diamond_username: str = ""
+
+
+class EditIn(Schema):
+    first_name: str = ""
+    last_name: str = ""
+    mobile: str = ""
 
 
 class ImportIn(Schema):
@@ -143,6 +156,13 @@ def rank_response(site, invite_id, rank):
     return _no_store(_row(invite))
 
 
+def edit_response(site, invite_id, data, via=""):
+    legacy_access.require(site)
+    services.edit_distributor(site, invite_id, data, None, via=via)
+    invite = DistributorInvite.objects.select_related("claimed_member", "site").get(site=site, public_id=invite_id)
+    return _no_store(_row(invite))
+
+
 @router.get("/sites/{site_id}/members/distributors/")
 def distributors_list(request, site_id: str, state: str = "all", q: str = "", page: int = 1):
     return list_response(request.member_site, state, q, page)
@@ -161,3 +181,8 @@ def distributor_import(request, site_id: str, payload: ImportIn):
 @router.post("/sites/{site_id}/members/distributors/{invite_id}/rank/")
 def distributor_rank(request, site_id: str, invite_id: str, payload: RankIn):
     return rank_response(request.member_site, invite_id, payload.rank)
+
+
+@router.patch("/sites/{site_id}/members/distributors/{invite_id}/")
+def distributor_edit(request, site_id: str, invite_id: str, payload: EditIn):
+    return edit_response(request.member_site, invite_id, payload.dict())

@@ -124,6 +124,8 @@ Import: the optional 5th CSV column `rank` takes a label or code, case-insensiti
 
 Owner change: `services.set_distributor_rank(site, invite_public_id, rank, actor)` (site-scoped: another site's invite is not found; `rank` is a code or `None`, else a validation error on `rank`) writes audit `members_distributor_rank_changed` with the invite public_id and old/new codes only. The HQ Distributors page wires the site-scoped PATCH.
 
+Owner edit (LEGACY-DIST-EDIT): `services.edit_distributor(site, invite_public_id, data, actor, via="")` changes the name and mobile of an unclaimed row only (404 unknown/foreign, 409 `already_claimed`, 400 field errors as Add, a mobile used by another row refused); a no-change save answers 200 and writes no audit; audit `members_distributor_edited` holds the invite public_id, the changed field names and `via`, never the mobile or name.
+
 ### Loading the list: `members_import_distributors`
 
 ```

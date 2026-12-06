@@ -451,6 +451,30 @@ class LegacyTabTests(OwnerContactsCase):
         self.assertEqual(again, self.post(self.dash_url("import/"), {"text": LEGACY_CSV}).json())
         self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), 4)
 
+    def test_edit_route_is_the_dash_answer_and_audits_via_the_dashboard(self):  # LEGACY-DIST-EDIT
+        invite = DistributorInvite.objects.create(site=self.site, username="ed1", mobile="+639170000611", full_name="Ed Old",
+                                                  rank="director")
+        tail = f"members/distributors/{invite.public_id}/edit/"
+        done = self.o(tail, first_name="Edwin", last_name="Cruz", mobile="0917 000 0612")
+        self.assertEqual((done.status_code, done["Cache-Control"]), (200, "no-store"))
+        row = done.json()
+        self.assertEqual((row["name"], row["mobile_masked"], row["rank"], row["username"]),
+                         ("Edwin Cruz", "+63917***0612", "director", "ed1"))
+        self.assertNotIn("+639170000612", done.content.decode())
+        entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
+        self.assertEqual(entry.detail, {"invite": invite.public_id, "fields": ["full_name", "mobile"], "via": "(Santé Dashboard)"})
+        self.assertEqual(self.o(tail, first_name="Edwin", last_name="Cruz", mobile="09170000612").status_code, 200)
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="members_distributor_edited").count(), 1)
+        bad = self.o(tail, first_name="Edwin", mobile="123")
+        self.assertEqual((bad.status_code, list(bad.json()["error"]["fields"])), (400, ["mobile"]))
+        self.assertEqual(self.o("members/distributors/inv_missing/edit/", first_name="A", mobile="09170000612").status_code, 404)
+        invite.refresh_from_db()
+        invite.claimed_at = timezone.now()
+        invite.save()
+        self.assertEqual(self.o(tail, first_name="Zed", mobile="09170000699").status_code, 409)
+        invite.refresh_from_db()
+        self.assertEqual(invite.full_name, "Edwin Cruz")
+
     def test_import_needs_text_and_switch_and_billing_rules_apply(self):
         missing = self.o("members/distributors/import/")
         self.assertEqual((missing.status_code, list(missing.json()["error"]["fields"])), (400, ["text"]))
@@ -725,7 +749,8 @@ class LegacyOwnerOnlyTests(OwnerContactsCase):
         self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), label)
 
     ROUTES = (("members/distributors/", {}), ("members/distributors/add/", {"username": "zz1", "mobile": "09170000411"}),
-              ("members/distributors/import/", {"text": LEGACY_CSV}), ("members/distributors/inv_x/rank/", {"rank": ""}))
+              ("members/distributors/import/", {"text": LEGACY_CSV}), ("members/distributors/inv_x/rank/", {"rank": ""}),
+              ("members/distributors/inv_x/edit/", {"first_name": "A", "mobile": "09170000412"}))
 
     def test_the_allowed_owner_keeps_every_route(self):
         self.assertEqual(self.o("members/distributors/").status_code, 200)
@@ -800,7 +825,8 @@ class LegacyPerAccountTests(OwnerContactsCase):
         for tail, body in (("members/distributors/", {}),
                            ("members/distributors/add/", {"username": "zz9", "mobile": "09170000999"}),
                            ("members/distributors/import/", {"text": LEGACY_CSV}),
-                           (f"members/distributors/{invite.public_id}/rank/", {"rank": "director"})):
+                           (f"members/distributors/{invite.public_id}/rank/", {"rank": "director"}),
+                           (f"members/distributors/{invite.public_id}/edit/", {"first_name": "Hax", "mobile": "09170000998"})):
             self.assert_closed(self.o(tail, token=token, **body), tail)
         self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), before)
         invite.refresh_from_db()
