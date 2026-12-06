@@ -308,14 +308,22 @@ def _video(key, *, title="", description="", poster_key="", transcript=""):
 
 
 def _videos_out(fam, var):
+    """The member videos. The Featured video (Overview) shows on its own: it leads the list with
+    featured=true whether or not it is also an Education video (then that item, once, keeps its text)."""
     featured = _txt(_val(fam, var, "featured_video"))
-    out = []
+    out, lead = [], None
     for item in _on(_blocks(_val(fam, var, "videos"))):
         video = _video(item.get("key"), title=_txt(item.get("title")), description=_txt(item.get("description")),
                        poster_key=_txt(item.get("poster_key")), transcript=_txt(item.get("transcript")))
-        if video:
-            out.append({**video, "featured": bool(featured) and item.get("key") == featured})
-    return out
+        if not video:
+            continue
+        if featured and item.get("key") == featured and lead is None:
+            lead = {**video, "featured": True}
+        else:
+            out.append({**video, "featured": False})
+    if lead is None and featured and (video := _video(featured)):
+        lead = {**video, "featured": True}
+    return ([lead] if lead else []) + out
 
 
 def _benefits_out(fam, var):
