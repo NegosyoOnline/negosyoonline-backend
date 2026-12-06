@@ -363,6 +363,7 @@ def _check_group(state):
     row = state["row"]
     groups, items, default = _group_state(state)
     sent_items = "_items" in state["attrs"]
+    category = state["fks"].get("category") or (row.category if row else None)
     allowed = {og["key"]: {val["key"] for val in og["values"]} for og in groups}
     seen_combos, seen_variants = {}, set()
     for i, (variant, options, _) in enumerate(items):
@@ -370,6 +371,9 @@ def _check_group(state):
         if variant.pk in seen_variants:
             raise v.bad("This variant is listed twice.", f"{base}.variant_id", code="duplicate")
         seen_variants.add(variant.pk)
+        if category is not None and variant.family.category_id != category.pk:
+            raise v.bad("This product is in another category than the group.", f"{base}.variant_id",
+                        code="variant_category")
         other = m.ProductDisplayGroupItem.objects.filter(variant=variant).exclude(
             group_id=row.pk if row else None).select_related("group").first()
         if other is not None and sent_items:

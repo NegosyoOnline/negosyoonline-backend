@@ -415,6 +415,18 @@ class StaffGroupTests(PimBase):
         self.refused(self.api("PATCH", f"groups/{group['id']}/", {"option_groups": smaller}), 400, "invalid_request",
                      "items[0].options.sweet")
 
+    def test_member_must_be_in_the_groups_category(self):
+        other_cat = self.category(slug="drinks")
+        other_fam = self.family(other_cat, slug="coffee")
+        stray = self.variant(other_fam, sku="STRAY", slug="stray")
+        items = self.body()["items"][:1] + [{"variant_id": stray["id"], "options": {"pack": "small", "sweet": "no"}}]
+        self.refused(self.api("POST", "groups/", self.body(items=items, default_variant_id=None)), 400,
+                     "variant_category", "items[1].variant_id")
+        self.assertFalse(m.ProductDisplayGroup.objects.exists())
+        group = self.create()  # a valid group, then its category is changed under its members
+        self.refused(self.api("PATCH", f"groups/{group['id']}/", {"category_id": other_cat["id"]}), 400,
+                     "variant_category", "items[0].variant_id")
+
     def test_key_format(self):
         for bad in ("Big", "-a", "a-", "a--b", "a b", "a" * 41, "a_-b", ""):
             with self.subTest(key=bad):
