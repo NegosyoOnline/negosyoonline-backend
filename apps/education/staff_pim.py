@@ -18,7 +18,7 @@ whose user is not is_staff gets 403. There is no Django admin.
     GET        media/{id}/video/status/  owner route only (staff: 403): {media, status}
 
 kind: categories families variants ingredients topics product-topics research faqs
-distributor-items marketing-resources certifications. Relationships are written as id lists and
+distributor-items marketing-resources certifications groups. Relationships are written as id lists and
 read as [{id, label}]. Writes are validated in staff_validate.py; kinds are described in
 staff_kinds.py. Content rows are master content of the Santé catalog (never per site).
 Errors: {"error": {code, message, field?, fields?}}.
@@ -209,9 +209,10 @@ def _save(kind, row, body, user):
     if kind.check:
         kind.check(state)
     creating = row is None
+    fields = {k: x for k, x in attrs.items() if not k.startswith("_")}  # "_x": written by the kind's `after`
     if creating:
         extra = {"catalog": catalog()} if hasattr(kind.model, "catalog") else {}
-        row = kind.model(created_by=editorial.by(user), updated_by=editorial.by(user), **attrs, **fks, **extra)
+        row = kind.model(created_by=editorial.by(user), updated_by=editorial.by(user), **fields, **fks, **extra)
         row.save()
         changed = True
     else:
@@ -220,7 +221,7 @@ def _save(kind, row, body, user):
         changed = False
         if new_name is not None:
             _rename_product(row, new_name, user)  # live at once, so a rename alone is not an edit
-        for name, value in {**attrs, **fks}.items():
+        for name, value in {**fields, **fks}.items():
             if getattr(row, name) != value:
                 setattr(row, name, value)
                 changed = True
@@ -235,8 +236,8 @@ def _save(kind, row, body, user):
                 for pk in {o.pk for o in before} ^ {o.pk for o in objs}:
                     if touched[pk].status != m.PIC_ARCHIVED:
                         editorial.mark_edited(touched[pk], user)
-    if kind.after:
-        kind.after(state, row)
+    if kind.after and kind.after(state, row):
+        changed = True
     if creating or not changed:
         return row
     return editorial.mark_edited(row, user)

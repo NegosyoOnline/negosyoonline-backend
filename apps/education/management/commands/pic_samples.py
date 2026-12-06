@@ -104,6 +104,26 @@ class Command(BaseCommand):
             return None
         return private_files.save(restricted.FOLDER, SAMPLE_PDF, "application/pdf")
 
+    def sample_group(self, category, variants):
+        """The packagings as ONE display group (a card with a Pack selector and one fixed sweetener)."""
+        if len(variants) < 2:
+            return
+        group, _ = m.ProductDisplayGroup.objects.update_or_create(
+            catalog=self.catalog, slug="barley-sample-group",
+            defaults={"category": category, "title": "Barley (sample group)", "description": SAMPLE, "order": 1,
+                      "is_sample": True,
+                      "option_groups": [
+                          {"key": "pack", "label": "Pack", "values": [
+                              {"key": key, "label": key.replace("_", " ")} for key, _ in variants]},
+                          {"key": "sweetener", "label": "Sweetener", "values": [{"key": "stevia", "label": "With Stevia"}]}]})
+        group.items.all().delete()
+        for order, (key, variant) in enumerate(variants, start=1):
+            m.ProductDisplayGroupItem.objects.create(group=group, variant=variant, order=order,
+                                                     options={"pack": key, "sweetener": "stevia"})
+        group.default_variant = variants[0][1]
+        group.save(update_fields=["default_variant"])
+        self.put(m.ProductDisplayGroup, {"pk": group.pk})
+
     def build(self, products):
         c = self.catalog
         keys = self.image_keys(products)
@@ -157,13 +177,14 @@ class Command(BaseCommand):
         m.FamilyIngredient.objects.get_or_create(family=family, ingredient=barley_grass, defaults={"order": 1})
         family = self.again(family)  # snapshot with its ingredient
 
+        grouped = []
         for order, (key, label, pack) in enumerate(
                 [("canister", "With Stevia", "200g canister"), ("sachets_10", "With Stevia", "10 sachets"),
                  ("sachets_30", "With Stevia", "30 sachets")], start=1):
             product = products.get(BARLEY_CODES[key])
             if product is None:
                 continue
-            self.put(m.ProductVariant, {"catalog": c, "product": product}, family=family,
+            variant = self.put(m.ProductVariant, {"catalog": c, "product": product}, family=family,
                      slug=f"sante-barley-{key.replace('_', '-')}", variant_label=label, packaging=pack, order=order,
                      featured=(key == "canister"), is_new=False, order_url=order_url_for(product.code),
                      overrides={"set": ({"highlights": [{"text": "Canister sample highlight", "icon": "leaf", "enabled": True}],
@@ -171,6 +192,8 @@ class Command(BaseCommand):
                                                          for i, k in enumerate(keys[:3])]} if keys else {})}
                                         if key == "canister" else {}),
                                 "hidden": ["usage"] if key == "sachets_30" else []})
+            grouped.append((key, variant))
+        self.sample_group(barley, grouped)
 
         for n, tp in enumerate((topic, topic2), start=1):
             link = self.put(m.ProductTopic, {"family": family, "topic": tp}, summary=SAMPLE, order=n,

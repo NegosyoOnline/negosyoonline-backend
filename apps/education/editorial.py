@@ -128,6 +128,19 @@ def _variant(row):
                                                    product.image_key_4, product.image_key_5) if k]}}
 
 
+def _display_group(row):
+    items = list(row.items.select_related("variant").order_by("order", "pk"))
+    default = row.default_variant
+    return {"slug": row.slug, "title": row.title, "description": row.description,
+            "category_id": row.category_id, "category_slug": row.category.slug,
+            "option_groups": row.option_groups or [],
+            "items": [{"variant_id": i.variant_id, "slug": i.variant.slug, "options": i.options or {},
+                       "order": i.order} for i in items],
+            "default_variant_id": default.pk if default and any(i.variant_id == default.pk for i in items) else None,
+            "default": default.slug if default and any(i.variant_id == default.pk for i in items) else None,
+            "order": row.order}
+
+
 def _ingredient(row):
     return {"slug": row.slug, "name": row.name, "image_key": row.image_key, "short": row.short,
             "detail_blocks": row.detail_blocks or [], "role": row.role,
@@ -199,6 +212,7 @@ SNAPSHOTS = {
     m.Ingredient: _ingredient, m.HealthTopic: _topic, m.ResearchPublication: _publication,
     m.ProductTopic: _product_topic, m.ProductFaq: _faq, m.DistributorItem: _distributor,
     m.MarketingResource: _resource, m.Certification: _certification, m.ProductResearchLink: _research_link,
+    m.ProductDisplayGroup: _display_group,
 }
 
 
@@ -262,6 +276,8 @@ def approve(row, user):
 
 def _check_parents(row):
     if isinstance(row, m.ProductFamily) and not _is_live(row.category):
+        raise _invalid("Publish the category first.")
+    if isinstance(row, m.ProductDisplayGroup) and not _is_live(row.category):
         raise _invalid("Publish the category first.")
     if isinstance(row, m.ProductResearchLink):
         if not _is_live(row.family):

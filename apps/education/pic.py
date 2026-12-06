@@ -145,17 +145,132 @@ def _primary_key(fam, var):
     return _txt(_val(fam, var, "primary_image"))
 
 
-def _card(row):
+def _card(row, group=None):
     fam, var, cat = row.family.published_data, row.published_data, row.family.category.published_data
     first = _primary_key(fam, var) or (var["product"]["image_keys"] or [""])[0]
     name = _product_name(var)
     short = _val(fam, var, "short_description") or var["product"].get("short_description") or ""
-    return {
+    card = {
         "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
         "short_description": _txt(short), "image": image(first, name),
         "badge": "featured" if var["featured"] else ("new" if var["is_new"] else None),
-        "category": cat["slug"], "is_sample": row.is_sample,
+        "category": cat["slug"], "is_sample": row.is_sample, "group": None,
     }
+    if group is not None:  # one card for the whole display group, opening on its representative variant
+        snap = group.snap
+        card.update(
+            name=snap["title"], variant_label="", packaging="",
+            short_description=_txt(snap.get("description")) or card["short_description"],
+            image=image(first, snap["title"]), category=group.row.category.published_data["slug"],
+            is_sample=group.row.is_sample,
+            group={"slug": snap["slug"], "title": snap["title"], "cue": group.cue(), "count": len(group.members)})
+    return card
+
+
+# display groups (several variants as one card; display only, every member keeps its own detail) --
+
+def _plural(label):
+    word = label.strip().lower()
+    if word.endswith("s") and not word.endswith("ss"):
+        return word
+    if word.endswith(("ss", "x", "z", "ch", "sh")):
+        return word + "es"
+    if word.endswith("y") and len(word) > 1 and word[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    return word + "s"
+
+
+def live_groups(catalog):
+    """Published display groups whose category is live, in display order."""
+    return live(m.ProductDisplayGroup.objects.filter(
+        catalog=catalog, category__published_at__isnull=False)).exclude(
+        category__status=m.PIC_ARCHIVED).select_related("category").order_by("order", "pk")
+
+
+class _Group:
+    """A live group and its live members (variant rows, in the group's published order) with each
+    member's published item. Reads the published snapshot only."""
+
+    def __init__(self, row, members):
+        self.row, self.snap, self.members = row, row.published_data, members
+        wanted = self.snap.get("default_variant_id")
+        self.rep = next((r for r, _ in members if r.pk == wanted), members[0][0])
+
+    def option_groups(self):
+        """The option groups with only the values a live member uses; a group left with no value goes."""
+        used = {}
+        for _, item in self.members:
+            for key, value in (item.get("options") or {}).items():
+                used.setdefault(key, set()).add(value)
+        out = []
+        for og in self.snap.get("option_groups") or []:
+            values = [v for v in og.get("values") or [] if v.get("key") in used.get(og.get("key"), ())]
+            if values:
+                out.append({"key": og["key"], "label": og["label"], "values": values})
+        return out
+
+    def cue(self):
+        return " \u00b7 ".join(f"{len(og['values'])} {_plural(og['label'])}"
+                              for og in self.option_groups() if len(og["values"]) >= 2)
+
+
+def _groups(catalog, rows):
+    """[_Group] of the live groups that have at least one live member among `rows`. A variant
+    is shown in one group only: the first live group (by order) that lists it."""
+    by_pk = {r.pk: r for r in rows}
+    out, taken = [], set()
+    for group in live_groups(catalog):
+        members = [(by_pk[i["variant_id"]], i) for i in group.published_data.get("items") or []
+                   if i.get("variant_id") in by_pk and i["variant_id"] not in taken]
+        if members:
+            taken.update(r.pk for r, _ in members)
+            out.append(_Group(group, members))
+    return out
+
+
+def _group_block(catalog, row):
+    """The detail's `group` key: the live group this live variant belongs to, or None."""
+    if not live_groups(catalog).exists():
+        return None
+    group = next((g for g in _groups(catalog, list(live_variants(catalog))) if any(r.pk == row.pk for r, _ in g.members)),
+                 None)
+    if group is None:
+        return None
+    options = group.option_groups()
+    kept = {og["key"] for og in options}
+    return {
+        "slug": group.snap["slug"], "title": group.snap["title"], "description": _txt(group.snap.get("description")),
+        "selected": row.published_data["slug"], "default": group.rep.published_data["slug"],
+        "option_groups": options,
+        "items": [{"slug": r.published_data["slug"],
+                   "options": {k: v for k, v in (item.get("options") or {}).items() if k in kept}}
+                  for r, item in group.members],
+    }
+
+
+class _Entry:
+    """One catalog card: an ungrouped variant or a whole group."""
+
+    def __init__(self, row=None, group=None):
+        self.row, self.group = row, group
+        self.rows = [r for r, _ in group.members] if group else [row]
+        self.category = group.row.category if group else row.family.category
+        first = min(self.rows, key=lambda r: (r.order, r.pk))
+        self.position = (first.order, first.pk)
+        self.newest = max((r.created_at, r.pk) for r in self.rows)
+        self.name = (group.snap["title"] if group else _product_name(row.published_data)).lower()
+
+    def card(self):
+        return _card(self.group.rep, self.group) if self.group else _card(self.row)
+
+    def matches(self, needle, ingredient_slugs):
+        if any(_matches(r, needle, ingredient_slugs) for r in self.rows):
+            return True
+        if self.group is None:
+            return False
+        texts = [self.group.snap["title"], *[v.get("label", "") for og in self.group.snap.get("option_groups") or []
+                                              for v in og.get("values") or []]]
+        return any(needle in t.lower() for t in texts if t)
 
 
 # 1. catalog ---------------------------------------------------------------------------------
@@ -164,10 +279,13 @@ def catalog_out(site, *, category=None, q=None, sort=None):
     catalog = catalog_of(site)
     if sort not in (None, "") and sort not in SORTS:
         raise ApiError("invalid_request", "Unknown sort.", fields={"sort": ["Unknown sort."]})
-    rows = list(live_variants(catalog))
+    variants = list(live_variants(catalog))
+    groups = _groups(catalog, variants)
+    claimed = {r.pk for g in groups for r, _ in g.members}
+    rows = [_Entry(row=r) for r in variants if r.pk not in claimed] + [_Entry(group=g) for g in groups]
     cats = {}
     for row in rows:
-        cats.setdefault(row.family.category_id, [row.family.category, 0])[1] += 1
+        cats.setdefault(row.category.pk, [row.category, 0])[1] += 1
     categories = [{"slug": "all", "name": "All Products", "icon": "leaf", "count": len(rows)}]
     for cat, count in sorted(cats.values(), key=lambda pair: (pair[0].order, pair[0].pk)):
         snap = cat.published_data
@@ -181,23 +299,23 @@ def catalog_out(site, *, category=None, q=None, sort=None):
         snap = match.published_data
         banner = {"title": snap["name"], "description": snap["description"],
                   "image": image(snap["banner_key"], snap["name"]), "icon": snap["icon"]}
-        rows = [r for r in rows if r.family.category_id == match.pk]
+        rows = [r for r in rows if r.category.pk == match.pk]
     needle = (q or "").strip().lower()
     if needle:
         ingredient_slugs = set(live(m.Ingredient.objects.filter(catalog=catalog, name__icontains=needle))
                                .values_list("slug", flat=True))
-        rows = [r for r in rows if _matches(r, needle, ingredient_slugs)]
+        rows = [r for r in rows if r.matches(needle, ingredient_slugs)]
     sort = sort or "featured"
     if sort == "name_asc":
-        rows.sort(key=lambda r: _product_name(r.published_data).lower())
+        rows.sort(key=lambda r: r.name)
     elif sort == "name_desc":
-        rows.sort(key=lambda r: _product_name(r.published_data).lower(), reverse=True)
+        rows.sort(key=lambda r: r.name, reverse=True)
     elif sort == "recent":
-        rows.sort(key=lambda r: (r.created_at, r.pk), reverse=True)
+        rows.sort(key=lambda r: r.newest, reverse=True)
     else:
-        rows.sort(key=lambda r: (r.order, r.pk))
+        rows.sort(key=lambda r: r.position)
     return {"categories": categories, "selected": selected, "banner": banner,
-            "products": [_card(r) for r in rows], "total": len(rows)}
+            "products": [r.card() for r in rows], "total": len(rows)}
 
 
 def _matches(row, needle, ingredient_slugs):
@@ -514,6 +632,7 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
         "sachets": var.get("sachets"), "servings": var.get("servings"),
         "seo": _seo_out(fam, var, name, short),
         "distributor_education": _education_out(fam, var) if distributor else None,
+        "group": _group_block(catalog, row),
     }
 
 
