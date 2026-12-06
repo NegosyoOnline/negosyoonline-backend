@@ -17,13 +17,14 @@ from apps.catalog import pricing, services as catalog
 from apps.catalog.models import CatalogProduct
 from apps.common.errors import ApiError
 from apps.members import sessions
-from apps.shop import constants as C, shipping
+from apps.shop import affiliate, constants as C, shipping
 
 
 @dataclass(frozen=True)
 class Buyer:
     member: object  # members.Member or None
     benefits: bool  # a member with active benefits (apps.pack.interfaces.benefits_active)
+    affiliate: bool = False  # a legacy affiliate (apps.shop.affiliate): SRP less the affiliate discount
 
 
 GUEST_BUYER = Buyer(None, False)
@@ -71,6 +72,8 @@ def resolve_buyer(site, member_token):
         raise ApiError("member_session_invalid", C.MSG_SESSION, status=401)
     member = session.member
     benefits = False
+    if affiliate.is_affiliate(member):  # not a Santé member: never member prices or member modes
+        return Buyer(member, False, True)
     if settings.PACK_ENABLED:
         from apps.pack import interfaces  # read-only hand-off: the one member-price test
 
@@ -85,7 +88,7 @@ MSG_MEMBER_USE_APP = "Members order through the Santé Mobile App."
 def refuse_member(buyer):
     """A signed-in Santé member never orders on the web (ruling 1100430000523941): 409, before any
     ship mode is looked at, so a tampered `ship_mode` cannot get around it. Guests pass."""
-    if buyer.member is not None:
+    if buyer.member is not None and not buyer.affiliate:
         raise ApiError(MEMBER_USE_APP, MSG_MEMBER_USE_APP, status=409)
 
 
@@ -153,8 +156,11 @@ def line_of_snapshot(snap, product):
 
 
 def charged_centavos(line, buyer, ship_mode):
-    """What the buyer pays for the line: the members total for a member with benefits shipping to
-    their own address, else the SRP total. (`different`: SRP; the earnings are only recorded.)"""
+    """What the buyer pays for the line: for an affiliate the discounted unit times the quantity
+    (SRP when the discount is 0); the members total for a member with benefits shipping to their
+    own address, else the SRP total. (`different`: SRP; the earnings are only recorded.)"""
+    if buyer.affiliate:
+        return affiliate.unit_centavos(line.srp_centavos) * line.quantity
     if buyer.benefits and ship_mode == C.HOME:
         return line.line_members_total_centavos
     return line.line_srp_total_centavos

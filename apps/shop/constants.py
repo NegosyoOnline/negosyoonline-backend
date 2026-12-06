@@ -18,6 +18,11 @@ PAYMENT_STATUSES = [
 # (buyer_kind "member" so the order shows in My Orders, ship_mode "guest").
 GUEST, MEMBER = "guest", "member"
 BUYER_KINDS = [(GUEST, "Guest"), (MEMBER, "Member")]
+# TODO(migration, shop.0003_affiliate_orders): add "affiliate" to BUYER_KINDS (and widen buyer_kind
+# max_length from 8 to 9: "affiliate" is 9 characters) and set AFFILIATE_BUYER_KIND = "affiliate".
+# Until then an affiliate's order is stored as buyer_kind "member" with ship_mode "guest" (the DB
+# constraints allow it); the affiliate is told apart by the member's membership_type.
+AFFILIATE_BUYER_KIND = MEMBER
 HOME, DIFFERENT = "home", "different"
 SHIP_MODES = [(GUEST, "Guest"), (HOME, "Member's own address"), (DIFFERENT, "Another address")]
 
