@@ -14,6 +14,8 @@ whose user is not is_staff gets 403. There is no Django admin.
     POST       marketing-resources/{id}/file/   multipart `file` + `kind` (file|preview): restricted upload
     POST       bulk-assign/                 {target, ids, field, values, add}
     GET        media/ , GET me/
+    POST       media/video/upload/       owner route only (staff: 403): {name, size, alt?} -> {media, upload}
+    GET        media/{id}/video/status/  owner route only (staff: 403): {media, status}
 
 kind: categories families variants ingredients topics product-topics research faqs
 distributor-items marketing-resources certifications. Relationships are written as id lists and
@@ -31,6 +33,7 @@ from apps.common.errors import ApiError, error_body
 
 from . import editorial
 from . import models as m
+from . import pim_video
 from . import staff_tools as tools
 from . import staff_validate as v
 from .staff_kinds import KINDS, ROW_READONLY, catalog, lookup, lookup_many, out, scoped
@@ -262,6 +265,14 @@ def _not_allowed():
 
 def _media(request, user, parts):
     method = request.method
+    if parts == ["media", "video", "upload"]:
+        if method != "POST":
+            raise _not_allowed()
+        return pim_video.start(_body(request), user), 201
+    if len(parts) == 4 and parts[1].isdigit() and parts[2:] == ["video", "status"]:
+        if method != "GET":
+            raise _not_allowed()
+        return pim_video.status(parts[1], user), 200
     if len(parts) == 3:
         if parts[2] == "file" and method == "GET":
             return tools.media_file(parts[1]), 200
@@ -284,7 +295,7 @@ def _route(request, user, parts):
     method = request.method
     if parts == ["me"]:
         return _me(user), 200
-    if parts and parts[0] == "media" and len(parts) <= 3:
+    if parts and parts[0] == "media" and len(parts) <= 4:
         return _media(request, user, parts)
     if parts == ["bulk-assign"]:
         if method != "POST":
