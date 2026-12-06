@@ -38,7 +38,8 @@ class CancelIn(VersionIn):
 
 
 class ShipIn(VersionIn):
-    courier: str = ""
+    courier: str = ""  # a code of the shared courier list (apps/pack/constants.py COURIERS)
+    courier_other_name: str = ""  # for courier "other"
     tracking_no: str = ""
     shipped_on: date | None = None
 
@@ -62,6 +63,8 @@ def fulfilment_status(order):
     """The buyer's tracker step: placed, confirmed, shipped, delivered or cancelled."""
     if order.payment_status == C.CANCELLED:
         return "cancelled"
+    if order.returned_at is not None:
+        return "returned"
     if order.delivered_on is not None:
         return "delivered"
     if order.shipped_on is not None:
@@ -83,6 +86,7 @@ def row(order):
         "shipping_charged_centavos": order.shipping_charged_centavos,
         "total_centavos": order.total_centavos, "currency": order.currency,
         "created_at": order.created_at.isoformat(), "state_version": order.state_version,
+        "payment_method": order.payment_method,
     }
 
 
@@ -96,6 +100,8 @@ def detail(order):
         "shipping_computed_centavos": order.shipping_computed_centavos,
         "courier": order.courier, "tracking_no": order.tracking_no,
         "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
+        "shipment_recorded_at": order.shipment_recorded_at.isoformat() if order.shipment_recorded_at else None,
+        "returned_at": order.returned_at.isoformat() if order.returned_at else None,
         "verified_at": order.verified_at.isoformat() if order.verified_at else None,
         "cancelled_at": order.cancelled_at.isoformat() if order.cancelled_at else None,
         "cancel_note": order.cancel_note,
@@ -170,12 +176,13 @@ def cancel_order(account, site, order_id, state_version, note, actor_label=None)
     return detail(_order(site, order_id))
 
 
-def ship_order(account, site, order_id, state_version, courier, tracking_no, shipped_on, actor_label=None):
+def ship_order(account, site, order_id, state_version, courier, tracking_no, shipped_on, actor_label=None,
+               courier_other_name=""):
     _limit(account, C.OWNER_WRITE_LIMIT)
     order = _order(site, order_id)
     review.ship(
         account, site, order.pk, state_version=state_version, courier=courier, tracking_no=tracking_no,
-        shipped_on=shipped_on, actor_label=actor_label,
+        shipped_on=shipped_on, actor_label=actor_label, courier_other_name=courier_other_name,
     )
     return detail(_order(site, order_id))
 
@@ -187,3 +194,49 @@ def deliver_order(account, site, order_id, state_version, delivered_on, actor_la
         account, site, order.pk, state_version=state_version, delivered_on=delivered_on, actor_label=actor_label,
     )
     return detail(_order(site, order_id))
+
+
+def correct_order_shipment(account, site, order_id, state_version, courier, tracking_no, shipped_on, actor_label=None,
+                           courier_other_name=""):
+    _limit(account, C.OWNER_WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.correct_shipment(
+        account, site, order.pk, state_version=state_version, courier=courier, tracking_no=tracking_no,
+        shipped_on=shipped_on, actor_label=actor_label, courier_other_name=courier_other_name,
+    )
+    return detail(_order(site, order_id))
+
+
+def return_order(account, site, order_id, state_version, actor_label=None):
+    _limit(account, C.OWNER_WRITE_LIMIT)
+    order = _order(site, order_id)
+    review.mark_returned(account, site, order.pk, state_version=state_version, actor_label=actor_label)
+    return detail(_order(site, order_id))
+
+
+# The store's shop settings: the free-shipping minimum an affiliate's order must reach to ship free.
+
+def settings_out(site):
+    from apps.shop import quote
+
+    return {"free_shipping_minimum_centavos": quote.free_shipping_min(site)}
+
+
+def set_settings(account, site, minimum_centavos, actor_label=None):
+    """Set the free-shipping minimum (0 = always free). Audited on the Account like other owner writes."""
+    from apps.accounts.services import record_event
+    from apps.shop.models import ShopSettings
+
+    _limit(account, C.SETTINGS_WRITE_LIMIT)
+    if isinstance(minimum_centavos, bool) or not isinstance(minimum_centavos, int) or not 0 <= minimum_centavos <= 100_000_000:
+        raise ApiError(
+            "invalid_minimum", "Enter an amount from 0 to 1,000,000 pesos.", status=422,
+            fields={"free_shipping_minimum_centavos": ["Enter an amount from 0 to 1,000,000 pesos."]},
+        )
+    before = ShopSettings.objects.filter(site=site).values_list("free_shipping_min_centavos", flat=True).first() or 0
+    ShopSettings.objects.update_or_create(site=site, defaults={"free_shipping_min_centavos": minimum_centavos})
+    record_event(
+        account, "shop_free_shipping_minimum_set", site=site.public_id, old=before, new=minimum_centavos,
+        actor=actor_label or account.email,
+    )
+    return settings_out(site)
