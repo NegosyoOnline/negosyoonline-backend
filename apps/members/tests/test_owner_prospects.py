@@ -104,6 +104,35 @@ class ParityTests(OwnerProspectsCase):
         self.assertTrue(any(r.get("mobile") or r.get("email") for r in rows))  # D2: full contacts
         self.assertEqual(self.o("pack/journey/prospects/", q="x" * 500).json(), self.dash_prospects("?q=" + "x" * 500).json())
 
+    def test_funnel_is_the_dash_answer_and_default_is_unchanged(self):
+        from apps.pack.models import PackOrder  # noqa: PLC0415
+        self.seed()
+        sale_order, _ = pack_order(self.site)
+        PackOrder.objects.filter(pk=sale_order.pk).update(package=PC.SALE_A, price_centavos=PC.price_of(PC.SALE_A))
+        base = self.o("pack/journey/prospects/").json()
+        self.assertEqual(self.o("pack/journey/prospects/", funnel="").json(), base)
+        self.assertEqual(base, self.dash_prospects().json())
+        for funnel in ("pack_page", "upgrade_sale"):
+            with self.subTest(funnel=funnel):
+                mine = self.o("pack/journey/prospects/", funnel=funnel)
+                theirs = self.dash_prospects(f"?funnel={funnel}")
+                self.assertEqual((mine.status_code, mine.json()), (theirs.status_code, theirs.json()))
+                self.assertEqual(mine["Cache-Control"], "no-store")
+                self.assertEqual(mine.json()["total"], mine.json()["stage_counts"]["all"])
+        sale = self.o("pack/journey/prospects/", funnel="upgrade_sale").json()
+        page = self.o("pack/journey/prospects/", funnel="pack_page").json()
+        self.assertEqual(sale["total"] + page["total"], base["total"])
+        self.assertEqual((sale["total"], page["total"]), (1, 2))
+        self.assertTrue(all(r["source"] == "upgrade_sale" for r in sale["results"]))
+        self.assertTrue(all(r["source"] != "upgrade_sale" for r in page["results"]))
+        both = self.o("pack/journey/prospects/", funnel="pack_page", stage="purchased", q="", page=1).json()
+        self.assertEqual(both["stage_counts"], page["stage_counts"])
+
+    def test_bad_funnel_is_the_dash_422(self):
+        r = self.o("pack/journey/prospects/", funnel="nope")
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid_funnel"))
+        self.assertEqual(self.dash_prospects("?funnel=nope").status_code, 422)
+
     def test_bad_stage_and_page_are_the_dash_422s(self):
         cases = [({"stage": "nope"}, "invalid_stage"), ({"page": "0"}, "invalid_page"), ({"page": "abc"}, "invalid_page"),
                  ({"page": -1}, "invalid_page")]

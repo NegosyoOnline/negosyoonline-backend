@@ -193,6 +193,24 @@ def _sku(row, value, field, attrs):
     return {"product": product}
 
 
+NAME_MSG = "Use 1 to 120 characters."
+
+
+def _name(row, value, field, attrs):
+    """The variant's display name is the linked catalog product's: checked here like the catalog's
+    own `name` (trimmed, 1 to 120), written by staff_pim._save to the product. A new variant takes
+    the product of its SKU, so it has no name to send."""
+    if row is None:
+        raise v.bad("Unknown field.", field)
+    if not isinstance(value, str):
+        raise v.bad(NAME_MSG, field)
+    value = value.strip()
+    if not 1 <= len(value) <= 120:
+        raise v.bad(NAME_MSG, field)
+    v._plain(value, field)
+    return {"_product_name": value}
+
+
 def _related_topics(row, value, field, attrs):
     topics = lookup_many("topics", value, field)
     return {"related_topics": [t.slug for t in topics if row is None or t.pk != row.pk]}
@@ -447,7 +465,7 @@ def _define():
         plain={"slug": v.slug(80), "variant_label": text(120), "packaging": text(80),
                "order_url": v.order_url, "order": order, "featured": boolean, "is_new": boolean,
                "sachets": integer(0, 1000, null=True), "servings": integer(0, 1000, null=True)},
-        special={"overrides": _overrides, "sku": _sku}, fks={"family": ("families", True)},
+        special={"overrides": _overrides, "sku": _sku, "name": _name}, fks={"family": ("families", True)},
         locked_fks=("family",), unique=(("slug",),), extra=_variant_extra,
         select=("family", "product", "family__category"),
         search=("slug", "variant_label", "product__name", "product__code",
