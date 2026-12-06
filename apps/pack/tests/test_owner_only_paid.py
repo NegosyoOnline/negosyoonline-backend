@@ -48,7 +48,7 @@ class OnlyPaidTests(OwnerTestCase):
         self.assertEqual(self.ids(), [bank.public_id])
         self.assertEqual(self.ids("?filter=to_review"), [bank.public_id])
         self.assertEqual(self.get(self.url(f"{bank.public_id}/")).status_code, 200)
-        self.assertEqual(PackOrder.objects.filter(pk__in=[o.pk for o in hidden]).count(), 3)
+        self.assertEqual(PackOrder.objects.filter(pk__in=[o.pk for o in hidden]).count(), len(hidden))
 
     def test_journey_recent_leaves_out_unpaid_xendit_but_the_funnel_counts_stay(self):
         bank = make_order(self.site)[0]

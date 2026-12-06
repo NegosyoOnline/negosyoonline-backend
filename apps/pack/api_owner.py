@@ -50,7 +50,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.pack import constants as C, fulfillment, order_state, registration, review, shipping_details
+from apps.pack import constants as C, fulfillment, order_state, registration, resolution, review, shipping_details
 from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
@@ -423,6 +423,80 @@ def order_contact(request, site_id: str, order_id: str, payload: ContactIn):
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")
 def order_deliver(request, site_id: str, order_id: str, payload: DeliveryIn):
     return deliver_order(request.account, request.pack_site, order_id, payload.state_version, payload.delivered_on)
+
+
+# --- The Subscriber's Xendit payment problems (ClickUp z8uq9mbbkk) ------------------------------
+#
+#    GET  .../pack/payment-problems/ -> {count, cards: [card]}  (xendit_mismatch orders and unresolved late payments)
+#    POST .../pack/payment-problems/{order_id}/recheck/ {state_version, reason}
+#    POST .../pack/payment-problems/{order_id}/accept/  {state_version, reason}               (wrong amount only)
+#    POST .../pack/payment-problems/{order_id}/contact/ {state_version, reason, new_mobile?, new_email?}  (contact only)
+#    POST .../pack/payment-problems/{order_id}/close/   {state_version, reason, outcome: refunded|not_collected,
+#                                                        xendit_reference, event_id?}  (event_id: a late payment, refunded only)
+# Each action answers {action, case, order_id, payment_status, resolved, count} (recheck adds `outcome`).
+# 404 other site / unknown; 409 stale | wrong_status | wrong_case | contact_conflict | contact_in_use;
+# 400 reason_required | reference_required | invalid_outcome; 422 invalid_contact | nothing_to_change; 503 xendit_unavailable.
+
+class ProblemIn(VersionIn):
+    reason: str = ""
+
+
+class ProblemContactIn(ProblemIn):
+    new_mobile: str = ""
+    new_email: str = ""
+
+
+class ProblemCloseIn(ProblemIn):
+    outcome: str = ""
+    xendit_reference: str = ""
+    event_id: int | None = None
+
+
+def _problem_answer(site, result):
+    return {**result, "count": resolution.list_problems(site)["count"]}
+
+
+@router.get("/sites/{site_id}/pack/payment-problems/")
+def payment_problems(request, site_id: str):
+    return resolution.list_problems(request.pack_site)
+
+
+@router.post("/sites/{site_id}/pack/payment-problems/{order_id}/recheck/")
+def payment_problem_recheck(request, site_id: str, order_id: str, payload: ProblemIn):
+    _limit(request.account, WRITE_LIMIT)
+    result = resolution.recheck(
+        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
+    )
+    return _problem_answer(request.pack_site, result)
+
+
+@router.post("/sites/{site_id}/pack/payment-problems/{order_id}/accept/")
+def payment_problem_accept(request, site_id: str, order_id: str, payload: ProblemIn):
+    _limit(request.account, WRITE_LIMIT)
+    result = resolution.accept(
+        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
+    )
+    return _problem_answer(request.pack_site, result)
+
+
+@router.post("/sites/{site_id}/pack/payment-problems/{order_id}/contact/")
+def payment_problem_contact(request, site_id: str, order_id: str, payload: ProblemContactIn):
+    _limit(request.account, WRITE_LIMIT)
+    result = resolution.fix_contact(
+        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
+        new_mobile=payload.new_mobile, new_email=payload.new_email,
+    )
+    return _problem_answer(request.pack_site, result)
+
+
+@router.post("/sites/{site_id}/pack/payment-problems/{order_id}/close/")
+def payment_problem_close(request, site_id: str, order_id: str, payload: ProblemCloseIn):
+    _limit(request.account, WRITE_LIMIT)
+    result = resolution.close(
+        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
+        outcome=payload.outcome, xendit_reference=payload.xendit_reference, event_id=payload.event_id,
+    )
+    return _problem_answer(request.pack_site, result)
 
 
 # --- The Subscriber's Santé registration work (ClickUp z8uq9meyqj) -----------------------------

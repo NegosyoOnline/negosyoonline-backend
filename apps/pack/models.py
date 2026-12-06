@@ -332,6 +332,47 @@ class PackOrderEvent(AppendOnly):
         ordering = ["created_at", "pk"]
 
 
+class PackPaymentResolution(AppendOnly):
+    """One action the Subscriber took on a Xendit payment problem (z8uq9mbbkk): checked again, accepted
+    as paid, buyer contact fixed, or closed as refunded or not collected (a late payment: refunded only).
+    Append-only, like PackProofDecision. `source_event` is the late-payment event a late-payment row
+    resolves; it is unique, so one late payment is resolved once. The tool never moves money: the
+    Xendit reference is the Subscriber's own record of a refund made in their Xendit dashboard."""
+
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="pack_payment_resolutions")
+    order = models.ForeignKey(PackOrder, on_delete=models.PROTECT, related_name="payment_resolutions")
+    source_event = models.ForeignKey(
+        PackOrderEvent, null=True, blank=True, on_delete=models.PROTECT, related_name="resolutions"
+    )
+    case = models.CharField(max_length=20, choices=C.CASES)
+    action = models.CharField(max_length=24, choices=C.RESOLUTION_ACTIONS)
+    result_status = models.CharField(max_length=20, choices=C.PAYMENT_STATUSES)
+    reason = models.CharField(max_length=500)
+    xendit_reference = models.CharField(max_length=100, blank=True)
+    reported_amount_centavos = models.BigIntegerField(null=True, blank=True)
+    reported_currency = models.CharField(max_length=3, blank=True)
+    reported_invoice_id = models.CharField(max_length=64, blank=True)
+    price_centavos = models.PositiveIntegerField()
+    actor_type = models.CharField(max_length=10, choices=C.ACTOR_TYPES)
+    actor_ref = models.PositiveBigIntegerField(null=True, blank=True)
+    actor_label = models.CharField(max_length=254, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source_event"], condition=Q(source_event__isnull=False), name="pack_resolution_once_per_event"
+            ),
+            models.CheckConstraint(
+                condition=~Q(action__in=[C.ACTION_CLOSED_REFUNDED, C.ACTION_CLOSED_NOT_COLLECTED, C.ACTION_LATE_REFUNDED])
+                | ~Q(xendit_reference=""),
+                name="pack_resolution_close_needs_reference",
+            ),
+            models.CheckConstraint(condition=~Q(reason=""), name="pack_resolution_needs_reason"),
+        ]
+
+
 class PackAgreementAcceptance(AppendOnly):
     """The Membership Agreement version a buyer accepted, with its checksum: at the account-details
     step of onboarding, or at checkout for an order placed by an older storefront. A row
