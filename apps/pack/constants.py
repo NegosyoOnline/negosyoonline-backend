@@ -148,6 +148,9 @@ EVENT_SHIPMENT_RECORDED, EVENT_SHIPMENT_CORRECTED, EVENT_DELIVERED = (
 )
 EVENT_RETURNED = "returned"
 EVENT_ADDRESS_ADDED = "address_added"
+# The owner emailed the buyer the onboarding link (z8uq9mqc4b). Deliberately not in ORDER_EVENT_KINDS: adding it
+# there changes the field's choices and needs a (state-only) migration, which is Coach Ed's call.
+EVENT_ONBOARDING_LINK_SENT = "onboarding_link_sent"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_SUPERSEDED = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_paid_superseded",
 )

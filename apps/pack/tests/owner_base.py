@@ -95,11 +95,13 @@ def pack_call(case, method, path, client=None):
         return case.send("post", path, body, client=client)
     if site is not None:
         if "{order_id}" in path:
-            verified = path.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/address/"))
+            verified = path.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/address/", "/onboarding-link/"))
             order, proof = make_order(
-                site, status=C.VERIFIED if verified else C.PENDING_REVIEW, address=not path.endswith("/address/"),
+                site, status=C.VERIFIED if verified else C.PENDING_REVIEW, address=not path.endswith(("/address/", "/onboarding-link/")),
                 shipped=path.endswith(("/shipment/correct/", "/delivery/", "/return/")),
             )
+            if path.endswith("/onboarding-link/"):  # a paid order whose buyer has not finished onboarding
+                Member.objects.filter(pk=order.member_id).update(mobile_state="pending", email_state="pending", source="onboarding")
         path = path.replace("{order_id}", order.public_id if order else "pko_missing")
         path = path.replace("{proof_id}", proof.public_id if proof else "pps_missing")
     if method == "GET":

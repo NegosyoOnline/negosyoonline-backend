@@ -10,7 +10,7 @@ code or a JSON shape never differs from the dash route.
     pack/orders/                                       {filter?}            -> {orders}
     pack/orders/{order}/                                                    -> detail
     pack/orders/{order}/proofs/{proof}/                                     -> the file
-    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address|contact/  the dash's JSON fields
+    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address|contact|onboarding-link/  the dash's JSON fields
     pack/payment-problems/                             {}                   -> {count, cards}
     pack/payment-problems/{order}/recheck|accept|contact|close/   the dash's JSON fields (apps/pack/resolution.py)
     pack/registrations/                                {filter?}            -> {registrations}
@@ -175,6 +175,12 @@ class PackContactIn(OwnerIn, pack.ContactIn):
 def pack_order_contact(request, order_id: str, body: PackContactIn):
     g = Gate(body, _pack_on)
     return pack.update_order_contact(g.account, g.site, order_id, body, g.label, ip=g.ip)
+
+
+@router.post("/pack/orders/{order_id}/onboarding-link/")
+def pack_order_onboarding_link(request, order_id: str, body: OwnerIn):
+    g = Gate(body, _pack_on)
+    return pack.send_onboarding_link(g.account, g.site, order_id, g.label)
 
 
 # Payment problems (ClickUp z8uq9mbbkk): the dash's pack/payment-problems routes, same bodies and answers.

@@ -14,6 +14,8 @@ negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
                                                        email and mobile so they can sign in; 200 {email, mobile, email_state, mobile_state,
                                                        saved_message}; 422 nothing_to_change | same_contact | invalid fields; 409
                                                        contact_in_use | member_closed | order_shipped (shipped, delivered or returned); 404 order with no member; see members/recovery.py)
+    POST .../pack/orders/{order_id}/onboarding-link/   (no body; emails the buyer's current email the secure onboarding link; 200 {sent, sent_to};
+                                                       409 not_paid | complete | no_email | mobile_confirmed | no_store_host; 429; see onboarding_resume.py)
     POST .../pack/orders/{order_id}/address/           {state_version, receiver_name, receiver_mobile, line, province, city,
                                                        barangay, landmark, postal_code?, zip?}  (shipping details for a buyer who
                                                        gave none; 200 = the order detail; 409 stale | address_on_file |
@@ -50,7 +52,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.pack import constants as C, fulfillment, order_state, registration, resolution, review, shipping_details
+from apps.pack import constants as C, fulfillment, onboarding_resume, order_state, registration, resolution, review, shipping_details
 from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
@@ -230,6 +232,7 @@ def detail(order):
         "contact_mobile": order.contact_mobile,  # the buyer's full mobile, detail only (ORDERS-DIST-FULL-DETAILS); the list row keeps mobile_masked
         "contact_update_allowed": order_state.contact_update_allowed(order),  # false once shipped, delivered or returned (ORDERS-LOCAL-FEEDBACK-6)
         "member_contact": _member_contact(order),  # the member's full email and mobile now (ORDERS-LOCAL-FEEDBACK-5), None before a member exists
+        "onboarding_link": onboarding_resume.availability(order),  # the "Email onboarding link" action (z8uq9mqc4b)
         "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
         "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
@@ -368,6 +371,14 @@ def update_order_contact(account, site, order_id, payload, actor_label=None, ip=
         actor_type=kind, actor_ref=ref, actor_label=label, ip=ip)
 
 
+def send_onboarding_link(account, site, order_id, actor_label=None):
+    """Emails the buyer the secure onboarding link for this paid order (z8uq9mqc4b); see onboarding_resume.py."""
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    kind, ref, label = review.subscriber_actor(account, actor_label)
+    return onboarding_resume.send_for_owner(site, order, actor_type=kind, actor_ref=ref, actor_label=label)
+
+
 @router.get("/sites/{site_id}/pack/orders/")
 def orders_list(request, site_id: str, filter: str = "all"):
     return list_orders(request.pack_site, filter)
@@ -418,6 +429,11 @@ def order_address(request, site_id: str, order_id: str, payload: AddressIn):
 @router.post("/sites/{site_id}/pack/orders/{order_id}/contact/")
 def order_contact(request, site_id: str, order_id: str, payload: ContactIn):
     return update_order_contact(request.account, request.pack_site, order_id, payload, ip=client_ip(request))
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/onboarding-link/")
+def order_onboarding_link(request, site_id: str, order_id: str):
+    return send_onboarding_link(request.account, request.pack_site, order_id)
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")
