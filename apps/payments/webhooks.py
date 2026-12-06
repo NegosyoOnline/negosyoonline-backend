@@ -18,7 +18,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from apps.common.errors import ApiError
-from apps.payments import crypto, xendit_client
+from apps.payments import crypto, services as payments, xendit_client
 from apps.payments.models import SiteXenditCredential, XenditEvent
 from apps.sites import templates
 
@@ -27,8 +27,48 @@ MAX_BODY = 65536
 EVENT_UNIQUE = "payments_xendit_event_uniq"
 
 
+REREAD_STATUSES = ("PAID", "SETTLED")
+UNVERIFIED = "unverified"
+UNVERIFIED_SUFFIX = ":unverified"
+
+
 class DuplicateEvent(Exception):
     pass
+
+
+class XenditUnreachable(Exception):
+    """Xendit could not answer the re-read: nothing is written and the webhook answers 500."""
+
+
+def _reread(site, posted):
+    """A PAID or SETTLED delivery is only a hint: Xendit's own answer for that invoice, read with the
+    site's own key, is what is applied. Returns that answer as an InvoiceState, or None when it
+    cannot be trusted (no key or invoice id, Xendit refuses the key or does not know the invoice, a
+    different reference, a status that is not PAID or SETTLED, an unreadable body): nothing is
+    applied and retrying cannot help. Raises XenditUnreachable when Xendit cannot be reached. Runs
+    before any transaction or lock, so no row is held while Xendit is slow."""
+    key = payments.api_key_for(site)
+    if not key or not posted.invoice_id:
+        return None
+    try:
+        doc = xendit_client.get_invoice(key, posted.invoice_id)
+    except xendit_client.XenditError as exc:
+        if exc.kind == "unavailable":
+            raise XenditUnreachable() from None
+        return None  # unauthorized or invalid: the invoice is not readable with this site's key
+    except Exception:  # noqa: BLE001 - never trust or crash on an odd read
+        raise XenditUnreachable() from None
+    if not isinstance(doc, dict):
+        return None
+    try:
+        fetched = xendit_client.parse_invoice(doc)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if fetched.external_id != posted.external_id or fetched.status not in REREAD_STATUSES:
+        return None
+    if fetched.invoice_id != posted.invoice_id:
+        return None
+    return fetched
 
 
 def _not_found():
@@ -39,6 +79,24 @@ def _dispatch(site, state):
     """(outcome, order pk) from the app whose order the reference names, else no_match."""
     from apps.pack import xendit as pack_xendit
     return pack_xendit.handle(site, state) or ("no_match", None)
+
+
+def record_unverified(site, state, *, event_id, event_type, body_sha256, source):
+    """Record a PAID or SETTLED delivery that Xendit's own answer did not confirm, with nothing
+    applied. The id carries a suffix so it never blocks the real event of that invoice (a later
+    delivery or the reconcile run); the same unverified delivery twice is a duplicate."""
+    try:
+        with transaction.atomic():
+            XenditEvent.objects.create(
+                site=site, provider_event_id=(event_id[:128 - len(UNVERIFIED_SUFFIX)] + UNVERIFIED_SUFFIX),
+                event_type=event_type[:64], external_id=state.external_id, invoice_id=state.invoice_id,
+                body_sha256=body_sha256, outcome=UNVERIFIED, order_ref=None, source=source,
+            )
+    except IntegrityError as exc:
+        if EVENT_UNIQUE in str(exc) or "provider_event_id" in str(exc):
+            raise DuplicateEvent() from exc
+        raise
+    logger.warning("xendit webhook unverified site=%s", site.pk)
 
 
 def record_event(site, state, *, event_id, event_type, body_sha256, source):
@@ -100,11 +158,27 @@ def handle(webhook_key, request):
     event_id = (request.headers.get("webhook-id") or f"{state.invoice_id}:{state.status}")[:128]
     if XenditEvent.objects.filter(site=site, provider_event_id=event_id).exists():
         return {"received": True}
+    event_type, body_sha256 = str(doc.get("event") or "invoice"), hashlib.sha256(body).hexdigest()
+    unverified = False
+    if state.status in REREAD_STATUSES:
+        try:
+            fetched = _reread(site, state)
+        except XenditUnreachable:
+            logger.warning("xendit webhook reread unavailable site=%s", site.pk)
+            raise ApiError("processing_failed", "Processing failed.", status=500) from None
+        if fetched is None:
+            unverified = True
+        else:
+            state = fetched  # Xendit's answer, never the posted body
     try:
-        record_event(
-            site, state, event_id=event_id, event_type=str(doc.get("event") or "invoice"),
-            body_sha256=hashlib.sha256(body).hexdigest(), source="webhook",
-        )
+        if unverified:
+            record_unverified(
+                site, state, event_id=event_id, event_type=event_type, body_sha256=body_sha256, source="webhook",
+            )
+        else:
+            record_event(
+                site, state, event_id=event_id, event_type=event_type, body_sha256=body_sha256, source="webhook",
+            )
     except DuplicateEvent:
         return {"received": True}  # a concurrent delivery of this event won; everything rolled back
     except Exception:  # noqa: BLE001 - not a duplicate: Xendit must redeliver
