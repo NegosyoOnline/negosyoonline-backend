@@ -2,6 +2,8 @@
 labels and how they are read (BE-2). Data, not behaviour: staff_pim.py does the routing and the
 saving, staff_validate.py checks every value.
 """
+import re
+
 from django.db import transaction
 from django.db.models import Count
 
@@ -19,7 +21,7 @@ ROW_READONLY = {"id", "label", "status", "is_sample", "live", "created_at", "upd
                 "published_at", "created_by", "updated_by", "reviewed_by", "published_by", "fields",
                 "inherited", "has_unpublished_changes", "product", "sku_label", "topic_id", "research_id", "file_restricted", "preview_restricted",
                 "reviewer", "last_reviewed", "variant_count", "family_count", "category_name", "category", "faqs",
-                "distributor_items", "doi_url", "pubmed_url", "families"}
+                "distributor_items", "doi_url", "pubmed_url", "families", "item_count", "group"}
 
 
 def catalog():
@@ -62,6 +64,8 @@ class Kind:
         self.extra = config.get("extra")              # fn(data, row, full)
         self.writable = {*self.plain, *self.fks, *self.many, *self.special}
         self.aliases = {"family_id": "family"} if "family" in self.fks else {}
+        if name == "groups":
+            self.aliases = {"category_id": "category"}
 
     def get_many(self, row, name):
         if name in self.through:
@@ -126,6 +130,7 @@ LABELS = {
     "product-research": lambda r: f"{r.family.name} / {r.publication.title[:60]}", "faqs": lambda r: r.question[:80],
     "distributor-items": lambda r: f"{r.get_kind_display()}: {r.family.name}",
     "marketing-resources": lambda r: r.title, "certifications": lambda r: r.name,
+    "groups": lambda r: r.title,
 }
 
 
@@ -257,6 +262,173 @@ def _distributor_data(row, value, field, attrs):
     return {"data": v.obj(schema)(value, field)}
 
 
+# display groups ---------------------------------------------------------------------------------
+
+OPTION_KEY_RE = re.compile(r"^[a-z0-9]+([_-][a-z0-9]+)*$")
+
+
+def OPTION_KEY(value, field):
+    """An option or value key: lower-case letters and digits, single _ or - between, at most 40."""
+    value = v.text(40, required=True)(value, field)
+    if not OPTION_KEY_RE.fullmatch(value):
+        raise v.bad("Use lower-case letters and numbers, with single hyphens or underscores between them.", field)
+    return value
+
+
+def _option_groups(row, value, field, attrs):
+    """[{key, label, values: [{key, label}]}]: shape, unique keys, plain text."""
+    if not isinstance(value, list) or len(value) > 6:
+        raise v.bad("Use a list of at most 6 option groups.", field)
+    out, seen = [], set()
+    for i, raw in enumerate(value):
+        path = f"{field}[{i}]"
+        one = v.obj({"key": OPTION_KEY, "label": v.text(60, required=True),
+                     "values": lambda val, f: _option_values(val, f)})(raw, path)
+        for name in ("key", "label", "values"):
+            if name not in one:
+                raise v.bad("This is required.", f"{path}.{name}")
+        if one["key"] in seen:
+            raise v.bad("This option key is already used.", f"{path}.key")
+        seen.add(one["key"])
+        out.append({"key": one["key"], "label": one["label"], "values": one["values"]})
+    return {"option_groups": out}
+
+
+def _option_values(value, field):
+    if not isinstance(value, list) or not 1 <= len(value) <= 20:
+        raise v.bad("Use 1 to 20 values.", field)
+    out, seen = [], set()
+    for i, raw in enumerate(value):
+        path = f"{field}[{i}]"
+        one = v.obj({"key": OPTION_KEY, "label": v.text(80, required=True)})(raw, path)
+        for name in ("key", "label"):
+            if name not in one:
+                raise v.bad("This is required.", f"{path}.{name}")
+        if one["key"] in seen:
+            raise v.bad("This value key is already used.", f"{path}.key")
+        seen.add(one["key"])
+        out.append(one)
+    return out
+
+
+def _group_items(row, value, field, attrs):
+    """The members, as {variant, options, order}; `sku`, `name` and `variant_label` are echoes and ignored."""
+    if not isinstance(value, list) or len(value) > 60:
+        raise v.bad("Use a list of at most 60 members.", field)
+    out = []
+    for i, raw in enumerate(value):
+        path = f"{field}[{i}]"
+        if not isinstance(raw, dict):
+            raise v.bad("Use an object.", path)
+        extra = set(raw) - {"variant_id", "options", "order", "sku", "name", "variant_label"}
+        if extra:
+            raise v.bad(f"Unknown key: {min(extra)}.", f"{path}.{min(extra)}")
+        if "variant_id" not in raw:
+            raise v.bad("This is required.", f"{path}.variant_id")
+        options = raw.get("options", {})
+        if not isinstance(options, dict) or any(not isinstance(k, str) or not isinstance(x, str)
+                                               for k, x in options.items()):
+            raise v.bad("Use an object of option key to value key.", f"{path}.options")
+        out.append({"variant": lookup("variants", raw["variant_id"], f"{path}.variant_id"), "options": options,
+                    "order": v.integer(1, 9999)(raw.get("order", i + 1), f"{path}.order")})
+    return {"_items": out}
+
+
+def _default_variant(row, value, field, attrs):
+    if value is None:
+        return {"_default": None}
+    return {"_default": lookup("variants", value, field)}
+
+
+def _group_state(state):
+    """The option groups, members and default that the saved group will have: what was sent, else
+    what is stored."""
+    row, attrs = state["row"], state["attrs"]
+    groups = attrs["option_groups"] if "option_groups" in attrs else (row.option_groups if row else []) or []
+    if "_items" in attrs:
+        items = [(i["variant"], i["options"], i["order"]) for i in attrs["_items"]]
+    elif row is not None:
+        items = [(i.variant, i.options or {}, i.order) for i in row.items.select_related("variant")]
+    else:
+        items = []
+    if "_default" in attrs:
+        default = attrs["_default"]
+    else:
+        default = row.default_variant if row else None
+    return groups, items, default
+
+
+def _check_group(state):
+    """Cross-field checks, each error keyed by the field to fix."""
+    row = state["row"]
+    groups, items, default = _group_state(state)
+    sent_items = "_items" in state["attrs"]
+    category = state["fks"].get("category") or (row.category if row else None)
+    allowed = {og["key"]: {val["key"] for val in og["values"]} for og in groups}
+    seen_combos, seen_variants = {}, set()
+    for i, (variant, options, _) in enumerate(items):
+        base = f"items[{i}]"
+        if variant.pk in seen_variants:
+            raise v.bad("This variant is listed twice.", f"{base}.variant_id", code="duplicate")
+        seen_variants.add(variant.pk)
+        if category is not None and variant.family.category_id != category.pk:
+            raise v.bad("This product is in another category than the group.", f"{base}.variant_id",
+                        code="variant_category")
+        other = m.ProductDisplayGroupItem.objects.filter(variant=variant).exclude(
+            group_id=row.pk if row else None).select_related("group").first()
+        if other is not None and sent_items:
+            raise v.bad(f"This variant is already in the group {other.group.title}.", f"{base}.variant_id",
+                        code="variant_in_group", status=409)
+        for key, value in options.items():
+            if key not in allowed:
+                raise v.bad("No such option.", f"{base}.options.{key}")
+            if value not in allowed[key]:
+                raise v.bad("No such value for this option.", f"{base}.options.{key}")
+        for key in allowed:
+            if key not in options:
+                raise v.bad("Choose a value for this option.", f"{base}.options.{key}")
+        combo = tuple(sorted(options.items()))
+        if combo in seen_combos:
+            raise v.bad("Another member already has this combination.", f"{base}.options", code="duplicate_combination")
+        seen_combos[combo] = i
+    if default is not None and default.pk not in seen_variants:
+        raise v.bad("The default must be a member of the group.", "default_variant_id")
+
+
+def _after_group(state, row):
+    """Writes the members and the default (after the row exists). True when either changed."""
+    attrs = state["attrs"]
+    changed = False
+    if "_items" in attrs:
+        wanted = [(i["variant"].pk, i["options"], i["order"]) for i in attrs["_items"]]
+        current = [(i.variant_id, i.options or {}, i.order) for i in row.items.order_by("order", "pk")]
+        if wanted != current:
+            row.items.all().delete()
+            m.ProductDisplayGroupItem.objects.bulk_create(
+                [m.ProductDisplayGroupItem(group=row, variant=i["variant"], options=i["options"], order=i["order"])
+                 for i in attrs["_items"]])
+            changed = True
+    if "_default" in attrs:
+        default = attrs["_default"]
+        if (default.pk if default else None) != row.default_variant_id:
+            row.default_variant = default
+            row.save(update_fields=["default_variant"])
+            changed = True
+    return changed
+
+
+def _group_extra(data, row, full):
+    data["item_count"] = _count(row, "n_items", "items")
+    data["category_name"] = row.category.name
+    if not full:
+        return
+    data["option_groups"] = row.option_groups or []
+    data["default_variant_id"] = row.default_variant_id
+    data["items"] = [{"variant_id": i.variant_id, "sku": i.variant.product.code, "name": i.variant.product.name,
+                      "variant_label": i.variant.variant_label, "options": i.options or {}, "order": i.order}
+                     for i in row.items.select_related("variant", "variant__product").order_by("order", "pk")]
+
+
 # checks and after-save hooks ------------------------------------------------------------------
 
 def _check_resource(state):
@@ -299,6 +471,8 @@ def _variant_extra(data, row, full):
     data["overrides"] = v.overrides_out(row.overrides)
     data["category"] = ref("categories", row.family.category)
     data["category_name"] = row.family.category.name
+    link = getattr(row, "display_group_item", None)
+    data["group"] = {"id": link.group_id, "title": link.group.title} if link else None
     if not full:
         data.pop("overrides")
         return
@@ -467,10 +641,16 @@ def _define():
                "sachets": integer(0, 1000, null=True), "servings": integer(0, 1000, null=True)},
         special={"overrides": _overrides, "sku": _sku, "name": _name}, fks={"family": ("families", True)},
         locked_fks=("family",), unique=(("slug",),), extra=_variant_extra,
-        select=("family", "product", "family__category"),
+        select=("family", "product", "family__category", "display_group_item__group"),
         search=("slug", "variant_label", "product__name", "product__code",
                                               "family__name"),
         filters={"category": "family__category_id", "family": "family_id"})
+    add("groups", m.ProductDisplayGroup, required=("category", "slug", "title"),
+        plain={"slug": v.slug(80), "title": text(120, required=True), "description": text(2000), "order": order},
+        special={"option_groups": _option_groups, "items": _group_items, "default_variant_id": _default_variant},
+        fks={"category": ("categories", True)}, check=_check_group, after=_after_group, extra=_group_extra,
+        annotate={"n_items": Count("items", distinct=True)}, heavy=("description",), unique=(("slug",),),
+        select=("category",), search=("title", "slug"), filters={"category": "category_id"})
     add("ingredients", m.Ingredient, required=("slug", "name"),
         plain={"slug": v.slug(80), "name": text(120, required=True), "image_key": media, "short": text(300),
                "detail_blocks": v.blocks, "role": text(200), "precautions": v.strings(20, 300), "order": order},
