@@ -90,7 +90,21 @@ def row(order):
     }
 
 
+def courier_code(stored):
+    """(code, other_name) for the stored courier text: the label of the shared list maps back to its code
+    (what ship/ and shipment/correct/ accept); any other text was typed under "other"."""
+    from apps.pack import constants as P
+
+    if not stored:
+        return "", ""
+    for code, label in P.COURIERS:
+        if code != P.COURIER_OTHER and stored.strip().lower() == label.lower():
+            return code, ""
+    return P.COURIER_OTHER, stored
+
+
 def detail(order):
+    code, other_name = courier_code(order.courier)
     proof = getattr(order, "proof", None) if hasattr(order, "proof") else None
     return {
         **row(order),
@@ -98,7 +112,8 @@ def detail(order):
         "receiver_mobile": order.receiver_mobile, "delivery_address": order.delivery_address,
         "shipping_policy": order.shipping_policy,
         "shipping_computed_centavos": order.shipping_computed_centavos,
-        "courier": order.courier, "tracking_no": order.tracking_no,
+        "courier": code, "courier_other_name": other_name, "courier_label": order.courier,
+        "tracking_no": order.tracking_no,
         "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
         "shipment_recorded_at": order.shipment_recorded_at.isoformat() if order.shipment_recorded_at else None,
         "returned_at": order.returned_at.isoformat() if order.returned_at else None,
