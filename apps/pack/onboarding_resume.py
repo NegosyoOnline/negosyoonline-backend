@@ -18,7 +18,7 @@ MSG_COMPLETE = "This buyer has already finished onboarding."
 MSG_NO_EMAIL = "This buyer has no email on file. Update the buyer's email first."
 MSG_MOBILE_CONFIRMED = (
     "This buyer's mobile number is already confirmed, so the emailed link does not apply. "
-    "She can sign in on the store with an SMS code to continue."
+    "The buyer can sign in on the store with an SMS code to continue."
 )
 MSG_NO_HOST = "This store has no web address yet, so the link cannot be built."
 MSG_NOT_SENT = "The email could not be sent. Please try again."
