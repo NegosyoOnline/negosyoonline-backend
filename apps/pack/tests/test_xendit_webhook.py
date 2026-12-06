@@ -210,6 +210,7 @@ class CrossSiteTests(XenditPackCase):
 
     def test_a_webhook_verified_for_one_site_never_marks_another_sites_payment(self):
         _, _, order = self.placed_xendit()
+        self.pay_in_fake(order)  # Xendit says paid, so only the site matching decides
         doc = dict(self.invoice_of(order), status="PAID", paid_at="2026-11-18T10:00:00.000Z")
         # Ben's own key and token, Ben's own URL, our order's reference: it matches nothing of ours
         response = post_webhook(self.client, self.other_cred, doc, token="other-site-token")
@@ -274,7 +275,7 @@ class OutcomeTests(XenditPackCase):
     def test_a_later_correct_payment_clears_a_mismatch(self):
         _, _, order = self.placed_xendit()
         self.webhook(order, paid_amount=1000)
-        self.webhook(order, webhook_id="evt-fix")
+        self.webhook(order, webhook_id="evt-fix", paid_amount=1488)  # Xendit's invoice now says the full price
         order.refresh_from_db()
         self.assertEqual(order.payment_status, C.VERIFIED)
 
@@ -339,6 +340,7 @@ class OutcomeTests(XenditPackCase):
 
     def test_an_event_for_a_reference_we_never_made_is_no_match_and_creates_nothing(self):
         doc = {"id": "i", "external_id": "np-1-deadbeef", "status": "PAID", "amount": 1488, "currency": "PHP"}
+        fake_xendit._invoices["i"] = dict(doc)  # Xendit confirms it; the reference is still not ours
         response = post_webhook(self.client, self.cred, doc)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(XenditEvent.objects.get().outcome, "no_match")
@@ -346,6 +348,7 @@ class OutcomeTests(XenditPackCase):
 
     def test_a_reference_of_another_apps_prefix_is_not_ours(self):
         doc = {"id": "i", "external_id": "no-mp-1-abc", "status": "PAID", "amount": 1488, "currency": "PHP"}
+        fake_xendit._invoices["i"] = dict(doc)  # Xendit confirms it; the reference is still not ours
         post_webhook(self.client, self.cred, doc)
         self.assertEqual(XenditEvent.objects.get().outcome, "no_match")
 

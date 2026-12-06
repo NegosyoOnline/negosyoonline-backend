@@ -112,6 +112,10 @@ class XenditPackCase(PackTestCase):
             doc.setdefault("paid_at", "2026-11-18T10:00:00.000Z")
             if "amount" in doc:
                 doc.setdefault("paid_amount", doc["amount"])
+        if status in ("PAID", "SETTLED") and doc.get("id") and kw.pop("sync_fake", True):
+            # The webhook re-reads the invoice at Xendit, so the fake must say what this callback says.
+            fake_xendit._invoices[doc["id"]] = dict(doc)
+        kw.pop("sync_fake", None)
         return post_webhook(self.client, kw.pop("cred", self.cred), doc, **kw)
 
     def pay_in_fake(self, order, **kw):
