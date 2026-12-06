@@ -17,6 +17,7 @@ keeps a random pre-sign-in value in its own cookie and passes it as `binding` (1
 characters); a code is good only with the binding it was sent with. Django sets no cookie here. While MEMBERS_ENABLED is off, and for an unknown,
 foreign or non-Santé host, every route answers the same 404 before any member table is read.
 """
+import hashlib
 import ipaddress
 
 from ninja import Router, Schema
@@ -57,6 +58,8 @@ class MemberOut(Schema):
     rank: str | None = None
     sante_ref_code: str = ""
     username_step: bool = False
+    has_avatar: bool = False
+    avatar_v: str = ""
     capabilities: dict
 
 
@@ -67,6 +70,14 @@ def capabilities(member):
             "store_owner": owner_link.is_owner(member.site, member),
             # The Legacy Distributor menu: the store owner of the one allowed store only (legacy_access.py).
             "legacy_distributor": owner_link.is_owner(member.site, member) and legacy_access.is_allowed(member.site)}
+
+
+def _avatar_version(member):
+    # A cache-buster for the header picture: changes with every upload (a new key each time) without
+    # exposing the private storage key.
+    if not member.avatar_key:
+        return ""
+    return hashlib.sha256(member.avatar_key.encode()).hexdigest()[:12]
 
 
 def _member_out(member):
@@ -81,6 +92,8 @@ def _member_out(member):
         "rank": services.distributor_rank(member),
         "sante_ref_code": member.sante_ref_code,
         "username_step": referral.username_step(member),
+        "has_avatar": bool(member.avatar_key),
+        "avatar_v": _avatar_version(member),
         "capabilities": capabilities(member),
     }
 

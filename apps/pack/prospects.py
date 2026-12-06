@@ -7,6 +7,11 @@ email the person gave (no phone is stored there). Never an address, proof, date 
 An order also carries what the Orders page shows (date, payment status, amount) for its summary popup.
 Order, visit and inquiry rows are never matched by name.
 
+An optional funnel narrows the list before the stage counts are taken, so the counts follow it: ""
+is every row (the default), "upgrade_sale" the rows whose source is upgrade_sale, and "pack_page"
+every other row (the pack page and the inquiry channels, as the Membership Pack page label reads it).
+Search still does not change the counts. ClickUp z8uq9mqbcc, Coach Ed, 2026-12-06.
+
 Layout adapted from TWCinc partnership/views/lists.py (ProspectListDataView) and partnership/stages.py
 (one furthest-step stage per row, counts per stage taken before search and stage narrowing),
 and funnels/models.py Prospect (the visit).
@@ -35,6 +40,7 @@ CHANNEL_KEYS = {
 NO_ORDER = {"placed_at": None, "payment_status": None, "price_centavos": None, "currency": None}
 UPGRADE_SALE = "upgrade_sale"  # a pack-page order of Upgrade Sale package A or B
 PAGE_SOURCE = "pack_page"  # the Membership Pack page: an order or a visit
+FUNNELS = (UPGRADE_SALE, PAGE_SOURCE)
 
 
 def _latest(*values, default=None):
@@ -146,8 +152,12 @@ def _matches(row, q):
     return q in row["mobile"].lower() or q in row["email"].lower()
 
 
-def prospects(site, *, stage="", q="", page=1):
+def prospects(site, *, stage="", q="", page=1, funnel=""):
     rows = order_rows(site) + visit_rows(site) + inquiry_rows(site)
+    if funnel == UPGRADE_SALE:
+        rows = [r for r in rows if r["source"] == UPGRADE_SALE]
+    elif funnel == PAGE_SOURCE:
+        rows = [r for r in rows if r["source"] != UPGRADE_SALE]
     stage_counts = {"all": len(rows), **{s: 0 for s in STAGES}}
     for r in rows:
         stage_counts[r["stage"]] += 1

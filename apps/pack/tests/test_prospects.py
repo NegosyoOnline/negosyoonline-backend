@@ -184,6 +184,66 @@ class ProspectTests(OwnerTestCase):
         self.assertEqual((body["results"], body["total"]), ([], 0))
         self.assertEqual(body["stage_counts"]["all"], 3)  # counts ignore search and stage
 
+    def funnel_rows(self):
+        """Two upgrade-sale rows (an order, a visit), two pack-page rows (an order, a visit), one webchat."""
+        base = timezone.now()
+        sale = self.bare_order("SMP80010")
+        PackOrder.objects.filter(pk=sale.pk).update(package=C.SALE_A, price_centavos=C.price_of(C.SALE_A))
+        plain = self.bare_order("SMP80011")
+        PackVisit.objects.create(site=self.site, visitor_ref="a" * 16, funnel="upgrade_sale", contact_name="Sale Visit")
+        PackVisit.objects.create(site=self.site, visitor_ref="b" * 16, contact_name="Page Visit")
+        inquiry(self.site, "webchat", "Chat Person", base)
+        return sale, plain
+
+    def test_no_funnel_is_every_row_and_blank_funnel_is_the_same(self):
+        self.funnel_rows()
+        default = self.get(self.path()).content
+        self.assertEqual(self.get(self.path("?funnel=")).content, default)
+        self.assertEqual(self.get(self.path()).json()["total"], 5)
+
+    def test_funnel_filters_rows_total_and_stage_counts(self):
+        sale, plain = self.funnel_rows()
+        body = self.get(self.path("?funnel=upgrade_sale")).json()
+        self.assertEqual(sorted(r["name"] for r in body["results"]), ["Bare Buyer", "Sale Visit"])
+        self.assertEqual({r["source"] for r in body["results"]}, {"upgrade_sale"})
+        self.assertEqual((body["total"], body["pages"], body["stage_counts"]["all"]), (2, 1, 2))
+        self.assertEqual(sum(v for k, v in body["stage_counts"].items() if k != "all"), 2)
+        body = self.get(self.path("?funnel=pack_page")).json()
+        self.assertEqual(sorted(r["name"] for r in body["results"]), ["Bare Buyer", "Chat Person", "Page Visit"])
+        self.assertEqual({r["source"] for r in body["results"]}, {"pack_page", "webchat"})
+        self.assertEqual((body["total"], body["pages"], body["stage_counts"]["all"]), (3, 1, 3))
+        self.assertEqual(sum(v for k, v in body["stage_counts"].items() if k != "all"), 3)
+
+    def test_funnel_combines_with_stage_q_and_page(self):
+        self.funnel_rows()
+        body = self.get(self.path("?funnel=pack_page&stage=landing_page")).json()
+        self.assertEqual(sorted(r["name"] for r in body["results"]), ["Chat Person", "Page Visit"])
+        self.assertEqual(body["stage_counts"]["all"], 3)  # counts follow the funnel, not the stage
+        body = self.get(self.path("?funnel=pack_page&q=chat")).json()
+        self.assertEqual(([r["name"] for r in body["results"]], body["total"], body["stage_counts"]["all"]), (["Chat Person"], 1, 3))
+        body = self.get(self.path("?funnel=upgrade_sale&q=chat")).json()
+        self.assertEqual((body["results"], body["total"], body["stage_counts"]["all"]), ([], 0, 2))
+        base = timezone.now()
+        for i in range(13):
+            inquiry(self.site, "email", f"E{i:02d}", base - timedelta(minutes=i))
+        one = self.get(self.path("?funnel=pack_page")).json()
+        self.assertEqual((one["total"], one["pages"], len(one["results"])), (16, 2, 10))
+        two = self.get(self.path("?funnel=pack_page&page=2")).json()
+        self.assertEqual((two["page"], len(two["results"])), (2, 6))
+        self.assertEqual(self.get(self.path("?funnel=upgrade_sale&page=2")).json()["page"], 1)
+
+    def test_bad_funnel_is_422(self):
+        for bad in ("nope", "webchat", "UPGRADE_SALE"):
+            self.error(self.get(self.path(f"?funnel={bad}")), 422, "invalid_funnel")
+
+    def test_funnel_never_crosses_sites(self):
+        ben, ben_site, ben_order, _ = self.other_site()
+        PackVisit.objects.create(site=ben_site, visitor_ref="z" * 16, funnel="upgrade_sale", contact_name="Ben Sale")
+        PackVisit.objects.create(site=self.site, visitor_ref="y" * 16, funnel="upgrade_sale", contact_name="My Sale")
+        body = self.get(self.path("?funnel=upgrade_sale")).json()
+        self.assertEqual([r["name"] for r in body["results"]], ["My Sale"])
+        self.assertEqual(body["stage_counts"]["all"], 1)
+
     def test_paging_newest_first(self):
         base = timezone.now()
         for i in range(27):
