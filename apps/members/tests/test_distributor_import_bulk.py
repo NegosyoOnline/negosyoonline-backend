@@ -112,8 +112,14 @@ class BulkLoadCase(SurfaceTestCase):
     def assert_same(self, rows):
         old = self.run_with(reference_load, rows)
         new = self.run_with(di.load, rows)
-        self.assertEqual(new[0], old[0])
-        self.assertEqual(new[1], old[1])
+        counts, lines = dict(new[0]), {k: list(v) for k, v in new[1].items()}
+        # the bulk load names a mobile taken by an earlier row of the same file duplicate_mobile (Q4); the old code
+        # called both mobile_used_by_another_invite
+        counts["mobile_used_by_another_invite"] += counts["duplicate_mobile"]
+        lines["mobile_used_by_another_invite"] = sorted(lines["mobile_used_by_another_invite"] + lines["duplicate_mobile"])
+        counts["duplicate_mobile"], lines["duplicate_mobile"] = 0, []
+        self.assertEqual(counts, old[0])
+        self.assertEqual(lines, old[1])
         self.assertEqual(new[2], old[2])
         return new
 
@@ -153,7 +159,7 @@ class BulkLoadCase(SurfaceTestCase):
         self.assertEqual((counts["new"], counts["updated"], counts["unchanged"]), (2, 1, 2))
         self.assertEqual(lines["duplicate_in_file"], [8, 17, 18, 19])
         self.assertEqual(counts["invalid_email"], 1)
-        self.assertEqual(lines["mobile_used_by_another_invite"], [6, 9, 10, 11, 20])
+        self.assertEqual(sorted(lines["mobile_used_by_another_invite"] + lines["duplicate_mobile"]), [6, 9, 10, 11, 20])
         by = {r[0]: r for r in final}
         self.assertEqual(by["fresh"][1], pm(2))
         self.assertEqual(by["Moves"][2], "Mover")
@@ -169,7 +175,7 @@ class BulkLoadCase(SurfaceTestCase):
         ]
         counts, lines, _ = self.assert_same(rows)
         self.assertEqual((counts["new"], counts["updated"]), (1, 3))
-        self.assertEqual(lines["mobile_used_by_another_invite"], [5])
+        self.assertEqual(sorted(lines["mobile_used_by_another_invite"] + lines["duplicate_mobile"]), [5])
 
     def test_a_swap_is_refused_like_the_old_code(self):
         self.seed([("a", pm(1), {}), ("b", pm(2), {})])

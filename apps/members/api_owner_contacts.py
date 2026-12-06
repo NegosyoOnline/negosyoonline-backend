@@ -213,6 +213,7 @@ class LegacyListBody(OwnerIn):
     state: str = "all"
     q: str = ""
     page: int = 1
+    type: str = "distributor"  # distributor (default; every row that is not an affiliate) or affiliate
 
 
 class LegacyAddBody(OwnerIn, legacy.AddIn):
@@ -225,7 +226,7 @@ class LegacyImportBody(OwnerIn):
 
 @router.post("/members/distributors/")
 def legacy_list(request, body: LegacyListBody):
-    return legacy.list_response(_legacy_gate(body).site, body.state, body.q, body.page, full_mobile=True)
+    return legacy.list_response(_legacy_gate(body).site, body.state, body.q, body.page, full_mobile=True, kind=body.type)
 
 
 @router.post("/members/distributors/add/")

@@ -1,6 +1,8 @@
 """The Subscriber's read-only list of pre-loaded distributors (ClickUp z8uq9mn1t8), under /v1/sites/{site_id}/members/:
 
-    GET .../members/distributors/?state=all|claimed|unclaimed&q=&page=
+    GET .../members/distributors/?state=all|claimed|unclaimed&q=&page=&type=distributor|affiliate (default distributor: every row
+        that is not an affiliate; counts are the shown tab's, `tabs` the invited totals of both; `already_member` on an affiliate row whose
+        claimant was already a member or distributor and kept their type)
         -> {counts: {invited, claimed, unclaimed}, ranks: [{code, label}], distributors: [row], page, has_more}
 
 POST .../members/distributors/  body {username, mobile, first_name, last_name, type, rank, sponsor_username, diamond_username}
@@ -44,6 +46,7 @@ from apps.common.masking import mask_mobile
 from .api_owner import member_site
 from . import legacy_access, services
 from .models import DistributorInvite
+from .types import AFFILIATE
 
 PAGE_SIZE = 20
 STATES = ("all", "claimed", "unclaimed")
@@ -51,11 +54,26 @@ STATES = ("all", "claimed", "unclaimed")
 router = Router(tags=["member-distributors"], auth=member_site)
 
 
-def _counts(site):
-    total = DistributorInvite.objects.filter(site=site).aggregate(
+KINDS = ("distributor", "affiliate")  # the list's tabs; `distributor` is every row that is not an affiliate
+
+
+def _of_kind(found, kind):
+    return found.filter(membership_type=AFFILIATE) if kind == "affiliate" else found.exclude(membership_type=AFFILIATE)
+
+
+def _counts(site, kind="distributor"):
+    """One grouped query for both tabs (cheap at 50k rows): `counts` are those of the shown tab, `tabs` the invited
+    totals of both."""
+    groups = DistributorInvite.objects.filter(site=site).values("membership_type").annotate(
         invited=Count("pk"), claimed=Count("pk", filter=Q(claimed_at__isnull=False)))
-    return {"invited": total["invited"], "claimed": total["claimed"],
-            "unclaimed": total["invited"] - total["claimed"]}
+    totals = {k: {"invited": 0, "claimed": 0} for k in KINDS}
+    for g in groups:
+        k = "affiliate" if g["membership_type"] == AFFILIATE else "distributor"
+        totals[k]["invited"] += g["invited"]
+        totals[k]["claimed"] += g["claimed"]
+    shown = totals[kind]
+    return {"invited": shown["invited"], "claimed": shown["claimed"], "unclaimed": shown["invited"] - shown["claimed"]}, \
+        {k: v["invited"] for k, v in totals.items()}
 
 
 class AddIn(Schema):
@@ -78,6 +96,7 @@ class EditIn(Schema):
     rank: str | None = None  # a code of services.RANKS; "" clears
     sponsor_username: str | None = None
     diamond_username: str | None = None
+    type: str | None = None  # member, distributor or affiliate; a claimed row keeps its type
 
 
 class ImportIn(Schema):
@@ -106,6 +125,7 @@ def _row(invite, names=None, full_mobile=False):
         "name": invite.full_name or (member.full_name if member else ""),
         "mobile_masked": mask_mobile(invite.mobile),
         "membership_type": member.membership_type if member else invite.membership_type,  # an unclaimed row's uploaded Type
+        "already_member": bool(member and invite.membership_type == AFFILIATE and member.membership_type != AFFILIATE),
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
         "member_id": member.public_id if member else None,
         "referral_username": member.referral_username if member else None,  # the claimed member's current handle
@@ -121,8 +141,9 @@ def _row(invite, names=None, full_mobile=False):
     return row
 
 
-def distributors_page(site, state="all", q="", page=1, full_mobile=False):
-    found = DistributorInvite.objects.filter(site=site).select_related("claimed_member")
+def distributors_page(site, state="all", q="", page=1, full_mobile=False, kind="distributor"):
+    kind = kind if kind in KINDS else "distributor"
+    found = _of_kind(DistributorInvite.objects.filter(site=site), kind).select_related("claimed_member")
     if state == "claimed":
         found = found.filter(claimed_at__isnull=False)
     elif state == "unclaimed":
@@ -133,7 +154,8 @@ def distributors_page(site, state="all", q="", page=1, full_mobile=False):
     page = max(page, 1)
     window = list(found.order_by(Lower("username"), "pk")[(page - 1) * PAGE_SIZE:page * PAGE_SIZE + 1])
     names = _names(site, window)
-    return {"counts": _counts(site), "ranks": [{"code": c, "label": l} for c, l in services.RANKS],
+    counts, tabs = _counts(site, kind)
+    return {"counts": counts, "tabs": tabs, "type": kind, "ranks": [{"code": c, "label": l} for c, l in services.RANKS],
             "distributors": [_row(i, names, full_mobile) for i in window[:PAGE_SIZE]],
             "page": page, "has_more": len(window) > PAGE_SIZE}
 
@@ -146,10 +168,10 @@ def _no_store(payload, status=200):
 
 # Shared with the owner's Santé Dashboard routes (apps/members/api_owner_contacts.py): the same answers.
 
-def list_response(site, state="all", q="", page=1, full_mobile=False):
+def list_response(site, state="all", q="", page=1, full_mobile=False, kind="distributor"):
     legacy_access.require(site)
     state = state if state in STATES else "all"
-    return _no_store(distributors_page(site, state, q, page, full_mobile))
+    return _no_store(distributors_page(site, state, q, page, full_mobile, kind))
 
 
 def add_response(site, data, via="", full_mobile=False):
@@ -179,8 +201,8 @@ def edit_response(site, invite_id, data, via="", full_mobile=False):
 
 
 @router.get("/sites/{site_id}/members/distributors/")
-def distributors_list(request, site_id: str, state: str = "all", q: str = "", page: int = 1):
-    return list_response(request.member_site, state, q, page)
+def distributors_list(request, site_id: str, state: str = "all", q: str = "", page: int = 1, type: str = "distributor"):
+    return list_response(request.member_site, state, q, page, kind=type)
 
 
 @router.post("/sites/{site_id}/members/distributors/")

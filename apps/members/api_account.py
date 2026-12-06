@@ -10,6 +10,7 @@ from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.members import account_settings as settings_
 from apps.members import contact_gate
+from apps.members.types import refuse_affiliate
 
 from .api import AccountIn, _ip, _session, _site
 
@@ -53,7 +54,7 @@ class SanteRefOut(Schema):
 @router.post("/account/sante-ref/", response=SanteRefOut)
 def save_sante_ref(request, body: SanteRefIn):
     site = _site(body.host)
-    member = _session(site, body.token).member
+    member = refuse_affiliate(_session(site, body.token).member)
     member = settings_.save_sante_ref(site, member, value=body.sante_ref_code)
     return {"sante_ref_code": member.sante_ref_code}
 

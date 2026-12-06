@@ -38,7 +38,7 @@ from apps.pack import (
     access, address_zip, checkout, visits, constants as C, dashboard, interfaces, notices, onboarding, panels, placement, policies, portal, records,
     onboarding_resume, registration, registration_rules, review, xendit,
 )
-from apps.members import promo, referral, sessions
+from apps.members import promo, referral, sessions, types
 from apps.pack.models import PackOrder, PackProofSubmission, SanteRegistration
 from apps.storefront.services import served_sante_site
 
@@ -676,6 +676,14 @@ def _member(host, token):
     return site, session.member
 
 
+def _member_only(host, token):
+    """_member for the member-only pages (pack, dashboard tiles, registration, proofs): an affiliate gets 403
+    `affiliate_not_allowed`. My Orders alone keeps `_member`."""
+    site, member = _member(host, token)
+    types.refuse_affiliate(member)
+    return site, member
+
+
 class MemberPackOut(Schema):
     pack: dict | None
     registration: dict | None
@@ -685,7 +693,7 @@ class MemberPackOut(Schema):
 def member_pack(request, body: MemberIn):
     """The payment card, the rejection reason (only here, after sign-in) and the member's own
     proofs. The registration card is shown while benefits are on (TWCinc AC-68) and for a bank-transfer buyer awaiting the verify."""
-    _, member = _member(body.host, body.token)
+    _, member = _member_only(body.host, body.token)
     return {
         "pack": panels.pack_panel(member),
         "registration": panels.registration_panel(member) if interfaces.benefits_active(member) or interfaces.bank_order_placed(member) else None,
@@ -704,7 +712,7 @@ class OrdersOut(Schema):
 @router.post("/member/home/", response=HomeOut)
 def member_home(request, body: MemberIn):
     """The Dashboard tiles (`summary`) and Order Monitoring card over the member's pack orders."""
-    _, member = _member(body.host, body.token)
+    _, member = _member_only(body.host, body.token)
     return dashboard.home(member)
 
 
@@ -722,7 +730,7 @@ class MemberProofIn(MemberIn):
 @router.post("/member/pack/proof/")
 def member_pack_proof(request, body: MemberProofIn):
     """The member's own proof file. Another member's id answers the same 404."""
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     sub = PackProofSubmission.objects.filter(
         site=site, public_id=body.proof_id, order__member=member
     ).first()
@@ -743,7 +751,7 @@ class ResubmitIn(PlaceIn):
 def member_pack_resubmit(request, body: Form[ResubmitIn], proof: File[UploadedFile] = None):
     """Multipart, like the checkout proof, plus `token` (the member session). Only from `rejected`:
     409 `not_rejected` otherwise. The lock stays until the Subscriber approves."""
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     data = body.dict()
     for name in ("sender_name", "sender_first_name", "sender_last_name"):
         if name not in request.POST:
@@ -796,20 +804,20 @@ def _reg_out(member):
 
 @router.post("/member/registration/", response=MemberRegOut)
 def member_registration(request, body: MemberRegIn):
-    _, member = _member(body.host, body.token)
+    _, member = _member_only(body.host, body.token)
     return _reg_out(member)
 
 
 @router.post("/member/registration/mobile/send/", response=MemberRegOut)
 def member_mobile_send(request, body: MemberRegIn):
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     onboarding.send_member_code(site, member, body.mobile or member.mobile, ip=_ip(body.visitor_ip))
     return _reg_out(member)
 
 
 @router.post("/member/registration/mobile/verify/", response=MemberRegOut)
 def member_mobile_verify(request, body: MemberRegIn):
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     onboarding.verify_member_code(site, member, body.code, ip=_ip(body.visitor_ip))
     return _reg_out(member)
 
@@ -820,7 +828,7 @@ def member_details(request, body: MemberRegIn):
     `agreement_version_id` only while `registration.terms_required` (the order has no acceptance;
     the note names the version on record or just accepted), and a delivery address block asked for while the
     member has none. The three dob_* parts still work when `date_of_birth` is empty."""
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     dob = body.date_of_birth
     if not dob:
         parts = (body.dob_year, body.dob_month, body.dob_day)

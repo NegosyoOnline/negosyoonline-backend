@@ -14,6 +14,7 @@ is read from published snapshots only (apps/education/pic.py); drafts never appe
 from ninja import Router, Schema
 
 from apps.members.api import _session, _site
+from apps.members.types import refuse_affiliate
 
 from . import pic
 
@@ -46,6 +47,7 @@ class PageIn(SessionIn):
 
 def _who(body):
     session = _session(_site(body.host), body.token)
+    refuse_affiliate(session.member)
     return session.member.site, session.member
 
 

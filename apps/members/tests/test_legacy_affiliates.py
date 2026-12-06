@@ -1,0 +1,476 @@
+"""Legacy affiliates (Coach Ed, 2026-12-07, LEGACY-AFFILIATES-AND-AFFILIATE-SHOP): the identity slice. Fake data only.
+The `affiliate` value is the constant types.AFFILIATE; it joins the model choices with a later, separately approved
+migration (nothing here depends on the choices)."""
+import csv
+import tempfile
+import time
+from io import StringIO
+from pathlib import Path
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.management import call_command
+from django.db import transaction
+from django.test import override_settings
+from django.utils import timezone
+
+from apps.billing.tests.base import make_subscription
+from apps.members import distributor_import as di
+from apps.members import types
+from apps.members.models import DistributorInvite, Member
+from apps.members.tests.base import BINDING, MembersTestCase
+from apps.members.tests.test_claim import ClaimCase, TYPED, MOBILE
+from apps.members.tests.test_owner_distributors import DistributorListCase
+from apps.storefront.tests.base import SurfaceTestCase
+
+TWC = "username,mobile,email,account_type,sponsor_username\n"
+
+
+def mob(n):
+    return f"+639{n:09d}"
+
+
+def run(site, rows, only_type=None):
+    counts, lines = di.new_tallies()
+    with transaction.atomic():
+        di.load(site, rows, counts, lines, only_type=only_type)
+    return counts, lines
+
+
+def parsed(text):
+    return di.parse_text(text)
+
+
+class TypesTests(MembersTestCase):
+    def test_is_affiliate_is_only_for_the_affiliate_type(self):
+        self.assertEqual(types.AFFILIATE, "affiliate")
+        a = Member(membership_type="affiliate")
+        self.assertTrue(types.is_affiliate(a))
+        self.assertFalse(types.is_distributor(a))
+        self.assertFalse(types.is_affiliate(Member(membership_type="member")))
+        self.assertFalse(types.is_affiliate(Member(membership_type="distributor")))
+        self.assertFalse(types.is_affiliate(None))
+
+    def test_me_has_the_affiliate_capability(self):
+        token = self.sign_in()
+        me = self.post("me/", token=token, **{}).json()["member"]
+        self.assertIs(me["capabilities"]["affiliate"], False)
+        Member.objects.filter(pk=self.member.pk).update(membership_type="affiliate")
+        me = self.post("me/", token=token).json()["member"]
+        self.assertIs(me["capabilities"]["affiliate"], True)
+        self.assertIs(me["capabilities"]["sms_marketing"], False)
+        self.assertEqual(me["membership_type"], "affiliate")
+
+    def test_an_affiliate_is_in_no_auto_group(self):
+        from apps.members import auto_groups
+
+        self.assertIsNone(auto_groups.status_of("affiliate", None, True, True))
+        Member.objects.filter(pk=self.member.pk).update(membership_type="affiliate")
+        self.member.refresh_from_db()
+        self.assertIsNone(auto_groups.status(self.member))
+
+
+@override_settings(DISTRIBUTOR_SMS_ENABLED=True, STORE_CONTACTS_ENABLED=True, PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True)
+class GateTests(MembersTestCase):
+    """Every member-only route refuses an affiliate with 403 affiliate_not_allowed; sign-in, Account, username and My
+    Orders stay open."""
+    ROUTES = ("partnership/", "account/sante-ref/", "notices/", "sales/", "media/", "product-articles/",
+              "pic/catalog/", "training/courses/", "home/", "pack/", "registration/", "sms/status/", "sms/contacts/")
+
+    def setUp(self):
+        super().setUp()
+        self.token = self.sign_in()
+        Member.objects.filter(pk=self.member.pk).update(membership_type="affiliate")
+
+    def test_member_only_routes_refuse_an_affiliate(self):
+        for path in self.ROUTES:
+            with self.subTest(path=path):
+                response = self.post(path, token=self.token)
+                self.assertEqual(response.status_code, 403, (path, response.content))
+                self.assertEqual(response.json()["error"]["code"], "affiliate_not_allowed")
+
+    def test_the_same_routes_do_not_refuse_a_member_for_that_reason(self):
+        Member.objects.filter(pk=self.member.pk).update(membership_type="member")
+        for path in self.ROUTES:
+            with self.subTest(path=path):
+                response = self.post(path, token=self.token)
+                body = response.json() if response.content else {}
+                self.assertNotEqual((body.get("error") or {}).get("code"), "affiliate_not_allowed", path)
+
+    def test_account_username_and_orders_stay_open(self):
+        for path in ("me/", "account/profile/", "orders/", "account/", "preferences/read/"):
+            with self.subTest(path=path):
+                response = self.post(path, token=self.token)
+                self.assertNotEqual(response.status_code, 403, (path, response.content))
+                self.assertNotEqual(response.status_code, 401, (path, response.content))
+
+    def test_my_orders_is_open(self):
+        response = self.post("orders/", token=self.token)
+        self.assertEqual(response.status_code, 200, response.content)
+
+
+class ImporterTests(MembersTestCase):
+    def test_the_twcinc_header_layout_is_read(self):
+        rows = parsed(TWC + "aff1,09170000001,a@x.test,affiliate,sp1\ndis1,09170000002,,distributor,sp1\n")
+        counts, _ = run(self.site, rows)
+        self.assertEqual((counts["new"], counts["refused"] if "refused" in counts else 0), (2, 0))
+        aff = DistributorInvite.objects.get(username="aff1")
+        self.assertEqual((aff.membership_type, aff.rank, aff.sponsor_username, aff.email), ("affiliate", None, "sp1", "a@x.test"))
+        self.assertEqual(DistributorInvite.objects.get(username="dis1").membership_type, "distributor")
+
+    def test_an_affiliate_row_never_carries_a_rank(self):
+        rows = parsed("username,mobile,first_name,last_name,type,rank\nz,09170000003,Z,Z,affiliate,director\n")
+        run(self.site, rows)
+        self.assertIsNone(DistributorInvite.objects.get(username="z").rank)
+
+    def test_the_type_filter_loads_one_type(self):
+        rows = parsed(TWC + "aff1,09170000001,,affiliate,\ndis1,09170000002,,distributor,\n")
+        counts, lines = run(self.site, rows, only_type="affiliate")
+        self.assertEqual((counts["new"], counts["skipped_type"], lines["skipped_type"]), (1, 1, [3]))
+        self.assertEqual(list(DistributorInvite.objects.values_list("username", flat=True)), ["aff1"])
+
+    def test_overseas_mobiles_load_as_e164(self):
+        rows = parsed(TWC + "o1,+971501234567,,affiliate,\no2,00971501234568,,affiliate,\nbad,12345,,affiliate,\n"
+                      "ph,09170000001,,affiliate,\nbadph,+63691040460,,affiliate,\n")
+        counts, lines = run(self.site, rows)
+        self.assertEqual(counts["new"], 3)
+        self.assertEqual(counts["invalid_mobile"], 2)  # a corrupt number and a corrupt +63 (never overseas)
+        self.assertNotIn("overseas_mobile", counts)
+        self.assertEqual(sorted(DistributorInvite.objects.values_list("mobile", flat=True)),
+                         ["+639170000001", "+971501234567", "+971501234568"])
+
+    def test_the_first_row_with_a_mobile_loads_and_later_ones_are_duplicate_mobile(self):
+        rows = parsed(TWC + "a1,09170000001,,affiliate,\na2,09170000001,,affiliate,\na3,09170000001,,affiliate,\n")
+        counts, lines = run(self.site, rows)
+        self.assertEqual((counts["new"], counts["duplicate_mobile"], lines["duplicate_mobile"]), (1, 2, [3, 4]))
+        self.assertEqual(list(DistributorInvite.objects.values_list("username", flat=True)), ["a1"])
+        self.assertIn("fix it in Edit", di.REASONS["duplicate_mobile"])
+
+    def test_a_rerun_is_unchanged_and_a_claimed_row_is_never_touched(self):
+        rows = parsed(TWC + "a1,09170000001,,affiliate,s\n")
+        run(self.site, rows)
+        counts, _ = run(self.site, rows)
+        self.assertEqual((counts["new"], counts["updated"], counts["unchanged"]), (0, 0, 1))
+        DistributorInvite.objects.update(claimed_at=timezone.now(), claimed_member=self.member)
+        counts, _ = run(self.site, parsed(TWC + "a1,09170000001,,affiliate,other\n"))
+        self.assertEqual(counts["already_claimed"], 1)
+
+    def test_unknown_account_type_is_refused(self):
+        counts, _ = run(self.site, parsed(TWC + "a1,09170000001,,partner,\n"))
+        self.assertEqual(counts["unknown_type"], 1)
+
+
+class CommandTests(SurfaceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.site = make_subscription().site
+        get_user_model().objects.create_user("opie", "o@example.test", "pw", is_staff=True)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def run_cmd(self, text, *extra):
+        path = self.dir / "list.csv"
+        path.write_text(text, encoding="utf-8")
+        out = StringIO()
+        call_command("members_import_distributors", "--site", self.site.public_id, "--file", str(path), *extra, stdout=out)
+        return out.getvalue()
+
+    TEXT = (TWC + "aff1,09170000001,,affiliate,\naff2,12345,,affiliate,\naff3,09170000001,,affiliate,\n"
+            "dis1,09170000002,,distributor,\n")
+
+    def test_dry_run_by_default_then_apply_with_a_summary(self):
+        out = self.run_cmd(self.TEXT)
+        self.assertIn("Dry run", out)
+        self.assertIn("Summary: created 2, updated 0, unchanged 0, refused 2", out)
+        self.assertIn("refused invalid_mobile: 1", out)
+        self.assertIn("refused duplicate_mobile: 1", out)
+        self.assertEqual(DistributorInvite.objects.count(), 0)
+        out = self.run_cmd(self.TEXT, "--apply", "--operator", "opie")
+        self.assertIn("Applied", out)
+        self.assertEqual(DistributorInvite.objects.count(), 2)
+
+    def test_type_filter_and_refused_csv_without_mobiles(self):
+        report = self.dir / "refused.csv"
+        out = self.run_cmd(self.TEXT, "--type", "affiliate", "--apply", "--operator", "opie", "--refused-csv", str(report))
+        self.assertIn("skipped by --type 1", out)
+        self.assertEqual(list(DistributorInvite.objects.values_list("username", flat=True)), ["aff1"])
+        rows = list(csv.reader(report.open()))
+        self.assertEqual(rows[0], ["line", "username", "reason"])
+        self.assertEqual(sorted(r[1:] for r in rows[1:]), [["aff2", "invalid_mobile"], ["aff3", "duplicate_mobile"]])
+        self.assertNotIn("0917", report.read_text())
+        self.assertNotIn("12345", report.read_text())
+
+    def test_the_type_option_only_takes_the_two_types(self):
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            self.run_cmd(self.TEXT, "--type", "member")
+
+    def test_49k_synthetic_rows_load_in_sane_time(self):
+        n = 49_000
+        lines = [TWC.rstrip("\n")]
+        for i in range(n):
+            kind = "affiliate" if i % 20 else "distributor"
+            lines.append(f"fake{i:06d},+639{i + 100000000:09d},f{i}@fake.test,{kind},sp{i % 500}")
+        for i in range(0, 200):  # some refusals mixed in
+            lines.append(f"ov{i},+9715{i:08d}zz,,affiliate,")
+        text = "\n".join(lines) + "\n"
+        started = time.monotonic()
+        out = self.run_cmd(text, "--type", "affiliate", "--apply", "--operator", "opie")
+        seconds = time.monotonic() - started
+        print(f"\n49k import: {seconds:.1f}s")
+        self.assertIn("refused invalid_mobile: 200", out)
+        self.assertEqual(DistributorInvite.objects.filter(membership_type="affiliate").count(), n - (n + 19) // 20)
+        self.assertLess(seconds, 120)
+        started = time.monotonic()
+        out = self.run_cmd(text, "--type", "affiliate")  # a dry re-run: all unchanged
+        self.assertIn("unchanged", out)
+        self.assertLess(time.monotonic() - started, 120)
+
+
+class ClaimTests(ClaimCase):
+    def _claim(self, existing_type=None):
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(membership_type="affiliate", mobile=MOBILE)
+        if existing_type:
+            m = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+            Member.objects.filter(pk=m.pk).update(membership_type=existing_type)
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        return self.finish(ticket, email="x@example.test")
+
+    def test_an_affiliate_invite_makes_a_new_affiliate(self):
+        done = self._claim()
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(done.json()["member"]["membership_type"], "affiliate")
+        self.assertIs(done.json()["kept_type"], False)
+        self.assertIs(done.json()["member"]["capabilities"]["affiliate"], True)
+
+    def _never_downgrades(self, kind):
+        done = self._claim(kind)
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(done.json()["member"]["membership_type"], kind)
+        self.assertIs(done.json()["kept_type"], True)
+        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).membership_type, kind)
+        invite = DistributorInvite.objects.get(pk=self.invite.pk)
+        self.assertIsNotNone(invite.claimed_at)
+        self.assertEqual(invite.claimed_member.membership_type, kind)
+
+    def test_an_affiliate_invite_never_downgrades_a_member(self):
+        self._never_downgrades("member")
+
+    def test_an_affiliate_invite_never_downgrades_a_distributor(self):
+        self._never_downgrades("distributor")
+
+    def test_a_distributor_invite_still_switches_a_member(self):
+        m = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        self.finish(ticket, email="x@example.test")
+        m.refresh_from_db()
+        self.assertEqual(m.membership_type, "distributor")
+
+
+class OwnerListTests(DistributorListCase):
+    def make(self, username, kind, claimed_by=None):
+        self.n += 1
+        return DistributorInvite.objects.create(site=self.site, username=username, mobile=f"+63917{self.n:07d}",
+                                                membership_type=kind, claimed_member=claimed_by,
+                                                claimed_at=None if claimed_by is None else timezone.now())
+
+    def test_default_is_distributor_and_excludes_affiliates(self):
+        self.make("d1", "distributor")
+        self.make("m1", "member")
+        self.make("a1", "affiliate")
+        self.make("a2", "affiliate")
+        body = self.data()
+        self.assertEqual(sorted(r["username"] for r in body["distributors"]), ["d1", "m1"])
+        self.assertEqual((body["type"], body["counts"]["invited"], body["tabs"]), ("distributor", 2, {"distributor": 2, "affiliate": 2}))
+
+    def test_type_affiliate_shows_only_affiliates_with_their_own_counts(self):
+        self.make("d1", "distributor")
+        self.make("a1", "affiliate")
+        member = Member.objects.create(site=self.site, full_name="A", mobile="+639179999999", email="a@x.test",
+                                       membership_type="affiliate")
+        self.make("a2", "affiliate", claimed_by=member)
+        body = self.data("?type=affiliate")
+        self.assertEqual([r["username"] for r in body["distributors"]], ["a1", "a2"])
+        self.assertEqual(body["counts"], {"invited": 2, "claimed": 1, "unclaimed": 1})
+        self.assertEqual(self.data("?type=bogus")["type"], "distributor")
+
+    def test_a_kept_type_claim_shows_already_a_member(self):
+        member = Member.objects.create(site=self.site, full_name="M", mobile="+639178888888", email="m@x.test",
+                                       membership_type="member")
+        self.make("a1", "affiliate", claimed_by=member)
+        row = self.data("?type=affiliate")["distributors"][0]
+        self.assertEqual((row["membership_type"], row["already_member"]), ("member", True))
+
+    def test_lists_page_and_counts_stay_cheap(self):
+        DistributorInvite.objects.bulk_create(
+            [DistributorInvite(site=self.site, username=f"u{i:05d}", mobile=f"+6391{i:08d}", membership_type="affiliate")
+             for i in range(60)])
+        body = self.data("?type=affiliate")
+        self.assertEqual((len(body["distributors"]), body["has_more"], body["counts"]["invited"]), (20, True, 60))
+        from apps.members import api_distributors
+
+        with self.assertNumQueries(1):  # the counts of both tabs: one grouped query, whatever the size
+            api_distributors._counts(self.site, "affiliate")
+        self.assertEqual(len(self.data("?type=affiliate&page=3")["distributors"]), 20)
+
+    def test_add_and_edit_can_set_affiliate_and_rank_stays_null(self):
+        response = self.send("post", self.url(), {"username": "newaff", "mobile": "09171110000", "type": "affiliate",
+                                                  "first_name": "N", "rank": "director"})
+        self.assertEqual(response.status_code, 201, response.content)
+        row = response.json()
+        self.assertEqual((row["membership_type"], row["rank"]), ("affiliate", None))
+        invite = self.make("plain", "distributor")
+        invite.rank = "director"
+        invite.save()
+        done = self.send("patch", self.url(f"{invite.public_id}/"), {"type": "affiliate"})
+        self.assertEqual(done.status_code, 200, done.content)
+        invite.refresh_from_db()
+        self.assertEqual((invite.membership_type, invite.rank), ("affiliate", None))
+        refused = self.send("post", self.url(f"{invite.public_id}/rank/"), {"rank": "director"})
+        self.assertEqual(refused.status_code, 400)
+
+    def test_add_takes_an_overseas_mobile_and_refuses_a_corrupt_one(self):
+        response = self.send("post", self.url(), {"username": "ov", "mobile": "+971501234567", "type": "affiliate"})
+        self.assertEqual(response.status_code, 201, response.content)
+        response = self.send("post", self.url(), {"username": "ov2", "mobile": "+63691040460", "type": "affiliate"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_a_claimed_row_keeps_its_type(self):
+        member = Member.objects.create(site=self.site, full_name="M", mobile="+639177777777", email="m2@x.test",
+                                       membership_type="distributor")
+        invite = self.make("c1", "distributor", claimed_by=member)
+        response = self.send("patch", self.url(f"{invite.public_id}/"), {"type": "affiliate"})
+        self.assertEqual(response.status_code, 400)
+
+
+class PhonesTests(SurfaceTestCase):
+    def test_normalise_mobile_is_e164_and_keeps_ph_forms(self):
+        from apps.common.phones import normalise_mobile, normalise_ph_mobile
+
+        for raw in ("09171234567", "9171234567", "639171234567", "+639171234567", "0917 123-4567"):
+            self.assertEqual(normalise_mobile(raw), "+639171234567")
+        self.assertEqual(normalise_mobile("+971 50 123 4567"), "+971501234567")
+        self.assertEqual(normalise_mobile("00971501234567"), "+971501234567")
+        for bad in ("", "12345", "+63691040460", "+0123456789", "+1234567", "+9715012345678901", "abc"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                normalise_mobile(bad)
+        with self.assertRaises(ValueError):  # the PH-only normaliser stays PH-only for every other caller
+            normalise_ph_mobile("+971501234567")
+
+    def test_the_database_takes_an_overseas_number_but_not_junk(self):
+        from django.db import IntegrityError
+
+        site = make_subscription().site
+        Member.objects.create(site=site, full_name="O", mobile="+971501234567", email="o@x.test")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Member.objects.create(site=site, full_name="J", mobile="+12", email="j@x.test")
+
+    def test_the_sms_queue_takes_an_overseas_recipient(self):
+        from apps.notifications.models import SmsMessage
+        from apps.notifications.services import normalise_mobile
+
+        self.assertEqual(normalise_mobile("+971501234567"), "+971501234567")
+        self.assertEqual(SmsMessage._meta.get_field("recipient").max_length, 16)
+
+
+OVERSEAS = "+971501234567"
+
+
+class OverseasClaimTests(ClaimCase):
+    def setUp(self):
+        super().setUp()
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(mobile=OVERSEAS, membership_type="affiliate")
+        from django.core import mail
+
+        self.mail = mail
+
+    def ticket(self):
+        self.assertEqual(self.ask(mobile="+971 50 123 4567").status_code, 200)
+        self.assertEqual(self.sent[-1][0], OVERSEAS)  # the one-time SMS goes to the overseas number
+        verified = self.claim("verify/", code=self.sent[-1][1])
+        self.assertEqual(verified.status_code, 200, verified.content)
+        self.assertIs(verified.json()["email_proof_required"], True)
+        return verified.json()["ticket"]
+
+    def email_code(self):
+        import re
+
+        return re.search(r"code is (\d{6})", self.mail.outbox[-1].body).group(1)
+
+    def test_finish_is_refused_until_the_email_is_verified_by_code(self):
+        ticket = self.ticket()
+        refused = self.finish(ticket, email="abroad@example.test")
+        self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (422, "claim_refused"))
+        self.assertIsNone(DistributorInvite.objects.get(pk=self.invite.pk).claimed_at)
+        sent = self.claim("email/send/", ticket=ticket, email="abroad@example.test")
+        self.assertEqual(sent.status_code, 200, sent.content)
+        self.assertEqual(self.mail.outbox[-1].to, ["abroad@example.test"])
+        wrong = self.claim("email/verify/", ticket=ticket, code="000000")
+        self.assertEqual(wrong.status_code, 400)
+        self.assertEqual(self.finish(ticket, email="abroad@example.test").status_code, 422)
+        ok = self.claim("email/verify/", ticket=ticket, code=self.email_code())
+        self.assertEqual((ok.status_code, ok.json()["status"]), (200, "verified"))
+        other = self.finish(ticket, email="someone-else@example.test")  # a different email than the one verified
+        self.assertEqual(other.status_code, 422)
+        done = self.finish(ticket, email="abroad@example.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        member = Member.objects.get(site=self.site, mobile=OVERSEAS)
+        self.assertEqual((member.membership_type, member.email_state), ("affiliate", "verified"))
+        self.assertIsNotNone(member.email_verified_at)
+        self.assertIsNotNone(DistributorInvite.objects.get(pk=self.invite.pk).claimed_at)
+
+    def test_an_email_held_by_another_member_gets_the_same_answer_and_no_mail(self):
+        ticket = self.ticket()
+        before = len(self.mail.outbox)
+        sent = self.claim("email/send/", ticket=ticket, email=self.member.email)
+        self.assertEqual(sent.status_code, 200)
+        self.assertEqual(len(self.mail.outbox), before)
+
+    def test_a_philippine_claim_needs_no_email_step(self):
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(mobile=MOBILE)
+        self.sent.clear()
+        self.ask()
+        verified = self.claim("verify/", code=self.sent[-1][1]).json()
+        self.assertIs(verified["email_proof_required"], False)
+        self.assertEqual(self.claim("email/send/", ticket=verified["ticket"], email="x@example.test").status_code, 422)
+
+
+class OverseasSigninTests(MembersTestCase):
+    def setUp(self):
+        super().setUp()
+        Member.objects.filter(pk=self.member.pk).update(mobile=OVERSEAS, mobile_state="verified", email_state="verified")
+        from apps.members import hooks
+
+        self.sms = []
+        hooks._sms_transport.clear()
+        hooks.register_sms_transport(available=lambda: True, deliver_code=lambda c, code, cat: self.sms.append(code) or "queued",
+                                     precheck=None)
+        self.addCleanup(hooks._sms_transport.clear)
+
+    def test_the_code_goes_to_the_verified_email_even_when_the_mobile_is_typed(self):
+        from django.core import mail
+
+        response = self.request_code(OVERSEAS)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.sms, [])
+        self.assertEqual(mail.outbox[-1].to, [self.member.email])
+        verified = self.post("signin/verify/", binding=BINDING, code=self.last_code())
+        self.assertEqual(verified.status_code, 200, verified.content)
+        self.assertEqual(response.json(), self.request_code("+971509999999").json())  # neutral: same answer for an unknown number
+
+    def test_a_philippine_mobile_is_still_texted(self):
+        from django.core import mail
+
+        Member.objects.filter(pk=self.member.pk).update(mobile="+639171234567")
+        before = len(mail.outbox)
+        self.assertEqual(self.request_code("09171234567").status_code, 200)
+        self.assertEqual((len(self.sms), len(mail.outbox)), (1, before))
+
+    def test_an_overseas_mobile_with_no_verified_email_is_texted(self):
+        Member.objects.filter(pk=self.member.pk).update(email_state="pending")
+        self.assertEqual(self.request_code(OVERSEAS).status_code, 200)
+        self.assertEqual(len(self.sms), 1)

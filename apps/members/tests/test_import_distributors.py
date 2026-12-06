@@ -52,7 +52,7 @@ class ImportTests(ImportCase):
         self.assertIn('"new": 3', out)
         self.assertIn('"duplicate_in_file": 1', out)
         self.assertIn('"invalid_mobile": 1', out)
-        self.assertIn('"mobile_used_by_another_invite": 1', out)
+        self.assertIn('"duplicate_mobile": 1', out)
         self.assertIn('"invalid_email": 1', out)
         self.assertEqual(DistributorInvite.objects.count(), 0)
         self.assertEqual(OperatorAuditEntry.objects.filter(action="members_distributors_imported").count(), 0)
@@ -61,7 +61,7 @@ class ImportTests(ImportCase):
         out = self.run_import()
         self.assertIn("duplicate_in_file lines: 5", out)
         self.assertIn("invalid_mobile lines: 6", out)
-        self.assertIn("mobile_used_by_another_invite lines: 7", out)
+        self.assertIn("duplicate_mobile lines: 7", out)
         self.assertIn("invalid_email lines: 4", out)
         for secret in ("Alma", "Alpha", "09170000001", "+63917", "Example.test", "Gina"):
             self.assertNotIn(secret, out)

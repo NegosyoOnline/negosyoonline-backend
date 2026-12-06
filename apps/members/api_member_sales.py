@@ -46,6 +46,7 @@ from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible
 
 from . import contacts, recovery
+from .types import refuse_affiliate
 from .api import AccountIn, _ip, _session, _site
 from .services import ADDRESS_KEYS
 
@@ -138,7 +139,7 @@ def _gate(body):
     if not settings.PACK_ENABLED:
         raise ApiError("not_found", "Not found.", status=404)
     site = _site(body.host)
-    return site, _session(site, body.token).member
+    return site, refuse_affiliate(_session(site, body.token).member)
 
 
 @router.post("/sales/")

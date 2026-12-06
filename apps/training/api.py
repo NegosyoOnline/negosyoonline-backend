@@ -27,6 +27,7 @@ from ninja import Router, Schema
 from pydantic import StrictBool, StrictInt
 
 from apps.members.api import _session, _site
+from apps.members.types import refuse_affiliate
 
 from . import services
 
@@ -182,7 +183,7 @@ class NextLiveOut(Schema):
 
 
 def _member(body):
-    return _session(_site(body.host), body.token).member
+    return refuse_affiliate(_session(_site(body.host), body.token).member)
 
 
 @router.post("/training/courses/", response=CoursesOut)
