@@ -11,11 +11,11 @@ from django.utils import timezone
 from apps.pack import constants as C, xendit
 from apps.pack.tests.xendit_base import XenditPackCase, fake_xendit
 from apps.payments import fake_views, services as payments, xendit_client
-from apps.payments.models import SiteXenditCredential
+from apps.payments.models import SiteXenditCredential, XenditEvent
 
 
 class KeepTokenOnDeleteTests(XenditPackCase):
-    def test_f1_clearing_the_key_keeps_the_token_and_a_paid_callback_still_verifies(self):
+    def test_f1_clearing_the_key_keeps_the_token_and_a_paid_callback_is_unverified_without_a_key_to_reread(self):
         _, _, order = self.placed_xendit()
         owner = self.site.account
         payments.clear_xendit(owner, self.site)
@@ -26,7 +26,9 @@ class KeepTokenOnDeleteTests(XenditPackCase):
             response = self.webhook(order)
         self.assertEqual(response.status_code, 200, response.content)
         order.refresh_from_db()
-        self.assertEqual(order.payment_status, C.VERIFIED)
+        # z8uq9mqbcu: a PAID callback is applied only from Xendit's own re-read, which needs the key
+        self.assertEqual(order.payment_status, C.AWAITING_XENDIT)
+        self.assertEqual(XenditEvent.objects.get().outcome, "unverified")
 
 
 class FrozenPriceTests(XenditPackCase):
