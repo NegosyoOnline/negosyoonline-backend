@@ -36,8 +36,8 @@ def journey(request, site_id: str, period: str = read.DEFAULT_PERIOD):
 
 
 @router.get("/sites/{site_id}/pack/journey/prospects/")
-def prospect_list(request, site_id: str, stage: str = "", q: str = "", page: str = "1"):
-    return prospect_list_out(request.pack_site, stage, q, page)
+def prospect_list(request, site_id: str, stage: str = "", q: str = "", page: str = "1", funnel: str = ""):
+    return prospect_list_out(request.pack_site, stage, q, page, funnel)
 
 
 # The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_prospects.py).
@@ -47,9 +47,11 @@ def journey_out(site, period):
     return read.journey(site, period)
 
 
-def prospect_list_out(site, stage, q, page):
+def prospect_list_out(site, stage, q, page, funnel=""):
     if stage and stage not in people.STAGES:
         raise ApiError("invalid_stage", "Stage is not one of the listed stages.", status=422)
+    if funnel and funnel not in people.FUNNELS:
+        raise ApiError("invalid_funnel", "Funnel must be upgrade_sale or pack_page.", status=422)
     if not page.isascii() or not page.isdigit() or int(page) < 1:
         raise ApiError("invalid_page", "Page must be a whole number from 1.", status=422)
-    return people.prospects(site, stage=stage, q=q[:120], page=int(page))
+    return people.prospects(site, stage=stage, q=q[:120], page=int(page), funnel=funnel)
