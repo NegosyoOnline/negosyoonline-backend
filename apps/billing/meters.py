@@ -18,7 +18,9 @@ from apps.shop import constants as shop_constants
 from apps.shop.models import ShopOrder
 
 BILLING_MONTH, TRIAL, CALENDAR_MONTH = "billing_month", "trial", "calendar_month"
-PACK_NOT_PAID = (pack_constants.REJECTED, pack_constants.XENDIT_EXPIRED)  # the pack's cancelled
+# Not orders (METER-EXCLUDE-UNPAID-XENDIT, from Coach Ed's ORDERS-ONLY-PAID): a rejected bank order and every unpaid
+# Xendit order (awaiting_xendit, xendit_expired, xendit_mismatch, xendit_closed).
+PACK_NOT_PAID = (pack_constants.REJECTED, *pack_constants.XENDIT_UNPAID)
 ORDERS_INCLUDED_PER_MONTH = plan.ORDERS_INCLUDED_PER_MONTH  # the one figure lives in plan.py
 # Video delivered per allowance period (V-1a): 50 decimal GB. A display line only, nothing is charged,
 # so it stays out of plan.py (the allowance and price live there and in usage.py).
@@ -53,9 +55,10 @@ def period_at(subscription, now):
 
 def orders_in(site, start, end):
     """Shop orders (cancelled ones left out) plus Membership Pack orders placed in [start, end).
-    A pack order has no cancelled status; one whose payment never went through (rejected, or its
-    Xendit invoice expired) is the pack's cancelled and is left out. Every other pack status stays
-    counted, xendit_mismatch included."""
+    A pack order has no cancelled status; one that is not paid is left out: a rejected bank order and any
+    unpaid Xendit order (awaiting_xendit, xendit_expired, xendit_mismatch, xendit_closed), the same orders
+    the owner never sees (ORDERS-ONLY-PAID). A bank order pending review and any verified order count; a
+    Xendit order counts once it is verified (by its created_at period, like every order)."""
     shop = (
         ShopOrder.objects.filter(site=site, created_at__gte=start, created_at__lt=end)
         .exclude(payment_status=shop_constants.CANCELLED)
