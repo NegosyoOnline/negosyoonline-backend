@@ -213,6 +213,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/return/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"): 200,
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/onboarding-link/"): 200,
     ("GET", "/sites/{site_id}/pack/payment-problems/"): 200,
     ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/recheck/"): 503,  # no Xendit key in the fixture
     ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/accept/"): 200,
@@ -579,10 +580,14 @@ class TwoOwnersTestCase(SitesApiTestCase):
         elif "{order_id}" in template:
             ids.update(self.make_children(
                 self.site,
-                pack_status=PACK.VERIFIED if template.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/address/")) else PACK.PENDING_REVIEW,
+                pack_status=PACK.VERIFIED if template.endswith(("/shipment/", "/shipment/correct/", "/delivery/", "/return/", "/address/", "/onboarding-link/")) else PACK.PENDING_REVIEW,
                 pack_shipped=template.endswith(("/shipment/correct/", "/delivery/", "/return/")),
-                pack_address=not template.endswith("/address/"),  # the add-address route needs an order without one
+                pack_address=not template.endswith(("/address/", "/onboarding-link/")),  # these routes need an order without one
             ))
+            if template.endswith("/onboarding-link/"):  # a paid order whose buyer has not finished onboarding
+                from apps.members.models import Member
+                Member.objects.filter(public_id=ids["member_id"]).update(
+                    mobile_state="pending", email_state="pending", source="onboarding")
         elif "/pack/registrations/{member_id}" in template:
             ids.update(self.make_children(
                 self.site, pack_status=PACK.VERIFIED,

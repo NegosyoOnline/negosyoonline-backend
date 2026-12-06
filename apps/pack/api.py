@@ -36,7 +36,7 @@ from apps.common import private_files, throttle
 from apps.common.errors import ApiError
 from apps.pack import (
     access, address_zip, checkout, visits, constants as C, dashboard, interfaces, notices, onboarding, panels, placement, policies, portal, records,
-    registration, registration_rules, review, xendit,
+    onboarding_resume, registration, registration_rules, review, xendit,
 )
 from apps.members import promo, referral, sessions
 from apps.pack.models import PackOrder, PackProofSubmission, SanteRegistration
@@ -342,14 +342,7 @@ def _funnel(host, raw):
 
 def _step(member, order):
     """The first onboarding step still open: 1 SMS and email codes, 2 delivery, 3 Santé form."""
-    if member.mobile_state == "pending" or member.email_state != "verified":
-        return "verify"
-    if not (order.delivery_address or {}).get("receiver_name"):
-        return "address"
-    reg = SanteRegistration.objects.filter(member=member).first()
-    if reg is None or (reg.details_confirmed_at is None and reg.status in panels.DETAILS_OPEN):
-        return "details"
-    return "done"
+    return onboarding_resume.step(member, order)
 
 
 class FunnelIn(Schema):
