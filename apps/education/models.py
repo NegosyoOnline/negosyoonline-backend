@@ -143,6 +143,38 @@ class ProductVariant(EditorialRow):
         constraints = [models.UniqueConstraint(fields=["catalog", "slug"], name="pic_variant_slug_uniq")]
 
 
+class ProductDisplayGroup(EditorialRow):
+    """Several variants shown as ONE catalog card with option selectors (display only: each member
+    keeps its own variant row, SKU and detail page). `option_groups` =
+    [{"key", "label", "values": [{"key", "label"}]}], in display order. `default_variant` is the
+    member a card opens first; SET_NULL because variants are never deleted and a missing default
+    simply falls back to the first live member."""
+    catalog = models.ForeignKey("catalog.Catalog", on_delete=models.PROTECT, related_name="pic_display_groups")
+    category = models.ForeignKey(ProductCategory, on_delete=models.PROTECT, related_name="display_groups")
+    slug = models.SlugField(max_length=80)
+    title = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    option_groups = models.JSONField(default=list, blank=True)
+    default_variant = models.ForeignKey(ProductVariant, null=True, blank=True, on_delete=models.SET_NULL,
+                                        related_name="+")
+    order = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["order", "pk"]
+        constraints = [models.UniqueConstraint(fields=["catalog", "slug"], name="pic_display_group_slug_uniq")]
+
+
+class ProductDisplayGroupItem(models.Model):
+    """One member of a display group. A variant belongs to at most one group (one-to-one)."""
+    group = models.ForeignKey(ProductDisplayGroup, on_delete=models.CASCADE, related_name="items")
+    variant = models.OneToOneField(ProductVariant, on_delete=models.PROTECT, related_name="display_group_item")
+    options = models.JSONField(default=dict, blank=True)  # {option group key: value key}
+    order = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["order", "pk"]
+
+
 class Ingredient(EditorialRow):
     catalog = models.ForeignKey("catalog.Catalog", on_delete=models.PROTECT, related_name="pic_ingredients")
     slug = models.SlugField(max_length=80)
