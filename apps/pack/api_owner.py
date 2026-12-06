@@ -456,6 +456,39 @@ def _problem_answer(site, result):
     return {**result, "count": resolution.list_problems(site)["count"]}
 
 
+# The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py).
+
+def problem_recheck(account, site, order_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    return _problem_answer(site, resolution.recheck(
+        account, site, order_id, state_version=payload.state_version, reason=payload.reason, actor_label=actor_label,
+    ))
+
+
+def problem_accept(account, site, order_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    return _problem_answer(site, resolution.accept(
+        account, site, order_id, state_version=payload.state_version, reason=payload.reason, actor_label=actor_label,
+    ))
+
+
+def problem_contact(account, site, order_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    return _problem_answer(site, resolution.fix_contact(
+        account, site, order_id, state_version=payload.state_version, reason=payload.reason,
+        new_mobile=payload.new_mobile, new_email=payload.new_email, actor_label=actor_label,
+    ))
+
+
+def problem_close(account, site, order_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    return _problem_answer(site, resolution.close(
+        account, site, order_id, state_version=payload.state_version, reason=payload.reason,
+        outcome=payload.outcome, xendit_reference=payload.xendit_reference, event_id=payload.event_id,
+        actor_label=actor_label,
+    ))
+
+
 @router.get("/sites/{site_id}/pack/payment-problems/")
 def payment_problems(request, site_id: str):
     return resolution.list_problems(request.pack_site)
@@ -463,40 +496,22 @@ def payment_problems(request, site_id: str):
 
 @router.post("/sites/{site_id}/pack/payment-problems/{order_id}/recheck/")
 def payment_problem_recheck(request, site_id: str, order_id: str, payload: ProblemIn):
-    _limit(request.account, WRITE_LIMIT)
-    result = resolution.recheck(
-        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
-    )
-    return _problem_answer(request.pack_site, result)
+    return problem_recheck(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/payment-problems/{order_id}/accept/")
 def payment_problem_accept(request, site_id: str, order_id: str, payload: ProblemIn):
-    _limit(request.account, WRITE_LIMIT)
-    result = resolution.accept(
-        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
-    )
-    return _problem_answer(request.pack_site, result)
+    return problem_accept(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/payment-problems/{order_id}/contact/")
 def payment_problem_contact(request, site_id: str, order_id: str, payload: ProblemContactIn):
-    _limit(request.account, WRITE_LIMIT)
-    result = resolution.fix_contact(
-        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
-        new_mobile=payload.new_mobile, new_email=payload.new_email,
-    )
-    return _problem_answer(request.pack_site, result)
+    return problem_contact(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/payment-problems/{order_id}/close/")
 def payment_problem_close(request, site_id: str, order_id: str, payload: ProblemCloseIn):
-    _limit(request.account, WRITE_LIMIT)
-    result = resolution.close(
-        request.account, request.pack_site, order_id, state_version=payload.state_version, reason=payload.reason,
-        outcome=payload.outcome, xendit_reference=payload.xendit_reference, event_id=payload.event_id,
-    )
-    return _problem_answer(request.pack_site, result)
+    return problem_close(request.account, request.pack_site, order_id, payload)
 
 
 # --- The Subscriber's Santé registration work (ClickUp z8uq9meyqj) -----------------------------

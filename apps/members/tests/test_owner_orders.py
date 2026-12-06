@@ -15,6 +15,7 @@ from apps.members.tests.test_owner_routes import new_member
 from apps.pack import constants as PC, notices as pack_notices, recovery_item
 from apps.pack.models import PackOrder, PackProofDecision, PackOrderEvent, SanteRegistration
 from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, make_order as pack_order
+from apps.pack.tests.test_payment_problems import REASON, late_order, problem_order
 from apps.shop import constants as SC, notices as shop_notices
 from apps.shop.models import ShopOrder
 from apps.shop.tests.owner_base import make_order as shop_order
@@ -70,7 +71,12 @@ class GateTests(OwnerOrdersCase):
         shop, sproof = shop_order(self.site)
         pid, sid, mid = pack.public_id, shop.public_id, pack.member.public_id
         sv = {"state_version": 1}
+        prob = problem_order(self.site).public_id
+        rs = {**sv, "reason": REASON}
         return [
+            ("pack/payment-problems/", {}), (f"pack/payment-problems/{prob}/recheck/", rs),
+            (f"pack/payment-problems/{prob}/accept/", rs), (f"pack/payment-problems/{prob}/contact/", {**rs, "new_email": "x@y.test"}),
+            (f"pack/payment-problems/{prob}/close/", {**rs, "outcome": "refunded", "xendit_reference": "ref-1"}),
             ("pack/orders/", {}), (f"pack/orders/{pid}/", {}), (f"pack/orders/{pid}/proofs/{proof.public_id}/", {}),
             (f"pack/orders/{pid}/approve/", sv), (f"pack/orders/{pid}/reject/", {**sv, "reason_code": "proof_unreadable"}),
             (f"pack/orders/{pid}/shipment/", {**sv, "courier": "lbc", "tracking_number": "T1"}),
@@ -113,7 +119,9 @@ class GateTests(OwnerOrdersCase):
         for tail, fields in routes:
             with self.subTest(case="erased", route=tail):
                 self.assert_closed(self.o(tail, **fields), f"erased {tail}")
-        self.assertEqual(PackOrder.objects.filter(site=self.site).exclude(payment_status=PC.PENDING_REVIEW).count(), 0)
+        self.assertEqual(PackOrder.objects.filter(site=self.site).exclude(
+            payment_status__in=(PC.PENDING_REVIEW, PC.XENDIT_MISMATCH)).count(), 0)
+        self.assertEqual(PackOrder.objects.filter(site=self.site, payment_status=PC.XENDIT_MISMATCH).count(), 1)
 
     def test_a_missing_required_field_is_the_dash_400_for_the_owner_only(self):
         order, _ = pack_order(self.site)
@@ -335,3 +343,80 @@ class OwnerEmailWordingTests(OwnerOrdersCase):
             self.assertIn("Santé Dashboard", flat)
             self.assertIn("under Orders", flat)
             self.assertNotIn("NegosyoOnline Dashboard", flat)
+
+
+class PaymentProblemGatewayTests(OwnerOrdersCase):
+    """ClickUp z8uq9mbbkk: the owner gateway answers the dash's payment-problems routes."""
+
+    def test_the_list_equals_the_dash_list(self):
+        problem_order(self.site)
+        late_order(self.site)
+        mine, theirs = self.o("pack/payment-problems/"), self.dash_get("pack/payment-problems/")
+        self.assertEqual((mine.status_code, theirs.status_code), (200, 200))
+        self.assertEqual(mine.json(), theirs.json())
+        self.assertEqual(mine.json()["count"], 2)
+        self.assertEqual(mine["Cache-Control"], "no-store")
+
+    def test_accept_runs_as_the_owner_with_the_dash_label_and_answers_like_the_dash(self):
+        a, b = problem_order(self.site), problem_order(self.site)
+        mine = self.o(f"pack/payment-problems/{a.public_id}/accept/", state_version=a.state_version, reason=REASON)
+        theirs = self.dash_post(f"pack/payment-problems/{b.public_id}/accept/", {"state_version": b.state_version, "reason": REASON})
+        self.assertEqual((mine.status_code, theirs.status_code), (200, 200), mine.content)
+        strip = lambda d: {k: v for k, v in d.items() if k not in ("order_id", "count")}
+        self.assertEqual(strip(mine.json()), strip(theirs.json()))
+        self.assertEqual(mine.json()["count"], 1)
+        from apps.pack.models import PackPaymentResolution
+        self.assertEqual(PackPaymentResolution.objects.get(order=a).actor_label, LABEL)
+
+    def test_close_contact_and_recheck_through_the_gateway(self):
+        m1, m2, m3 = problem_order(self.site), problem_order(self.site, PC.CASE_CONTACT), problem_order(self.site)
+        res = self.o(f"pack/payment-problems/{m1.public_id}/close/", state_version=m1.state_version, reason=REASON,
+                     outcome="not_collected", xendit_reference="ref-9")
+        self.assertEqual((res.status_code, res.json()["payment_status"]), (200, "xendit_closed"))
+        res = self.o(f"pack/payment-problems/{m2.public_id}/contact/", state_version=m2.state_version, reason=REASON,
+                     new_email="fresh@buyer.test")
+        self.assertEqual((res.status_code, res.json()["payment_status"]), (200, "verified"), res.content)
+        res = self.o(f"pack/payment-problems/{m3.public_id}/recheck/", state_version=m3.state_version, reason=REASON)
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (503, "xendit_unavailable"))
+
+    def test_a_late_payment_is_closed_through_the_gateway(self):
+        order, event = late_order(self.site)
+        res = self.o(f"pack/payment-problems/{order.public_id}/close/", state_version=order.state_version, reason=REASON,
+                     outcome="refunded", xendit_reference="ref-2", event_id=event.pk)
+        self.assertEqual((res.status_code, res.json()["action"], res.json()["count"]), (200, "late_refunded", 0))
+
+    def test_stale_and_missing_version(self):
+        order = problem_order(self.site)
+        res = self.o(f"pack/payment-problems/{order.public_id}/accept/", state_version=99, reason=REASON)
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (409, "stale"))
+        res = self.o(f"pack/payment-problems/{order.public_id}/accept/", reason=REASON)
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (400, "invalid_request"))
+        res = self.o(f"pack/payment-problems/{order.public_id}/accept/", state_version=order.state_version, reason="short")
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (400, "reason_required"))
+
+    def test_a_non_owner_is_refused_and_another_sites_order_is_404(self):
+        theirs = problem_order(self.ben()[0])
+        mine = problem_order(self.site)
+        res = self.o(f"pack/payment-problems/{mine.public_id}/accept/", token=self.buyer_token,
+                     state_version=1, reason=REASON)
+        self.assertEqual((res.status_code, res.json()), (404, NOT_FOUND))
+        for action, extra in (("recheck", {}), ("accept", {}), ("contact", {"new_email": "a@b.test"}),
+                              ("close", {"outcome": "refunded", "xendit_reference": "r"})):
+            res = self.o(f"pack/payment-problems/{theirs.public_id}/{action}/", state_version=theirs.state_version,
+                         reason=REASON, **extra)
+            self.assertEqual((res.status_code, res.json()), (404, NOT_FOUND), action)
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.payment_status, PC.XENDIT_MISMATCH)
+        self.assertEqual(self.o("pack/payment-problems/").json()["count"], 1)  # only this site's
+
+    def test_switch_off_and_billing_only(self):
+        order = problem_order(self.site)
+        with override_settings(PACK_ENABLED=False):
+            self.assertEqual(self.o("pack/payment-problems/").status_code, 404)
+        position = mock.Mock(billing_only=True)
+        with mock.patch("apps.members.api_owner_orders.billing.position", return_value=position):
+            for tail in ("pack/payment-problems/", f"pack/payment-problems/{order.public_id}/accept/"):
+                response = self.o(tail, state_version=1, reason=REASON) if tail.endswith("accept/") else self.o(tail)
+                self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "billing_only"))
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, PC.XENDIT_MISMATCH)

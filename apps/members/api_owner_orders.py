@@ -11,6 +11,8 @@ code or a JSON shape never differs from the dash route.
     pack/orders/{order}/                                                    -> detail
     pack/orders/{order}/proofs/{proof}/                                     -> the file
     pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address|contact/  the dash's JSON fields
+    pack/payment-problems/                             {}                   -> {count, cards}
+    pack/payment-problems/{order}/recheck|accept|contact|close/   the dash's JSON fields (apps/pack/resolution.py)
     pack/registrations/                                {filter?}            -> {registrations}
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
     shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|deliver/
@@ -173,6 +175,53 @@ class PackContactIn(OwnerIn, pack.ContactIn):
 def pack_order_contact(request, order_id: str, body: PackContactIn):
     g = Gate(body, _pack_on)
     return pack.update_order_contact(g.account, g.site, order_id, body, g.label, ip=g.ip)
+
+
+# Payment problems (ClickUp z8uq9mbbkk): the dash's pack/payment-problems routes, same bodies and answers.
+
+class ProblemIn(OwnerIn, pack.ProblemIn):
+    state_version: int | None = None
+
+
+class ProblemContactIn(OwnerIn, pack.ProblemContactIn):
+    state_version: int | None = None
+
+
+class ProblemCloseIn(OwnerIn, pack.ProblemCloseIn):
+    state_version: int | None = None
+
+
+@router.post("/pack/payment-problems/")
+def pack_payment_problems(request, body: OwnerIn):
+    return pack.resolution.list_problems(Gate(body, _pack_on).site)
+
+
+@router.post("/pack/payment-problems/{order_id}/recheck/")
+def pack_problem_recheck(request, order_id: str, body: ProblemIn):
+    g = Gate(body, _pack_on)
+    need(state_version=body.state_version)
+    return pack.problem_recheck(g.account, g.site, order_id, body, g.label)
+
+
+@router.post("/pack/payment-problems/{order_id}/accept/")
+def pack_problem_accept(request, order_id: str, body: ProblemIn):
+    g = Gate(body, _pack_on)
+    need(state_version=body.state_version)
+    return pack.problem_accept(g.account, g.site, order_id, body, g.label)
+
+
+@router.post("/pack/payment-problems/{order_id}/contact/")
+def pack_problem_contact(request, order_id: str, body: ProblemContactIn):
+    g = Gate(body, _pack_on)
+    need(state_version=body.state_version)
+    return pack.problem_contact(g.account, g.site, order_id, body, g.label)
+
+
+@router.post("/pack/payment-problems/{order_id}/close/")
+def pack_problem_close(request, order_id: str, body: ProblemCloseIn):
+    g = Gate(body, _pack_on)
+    need(state_version=body.state_version)
+    return pack.problem_close(g.account, g.site, order_id, body, g.label)
 
 
 class PackAddressIn(OwnerIn, pack.AddressIn):
