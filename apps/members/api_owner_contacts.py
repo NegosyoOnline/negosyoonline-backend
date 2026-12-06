@@ -15,9 +15,12 @@ differs from the dash route.
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
-        | distributors/{invite_id}/edit/ {first_name, last_name, mobile}  (an unclaimed row's name and mobile; the updated row;
-          404 / 409 already_claimed / 400 invalid_request as the dash PATCH route; LEGACY-DIST-EDIT)
+        | distributors/{invite_id}/edit/ {first_name, last_name, mobile, username, rank, sponsor_username, diamond_username}
+          (omitted keys keep their value; the updated row; 404 / 400 invalid_request as the dash PATCH route; a username
+          change cascades; a claimed row refuses a different mobile; LEGACY-DIST-EDIT, LEGACY-DIST-TABLE-REWORK)
         | distributors/{invite_id}/rank/ {rank}  (the updated row; "" clears; 404 / 400 invalid_request as the dash route)
+        (every row these routes answer also carries the full `mobile`: the claimed Member's number, else the invite's;
+        the dash/HQ rows stay mobile_masked only; never in a log or the audit)
         (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash, and only the one
         store of apps/members/legacy_access.py: any other store answers 404)
 
@@ -222,13 +225,13 @@ class LegacyImportBody(OwnerIn):
 
 @router.post("/members/distributors/")
 def legacy_list(request, body: LegacyListBody):
-    return legacy.list_response(_legacy_gate(body).site, body.state, body.q, body.page)
+    return legacy.list_response(_legacy_gate(body).site, body.state, body.q, body.page, full_mobile=True)
 
 
 @router.post("/members/distributors/add/")
 def legacy_add(request, body: LegacyAddBody):
     g = _legacy_gate(body)
-    return legacy.add_response(g.site, body.model_dump(exclude=_OWNER_KEYS), via=owner_link.AUDIT_LABEL)
+    return legacy.add_response(g.site, body.model_dump(exclude=_OWNER_KEYS), via=owner_link.AUDIT_LABEL, full_mobile=True)
 
 
 @router.post("/members/distributors/import/")
@@ -245,7 +248,7 @@ class LegacyRankBody(OwnerIn):
 @router.post("/members/distributors/{invite_id}/rank/")
 def legacy_rank(request, invite_id: str, body: LegacyRankBody):
     g = _legacy_gate(body)
-    return legacy.rank_response(g.site, invite_id, body.rank)
+    return legacy.rank_response(g.site, invite_id, body.rank, full_mobile=True)
 
 
 class LegacyEditBody(OwnerIn, legacy.EditIn):
@@ -255,7 +258,8 @@ class LegacyEditBody(OwnerIn, legacy.EditIn):
 @router.post("/members/distributors/{invite_id}/edit/")
 def legacy_edit(request, invite_id: str, body: LegacyEditBody):
     g = _legacy_gate(body)
-    return legacy.edit_response(g.site, invite_id, body.model_dump(exclude=_OWNER_KEYS), via=owner_link.AUDIT_LABEL)
+    return legacy.edit_response(g.site, invite_id, body.model_dump(exclude=_OWNER_KEYS, exclude_unset=True),
+                                via=owner_link.AUDIT_LABEL, full_mobile=True)
 
 
 class MemberUsernameBody(OwnerIn):

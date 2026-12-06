@@ -427,24 +427,33 @@ class LegacyTabTests(OwnerContactsCase):
     def dash_url(self, tail=""):
         return f"/v1/sites/{self.site_id}/members/distributors/{tail}"
 
+    def bare(self, body):
+        """The owner answer without the full `mobile` of each row (the dash rows never carry it)."""
+        rows = body["distributors"] if "distributors" in body else [body]
+        for r in rows:
+            r.pop("mobile", None)
+        return body
+
     def strip(self, row):
         return {k: v for k, v in row.items() if k != "invite_id"}
 
     def test_list_add_and_import_are_the_dash_answers(self):
-        self.assertEqual(self.o("members/distributors/").json(), self.get(self.dash_url()).json())
+        self.assertEqual(self.bare(self.o("members/distributors/").json()), self.get(self.dash_url()).json())
         mine = self.o("members/distributors/add/", username="Anna01", mobile="0917 000 0411", first_name="Anna",
                       last_name="Cruz", type="Member", rank="Gold ED", sponsor_username="boss")
         dash = self.post(self.dash_url(), {"username": "Anna02", "mobile": "0917 000 0412", "first_name": "Anna",
                                            "last_name": "Cruz", "type": "Member", "rank": "Gold ED", "sponsor_username": "boss"})
         self.assertEqual((mine.status_code, dash.status_code), (201, 201))
-        self.assertEqual(sorted(mine.json()), sorted(dash.json()))
+        self.assertEqual(sorted(self.bare(mine.json())), sorted(dash.json()))
+        self.assertEqual(mine.json()["mobile_masked"], "+63917***0411")
         self.assertEqual(mine["Cache-Control"], "no-store")
         again, dash_again = (self.o("members/distributors/add/", username="anna01", mobile="09179990000"),
                              self.post(self.dash_url(), {"username": "anna01", "mobile": "09179990000"}))
         self.assertEqual((again.status_code, again.json()), (dash_again.status_code, dash_again.json()))
         listed = self.o("members/distributors/", state="unclaimed", q="anna", page=1)
-        self.assertEqual(listed.json(), self.get(self.dash_url("?state=unclaimed&q=anna&page=1")).json())
+        self.assertEqual(self.bare(listed.json()), self.get(self.dash_url("?state=unclaimed&q=anna&page=1")).json())
         self.assertEqual(self.o("members/distributors/", state="nonsense").json(), self.o("members/distributors/").json())
+        self.assertNotIn("mobile", self.get(self.dash_url()).json()["distributors"][0])
         imported = self.o("members/distributors/import/", text=LEGACY_CSV)
         self.assertEqual((imported.status_code, imported.json()["counts"]["new"]), (200, 2))
         again = self.o("members/distributors/import/", text=LEGACY_CSV).json()
@@ -460,7 +469,7 @@ class LegacyTabTests(OwnerContactsCase):
         row = done.json()
         self.assertEqual((row["name"], row["mobile_masked"], row["rank"], row["username"]),
                          ("Edwin Cruz", "+63917***0612", "director", "ed1"))
-        self.assertNotIn("+639170000612", done.content.decode())
+        self.assertEqual(row["mobile"], "+639170000612")  # the owner routes carry the full number
         entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
         self.assertEqual(entry.detail, {"invite": invite.public_id, "fields": ["full_name", "mobile"], "via": "(Santé Dashboard)"})
         self.assertEqual(self.o(tail, first_name="Edwin", last_name="Cruz", mobile="09170000612").status_code, 200)
@@ -471,9 +480,31 @@ class LegacyTabTests(OwnerContactsCase):
         invite.refresh_from_db()
         invite.claimed_at = timezone.now()
         invite.save()
-        self.assertEqual(self.o(tail, first_name="Zed", mobile="09170000699").status_code, 409)
+        refused = self.o(tail, first_name="Zed", mobile="09170000699")
+        self.assertEqual((refused.status_code, refused.json()["error"]["fields"]["mobile"]),
+                         (400, ["This member changes their mobile number in their own Account."]))
         invite.refresh_from_db()
         self.assertEqual(invite.full_name, "Edwin Cruz")
+        entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
+        self.assertNotIn("0612", str(entry.detail))  # the full mobile never reaches the audit
+
+    def test_owner_rows_carry_the_full_mobile_and_a_claimed_row_the_members_own(self):  # LEGACY-DIST-TABLE-REWORK
+        member = new_member(self.site, name="Mia M", email="mia@buyer.test")
+        member.mobile = "+639170000777"
+        member.save(update_fields=["mobile"])
+        DistributorInvite.objects.create(site=self.site, username="mia", mobile="+639170000700", full_name="Mia M",
+                                         claimed_at=timezone.now(), claimed_member=member)
+        un = DistributorInvite.objects.create(site=self.site, username="un1", mobile="+639170000701", full_name="Un One")
+        rows = {r["username"]: r for r in self.o("members/distributors/").json()["distributors"]}
+        self.assertEqual((rows["mia"]["mobile"], rows["un1"]["mobile"]), ("+639170000777", "+639170000701"))
+        self.assertEqual(rows["un1"]["mobile_masked"], "+63917***0701")
+        for row in self.get(self.dash_url()).json()["distributors"]:
+            self.assertNotIn("mobile", row)
+        for answer in (self.o(f"members/distributors/{un.public_id}/rank/", rank="director"),
+                       self.o("members/distributors/add/", username="new1", mobile="09170000702")):
+            self.assertIn("mobile", answer.json())
+            self.assertEqual(answer["Cache-Control"], "no-store")
+        self.assertNotIn("mobile", self.patch(self.dash_url(f"{un.public_id}/"), {"first_name": "Z"}).json())
 
     def test_import_needs_text_and_switch_and_billing_rules_apply(self):
         missing = self.o("members/distributors/import/")
