@@ -43,11 +43,11 @@ The task and the webhook do nothing, and the webhook answers 404, while `XENDIT_
 
 **The fake is local only.** `XENDIT_FAKE` has no effect unless `DJANGO_DEBUG` is true and `APP_ENVIRONMENT` is empty (`config/settings.py:249-251`); `check --deploy` raises `payments.E002` if it is set anywhere else (`apps/payments/checks.py:21-33`). `payments.E001` stops a deploy that has `XENDIT_ENABLED` on with no usable encryption key (`apps/payments/checks.py:10-18`).
 
-**Where nothing enforces separation.** See section 9, gaps 1, 2 and 3. In short: the mode is checked at save only, never when the key is used, and the webhook and the invoice reader do not look at mode.
+**Where nothing enforces separation.** See section 9, gaps 1, 2 and 3. In short: the mode is checked at save only, never when the key is used. The webhook no longer trusts a posted PAID or SETTLED body (section 3, step 7a and gap 2).
 
 ## 3. Webhook validation
 
-All in `apps/payments/webhooks.py:65-113`, in this order:
+All in `apps/payments/webhooks.py`, in this order:
 
 1. 404 while `XENDIT_ENABLED` is off (`:67-68`).
 2. The path carries the site's random `webhook_key` (`apps/payments/models.py:98-99,113`). 404 for an unknown key, a site with no stored token, a deleted site, or a site that is not Santé (`:69-74`).
@@ -56,6 +56,10 @@ All in `apps/payments/webhooks.py:65-113`, in this order:
 5. **Site matching.** The order is found by (this site, `xendit_external_id`) only, so an event verified for one site cannot touch another site's order (`apps/pack/xendit.py:186-192`). A reference that is not found is recorded as `no_match`.
 6. **Reference prefix.** An `external_id` that does not start with `np-` is not a pack reference and is recorded as `no_match` (`apps/pack/xendit.py:298-302`, `apps/pack/constants.py:104`, `apps/payments/webhooks.py:38-41`).
 7. **Duplicates.** The event id is the `webhook-id` header, else `invoice_id:status`. A repeat answers 200 and changes nothing (`:100-102,108-109`, constraint `apps/payments/models.py:145-147`).
+7a. **PAID and SETTLED are re-read at Xendit (task z8uq9mqbcu, Coach Ed 2026-12-06).** The posted body is only a hint. After the duplicate check and before any transaction or lock, the server reads `GET /v2/invoices/{posted invoice id}` with the site's own key (`xendit_client.get_invoice`) and applies only Xendit's answer (amount, currency, status, `paid_at`, method and channel all come from the fetched invoice, never from the body). The fetched `external_id` and invoice id must equal the posted ones and the fetched status must be PAID or SETTLED.
+   - Xendit cannot be reached (timeout, 5xx, 429, any unexpected error in the read): 500, nothing written, no event row; Xendit redelivers and the redelivery is handled as new.
+   - Anything else that is not a confirmation (no usable key, no invoice id in the body, a 401, Xendit does not know the invoice such as a test-mode invoice id under a live key, a different `external_id`, fetched status PENDING/EXPIRED): nothing is applied, an event row is recorded with outcome `unverified` (its id is the event id plus `:unverified`, so it never blocks the real event or the reconcile run), the answer is 200, and one warning `xendit webhook unverified site=<id>` is logged (site id only). The same delivery again is a duplicate (200); a later delivery that Xendit does confirm is applied.
+   - `EXPIRED` and every other status are unchanged: applied or recorded from the body with no Xendit call.
 8. Any other failure answers 500 and logs `xendit webhook failed site=<id>`, so Xendit redelivers (`:110-112`).
 9. **Amount.** The paid amount and currency must equal the order's frozen price and `PHP`, else the order goes to `xendit_mismatch` (`apps/pack/xendit.py:235-245`).
 
@@ -142,7 +146,7 @@ This runbook did not run any of these steps.
 ## 9. Gaps found (findings only, not fixed here)
 
 1. **Mode is checked at save only.** `key_mode` is stored and shown (`apps/payments/services.py:365,433`) but never read when the key is used (`apps/payments/services.py:392-400`, `apps/pack/xendit.py:94`, `apps/payments/reconcile.py:34`). A live key saved on staging through `XENDIT_LIVE_KEY_SITES` keeps working after that site is removed from the list, and any key saved before an environment name changed keeps working. Only a new save is judged.
-2. **No check that the webhook or invoice is the same mode as the key.** `parse_invoice` reads no live/test marker (`apps/payments/xendit_client.py:157-164`). A Xendit test dashboard pointed at a live site's webhook, with the right token, would be handled as a real payment. The only separation is that the owner enters a different token and URL for each.
+2. **Webhook and invoice mode (closed by task z8uq9mqbcu).** A PAID or SETTLED webhook is now re-read at Xendit with the site's own key, and only Xendit's answer is applied. A test-mode invoice id posted to a live site is not found under the live key, so it is recorded `unverified` and applied to nothing. What remains: `parse_invoice` still reads no live/test marker, and EXPIRED is still taken from the body (it can only expire an awaiting order of that site, never pay one).
 3. **The only gate for live keys is the name `APP_ENVIRONMENT=production`.** A production host started with an EMPTY name, with `DEBUG` off, refuses both test and live keys. A production host started with a WRONG non-empty name (for example `prod`) accepts test keys only and refuses live keys, unless the site is in `XENDIT_LIVE_KEY_SITES` (`apps/payments/services.py:315-325`). The opposite error, a test host named `production`, would accept live keys and refuse test keys. Nothing cross-checks the name against the host or the database.
 4. **No operator-side per-site kill switch, and no production per-site allowlist.** `XENDIT_LIVE_KEY_SITES` is staging only. In production the only operator control is the platform-wide `XENDIT_ENABLED`, which also turns off the webhook and reconcile, so payments on open invoices are not applied while it is off (section 4).
 5. **No alert on a held payment.** `xendit_mismatch`, `contact_conflict`, `superseded` and `second_invoice` produce one warning log line (`apps/pack/xendit.py:59-62`) and nothing else. `/readyz/` `xendit_queue` covers only a stuck `awaiting_xendit` (`apps/health/views.py:129-145`). An invalid-token refusal, a failed key and a failed event are logs, and a failed key sends only the owner an email.
