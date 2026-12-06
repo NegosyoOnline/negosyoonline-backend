@@ -215,8 +215,8 @@ def _save(kind, row, body, user):
         if row.status == m.PIC_ARCHIVED and (attrs or fks or many or new_name is not None):
             raise ApiError("invalid_transition", "An archived row must be restored to draft first.", status=409)
         changed = False
-        if new_name is not None and _rename_product(row, new_name, user):
-            changed = True
+        if new_name is not None:
+            _rename_product(row, new_name, user)  # live at once, so a rename alone is not an edit
         for name, value in {**attrs, **fks}.items():
             if getattr(row, name) != value:
                 setattr(row, name, value)

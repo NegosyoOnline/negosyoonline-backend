@@ -1051,14 +1051,25 @@ class VariantNameTests(PimBase):
         product.refresh_from_db()
         self.assertEqual((product.revision, got["status"]), (revision, "published"))
 
-    def test_published_snapshot_is_refreshed_and_the_page_stays_live(self):
+    def test_name_only_save_keeps_a_published_variant_published(self):
+        from apps.catalog.models import CatalogProduct
         _, _, var = self.tree(published=True)
         got = self.ok(self.api("PATCH", f"variants/{var['id']}/", {"name": "Fresh Name"}))
         row = m.ProductVariant.objects.get(pk=var["id"])
         self.assertEqual(row.published_data["product"]["name"], "Fresh Name")
-        self.assertEqual(row.status, "draft")  # the editorial rule: an edit goes back to draft ...
-        self.assertIsNotNone(row.published_at)  # ... but the live page stays live
+        self.assertEqual(CatalogProduct.objects.get(public_id=var["product"]["id"]).name, "Fresh Name")
+        self.assertEqual((row.status, got["status"]), ("published", "published"))
+        self.assertIsNotNone(row.published_at)
         self.assertEqual(got["product"]["name"], "Fresh Name")
+
+    def test_name_plus_another_change_still_goes_to_draft(self):
+        _, _, var = self.tree(published=True)
+        got = self.ok(self.api("PATCH", f"variants/{var['id']}/",
+                               {"name": "Fresh Name", "overrides": {"tagline": "Own"}}))
+        row = m.ProductVariant.objects.get(pk=var["id"])
+        self.assertEqual((row.status, got["status"]), ("draft", "draft"))
+        self.assertIsNotNone(row.published_at)  # the live page stays live
+        self.assertEqual(row.published_data["product"]["name"], "Fresh Name")
 
     def test_list_label_and_search_show_the_new_name(self):
         _, _, var = self.tree()
