@@ -114,19 +114,19 @@ def match_existing(site, mobile, email):
     by_email = Member.objects.filter(site=site, email=email).first()
     by_mobile = None if by_mobile is not None and abandoned(by_mobile) else by_mobile
     by_email = None if by_email is not None and abandoned(by_email) else by_email
-    if (by_mobile is not None or by_email is not None) and not (
-        by_mobile is not None and by_email is not None and by_mobile.pk == by_email.pk
-        and not benefits_active(by_mobile) and live_order(by_mobile) is None
-    ):
-        raise members.contact_in_use("mobile" if by_mobile is not None else "email")
-    if by_mobile is not None and types.is_affiliate(by_mobile):
-        # AFF-UPGRADE-SAME-ACCOUNT: the "returning member" of typed contacts is never an affiliate. An affiliate becomes a
+    if any(m is not None and types.is_affiliate(m) for m in (by_mobile, by_email)):  # by mobile OR email, live order or not
+        # AFF-UPGRADE-SAME-ACCOUNT: typed contacts that match an affiliate are never a buyer. An affiliate becomes a
         # member only from their signed-in session (bound_member), on the same account, so typed contacts cannot pay
         # for a pack that would leave them an affiliate.
         raise ApiError(
             "affiliate_sign_in", C.MSG_AFFILIATE_SIGN_IN, status=409,
             fields={"mobile": [C.MSG_AFFILIATE_SIGN_IN], "email": [C.MSG_AFFILIATE_SIGN_IN]},
         )
+    if (by_mobile is not None or by_email is not None) and not (
+        by_mobile is not None and by_email is not None and by_mobile.pk == by_email.pk
+        and not benefits_active(by_mobile) and live_order(by_mobile) is None
+    ):
+        raise members.contact_in_use("mobile" if by_mobile is not None else "email")
     members.require_free_elsewhere(site, "mobile", mobile)
     members.require_free_elsewhere(site, "email", email)
     return by_mobile

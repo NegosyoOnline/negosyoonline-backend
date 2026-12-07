@@ -287,3 +287,32 @@ class UnaffectedTests(AffiliateCase):
         self.assertFalse(upgrade.on_payment_confirmed(order))
         member.refresh_from_db()
         self.assertEqual(member.membership_type, "distributor")
+
+
+class AffiliateMatchBeforeInUseTests(AffiliateCase):
+    def test_an_affiliate_with_a_live_order_still_gets_the_sign_in_message(self):
+        member, raw = self.affiliate()
+        self.place_bank(self.start_bound(raw), raw)  # a live, unpaid pack order
+        response = self.contact(full_name=NAME, mobile=PH_MOBILE, email=PH_EMAIL)
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(response.json()["error"]["code"], "affiliate_sign_in")
+
+    def test_an_email_only_or_mobile_only_match_of_an_affiliate_gets_it_too(self):
+        self.affiliate()
+        for fields in ({"mobile": "09998887777", "email": PH_EMAIL}, {"mobile": PH_MOBILE, "email": "new@buyer.test"}):
+            with self.subTest(fields=fields):
+                response = self.contact(full_name=NAME, **fields)
+                self.assertEqual(response.status_code, 409, response.content)
+                self.assertEqual(response.json()["error"]["code"], "affiliate_sign_in")
+
+    def test_check_marks_both_fields_for_an_affiliate_with_a_live_order(self):
+        member, raw = self.affiliate()
+        self.place_bank(self.start_bound(raw), raw)
+        errors = checkout.check_contact(self.site, PH_MOBILE, PH_EMAIL)
+        self.assertEqual(set(errors), {"mobile", "email"})
+        self.assertEqual(errors["mobile"], [C.MSG_AFFILIATE_SIGN_IN])
+
+    def test_a_non_affiliate_with_a_live_order_keeps_contact_in_use(self):
+        self.placed()
+        response = self.contact()
+        self.assertEqual(response.json()["error"]["code"], "contact_in_use")
