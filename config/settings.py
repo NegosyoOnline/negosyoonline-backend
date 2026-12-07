@@ -368,6 +368,11 @@ PACK_ORDERING_VIDEO_URL = os.environ.get("PACK_ORDERING_VIDEO_URL", "").strip()
 # (the buyer pays the computed J&T fee).
 SHOP_ENABLED = os.environ.get("SHOP_ENABLED", "").strip() == "1"
 SHOP_SHIPPING_POLICY = os.environ.get("SHOP_SHIPPING_POLICY", "").strip().lower() or "zero"
+# Affiliate Shop: percent off SRP for an affiliate's orders (integer 0 to 50, default 0 = plain SRP).
+try:
+    SHOP_AFFILIATE_DISCOUNT_PCT = max(0, min(50, int(os.environ.get("SHOP_AFFILIATE_DISCOUNT_PCT", "0") or 0)))
+except ValueError:
+    SHOP_AFFILIATE_DISCOUNT_PCT = 0
 # Meta Pixel and Conversions API (apps/meta_ads): the Subscriber's per-site settings routes, the
 # storefront events route and the sender. "1" turns it on. Off, every one of them answers the 404
 # of an unknown site, no meta table is read or written and nothing is sent to Meta. Needs

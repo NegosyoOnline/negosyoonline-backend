@@ -86,7 +86,8 @@ def shop_call(case, method, path, client=None):
     if path.endswith("/cancel/"):
         body["note"] = "Out of stock"
     if path.endswith("/ship/"):
-        body["courier"] = "J&T"
+        body["courier"] = "jnt"
+        body["tracking_no"] = "T1"
     return case.send("post", path, body, client=client)
 
 

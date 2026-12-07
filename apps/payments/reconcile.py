@@ -18,16 +18,19 @@ logger = logging.getLogger(__name__)
 FINAL = ("PAID", "SETTLED", "EXPIRED")
 
 
-def _pack():
+def _apps():
+    """The apps with orders that wait for a Xendit payment, told apart by the reference prefix."""
     from apps.pack import xendit as pack_xendit
-    return pack_xendit
+    from apps.shop import xendit as shop_xendit
+    return (pack_xendit, shop_xendit)
 
 
 def run(now=None):
     if not settings.XENDIT_ENABLED:
         return 0
-    pack, now, applied = _pack(), now or timezone.now(), 0
-    for site_pk, invoice_id, external_id, invoiceless_due in list(pack.pending(now)):
+    now, applied = now or timezone.now(), 0
+    waiting = [row for app in _apps() for row in list(app.pending(now))]
+    for site_pk, invoice_id, external_id, invoiceless_due in waiting:
         site = Site.objects.filter(pk=site_pk, deleted_at__isnull=True).first()
         if site is None:
             continue
@@ -42,7 +45,7 @@ def run(now=None):
                 try:
                     payments.mark_key_failed(site)
                     if invoiceless_due and not invoice_id:
-                        pack.handle_invoiceless(site, external_id, None)  # bounded: expires after 2 hours
+                        _invoiceless(site, external_id, None)  # bounded: expires after 2 hours
                 except Exception:  # noqa: BLE001
                     logger.exception("xendit reconcile key-failed handling failed site=%s", site_pk)
             continue  # an unavailable read does not expire the order; the window sweep ends it in time
@@ -51,7 +54,7 @@ def run(now=None):
             continue
         if invoiceless_due and not invoice_id:
             try:
-                pack.handle_invoiceless(site, external_id, doc)
+                _invoiceless(site, external_id, doc)
             except Exception:  # noqa: BLE001 - logged, retried next run
                 logger.exception("xendit invoice-less expiry failed site=%s", site_pk)
                 continue
@@ -62,16 +65,24 @@ def run(now=None):
     return applied
 
 
+def _invoiceless(site, external_id, doc):
+    for app in _apps():
+        if app.handle_invoiceless(site, external_id, doc):
+            return
+
+
 def expire_overdue(now):
     """An order past its read window is never read again, so it is expired locally here, with no key
     needed. A late authenticated PAID still applies. One failure is logged and retried next run."""
-    pack = _pack()
-    for site_pk, external_id in list(pack.overdue(now)):
+    rows = [row for app in _apps() for row in list(app.overdue(now))]
+    for site_pk, external_id in rows:
         site = Site.objects.filter(pk=site_pk).first()
         if site is None:
             continue
         try:
-            pack.expire_overdue(site, external_id, now)
+            for app in _apps():
+                if app.expire_overdue(site, external_id, now):
+                    break
         except Exception:  # noqa: BLE001
             logger.exception("xendit reconcile window expiry failed site=%s", site_pk)
 

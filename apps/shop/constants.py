@@ -10,14 +10,31 @@ MAX_LINES = 20
 
 # payment_status
 PENDING_REVIEW, VERIFIED, CANCELLED = "pending_review", "verified", "cancelled"
+# Xendit hosted invoice (the affiliate's only payment; mirrors apps/pack/constants.py).
+AWAITING_XENDIT, XENDIT_EXPIRED, XENDIT_MISMATCH, XENDIT_CLOSED = (
+    "awaiting_xendit", "xendit_expired", "xendit_mismatch", "xendit_closed",
+)
 PAYMENT_STATUSES = [
     (PENDING_REVIEW, "Under review"), (VERIFIED, "Paid"), (CANCELLED, "Cancelled"),
+    (AWAITING_XENDIT, "Waiting for payment"), (XENDIT_EXPIRED, "Payment not completed"),
+    (XENDIT_MISMATCH, "Under review"), (XENDIT_CLOSED, "Closed"),
 ]
+DIRECT, XENDIT = "direct", "xendit"  # bank or e-wallet transfer with proof; a Xendit hosted invoice
+PAYMENT_METHODS = (DIRECT, XENDIT)
+EXTERNAL_PREFIX = "sp-"  # sp-{site row id}-{24 hex}: our own reference at Xendit (pack uses np-)
+INVOICE_SECONDS = 24 * 3600
+INVOICE_RETRY_LIMIT = ("shop-invoice-retry", 5, 3600)
+SETTINGS_WRITE_LIMIT = ("shop-settings-acct", 30, 600)
+RECIPIENT_LIMIT = ("shop-recipient-member", 60, 3600)
+RECIPIENTS_MAX = 50
+RETURN_PATH = "/dashboard/shop/return/"  # the page Xendit sends the affiliate back to; ?order=<id> is added
 
 # buyer_kind and ship_mode. A signed-in member without benefits buys as a guest at SRP
 # (buyer_kind "member" so the order shows in My Orders, ship_mode "guest").
-GUEST, MEMBER = "guest", "member"
-BUYER_KINDS = [(GUEST, "Guest"), (MEMBER, "Member")]
+GUEST, MEMBER, AFFILIATE = "guest", "member", "affiliate"
+BUYER_KINDS = [(GUEST, "Guest"), (MEMBER, "Member"), (AFFILIATE, "Affiliate")]
+# shop.0003_affiliate_orders; an affiliate's order has ship_mode "guest"
+AFFILIATE_BUYER_KIND = AFFILIATE
 HOME, DIFFERENT = "home", "different"
 SHIP_MODES = [(GUEST, "Guest"), (HOME, "Member's own address"), (DIFFERENT, "Another address")]
 
@@ -27,9 +44,16 @@ SHIPPING_POLICIES = [(CHARGE, "Charge"), (ZERO, "Zero")]
 EVENT_PLACED, EVENT_VERIFIED, EVENT_CANCELLED, EVENT_SHIPPED, EVENT_DELIVERED = (
     "placed", "verified", "cancelled", "shipped", "delivered",
 )
+EVENT_CORRECTED, EVENT_RETURNED = "corrected", "returned"
+EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_LATE = (
+    "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_late",
+)
 EVENT_KINDS = [
     (EVENT_PLACED, "Placed"), (EVENT_VERIFIED, "Payment confirmed"), (EVENT_CANCELLED, "Cancelled"),
     (EVENT_SHIPPED, "Shipped"), (EVENT_DELIVERED, "Delivered"),
+    (EVENT_CORRECTED, "Shipment corrected"), (EVENT_RETURNED, "Returned to sender"),
+    (EVENT_XENDIT_PAID, "Paid with Xendit"), (EVENT_XENDIT_EXPIRED, "Xendit payment expired"),
+    (EVENT_XENDIT_MISMATCH, "Xendit amount mismatch"), (EVENT_XENDIT_LATE, "Late Xendit payment"),
 ]
 ACTOR_TYPES = [("buyer", "Buyer"), ("subscriber", "Subscriber"), ("system", "System")]
 
@@ -69,6 +93,15 @@ MSG_COURIER = "Enter the courier."
 MSG_BAD_DATE = "Enter a valid date that is not in the future."
 MSG_SHIP_DATE_ORDER = "The delivery date cannot be before the shipping date."
 MSG_STORE_UNAVAILABLE = "We could not save your proof. Please try again shortly."
+MSG_PAYMENT_UNAVAILABLE_XENDIT = "Payment is not available right now. Try again in a moment."
+MSG_INVOICE_BUSY = "Your payment page is being prepared. Try again in a moment."
+MSG_NO_PROOF_FOR_AFFILIATE = "Affiliate orders are paid online. Do not attach a proof."
+MSG_NOT_SHIPPED = "This order has not shipped yet."
+MSG_DELIVERED_FINAL = "The order was delivered; the shipment can no longer change."
+MSG_RETURNED_FINAL = "The order is returned to sender; the shipment can no longer change."
+MSG_ALREADY_RETURNED = "This order is already marked returned to sender."
+MSG_BAD_COURIER = "Choose the courier."
+MSG_COURIER_OTHER = "Enter the courier's name."
 MSG_STORE_PAYS_SHIPPING = "This store pays your shipping."
 
 # Product reviews

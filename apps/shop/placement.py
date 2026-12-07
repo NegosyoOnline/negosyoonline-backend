@@ -25,7 +25,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.payments import services as payments
-from apps.shop import constants as C, notices, proofs, quote, shipping
+from apps.shop import constants as C, notices, proofs, quote, shipping, xendit
 from apps.shop.models import ShopOrder, ShopOrderLine
 from apps.sites.models import Site
 
@@ -155,7 +155,7 @@ def _priced(site, wanted, buyer, mode, address):
     rows = {p.public_id: p for p in CatalogProduct.objects.filter(public_id__in=[s.product_id for s in snaps])}
     lines = [quote.line_of_snapshot(snap, rows[snap.product_id]) for snap in snaps]
     try:
-        return quote.assemble(lines, buyer, mode, address)
+        return quote.assemble(lines, buyer, mode, address, site)
     except shipping.ShippingUnavailable as exc:
         raise ApiError("shipping_unavailable", str(exc), status=422) from None
 
@@ -176,25 +176,33 @@ def place(site, *, lines, member_token="", ship_mode="", address=None, receiver=
     mode = quote.resolve_mode(buyer, ship_mode, strict=True)
     name, mobile, email = clean_receiver(buyer, receiver or {})
     delivery = clean_address(buyer, mode, address)
-    proof = proofs.clean(site, data or {}, upload)  # before any file is stored
-    file_key = _store(site, proof)
+    if buyer.affiliate:
+        # An affiliate pays by Xendit only (Coach Ed, 2026-12-07): no proof, no transfer account.
+        if upload is not None or (data or {}).get("account_id"):
+            raise ApiError("proof_not_accepted", C.MSG_NO_PROOF_FOR_AFFILIATE, status=422)
+        proof, file_key = None, None
+    else:
+        proof = proofs.clean(site, data or {}, upload)  # before any file is stored
+        file_key = _store(site, proof)
     try:
         with transaction.atomic():
             locked = Site.objects.select_for_update().get(pk=site.pk)
             again = _replay(locked, key)
             if again is not None:
-                transaction.on_commit(lambda: private_files.discard(file_key))
+                transaction.on_commit(lambda: file_key and private_files.discard(file_key))
                 return Placed(again, "", True)
             if locked.deleted_at or locked.operator_hold or not billing.position(locked).storefront_served:
                 # The storefront's own refusal, asked again under the lock: a request that passed it
                 # and then lost service (sweep, cancellation, due date, operator hold) creates nothing.
                 # The stored proof file is discarded by the handler below.
                 raise ApiError("not_found", "Not found.", status=404)
-            if not payments.any_method(locked) or not payments.active_accounts(locked).filter(
+            if proof is not None and (not payments.any_method(locked) or not payments.active_accounts(locked).filter(
                 pk=proof.account.pk
-            ).exists():
+            ).exists()):
                 raise ApiError("method_unavailable", C.MSG_PAYMENT_UNAVAILABLE, status=409)
             buyer = quote.resolve_buyer(locked, member_token)  # read again under the lock
+            if buyer.affiliate != (proof is None):  # the member changed kind between the two reads
+                raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
             quote.refuse_member(buyer)
             mode = quote.resolve_mode(buyer, ship_mode, strict=True)
             priced = _priced(locked, wanted, buyer, mode, delivery)
@@ -204,10 +212,15 @@ def place(site, *, lines, member_token="", ship_mode="", address=None, receiver=
             ship = priced.shipping
             order = ShopOrder.objects.create(
                 site=locked, order_number=_next_number(locked),
-                buyer_kind=C.MEMBER if buyer.member is not None else C.GUEST, member=buyer.member,
+                buyer_kind=(
+                    C.AFFILIATE_BUYER_KIND if buyer.affiliate else C.MEMBER if buyer.member is not None else C.GUEST
+                ), member=buyer.member,
                 ship_mode=mode, credited_member=buyer.member if mode == C.DIFFERENT else None,
                 receiver_name=name, receiver_mobile=mobile, contact_email=email,
-                delivery_address=delivery, payment_status=C.PENDING_REVIEW,
+                delivery_address=delivery,
+                payment_status=C.AWAITING_XENDIT if proof is None else C.PENDING_REVIEW,
+                payment_method=C.XENDIT if proof is None else C.DIRECT,
+                xendit_external_id=xendit.new_external_id(locked) if proof is None else None,
                 subtotal_centavos=priced.subtotal_centavos,
                 shipping_charged_centavos=ship.charged_centavos,
                 shipping_computed_centavos=ship.computed_centavos, shipping_policy=ship.policy,
@@ -228,13 +241,21 @@ def place(site, *, lines, member_token="", ship_mode="", address=None, receiver=
                 C.EVENT_PLACED, actor_type="buyer",
                 actor_ref=buyer.member.pk if buyer.member is not None else None,
             )
-            proofs.write(order, proof, file_key, ip=ip)
-            notices.after_commit(notices.order_placed, order.pk)
-            notices.after_commit(notices.new_order, order.pk)
-            notices.after_commit(notices.review_needed, order.pk)
+            if proof is not None:
+                proofs.write(order, proof, file_key, ip=ip)
+                notices.after_commit(notices.order_placed, order.pk)
+                notices.after_commit(notices.new_order, order.pk)
+                notices.after_commit(notices.review_needed, order.pk)
+            # A Xendit order's emails go out when it is paid (apps/shop/xendit.py: confirm_paid).
     except BaseException:
-        private_files.discard(file_key)
+        if file_key:
+            private_files.discard(file_key)
         raise
+    if proof is None:  # the hosted invoice, after the commit; a failure leaves the order awaiting (Try again)
+        try:
+            order = xendit.ensure_invoice(order.pk)
+        except ApiError:
+            order.refresh_from_db()
     if mode != C.HOME:  # the member's own saved address teaches nothing new
         from apps.pack import address_zip
 

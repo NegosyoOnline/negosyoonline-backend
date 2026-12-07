@@ -988,3 +988,81 @@ def set_images_as_operator(images, *, operator, replace=False):
             media.discard(key)
         raise
     return result
+
+
+# Packed sizes and shipping quantity by operator command (catalog_shipping_sizes_sante)
+
+def size_outcome(product, target, overwrite):
+    """"set", "same" (already the target), "conflict" (other sizes or quantity set, not to be
+    overwritten), "no weight" (the product has no weight, which shipping inputs need) or
+    "missing" (no such product). `target` is ((L, W, H), shipping_qty)."""
+    if product is None:
+        return "missing"
+    sizes, qty = target
+    current = (tuple(getattr(product, name) for name in DIM_FIELDS), product.shipping_qty)
+    if current == (sizes, qty):
+        return "same"
+    if (any(value is not None for value in current[0]) or product.shipping_qty is not None) and not overwrite:
+        return "conflict"
+    if product.weight_kg <= 0:
+        return "no weight"
+    return "set"
+
+
+def size_plan(targets, *, products=None, overwrite=False):
+    """[(code, outcome, before, after)] for `targets` ({code: ((L, W, H), qty)}), writing
+    nothing. before/after are (L, W, H, volume_slot, shipping_qty); after is None unless the
+    outcome is "set". The slot is derived by slot_from_sizes, never taken from the data."""
+    if products is None:
+        products = {
+            p.code: p for p in CatalogProduct.objects.filter(
+                catalog__template_key="sante", code__in=list(targets)
+            )
+        }
+    plan = []
+    for code in sorted(targets):
+        product = products.get(code)
+        outcome = size_outcome(product, targets[code], overwrite)
+        before = after = None
+        if product is not None:
+            before = (*(getattr(product, name) for name in DIM_FIELDS), product.volume_slot, product.shipping_qty)
+        if outcome == "set":
+            sizes, qty = targets[code]
+            slot = slot_from_sizes(*sizes)
+            if slot > SLOT_MAX:
+                outcome = "too big"
+            else:
+                after = (*sizes, slot, qty)
+        plan.append((code, outcome, before, after))
+    return plan
+
+
+def set_sizes_as_operator(targets, *, operator, source_sha256, overwrite=False):
+    """Write the packed sizes and shipping quantity of the Santé products of `targets`
+    ({code: ((L, W, H), qty)}). One transaction: all or none. volume_slot is derived, weight is
+    never written. Each product set gets a revision (source "seed", `operator`, and the hash of
+    the data). Returns size_plan taken under the lock."""
+    with transaction.atomic():
+        catalog = Catalog.objects.select_for_update().filter(template_key="sante").first()
+        products = {}
+        if catalog is not None:
+            products = {
+                p.code: p for p in CatalogProduct.objects.select_for_update(of=("self",)).filter(
+                    catalog=catalog, code__in=list(targets)
+                )
+            }
+        plan = size_plan(targets, products=products, overwrite=overwrite)
+        for code, outcome, _before, after in plan:
+            if outcome != "set":
+                continue
+            product = products[code]
+            product.length_cm, product.width_cm, product.height_cm, product.volume_slot, product.shipping_qty = after
+            product.revision += 1
+            product.save(update_fields=[*DIM_FIELDS, *SHIPPING_FIELDS, "revision", "updated_at"])
+            _append_revision(
+                product, source=CatalogProductRevision.SEED,
+                changed_by_operator_user_id=operator.pk,
+                changed_by_operator_username=operator.get_username(),
+                seed_file_sha256=source_sha256,
+            )
+    return plan

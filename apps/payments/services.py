@@ -379,6 +379,7 @@ def clear_xendit(account, site):
     PAID still applies)."""
     require_offered(site)
     from apps.pack import xendit as pack_xendit
+    from apps.shop import xendit as shop_xendit
     with transaction.atomic():
         site = _locked_site(account, site)
         SiteXenditCredential.objects.select_for_update().filter(site=site).update(
@@ -386,7 +387,7 @@ def clear_xendit(account, site):
         )
         SitePaymentSettings.objects.filter(site=site).update(xendit_enabled=False)
         record_event(account, "xendit_key_removed", site=site.public_id)
-    return pack_xendit.awaiting_count(site)
+    return pack_xendit.awaiting_count(site) + shop_xendit.awaiting_count(site)
 
 
 def api_key_for(site):

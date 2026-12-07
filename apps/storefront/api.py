@@ -35,6 +35,7 @@ from apps.members.api import router as members_router
 from apps.members.api_account import router as member_account_router
 from apps.members.api_content import router as member_content_router
 from apps.members.api_member_sales import router as member_sales_router
+from apps.shop.api_affiliate import router as shop_affiliate_router
 from apps.members.api_owner_store import router as member_owner_router
 from apps.members.api_owner_orders import router as member_owner_orders_router
 from apps.members.api_owner_prospects import router as member_owner_prospects_router
@@ -66,6 +67,7 @@ api.add_router("/member/", members_router)
 api.add_router("/member/", member_account_router)  # Account settings (apps/members/api_account.py)
 api.add_router("/member/", member_content_router)  # notices and the bell (apps/members/api_content.py)
 api.add_router("/member/", member_sales_router)  # a member's own closed sales, read-only (apps/members/api_member_sales.py)
+api.add_router("/member/", shop_affiliate_router)  # the Affiliate Shop (apps/shop/api_affiliate.py)
 api.add_router("/member/owner/", member_owner_router)  # the store owner's Santé Dashboard (apps/members/api_owner_store.py)
 api.add_router("/member/owner/", member_owner_orders_router)  # the owner's Orders there (apps/members/api_owner_orders.py)
 api.add_router("/member/owner/", member_owner_prospects_router)  # the owner's Store Prospect List there (apps/members/api_owner_prospects.py)
