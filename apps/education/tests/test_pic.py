@@ -192,7 +192,7 @@ class OptionalSectionTests(PicBase):
         self.assertNotIn("breadcrumbs", body)
         self.assertEqual(body["gallery"][0]["url"], "https://media.example.test/products/B-200.png")
         for forbidden in ("price", "stock", "cart", "srp"):
-            self.assertNotIn(forbidden, str(body).lower().replace("store_articles", ""))
+            self.assertNotIn(forbidden, str({k: v for k, v in body.items() if k != "order"}).lower().replace("store_articles", ""))
 
     def test_full_sections(self):
         cat = self.category()
@@ -396,25 +396,78 @@ class OrderLinkTests(PicBase):
         self.variant(self.family(self.category()), order_url=url)
         return self.detail().json()["order"]
 
-    def test_no_own_url_uses_the_global_link(self):
-        self.assertEqual(self.order(""), {"url": GLOBAL, "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
+    def test_no_own_url_builds_the_link_from_the_sku(self):
+        self.assertEqual(self.order(""), {"url": "https://partner.mysante.com/p/storefront-b-200?country=PH&cart=premium",
+                                          "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
+
+    def test_no_sku_falls_back_to_the_global_link(self):
+        for sku in ("", None, "  "):
+            self.assertEqual(order_link.order_out("", "MjE5Njc0", sku),
+                             {"url": "https://partner.mysante.com/?ref=MjE5Njc0&country=PH", "enabled": True,
+                              "note": ENABLED_NOTE, "ref_applied": True}, repr(sku))
+
+    def test_sku_links_for_a_member_with_a_ref_code(self):
+        expected = {
+            "SPHV01023": "https://partner.mysante.com/p/storefront-sphv01023?ref=MjE5Njc0&country=PH&cart=premium",
+            "SPHV04001": "https://partner.mysante.com/p/storefront-sphv04001?ref=MjE5Njc0&country=PH&cart=premium",
+            "SPHN01001": "https://partner.mysante.com/p/storefront-sphn01001?ref=MjE5Njc0&country=PH&cart=premium"}
+        for n, (sku, url) in enumerate(expected.items()):
+            self.variant(self.family(self.category()) if n == 0 else m.ProductFamily.objects.get(slug="barley"),
+                         code=sku, slug=f"v{n}", order_url="")
+            with mock.patch.object(pic, "member_ref_code", return_value="MjE5Njc0"):
+                self.assertEqual(self.detail(slug=f"v{n}").json()["order"]["url"], url)
+
+    def test_sku_links_for_a_member_with_no_ref_code(self):
+        expected = {
+            "SPHV01023": "https://partner.mysante.com/p/storefront-sphv01023?country=PH&cart=premium",
+            "SPHV04001": "https://partner.mysante.com/p/storefront-sphv04001?country=PH&cart=premium",
+            "SPHN01001": "https://partner.mysante.com/p/storefront-sphn01001?country=PH&cart=premium"}
+        for n, (sku, url) in enumerate(expected.items()):
+            self.variant(self.family(self.category()) if n == 0 else m.ProductFamily.objects.get(slug="barley"),
+                         code=sku, slug=f"v{n}", order_url="")
+            out = self.detail(slug=f"v{n}").json()["order"]
+            self.assertEqual((out["url"], out["ref_applied"]), (url, False))
+
+    def test_saved_url_is_an_override_and_gets_ref_and_cart(self):
+        self.variant(self.family(self.category()), code="SPHV01023",
+                     order_url="https://partner.mysante.com/p/storefront-custom?country=PH")
+        with mock.patch.object(pic, "member_ref_code", return_value="MjE5Njc0"):
+            out = self.detail().json()["order"]
+        self.assertEqual(out["url"], "https://partner.mysante.com/p/storefront-custom?ref=MjE5Njc0&country=PH&cart=premium")
+        # a saved URL that already says cart=premium is not duplicated
+        self.assertEqual(order_link.order_out("https://partner.mysante.com/p/x?cart=premium&country=PH", "ab")["url"],
+                         "https://partner.mysante.com/p/x?ref=ab&country=PH&cart=premium")
 
     def test_variant_storefront_url(self):
         url = order_link.storefront_url("SPHN01005")
         self.assertEqual(url, "https://partner.mysante.com/p/storefront-sphn01005?country=PH")
-        self.assertEqual(self.order(url), {"url": url, "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
+        self.assertEqual(self.order(url), {"url": url + "&cart=premium", "enabled": True, "note": ENABLED_NOTE,
+                                           "ref_applied": False})
 
-    def test_invalid_variant_url_falls_back_to_global(self):
-        self.assertEqual(self.order("https://partner.mysante.com/p/storefront-x?ref=MjE5Njc0&country=PH")["url"], GLOBAL)
+    def test_invalid_variant_url_falls_back_to_the_sku_link(self):
+        self.assertEqual(self.order("https://partner.mysante.com/p/storefront-x?ref=MjE5Njc0&country=PH")["url"],
+                         "https://partner.mysante.com/p/storefront-b-200?country=PH&cart=premium")
+        self.assertEqual(order_link.order_out("https://partner.mysante.com/p/storefront-x?ref=1")["url"], GLOBAL)
+
+    def test_cart_premium_allowed_other_cart_values_refused(self):
+        self.assertTrue(order_link.is_valid_order_url("https://partner.mysante.com/p/x?country=PH&cart=premium"))
+        for value in ("basic", "Premium", "", "premium2", "premium&cart=basic"):
+            url = f"https://partner.mysante.com/p/x?country=PH&cart={value}"
+            self.assertFalse(order_link.is_valid_order_url(url), url)
+        self.assertFalse(order_link.is_valid_order_url("https://partner.mysante.com/p/x?cart=premium&cart=basic"))
+        self.assertFalse(order_link.is_valid_order_url("https://partner.mysante.com/p/x?cart"))
+        self.assertTrue(order_link.has_ref_param("https://partner.mysante.com/p/x?ref=1&cart=premium"))
+        self.assertFalse(order_link.is_valid_order_url("https://partner.mysante.com/p/x?ref=1&cart=premium"))
 
     def test_validation(self):
         good = ["https://partner.mysante.com/", "https://partner.mysante.com/p/storefront-sphv01023?country=PH",
+                "https://partner.mysante.com/p/storefront-sphv01023?country=PH&cart=premium",
                 "https://PARTNER.mysante.com/?country=PH"]
         for url in good:
             self.assertTrue(order_link.is_valid_order_url(url), url)
         bad = ["http://partner.mysante.com/", "https://evil.example.test/", "https://user:pw@partner.mysante.com/",
                "https://partner.mysante.com:8443/", "https://partner.mysante.com.evil.test/", "javascript:alert(1)",
-               "//partner.mysante.com/", "", None, "https://partner.mysante.com/?ref=1", "https://partner.mysante.com/?country=PH&cart=premium",
+               "//partner.mysante.com/", "", None, "https://partner.mysante.com/?ref=1", "https://partner.mysante.com/?country=PH&cart=basic",
                "https://partner.mysante.com/?REF=1", "https://mysante.com/", "https://x.partner.mysante.com/"]
         for url in bad:
             self.assertFalse(order_link.is_valid_order_url(url), url)
@@ -433,20 +486,19 @@ class OrderLinkTests(PicBase):
 
     def test_code_adds_ref_before_country_url_encoded(self):
         self.assertEqual(order_link.order_out(self.STORE + "?country=PH", "MjE5Njc0"),
-                         {"url": self.STORE + "?ref=MjE5Njc0&country=PH", "enabled": True, "note": ENABLED_NOTE,
+                         {"url": self.STORE + "?ref=MjE5Njc0&country=PH&cart=premium", "enabled": True, "note": ENABLED_NOTE,
                           "ref_applied": True})
-        self.assertEqual(order_link.order_out(self.STORE, "a_b=-9")["url"], self.STORE + "?ref=a_b%3D-9&country=PH")
+        self.assertEqual(order_link.order_out(self.STORE, "a_b=-9")["url"], self.STORE + "?ref=a_b%3D-9&country=PH&cart=premium")
 
     def test_base_params_kept_and_own_country_replaced_not_duplicated(self):
         out = order_link.order_out(self.STORE + "?country=US&x=1&COUNTRY=SG&y=a%20b", "abc")
-        self.assertEqual(out["url"], self.STORE + "?x=1&y=a%20b&ref=abc&country=PH")
+        self.assertEqual(out["url"], self.STORE + "?x=1&y=a%20b&ref=abc&country=PH&cart=premium")
         self.assertEqual(out["url"].lower().count("country="), 1)
-        self.assertNotIn("cart", out["url"])
 
     def test_no_code_or_bad_code_means_no_ref(self):
         for bad in ("", None, "a" * 65, "ab cd", "ab&cart=premium", "ab%41", "é", "a/b", 12345, "ref=1\n"):
             out = order_link.order_out(self.STORE, bad)
-            self.assertEqual(out["url"], self.STORE + "?country=PH", repr(bad))
+            self.assertEqual(out["url"], self.STORE + "?country=PH&cart=premium", repr(bad))
             self.assertFalse(out["ref_applied"], repr(bad))
         self.assertTrue(order_link.order_out(self.STORE, "a" * 64)["ref_applied"])
 
@@ -468,8 +520,8 @@ class OrderLinkTests(PicBase):
         self.assertEqual(order_link.member_ref_code(Plain()), "")
         self.assertEqual(order_link.member_ref_code(self.member), "")  # field not built yet
 
-    def test_staff_validation_still_refuses_ref_and_cart(self):
-        for url in (self.STORE + "?ref=MjE5Njc0&country=PH", self.STORE + "?country=PH&cart=premium"):
+    def test_staff_validation_still_refuses_ref_and_other_carts(self):
+        for url in (self.STORE + "?ref=MjE5Njc0&country=PH", self.STORE + "?country=PH&cart=basic"):
             self.assertFalse(order_link.is_valid_order_url(url), url)
 
     def test_two_members_get_different_urls_no_shared_cache(self):
@@ -481,8 +533,8 @@ class OrderLinkTests(PicBase):
             first = self.detail()
             second = self.detail(token=other_token)
             again = self.detail()
-        self.assertEqual(first.json()["order"]["url"], self.STORE + "?ref=MjE5Njc0&country=PH")
-        self.assertEqual(second.json()["order"]["url"], self.STORE + "?ref=QUJDRA%3D%3D&country=PH")
+        self.assertEqual(first.json()["order"]["url"], self.STORE + "?ref=MjE5Njc0&country=PH&cart=premium")
+        self.assertEqual(second.json()["order"]["url"], self.STORE + "?ref=QUJDRA%3D%3D&country=PH&cart=premium")
         self.assertEqual(again.json()["order"], first.json()["order"])
         self.assertTrue(first.json()["order"]["ref_applied"] and second.json()["order"]["ref_applied"])
         for response in (first, second):
@@ -491,7 +543,7 @@ class OrderLinkTests(PicBase):
         codes.clear()
         with mock.patch.object(pic, "member_ref_code", side_effect=lambda mem: codes.get(mem.pk, "")):
             plain = self.detail().json()["order"]
-        self.assertEqual((plain["url"], plain["ref_applied"]), (self.STORE + "?country=PH", False))
+        self.assertEqual((plain["url"], plain["ref_applied"]), (self.STORE + "?country=PH&cart=premium", False))
         # the stored snapshot (shared) never carries a member's code
         self.assertNotIn("MjE5Njc0", str(m.ProductVariant.objects.get(slug="canister").published_data))
 
@@ -611,9 +663,9 @@ class SampleCommandTests(MembersTestCase):
         self.assertEqual(len(body["health"]["topics"]), 2)
         self.assertEqual(body["research"]["count"], 1)
         self.assertEqual(len(body["related"]), 2)
-        self.assertEqual(body["order"], {"url": "https://partner.mysante.com/p/storefront-sphn01005?country=PH", "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
+        self.assertEqual(body["order"], {"url": "https://partner.mysante.com/p/storefront-sphn01005?country=PH&cart=premium", "enabled": True, "note": ENABLED_NOTE, "ref_applied": False})
         sparse = self.post("pic/products/daily-c/", token=token).json()
-        self.assertEqual(sparse["order"]["url"], "https://partner.mysante.com/p/storefront-sphn03003?country=PH")
+        self.assertEqual(sparse["order"]["url"], "https://partner.mysante.com/p/storefront-sphn03003?country=PH&cart=premium")
         self.assertTrue(sparse["is_sample"])
         for key in ("about", "health", "ingredients", "usage", "research", "quality"):
             self.assertIsNone(sparse[key], key)

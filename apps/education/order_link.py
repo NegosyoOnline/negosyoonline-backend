@@ -1,9 +1,12 @@
 """The official order link of a product (PIC). Orders happen on the official Santé website
 (partner.mysante.com, ruling PIC-ORDER-DOMAIN, Coach Ed 2026-12-04), never in our checkout.
 A link is shown only when it is https on an allowed host, with no userinfo and no port, and
-carries no referral or cart parameter (`ref`, `cart`: the base URL is member-neutral, a cart is never
-filled). The member's own Santé referral code (ruling SANTE-REF-PER-MEMBER, Coach Ed 2026-12-04) is
-added server-side by `order_out`: base params minus country, then `ref=<code>`, then `country=PH`. A variant's own URL that fails falls back to ORDER_URL_GLOBAL, so the button is enabled
+carries no referral parameter and no cart parameter other than `cart=premium` (the base URL is
+member-neutral). The member's own Santé referral code (ruling SANTE-REF-PER-MEMBER, Coach Ed 2026-12-04) is
+added server-side by `order_out`: base params, then `ref=<code>`, `country=PH`, `cart=premium`. A variant with no
+saved URL gets the link built from its SKU (ruling ORDER-LINK-FROM-SKU, Coach Ed 2026-12-07):
+https://partner.mysante.com/p/storefront-<sku lower-cased>?ref=<code>&country=PH&cart=premium. A saved URL stays an
+override; with no saved URL and no SKU, or an invalid saved URL, it falls back to ORDER_URL_GLOBAL, so the button is enabled
 by default. Staff validation (BE-2) uses `is_valid_order_url`."""
 import re
 from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
@@ -11,6 +14,7 @@ from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 ORDER_URL_ALLOWED_HOSTS: frozenset[str] = frozenset({"partner.mysante.com"})
 ORDER_URL_GLOBAL = "https://partner.mysante.com/?country=PH"
 REFUSED_PARAMS = frozenset({"ref", "cart"})
+ALLOWED_CART = "premium"  # the one cart value accepted (and appended to order links)
 STOREFRONT_URL = "https://partner.mysante.com/p/storefront-{code}?country=PH"
 
 REF_RE = re.compile(r"[A-Za-z0-9_=-]{1,64}")
@@ -33,7 +37,9 @@ def safe_url(value):
     try:
         parts = urlsplit(value)
         host, port = (parts.hostname or "").lower(), parts.port
-        params = {k.lower() for k, _ in parse_qsl(parts.query, keep_blank_values=True)}
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        # `cart` is refused unless its value is exactly "premium"
+        params = {k.lower() for k, v in pairs if not (k.lower() == "cart" and v == ALLOWED_CART)}
     except ValueError:
         return None
     if parts.scheme != "https" or not host or parts.username is not None or parts.password is not None or port:
@@ -68,22 +74,37 @@ def valid_ref_code(code):
     return code if isinstance(code, str) and REF_RE.fullmatch(code) else ""
 
 
-def with_ref(url, code):
-    """`url` with its own params minus country, then ref=<url-encoded code>, then country=PH."""
+def with_ref(url, code, cart=False):
+    """`url` with its own params minus country (and cart when `cart`), then ref=<url-encoded code>,
+    country=PH, and cart=premium when `cart`."""
     parts = urlsplit(url)
-    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() != "country"]
+    drop = {"country", "cart"} if cart else {"country"}
+    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in drop]
     if code:
         pairs.append(("ref", code))
     pairs.append(("country", COUNTRY))
+    if cart:
+        pairs.append(("cart", ALLOWED_CART))
     query = "&".join(f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in pairs)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 
-def order_out(variant_url, ref_code=""):
-    """{url, enabled, note, ref_applied}: the variant's own URL, else the global one, each validated,
-    with the member's code added when it is valid."""
-    base = safe_url(variant_url) or safe_url(ORDER_URL_GLOBAL)
+def sku_base_url(sku):
+    """The storefront URL for a variant SKU (lower-cased), "" when there is no usable SKU."""
+    sku = sku.strip().lower() if isinstance(sku, str) else ""
+    return STOREFRONT_URL.format(code=quote(sku, safe="-_")) if sku else ""
+
+
+def order_out(variant_url, ref_code="", sku=""):
+    """{url, enabled, note, ref_applied}: the variant's saved URL (an override), else the link built
+    from its SKU, else the global one, each validated, with the member's code added when it is valid.
+    Saved and SKU links also carry cart=premium; the global one does not."""
+    base, cart = safe_url(variant_url), True
+    if base is None:
+        base = safe_url(sku_base_url(sku))
+    if base is None:
+        base, cart = safe_url(ORDER_URL_GLOBAL), False
     if base is None:
         return {"url": None, "enabled": False, "note": NOTE_DISABLED, "ref_applied": False}
     code = valid_ref_code(ref_code)
-    return {"url": with_ref(base, code), "enabled": True, "note": NOTE_ENABLED, "ref_applied": bool(code)}
+    return {"url": with_ref(base, code, cart), "enabled": True, "note": NOTE_ENABLED, "ref_applied": bool(code)}
