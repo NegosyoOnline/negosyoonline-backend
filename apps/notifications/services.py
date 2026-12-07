@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from apps.common.disposal import is_disposed_address
 from apps.common.errors import ApiError
-from apps.common.phones import normalise_ph_mobile
+from apps.common.phones import normalise_mobile
 from apps.notifications import sms
 from apps.notifications.models import (
     EmailMessage, SmsMessage, SmsPolicy, distributor_limit_column_exists, store_bulk_limit_column_exists,
@@ -258,7 +258,7 @@ def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIF
         member is not None and purpose not in (*sms.DISTRIBUTOR_PURPOSES, "store_bulk")
     ):
         raise ValueError("A distributor text names its member; no other text does.")
-    recipient = normalise_ph_mobile(to)
+    recipient = normalise_mobile(to)  # E.164: a Philippine or an overseas number (notifications.0012)
 
     if not sms.gateway_on():
         # No record: the gateway's tables are not read or written while it is switched off.

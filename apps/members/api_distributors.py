@@ -1,6 +1,10 @@
 """The Subscriber's read-only list of pre-loaded distributors (ClickUp z8uq9mn1t8), under /v1/sites/{site_id}/members/:
 
-    GET .../members/distributors/?state=all|claimed|unclaimed&q=&page=
+    GET .../members/distributors/?state=all|claimed|unclaimed&q=&page=  (ONE list of every legacy subscriber, affiliates
+        included; LEGACY-SUBSCRIBERS-ONE-PAGE. `already_member` on an affiliate row whose claimant was already a member or
+        distributor and kept their type. `ranks` is the six display ranks plus {code: "affiliate", label: "Affiliate"}:
+        Affiliate is a value of the Rank field in the UI, this API and the import only; it is stored as membership_type
+        affiliate with rank NULL, and an affiliate row is output as rank "affiliate", rank_label "Affiliate".)
         -> {counts: {invited, claimed, unclaimed}, ranks: [{code, label}], distributors: [row], page, has_more}
 
 POST .../members/distributors/  body {username, mobile, first_name, last_name, type, rank, sponsor_username, diamond_username}
@@ -44,6 +48,7 @@ from apps.common.masking import mask_mobile
 from .api_owner import member_site
 from . import legacy_access, services
 from .models import DistributorInvite
+from .types import AFFILIATE
 
 PAGE_SIZE = 20
 STATES = ("all", "claimed", "unclaimed")
@@ -52,10 +57,16 @@ router = Router(tags=["member-distributors"], auth=member_site)
 
 
 def _counts(site):
+    """One grouped query over the site's whole list (cheap at 50k rows)."""
     total = DistributorInvite.objects.filter(site=site).aggregate(
         invited=Count("pk"), claimed=Count("pk", filter=Q(claimed_at__isnull=False)))
-    return {"invited": total["invited"], "claimed": total["claimed"],
-            "unclaimed": total["invited"] - total["claimed"]}
+    return {"invited": total["invited"], "claimed": total["claimed"], "unclaimed": total["invited"] - total["claimed"]}
+
+
+def ranks_list():
+    """The ranks of the Rank dropdown and filter: the six display ranks plus Affiliate. Affiliate is a UI / API / file
+    value only (LEGACY-SUBSCRIBERS-ONE-PAGE): it is stored as membership_type affiliate with no rank, never a rank code."""
+    return [{"code": c, "label": l} for c, l in services.RANKS] + [{"code": AFFILIATE, "label": "Affiliate"}]
 
 
 class AddIn(Schema):
@@ -78,6 +89,7 @@ class EditIn(Schema):
     rank: str | None = None  # a code of services.RANKS; "" clears
     sponsor_username: str | None = None
     diamond_username: str | None = None
+    type: str | None = None  # optional (the page sends none): member, distributor or affiliate; Rank Affiliate decides the type
 
 
 class ImportIn(Schema):
@@ -106,11 +118,13 @@ def _row(invite, names=None, full_mobile=False):
         "name": invite.full_name or (member.full_name if member else ""),
         "mobile_masked": mask_mobile(invite.mobile),
         "membership_type": member.membership_type if member else invite.membership_type,  # an unclaimed row's uploaded Type
+        "already_member": bool(member and invite.membership_type == AFFILIATE and member.membership_type != AFFILIATE),
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
         "member_id": member.public_id if member else None,
         "referral_username": member.referral_username if member else None,  # the claimed member's current handle
-        "rank": invite.rank or None,
-        "rank_label": dict(services.RANKS).get(invite.rank) if invite.rank else None,
+        "rank": AFFILIATE if invite.membership_type == AFFILIATE else (invite.rank or None),
+        "rank_label": ("Affiliate" if invite.membership_type == AFFILIATE
+                       else dict(services.RANKS).get(invite.rank) if invite.rank else None),
         "sponsor_username": invite.sponsor_username,
         "sponsor_name": names.get(invite.sponsor_username.lower()) or None,
         "diamond_username": invite.diamond_username,
@@ -133,7 +147,7 @@ def distributors_page(site, state="all", q="", page=1, full_mobile=False):
     page = max(page, 1)
     window = list(found.order_by(Lower("username"), "pk")[(page - 1) * PAGE_SIZE:page * PAGE_SIZE + 1])
     names = _names(site, window)
-    return {"counts": _counts(site), "ranks": [{"code": c, "label": l} for c, l in services.RANKS],
+    return {"counts": _counts(site), "ranks": ranks_list(),
             "distributors": [_row(i, names, full_mobile) for i in window[:PAGE_SIZE]],
             "page": page, "has_more": len(window) > PAGE_SIZE}
 

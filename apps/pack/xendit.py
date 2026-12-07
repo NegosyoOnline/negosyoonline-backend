@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.members import services as members
-from apps.pack import buyer, constants as C, notices, registration
+from apps.pack import buyer, constants as C, notices, registration, upgrade
 from apps.pack.models import PackOrder
 from apps.payments import services as payments, xendit_client
 from apps.sites.models import Site
@@ -278,6 +278,7 @@ def confirm_paid(order, state, now):
     order.add_event(C.EVENT_XENDIT_PAID, new={"invoice_id": state.invoice_id})
     registration.activate(order, now)  # T1: the registration starts when the payment is confirmed
     registration.on_payment_verified(order)  # T8
+    upgrade.on_payment_confirmed(order)  # an affiliate's pack: the same account becomes a member (before the auto-groups refresh)
     notices.after_commit(notices.payment_verified_order, order.pk)
     if order.member_id:  # AUTO-GROUPS (z8uq9mn888): the buyer now has a verified pack; never fails the payment
         from apps.inbox import auto_groups

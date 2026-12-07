@@ -127,9 +127,9 @@ class ImportTests(AddCase):
         self.assertEqual(body["refused"], [
             {"line": 4, "reason": "Duplicate username in this file."},
             {"line": 5, "reason": "Invalid mobile number."},
-            {"line": 6, "reason": "Mobile used by another distributor."},
+            {"line": 6, "reason": "Same mobile as an earlier row in this file; fix it in Edit."},
             {"line": 7, "reason": "Unknown rank."},
-            {"line": 8, "reason": "Unknown type (use Member or Distributor)."},
+            {"line": 8, "reason": "Unknown type (use Member, Distributor or Affiliate)."},
             {"line": 9, "reason": "Missing username."},
         ])
         alpha = DistributorInvite.objects.get(site=self.site, username="alpha")
@@ -362,13 +362,13 @@ class EditTests(AddCase):
         invite.refresh_from_db()
         self.assertEqual((invite.rank, invite.sponsor_username, invite.membership_type), (None, "s2", "member"))
 
-    def test_type_is_still_ignored_and_dash_rows_stay_masked(self):
+    def test_type_sets_an_unclaimed_row_and_dash_rows_stay_masked(self):
         invite = self.row()
         response = self.patch(self.edit_url(invite), {"first_name": "T", "type": "distributor"})
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("mobile", response.json())
         invite.refresh_from_db()
-        self.assertEqual(invite.membership_type, "member")
+        self.assertEqual(invite.membership_type, "distributor")
 
     def test_gates_and_isolation(self):
         invite = self.row()

@@ -19,7 +19,8 @@ SOURCES = [
     (DISTRIBUTOR_CLAIM, "Distributor claim"),
 ]  # operator_test waits for HQ and a test site
 MEMBER_TYPE, DISTRIBUTOR_TYPE = "member", "distributor"
-MEMBERSHIP_TYPES = [(MEMBER_TYPE, "Member"), (DISTRIBUTOR_TYPE, "Distributor")]
+AFFILIATE_TYPE = "affiliate"  # = apps.members.types.AFFILIATE
+MEMBERSHIP_TYPES = [(MEMBER_TYPE, "Member"), (DISTRIBUTOR_TYPE, "Distributor"), (AFFILIATE_TYPE, "Affiliate")]
 SIGN_OUT, CONTACT_CHANGE, RECOVERY = "sign_out", "contact_change", "recovery"
 REVOKE_REASONS = [(SIGN_OUT, "Signed out"), (CONTACT_CHANGE, "Contact change"), (RECOVERY, "Recovery")]
 OTP_PURPOSES = [
@@ -58,7 +59,7 @@ class Member(models.Model):
     public_id = models.CharField(max_length=40, unique=True, default=new_member_id, editable=False)
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="members")
     full_name = models.CharField(max_length=120)
-    mobile = models.CharField(max_length=13)  # +639XXXXXXXXX
+    mobile = models.CharField(max_length=16)  # E.164: +639XXXXXXXXX for a Philippine number, +CC... overseas
     mobile_state = models.CharField(max_length=10, choices=MOBILE_STATES, default=PENDING)
     mobile_verified_at = models.DateTimeField(null=True, blank=True)
     email = models.EmailField(max_length=254)  # always lowercase
@@ -111,7 +112,7 @@ class Member(models.Model):
                 condition=models.Q(email=Lower("email")), name="members_member_email_lowercase"
             ),
             models.CheckConstraint(
-                condition=models.Q(mobile__regex=r"^\+639[0-9]{9}$"),
+                condition=models.Q(mobile__regex=r"^\+[1-9][0-9]{7,14}$"),
                 name="members_member_mobile_normalised",
             ),
         ]
@@ -412,7 +413,7 @@ class DistributorInvite(models.Model):
     public_id = models.CharField(max_length=40, unique=True, default=new_invite_id, editable=False)
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="distributor_invites")
     username = models.CharField(max_length=80)  # as given; matched case-insensitively
-    mobile = models.CharField(max_length=13)  # +639XXXXXXXXX
+    mobile = models.CharField(max_length=16)  # E.164: +639XXXXXXXXX for a Philippine number, +CC... overseas
     full_name = models.CharField(max_length=120, blank=True)
     email = models.EmailField(max_length=254, blank=True)  # optional, lowercase; only prefills the claim's email step
     rank = models.CharField(max_length=20, choices=DISTRIBUTOR_RANKS, null=True, blank=True)  # the single source
@@ -431,7 +432,7 @@ class DistributorInvite(models.Model):
         constraints = [
             models.UniqueConstraint(Lower("username"), "site", name="members_invite_site_username"),
             models.CheckConstraint(
-                condition=models.Q(mobile__regex=r"^\+639[0-9]{9}$"), name="members_invite_mobile_normalised"
+                condition=models.Q(mobile__regex=r"^\+[1-9][0-9]{7,14}$"), name="members_invite_mobile_normalised"
             ),
             models.UniqueConstraint(fields=["site", "mobile"], name="members_invite_site_mobile_unique"),
         ]

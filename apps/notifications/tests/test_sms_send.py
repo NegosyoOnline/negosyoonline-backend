@@ -104,9 +104,13 @@ class SendSmsRefusesMistakesTests(SmsTestCase):
             with self.subTest(text=text[:30]):
                 self.assertEqual(sms.text_problem(text), "")
 
-    def test_a_number_that_is_not_a_philippine_mobile_is_refused(self):
-        with self.assertRaises(ValueError):
-            send_code(to="+14155550100")
+    def test_a_number_that_is_not_a_mobile_is_refused(self):
+        for bad in ("12345", "+0123456789", "+63123", "abc"):
+            with self.subTest(to=bad), self.assertRaises(ValueError):
+                send_code(to=bad)
+
+    def test_an_overseas_number_is_sent_in_e164(self):  # notifications.0012
+        self.assertEqual(send_code(to="+1 415 555 0100").message.recipient, "+14155550100")
 
     def test_the_number_is_stored_in_one_form(self):
         result = send_code(to="0917 123 4567")

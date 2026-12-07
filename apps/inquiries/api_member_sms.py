@@ -65,7 +65,7 @@ from apps.inquiries.switch import (
     stored_tables_exist,
 )
 from apps.members.api import _session, _site
-from apps.members.types import is_distributor
+from apps.members.types import is_distributor, refuse_affiliate
 
 router = Router(tags=["member-sms"])
 
@@ -92,7 +92,7 @@ def _gate(body, kind="read"):
     site = _site(body.host)
     if not distributor_sms_on():
         raise _not_found()
-    member = _session(site, body.token).member
+    member = refuse_affiliate(_session(site, body.token).member)
     if not is_distributor(member):
         raise ApiError("forbidden", "SMS Marketing is for distributors.", status=403)
     limit = {"read": READ_LIMIT, "write": WRITE_LIMIT, "send": SEND_LIMIT}[kind]

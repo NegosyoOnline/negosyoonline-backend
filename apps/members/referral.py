@@ -78,7 +78,9 @@ def is_legacy(member):
 
 
 def username_step(member):
-    return member.username_confirmed_at is None and is_legacy(member)
+    from apps.members.types import AFFILIATE
+
+    return member.username_confirmed_at is None and member.membership_type != AFFILIATE and is_legacy(member)
 
 
 def _old_names(site, member):
@@ -123,6 +125,30 @@ def confirm(site, member, raw, *, via, invite=None):
         raise _refusal(TAKEN, "username") from None
     audit.record(None, "members_referral_username_changed", target_type="member", target_id=member.public_id,
                  detail={"site": site.public_id, "via": via, **cascade})
+    return member
+
+
+def assign_internal(site, member, invite):
+    """An affiliate's claim (no username step): the handle is the invite's username when nobody else holds it (else
+    blank, never an error) and username_confirmed_at is stamped, so no username step is ever asked of them, also
+    after they upgrade to a member. The caller holds the member row. Audits ids and `via` only."""
+    from apps.operators import audit
+
+    name = valid_name(invite.username)
+    if name and (_taken(site.pk, name, member, invite) or Member.objects.filter(
+            site=site, referral_username__iexact=name).exclude(pk=member.pk).exists()):
+        name = ""
+    try:
+        with transaction.atomic():
+            member.referral_username = name or member.referral_username
+            member.username_confirmed_at = timezone.now()
+            member.save(update_fields=["referral_username", "username_confirmed_at", "updated_at"])
+    except IntegrityError:
+        member.referral_username = ""
+        member.username_confirmed_at = timezone.now()
+        member.save(update_fields=["referral_username", "username_confirmed_at", "updated_at"])
+    audit.record(None, "members_referral_username_changed", target_type="member", target_id=member.public_id,
+                 detail={"site": site.public_id, "via": "claim_affiliate"})
     return member
 
 
