@@ -152,11 +152,6 @@ def _at_cap(site):
     return sms.store_bulk_used_today(site) >= _limit()
 
 
-def _at_member_cap(member):
-    """A distributor's own share of the day (compose and bulk together) is used up."""
-    return sms.distributor_used_today(member.site, member.pk) >= sms.distributor_limit()
-
-
 def _capped(site, member=None):
     """`daily_cap` when the store's bulk day is used up, else "". A distributor sends from their own phone and
     has no daily cap at all (DIST-OWN-PHONE, as STORE-TEXT-NO-CAP): the window, the pacing gap and the STOP list

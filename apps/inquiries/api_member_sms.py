@@ -11,10 +11,11 @@ distributor's, the store's or HQ's id answers the same 404 as a missing one.
 
     status/                                  -> status (own_phone, line_ready, blocked, phone_online, you.used_today, window, active_batch, unread_total)
     gateway/                                 -> {server_address, device | null, step_up: {channel, masked_destination}}
-    gateway/register/                        -> 201 {server_address, device, token} (the token once; 409 `phone_exists`)
+    gateway/register/                        {step_up_code?} -> 201 {server_address, device, token} (the token once; 409 `phone_exists`;
+                                             403 `step_up_required` when the member ever had a phone and sends no code)
     gateway/step-up/                         -> the Security check's {kind, step, channel, masked_destination, resend_after_seconds, no_code_needed, sent}
     gateway/rotate/                          {step_up_code} -> {server_address, device, token}  (409 `no_phone`/`phone_disabled`)
-    gateway/disable/                         -> {server_address, device}
+    gateway/disable/                         {step_up_code} -> {server_address, device}  (403 `step_up_required` without a code)
     contacts/                                {q?, group?, cursor?, limit?} -> {results, next, count}
     contacts/create/                         {first_name, last_name?, mobile, groups?} -> 201 row
     contacts/upload/check/                   {text, group?} -> {new, already, refused: [{line, reason}]}
@@ -77,6 +78,7 @@ from apps.members.api import _ip, _session, _site
 from apps.members.models import MemberOtpChallenge
 from apps.members.types import is_distributor, refuse_affiliate
 from apps.notifications import devices, sms
+from apps.notifications.models import SmsDevice
 
 router = Router(tags=["member-sms"])
 
@@ -187,8 +189,13 @@ def gateway_status(request, body: SessionIn):
 
 
 @router.post("/sms/gateway/register/")
-def gateway_register(request, body: SessionIn):
-    _, member = _gateway_gate(body, "write")
+def gateway_register(request, body: RotateIn):
+    """Pair a phone. The very first pairing needs no code; any pairing after one existed (a Replace done as
+    disable then register) needs the step-up code, as rotate does: 403 `step_up_required` when none was sent."""
+    site, member = _gateway_gate(body, "write")
+    mine = SmsDevice.objects.filter(member=member)
+    if mine.exists() and not mine.filter(is_active=True).exists():  # an active phone is the 409 `phone_exists`, no code
+        _require_step_up(site, member, _session(site, body.token), body)
     try:
         device, token = devices.register_member(member)
     except devices.DeviceError as error:
@@ -240,8 +247,12 @@ def gateway_rotate(request, body: RotateIn):
 
 
 @router.post("/sms/gateway/disable/")
-def gateway_disable(request, body: SessionIn):
-    _, member = _gateway_gate(body, "write")
+def gateway_disable(request, body: RotateIn):
+    """Switch the active phone off. It needs the step-up code (403 `step_up_required` without it), so it cannot
+    be used to swap the phone with no code. With no active phone there is nothing to protect: 409 `no_phone`."""
+    site, member = _gateway_gate(body, "write")
+    if SmsDevice.objects.filter(member=member, is_active=True).exists():
+        _require_step_up(site, member, _session(site, body.token), body)
     try:
         device = devices.disable_member(member)
     except devices.DeviceError as error:

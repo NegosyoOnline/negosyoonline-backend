@@ -56,7 +56,7 @@ def _member_wanted(device):
     from apps.inquiries import sms_inbox  # not at import: inquiries sits above the inbox
     from apps.notifications import sms
 
-    live = sms.member_phone(device.member_id)
+    live = sms.member_phone(device.member_id, require_distributor=False)  # an ex-distributor still forwards: a STOP counts
     return bool(
         settings.SMS_SITE_INCOMING_ENABLED and inbox_on() and sms_inbox.sms_ready()
         and live is not None and live.pk == device.pk and sms_inbox.enabled(device.site)

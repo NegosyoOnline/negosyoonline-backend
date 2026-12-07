@@ -836,6 +836,16 @@ class OwnPhoneRoutingTests(PhoneCase):
         self.assertEqual(SmsMessage.objects.get().status, SmsMessage.Status.REFUSED)
         self.assertEqual(self.handed(TOKEN), set())
 
+    def test_an_ex_distributors_phone_claims_and_feeds_nothing(self):
+        self.queue_everything_of_alice()
+        Member.objects.filter(pk=self.alice.pk).update(membership_type="member")
+        self.assertIsNone(sms.member_phone(self.alice.pk))
+        self.assertEqual(self.handed(ALICE_TOKEN), set())
+        self.assertFalse(SmsMessage.objects.filter(sms.claimable(SmsDevice.objects.get(pk=self.alice_phone.pk))).exists())
+        before = SmsMessage.objects.count()
+        store_bulk.feed_member(SmsDevice.objects.get(pk=self.alice_phone.pk), DAY)
+        self.assertEqual(SmsMessage.objects.count(), before)
+
     def test_the_distributor_switch_off_stops_her_phone_taking_anything(self):
         self.queue_everything_of_alice()
         with override_settings(DISTRIBUTOR_SMS_ENABLED=False):
@@ -876,6 +886,9 @@ class GatewayApiTests(PhoneCase):
         response = self.c("register/")
         self.assertEqual(response.status_code, 201, response.content)
         return response.json()["token"], response
+
+    def disable(self):
+        return self.c("disable/", step_up_code=self.code())
 
     def code(self):
         self.age_challenges(181)  # the 3-minute wait between codes
@@ -952,13 +965,13 @@ class GatewayApiTests(PhoneCase):
         response = self.c("rotate/", step_up_code=code)
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_phone"))
         self.register()
-        self.c("disable/")
+        self.assertEqual(self.disable().status_code, 200)
         response = self.c("rotate/", step_up_code=self.code())
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "phone_disabled"))
 
     def test_disable_stops_the_phone_and_a_new_one_can_be_paired(self):
         token, _ = self.register()
-        response = self.c("disable/")
+        response = self.disable()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["device"]["connection"], "disabled")
         self.assertNotIn("token", response.json())
@@ -966,7 +979,7 @@ class GatewayApiTests(PhoneCase):
             "/gateway/v1/poll", data="{}", content_type="application/json", secure=True,
             HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7").status_code, 401)
         self.assertEqual(self.c("disable/").status_code, 409)
-        again, _ = self.register()
+        again = self.c("register/", step_up_code=self.code()).json()["token"]
         self.assertNotEqual(again, token)
         self.assertEqual(SmsDevice.objects.filter(member=self.carol).count(), 2)
         self.assertEqual(SmsDevice.objects.filter(member=self.carol, is_active=True).count(), 1)
@@ -976,9 +989,29 @@ class GatewayApiTests(PhoneCase):
         self.assertEqual(self.a("gateway/").json()["device"]["name"], "line-m-alice")  # her own, not Carol's
         self.assertIsNone(self.c("").json()["device"] and None)
         other = self.b("gateway/disable/")
-        self.assertEqual(other.status_code, 200)  # Bob disables his own
+        self.assertEqual(other.status_code, 403)  # Bob's own phone needs Bob's code; nothing of Carol's or Alice's moves
         self.assertTrue(SmsDevice.objects.get(member=self.carol).is_active)
         self.assertTrue(SmsDevice.objects.get(member=self.alice).is_active)
+
+    def test_replace_cannot_be_done_without_a_code_by_disable_then_register(self):
+        token, _ = self.register()  # the very first pairing needs no code
+        no_code = self.c("disable/")
+        self.assertEqual((no_code.status_code, no_code.json()["error"]["code"]), (403, "step_up_required"))
+        wrong = self.c("disable/", step_up_code="123456")
+        self.assertGreaterEqual(wrong.status_code, 400)
+        self.assertTrue(SmsDevice.objects.get(member=self.carol).is_active)
+        self.assertEqual(self.disable().status_code, 200)  # a valid code works
+        again = self.c("register/")
+        self.assertEqual((again.status_code, again.json()["error"]["code"]), (403, "step_up_required"))
+        self.assertEqual(SmsDevice.objects.filter(member=self.carol).count(), 1)
+        ok = self.c("register/", step_up_code=self.code())
+        self.assertEqual(ok.status_code, 201, ok.content)
+        self.assertNotEqual(ok.json()["token"], token)
+        self.assertEqual(SmsDevice.objects.filter(member=self.carol, is_active=True).count(), 1)
+
+    def test_disable_with_no_active_phone_needs_no_code(self):
+        response = self.c("disable/")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_phone"))
 
     def test_the_store_owners_phone_screens_never_show_a_distributors_phone(self):
         from apps.notifications import devices

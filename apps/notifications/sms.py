@@ -301,17 +301,9 @@ def store_bulk_used_today(site):
     return _counted().filter(site=site, category=STORE_BULK, member_ref__isnull=True).count()
 
 
-def _distributor_key(site, member_ref):
-    return f"sms:count:distributor:{site.pk}:{member_ref}:{_today():%Y%m%d}"
-
-
 def distributor_used_today(site, member_ref):
     """Today's texts of one distributor (one-to-one and bulk together) that used a slot, from the records."""
     return _counted().filter(site=site, category=STORE_BULK, member_ref=member_ref).count()
-
-
-def distributor_limit():
-    return policy().distributor_daily_limit
 
 
 def refusal(message):
@@ -496,15 +488,21 @@ def member_lines_on():
     return bool(getattr(settings, "DISTRIBUTOR_SMS_ENABLED", False))
 
 
-def member_phone(member_id):
+def member_phone(member_id, *, require_distributor=True):
     """A distributor's OWN active phone (DIST-OWN-PHONE) when it may carry their texts, else None: the switch is
     on and the member's site has a line now (billing serving, not disabled by HQ). It is the only phone that ever
     carries a text whose `member_ref` is this member: with none, the text is refused `no_line`, never moved to
-    the Site, platform or code phone."""
+    the Site, platform or code phone. A member who is no longer a distributor has no phone for sending or
+    feeding; only the incoming side passes `require_distributor=False`, so a STOP sent to their number is still
+    the site's (`storing._member_wanted`)."""
     if not member_id or not member_lines_on() or not member_column_exists():
         return None
-    phone = SmsDevice.objects.filter(is_active=True, member_id=member_id).select_related("site").first()
-    if phone is None or phone.site is None or not site_has_line(phone.site):
+    from apps.members.types import is_distributor  # not at import: members sits above notifications
+
+    phone = SmsDevice.objects.filter(is_active=True, member_id=member_id).select_related("site", "member").first()
+    if phone is None or phone.site is None or (require_distributor and not is_distributor(phone.member)):
+        return None  # an ex-distributor's phone claims and feeds nothing
+    if not site_has_line(phone.site):
         return None
     return phone
 

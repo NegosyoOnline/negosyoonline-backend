@@ -234,7 +234,7 @@ def _start_reason(batch, now):
         store_bulk._end_reason(site)  # site_held, billing_only, line_disabled
         or store_bulk.blocked(site, batch.member)  # sms_off, replies_off, no_line
         or ("" if store_bulk.in_window(now) else "outside_window")
-        or store_bulk._capped(site, batch.member)  # daily_cap, or distributor_cap for a distributor
+        or store_bulk._capped(site, batch.member)  # daily_cap for the owner (a distributor's own phone has no cap)
         or ("" if sms.gateway_online(site, sms.STORE_BULK, member_ref=batch.member_id) else "phone_offline")
     )
 
