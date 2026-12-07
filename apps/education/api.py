@@ -14,6 +14,7 @@ from datetime import datetime
 from ninja import Router, Schema
 
 from apps.members.api import _session, _site
+from apps.members.types import refuse_affiliate
 
 from . import services
 
@@ -56,7 +57,7 @@ class ArticleOut(ArticleRowOut):
 
 
 def _site_of(body):
-    return _session(_site(body.host), body.token).member.site
+    return refuse_affiliate(_session(_site(body.host), body.token).member).site
 
 
 @router.post("/product-articles/", response=ArticlesOut)

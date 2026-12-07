@@ -16,6 +16,7 @@ from datetime import datetime
 from ninja import Router, Schema
 
 from . import notices
+from .types import refuse_affiliate
 from .api import _session, _site
 
 router = Router()
@@ -77,7 +78,7 @@ def _unread(member):
 @router.post("/notices/", response=NoticesOut)
 def member_notices(request, body: SessionIn):
     site = _site(body.host)
-    _session(site, body.token)
+    refuse_affiliate(_session(site, body.token).member)
     return {"notices": [notices.member_notice_out(n) for n in notices.visible_to_members(site)]}
 
 

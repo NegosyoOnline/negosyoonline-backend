@@ -12,7 +12,7 @@ member's own referrals are read, under the session's own site. See apps/members/
 from ninja import Router, Schema
 from pydantic import ConfigDict
 
-from . import partnership
+from . import partnership, types
 from .api import _session, _site
 
 router = Router()
@@ -51,4 +51,5 @@ class PartnershipOut(Schema):
 @router.post("/partnership/", response=PartnershipOut)
 def overview(request, body: SessionIn):
     session = _session(_site(body.host), body.token)
+    types.refuse_affiliate(session.member)
     return partnership.overview(session.member)

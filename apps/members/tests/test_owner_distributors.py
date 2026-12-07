@@ -96,7 +96,7 @@ class ListTests(DistributorListCase):
         row = self.data()["distributors"][0]
         self.assertEqual(set(row), {"invite_id", "username", "name", "mobile_masked", "membership_type", "claimed_at",
                                     "member_id", "rank", "rank_label", "sponsor_username", "sponsor_name",
-                                    "diamond_username", "diamond_name", "referral_username"})
+                                    "diamond_username", "diamond_name", "referral_username", "already_member"})
         self.assertEqual(row["invite_id"], inv.public_id)
         self.assertEqual((row["rank"], row["rank_label"]), (None, None))
         self.assertEqual(row["mobile_masked"], "+63917***" + inv.mobile[-4:])
@@ -149,7 +149,8 @@ class RankTests(DistributorListCase):
         self.invite("ben")
         body = self.data()
         self.assertEqual([r["code"] for r in body["ranks"]], [
-            "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed"])
+            "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed", "affiliate"])
+        self.assertEqual(body["ranks"][-1], {"code": "affiliate", "label": "Affiliate"})
         rows = {r["username"]: r for r in body["distributors"]}
         self.assertEqual((rows["anna"]["rank"], rows["anna"]["rank_label"]), ("gold_ed", "Gold ED"))
         self.assertEqual((rows["ben"]["rank"], rows["ben"]["rank_label"]), (None, None))

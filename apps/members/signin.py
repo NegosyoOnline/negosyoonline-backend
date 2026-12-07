@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from django.db import transaction
 from django.utils import timezone
 
+from apps.common.phones import is_ph_mobile
 from apps.members import contacts, hooks, messaging, otp, sessions
 from apps.members.models import Member, MemberContactAudit
 
@@ -62,6 +63,10 @@ def _match(site, kind, value):
     m = Member.objects.filter(site=site, mobile=value).first()
     if m is None:
         return None
+    if not is_ph_mobile(m.mobile) and m.email_state == "verified":
+        # OVERSEAS mobile (not +63) with a verified email: the code ALWAYS goes to the verified email, even when the
+        # mobile was typed (Coach Ed, 2026-12-07, AFFILIATES-INTL-MIGRATIONS-OK). The answer stays the neutral line.
+        return m, "email", m.email, None
     if m.source == "onboarding" and m.mobile_state == "pending":
         # A typed, unconfirmed onboarding number is not texted (it may be mistyped and belong to someone else):
         # the verified email gets the code if there is one, else none; the buyer's way back is the secure link
@@ -163,6 +168,15 @@ def text_instead(site, *, binding_raw, ip=None):
     refused = _sms_refused(site)  # before any member lookup, the same for every input
     member = _member_for(site, ch.requested_contact)  # never ch.member
     answer = Answer("code", OFFER_EMAIL, offer_email=True) if refused else Answer("code", GENERIC)
+    if member is not None and not is_ph_mobile(member.mobile) and member.email_state == "verified":
+        # An overseas mobile is never texted: the code goes to the verified email, and the answer is the
+        # one every other input gets here (the throttle above was counted once).
+        new, code = otp.open_challenge(site, purpose="signin", channel="email", target=member.email,
+                                       requested=ch.requested_contact, binding_raw=binding_raw, member=member,
+                                       resend_wait=False, channel_wait=hooks.sign_in_sms_first(site), reuse_code=True)
+        if code is not None:
+            _send_email_later(new, code, None)
+        return answer
     if member is None or member.mobile_state not in ("verified", "pending"):
         otp.open_challenge(site, purpose="signin", channel="sms", target=ch.target, requested=ch.requested_contact,
                            binding_raw=binding_raw, decoy=True, resend_wait=False,

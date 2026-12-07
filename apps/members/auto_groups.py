@@ -12,6 +12,7 @@ A distributor who also bought a pack counts as a distributor. A member whose pay
 yet is in no group.
 """
 from .models import DISTRIBUTOR_TYPE, DistributorInvite, Member
+from .types import AFFILIATE
 
 MEMBER, DISTRIBUTOR, EXECUTIVE_DIRECTOR, DIAMOND_ED = "member", "distributor", "executive_director", "diamond_ed"
 
@@ -33,6 +34,8 @@ LABELS = {
 def status_of(membership_type, rank, has_pack, claimed_legacy=False):
     """The status for a type, a rank code (or None), whether a pack is verified and whether the member is the
     claimed person of a Legacy row of the site. Pure."""
+    if membership_type == AFFILIATE:  # a legacy affiliate is neither a Santé member nor a distributor: no group
+        return None
     if membership_type == DISTRIBUTOR_TYPE:
         return STATUS_BY_RANK.get(rank, DISTRIBUTOR)  # a rank code this map does not know stays a distributor
     return MEMBER if (has_pack or claimed_legacy) else None

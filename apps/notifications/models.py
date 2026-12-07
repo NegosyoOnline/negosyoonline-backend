@@ -206,7 +206,7 @@ class SmsMessage(models.Model):
         MARKETING = 40, "marketing"
 
     public_id = models.CharField(max_length=40, unique=True, default=new_sms_id, editable=False)
-    recipient = models.CharField(max_length=13)  # +639XXXXXXXXX
+    recipient = models.CharField(max_length=16)  # E.164: +639XXXXXXXXX, or +CC... overseas
     category = models.CharField(max_length=10, choices=Category.choices)
     purpose = models.CharField(max_length=40)
     priority = models.PositiveSmallIntegerField(choices=Priority.choices)

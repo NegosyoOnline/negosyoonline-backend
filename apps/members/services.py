@@ -15,6 +15,7 @@ from apps.sites.models import Site
 from apps.common import throttle
 
 from . import contacts, holds, hooks
+from .types import AFFILIATE
 from .models import (
     DISTRIBUTOR_RANKS, DistributorInvite,
     DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
@@ -122,7 +123,8 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
     name = (full_name or "").strip()
     if not 1 <= len(name) <= 120:
         raise _invalid("full_name", NAME_ERROR)
-    mobile, email = contacts.clean_mobile(mobile), contacts.clean_email(email)
+    mobile = contacts.clean_mobile(mobile, international=source == DISTRIBUTOR_CLAIM)  # a claim may carry E.164 (members.0017)
+    email = contacts.clean_email(email)
     if source not in (ONBOARDING, DISTRIBUTOR_CLAIM):
         raise ValueError(f"unknown member source {source!r}")
     if (source == DISTRIBUTOR_CLAIM) != (claim_proof is not None) or (claim_proof is not None and mobile_proof is not None):
@@ -331,6 +333,8 @@ def set_distributor_rank(site, invite_public_id, rank, actor):
         invite = DistributorInvite.objects.select_for_update().filter(site=site, public_id=invite_public_id).first()
         if invite is None:
             raise ApiError("not_found", "Not found.", status=404)
+        if rank is not None and invite.membership_type == AFFILIATE:
+            raise _invalid("rank", "An affiliate has no rank.")
         old = invite.rank
         if old != rank:
             invite.rank = rank
@@ -349,7 +353,8 @@ _ADD_FIELD_ERRORS = {  # a refused category of distributor_import.clean, as the 
     "invalid_row": ("username", "A value is too long."),
     "invalid_mobile": ("mobile", "Enter a valid Philippine mobile number."),
     "unknown_rank": ("rank", "Choose one of the listed ranks."),
-    "unknown_type": ("type", "Choose Member or Distributor."),
+    "unknown_type": ("type", "Choose Member, Distributor or Affiliate."),
+    "conflicting_type": ("rank", "Rank Affiliate cannot be combined with another type."),
 }
 
 
@@ -392,7 +397,7 @@ def add_distributor(site, data, actor, via=""):
     return invite
 
 
-EDIT_KEYS = ("first_name", "last_name", "mobile", "username", "rank", "sponsor_username", "diamond_username")
+EDIT_KEYS = ("first_name", "last_name", "mobile", "username", "rank", "sponsor_username", "diamond_username", "type")
 CLAIMED_MOBILE = "This member changes their mobile number in their own Account."
 
 
@@ -427,9 +432,26 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
             full_name = " ".join(p for p in (given.get("first_name", ""), given.get("last_name", "")) if p)
         else:
             full_name = invite.full_name
+        current_type = invite.membership_type  # the row's own type (a claimed Member may have kept a higher one)
+        # Rank carries the affiliate/distributor choice (LEGACY-SUBSCRIBERS-ONE-PAGE): Affiliate -> type affiliate; any
+        # other rank (or a cleared one) on an unclaimed affiliate row -> distributor. An explicit `type` still wins
+        # (and a conflicting one is refused by clean). A claimed row never changes type.
+        rank_is_affiliate = "rank" in given and di._rank_key(given["rank"]) == di.AFFILIATE_RANK
+        if given.get("type"):
+            row_type = given["type"]
+        elif "rank" in given and not claimed:
+            row_type = AFFILIATE if rank_is_affiliate else (DISTRIBUTOR_TYPE if current_type == AFFILIATE else current_type)
+        else:
+            row_type = current_type
+        if claimed and "rank" in given:
+            if rank_is_affiliate and current_type != AFFILIATE:
+                raise _invalid("rank", "A claimed row keeps its type.")
+            if given["rank"] and not rank_is_affiliate and current_type == AFFILIATE:
+                raise _invalid("rank", "An affiliate has no rank.")
         row = {"username": given.get("username", invite.username),
-               "mobile": invite.mobile if keep_mobile else given["mobile"], "email": "", "type": "",
-               "rank": given["rank"] if "rank" in given else (invite.rank or ""),
+               "mobile": invite.mobile if keep_mobile else given["mobile"], "email": "",
+               "type": row_type,
+               "rank": given["rank"] if "rank" in given else (invite.rank or (di.AFFILIATE_RANK if current_type == AFFILIATE else "")),
                "sponsor": given.get("sponsor_username", invite.sponsor_username),
                "diamond": given.get("diamond_username", invite.diamond_username), "full_name": full_name}
         got, refused = di.clean(row)
@@ -454,6 +476,8 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
                     taken["mobile"] = [CLAIMED_MOBILE]
             elif DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exclude(pk=invite.pk).exists():
                 taken["mobile"] = ["This mobile number is already in your list."]
+        if claimed and given.get("type") and got["type"] != (member.membership_type if member else invite.membership_type):
+            taken["type"] = ["A claimed row keeps its type."]
         if taken:
             raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
         old_username = invite.username
@@ -475,7 +499,8 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
                 cascade = referral._cascade(site, [old_username], got["username"])
         for field, value in (("full_name", got["full_name"]), ("mobile", invite.mobile if claimed else got["mobile"]),
                              ("username", got["username"]), ("sponsor_username", got["sponsor"]),
-                             ("diamond_username", got["diamond"])):
+                             ("diamond_username", got["diamond"]),
+                             ("membership_type", invite.membership_type if claimed else got["type"] or invite.membership_type)):
             if getattr(invite, field) != value:
                 setattr(invite, field, value)
                 changed.append(field)

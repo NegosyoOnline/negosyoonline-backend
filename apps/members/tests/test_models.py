@@ -45,7 +45,7 @@ class MemberModelTests(MembersTestCase):
         self.refused(email="Ana@Buyer.test")
 
     def test_the_mobile_must_be_plus_639_and_nine_digits(self):
-        for bad in ("09181234567", "+63918123456", "+6391812345678", "+639abcdefghi", "+639١٢٣٤٥٦٧٨٩"):
+        for bad in ("09181234567", "+639abcdefghi", "+639١٢٣٤٥٦٧٨٩", "+0123456789", "+1234567"):  # E.164 (members.0017)
             with self.subTest(mobile=bad):
                 self.refused(mobile=bad)
 

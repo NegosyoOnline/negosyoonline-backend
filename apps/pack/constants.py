@@ -151,6 +151,10 @@ EVENT_ADDRESS_ADDED = "address_added"
 # The owner emailed the buyer the onboarding link (z8uq9mqc4b). Deliberately not in ORDER_EVENT_KINDS: adding it
 # there changes the field's choices and needs a (state-only) migration, which is Coach Ed's call.
 EVENT_ONBOARDING_LINK_SENT = "onboarding_link_sent"
+# An affiliate's pack payment was confirmed and the same account became a member (AFF-UPGRADE-SAME-ACCOUNT). Not in ORDER_EVENT_KINDS either: no migration.
+EVENT_AFFILIATE_UPGRADED = "affiliate_upgraded"
+# The owner rejected the bank proof of an affiliate's upgrade order and the account went back to affiliate (AFF-MORNING-ROUND1-FEEDBACK). Also outside ORDER_EVENT_KINDS (no migration).
+EVENT_AFFILIATE_UPGRADE_REVERTED = "affiliate_upgrade_reverted"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_SUPERSEDED = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_paid_superseded",
 )
@@ -221,6 +225,9 @@ MSG_NO_CONTACT = "Enter your details first."
 MSG_NAME = "Enter your full name."
 MSG_VERIFY_FIRST = "Verify your mobile number first."
 MSG_CHECK_FIELDS = "Check the highlighted fields."
+# AFF-UPGRADE-SAME-ACCOUNT (Coach Ed, 2026-12-07): an affiliate becomes a Santé member on the SAME account, only from their signed-in session.
+MSG_AFFILIATE_SIGN_IN = "These contacts belong to an affiliate account. Sign in, then choose Become a Santé member on your dashboard."
+MSG_ORDER_IN_PROGRESS = "You already have a Membership Pack order in progress. Open it under Orders."
 
 # Contact and checkout limits, TWCinc's numbers (onboarding.py): (scope, limit, window seconds).
 CONTACT_IP_LIMIT = ("pack-contact-ip", 20, 3600)

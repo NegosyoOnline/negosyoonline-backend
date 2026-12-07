@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.common import private_files
 from apps.common.errors import ApiError
-from apps.pack import constants as C, notices, proofs, registration
+from apps.pack import constants as C, notices, proofs, registration, upgrade
 from apps.pack.models import PackOrder, PackProofDecision
 
 
@@ -66,6 +66,7 @@ def approve(account, site, order_id, *, state_version, actor_label=None):
         order.rejection_lock_active = False
         _save(order, ["payment_status", "verified_at", "rejection_lock_active", "benefits_active_at"])
         registration.on_payment_verified(order)  # T8
+        upgrade.on_payment_confirmed(order)  # an affiliate's pack: the same account becomes a member (before the auto-groups refresh)
         notices.after_commit(notices.payment_verified, decision.pk)
         _auto_groups(order)
     return order
@@ -99,6 +100,7 @@ def reject(account, site, order_id, *, state_version, reason_code, other_text=""
         order.payment_status = C.REJECTED
         order.rejection_lock_active = True
         _save(order, ["payment_status", "rejection_lock_active"])
+        upgrade.on_proof_rejected(order)  # an affiliate's upgrade order: the account goes back to affiliate
         notices.after_commit(notices.proof_rejected, decision.pk)
     return order
 
@@ -120,6 +122,8 @@ def resubmit(site, member, *, data, upload, ip=None):
             sub = proofs.write(order, proof, file_key, seq=seq, ip=ip)
             order.payment_status = C.PENDING_REVIEW  # the lock stays
             _save(order, ["payment_status"])
+            if upgrade.last_switch(order) == C.EVENT_AFFILIATE_UPGRADE_REVERTED:  # a reverted affiliate re-sent a proof: a member again
+                upgrade.on_proof_placed(order, actor_type="member", actor_ref=member.pk)
             notices.after_commit(notices.review_needed, sub.pk)
     except BaseException:
         private_files.discard(file_key)
