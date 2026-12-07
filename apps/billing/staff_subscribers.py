@@ -24,7 +24,7 @@ from apps.billing.models import BankTransferPayment, BillingCycle, Subscription
 from apps.common.errors import ApiError, error_body
 from apps.common.ids import is_public_id
 from apps.notifications import sms
-from apps.notifications.models import SmsDevice, SmsLineDisable
+from apps.notifications.models import SmsDevice, SmsLineDisable, without_member
 from apps.operators import audit, fresh
 from apps.sites import custom_hosts
 from apps.sites.models import Site, SiteCustomHost, Subdomain
@@ -273,7 +273,7 @@ def _line_state(site):
     disable = _active_disable(site)
     return {
         "has_line": sms.site_has_line(site),
-        "has_phone": SmsDevice.objects.filter(site=site, is_active=True).exists(),
+        "has_phone": without_member(SmsDevice.objects.filter(site=site, is_active=True)).exists(),
         "disabled": disable is not None,
         "reason": disable.reason if disable else None,
         "disabled_at": _iso(disable.disabled_at) if disable else None,

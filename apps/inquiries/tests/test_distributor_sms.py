@@ -3,12 +3,17 @@ The gates (403 for a member of type `member`, 404 with the switch off), isolatio
 store, compose, the two daily caps, round-robin between senders, reply routing into the distributor's own inbox,
 a site-wide STOP, the text rules, and schedule. Every name and number is made up; no real text is sent."""
 import json
+import re
 from datetime import datetime, timedelta
+from io import StringIO
 from unittest import mock
 from zoneinfo import ZoneInfo
 
+from django.core import mail
 from django.core.cache import cache
-from django.test import override_settings
+from django.core.management import call_command
+from django.db import connection
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.inbox.models import Contact, ContactGroup, Conversation, ConversationMessage, DoNotText
@@ -21,10 +26,10 @@ from apps.inquiries.models import (
     InquirySmsOptOut,
     InquirySmsSettings,
 )
-from apps.members import sessions
+from apps.members import contact_gate, sessions
 from apps.members.models import Member
 from apps.members.tests.base import NOT_FOUND, NOT_SIGNED_IN, MembersTestCase
-from apps.notifications import sms
+from apps.notifications import models as models_module, sms
 from apps.notifications.models import SmsDevice, SmsMessage, StoreBulkBatch
 from apps.notifications.tests.base import (
     gateway_on,
@@ -36,6 +41,8 @@ from apps.storefront.tests.base import HOST
 
 MANILA = ZoneInfo("Asia/Manila")
 TOKEN = "token-dist-site-phone"
+ALICE_TOKEN = "token-alice-own-phone"
+BOB_TOKEN = "token-bob-own-phone"
 PLATFORM_TOKEN = "token-dist-platform-phone"
 TEXT = "Hello from my shop, see you soon."
 DAY = datetime(2026, 11, 24, 10, 0, tzinfo=MANILA)
@@ -81,6 +88,9 @@ class DistCase(MembersTestCase):
         self.account = self.site.account
         self.alice = self.distributor("alice@buyer.test", "09175550201", "Alice Dist")
         self.bob = self.distributor("bob@buyer.test", "09175550202", "Bob Dist")
+        # DIST-OWN-PHONE: each distributor sends and receives only through their own phone.
+        self.alice_phone = make_phone("line-m-alice", ALICE_TOKEN, site=self.site, member=self.alice)
+        self.bob_phone = make_phone("line-m-bob", BOB_TOKEN, site=self.site, member=self.bob)
         self.alice_token = self.token(self.alice)
         self.bob_token = self.token(self.bob)
         self.member_token = self.token(self.member)
@@ -123,7 +133,10 @@ class DistCase(MembersTestCase):
         return SmsMessage.objects.filter(status=SmsMessage.Status.QUEUED).update(status=state)
 
     def feed(self, now=DAY):
+        """One poll of each phone: the store's phone feeds the owner's batch, each distributor's own phone theirs."""
         store_bulk.feed(type(self.site).objects.get(pk=self.site.pk), now)
+        for phone in (self.alice_phone, self.bob_phone):
+            store_bulk.feed_member(SmsDevice.objects.get(pk=phone.pk), now)
 
     def pump(self, times, now=DAY):
         for _ in range(times):
@@ -160,7 +173,8 @@ def every_route(c):
     """(path, body) for every member SMS route, with a body that passes validation, for an alice-like caller."""
     cid, gid, ref, bid = "cont_x", "grp_x", "sms_abcdef", "sbk_x"
     return [
-        ("status/", {}), ("contacts/", {}), ("contacts/create/", {"first_name": "A", "mobile": "09171110000"}),
+        ("status/", {}), ("gateway/", {}), ("gateway/register/", {}), ("gateway/step-up/", {}),
+        ("gateway/rotate/", {"step_up_code": "123456"}), ("gateway/disable/", {}), ("contacts/", {}), ("contacts/create/", {"first_name": "A", "mobile": "09171110000"}),
         ("contacts/upload/check/", {"text": "A,09171110000"}), ("contacts/upload/save/", {"text": "A,09171110000", "expected_new": 1}),
         (f"contacts/{cid}/", {}), (f"contacts/{cid}/update/", {"first_name": "B"}), (f"contacts/{cid}/delete/", {}),
         ("groups/", {}), ("groups/create/", {"name": "G"}), (f"groups/{gid}/update/", {"name": "H"}), (f"groups/{gid}/delete/", {}),
@@ -215,8 +229,9 @@ class GateTests(DistCase):
         body = self.a("status/").json()
         self.assertTrue(body["line_ready"])
         self.assertEqual((body["blocked"], body["max_length"], body["mobile_verified"]), ("", 160, True))
-        self.assertEqual(body["you"], {"daily_limit": 200, "used_today": 0, "left_today": 200})
-        self.assertEqual(body["site"]["daily_limit"], 2000)
+        self.assertEqual(body["you"], {"daily_limit": None, "used_today": 0, "left_today": None})  # no cap on an own phone
+        self.assertEqual(body["site"], {"daily_limit": None, "used_today": None, "left_today": None})
+        self.assertTrue(body["own_phone"])
         self.assertEqual(body["window"], {"start": "06:00", "end": "22:00", "timezone": "Asia/Manila"})
         self.assertIsNone(body["active_batch"])
 
@@ -340,7 +355,7 @@ class ComposeTests(DistCase):
         super().setUp()
         self.row = self.contact(self.alice, n(1), "Lena")
 
-    def test_one_text_goes_on_the_site_line_counted_to_the_distributor(self):
+    def test_one_text_goes_on_the_distributors_own_phone_counted_to_the_distributor(self):
         response = self.compose(self.row)
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()
@@ -405,41 +420,41 @@ class ComposeTests(DistCase):
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_mobile"))
 
 
-class CapTests(DistCase):
-    def test_a_distributors_own_daily_share_is_200_by_default_and_covers_compose_and_bulk(self):
-        self.assertEqual(sms.policy().distributor_daily_limit, 200)
-        set_policy(distributor_daily_limit=2)
-        rows = [self.contact(self.alice, n(10 + i)) for i in range(4)]
-        self.assertEqual(self.compose(rows[0], key="key-cap-0001").status_code, 200)
-        self.assertEqual(self.compose(rows[1], key="key-cap-0002").status_code, 200)
-        response = self.compose(rows[2], key="key-cap-0003")
-        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "distributor_limit"))
-        self.assertEqual(self.a("status/").json()["you"]["left_today"], 0)
-        bulk = self.a("bulk/test/", text=TEXT, idempotency_key="key-cap-test1")
-        self.assertEqual((bulk.status_code, bulk.json()["error"]["code"]), (409, "distributor_limit"))
-        other = self.contact(self.bob, n(50))
-        self.assertEqual(self.compose(other, key="key-cap-bob01", who="b").status_code, 200)  # Bob's share is his own
+class NoCapTests(DistCase):
+    """DIST-OWN-PHONE: an own phone's texts take no daily slot (STORE-TEXT-NO-CAP). The 06:00 to 22:00 window stays."""
 
-    def test_a_running_batch_waits_at_the_distributors_cap_and_says_so(self):
-        set_policy(distributor_daily_limit=2)
+    def test_the_200_a_day_share_and_the_stores_bulk_day_do_not_apply(self):
+        set_policy(distributor_daily_limit=2, store_bulk_daily_limit=3)
+        rows = [self.contact(self.alice, n(10 + i)) for i in range(5)]
+        for i, row in enumerate(rows):
+            self.assertEqual(self.compose(row, key=f"key-cap-{i:04d}").status_code, 200)
+        bulk = self.a("bulk/test/", text=TEXT, idempotency_key="key-cap-test1")
+        self.assertEqual(bulk.status_code, 200, bulk.content)
+        other = self.contact(self.bob, n(50))
+        self.assertEqual(self.compose(other, key="key-cap-bob01", who="b").status_code, 200)
+        body = self.a("status/").json()
+        self.assertEqual((body["you"]["used_today"], body["you"]["left_today"], body["left_today"]), (6, None, None))
+        # and the store owner's own day is untouched by distributors' texts
+        self.assertEqual(sms.store_bulk_used_today(self.site), 0)
+
+    def test_a_running_batch_is_not_paused_by_a_cap(self):
+        set_policy(distributor_daily_limit=2, store_bulk_daily_limit=2)
         self.alice_list(4)
         batch = self.start_bulk("a", "key-cap-batch")
         self.pump(8)
         batch.refresh_from_db()
-        self.assertEqual(self.records().count(), 2)
-        self.assertEqual(store_bulk.paused_reason(batch), "distributor_cap")
+        self.assertEqual(self.records().count(), 4)
+        self.assertEqual(store_bulk.paused_reason(batch), "")
 
-    def test_the_site_day_is_2000_by_default_and_shared_by_all_distributors(self):
-        self.assertEqual(sms.policy().store_bulk_daily_limit, 2000)
-        set_policy(store_bulk_daily_limit=3)
-        a = [self.contact(self.alice, n(20 + i)) for i in range(2)]
-        b = [self.contact(self.bob, n(30 + i)) for i in range(2)]
-        self.assertEqual(self.compose(a[0], key="key-site-a001").status_code, 200)
-        self.assertEqual(self.compose(a[1], key="key-site-a002").status_code, 200)
-        self.assertEqual(self.compose(b[0], key="key-site-b001", who="b").status_code, 200)
-        response = self.compose(b[1], key="key-site-b002", who="b")
-        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "bulk_limit"))
-        self.assertEqual(self.a("status/").json()["site"]["left_today"], 0)
+    def test_the_window_is_still_enforced_for_a_distributors_bulk(self):
+        self.alice_list(2)
+        batch = self.start_bulk("a", "key-win-batch")
+        night = datetime(2026, 11, 24, 23, 0, tzinfo=MANILA)
+        self.feed(night)
+        self.assertFalse(self.records().exists())
+        self.feed(DAY)
+        self.assertEqual(self.records().count(), 1)
+        self.assertEqual(store_bulk.paused_reason(batch), "")
 
 
 class RoundRobinTests(DistCase):
@@ -493,7 +508,7 @@ class ReplyRoutingTests(DistCase):
             Conversation.objects.count(), ConversationMessage.objects.count(),
         )
 
-    def incoming(self, sender, text="Yes please", ref="in_1", token=TOKEN):
+    def incoming(self, sender, text="Yes please", ref="in_1", token=ALICE_TOKEN):
         response = self.client.post(
             "/gateway/v1/received", data=json.dumps({"messages": [{"id": ref, "from": sender, "text": text}]}),
             content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7",
@@ -512,7 +527,7 @@ class ReplyRoutingTests(DistCase):
         row = self.contact(self.alice, n(1), "Lena")
         self.assertEqual(self.compose(row).status_code, 200)
         self.hand_in(SmsMessage.Status.SENT)
-        SmsMessage.objects.update(device=self.line)
+        SmsMessage.objects.update(device=self.alice_phone)
         self.incoming(n(1))
         conv = InquiryConversation.objects.get(member=self.alice, contact_mobile=n(1))
         self.assertEqual(InquiryMessage.objects.filter(conversation=conv, direction="in").count(), 1)
@@ -531,21 +546,21 @@ class ReplyRoutingTests(DistCase):
         self.alice_list(1)
         self.start_bulk("a", "key-batch-a001")
         self.pump(2)
-        SmsMessage.objects.update(device=self.line)
+        SmsMessage.objects.update(device=self.alice_phone)
         self.incoming(n(100))
         self.assertTrue(InquiryConversation.objects.filter(member=self.alice, contact_mobile=n(100)).exists())
 
     def test_the_latest_text_of_any_age_decides_whose_inbox(self):
         self.sent(self.alice.pk, n(1), age=timedelta(hours=5))
         self.sent(None, n(1), purpose="store_reply", age=timedelta(hours=1))  # the owner texted later
-        self.incoming(n(1))
+        self.incoming(n(1), token=TOKEN)
         self.assertEqual(InquiryConversation.objects.get(contact_mobile=n(1)).member_id, None)
         self.sent(None, n(2), purpose="store_reply", age=timedelta(hours=5))
         self.sent(self.bob.pk, n(2), age=timedelta(hours=1))  # a distributor texted later
-        self.incoming(n(2), ref="in_2")
+        self.incoming(n(2), ref="in_2", token=TOKEN)
         self.assertEqual(InquiryConversation.objects.get(contact_mobile=n(2)).member_id, self.bob.pk)
         self.sent(self.alice.pk, n(3), age=timedelta(days=8))  # any age decides (SITE-INCOMING-NO-LIMIT)
-        self.incoming(n(3), ref="in_3")
+        self.incoming(n(3), ref="in_3", token=TOKEN)
         self.assertEqual(InquiryConversation.objects.get(contact_mobile=n(3)).member_id, self.alice.pk)
 
     def test_an_ex_distributors_ordinary_reply_is_stored_nowhere_on_either_phone(self):
@@ -575,7 +590,7 @@ class ReplyRoutingTests(DistCase):
                 Member.objects.filter(pk=self.alice.pk).update(membership_type="distributor")
 
     def test_a_current_distributors_reply_is_unchanged_on_the_platform_phone(self):
-        self.sent(self.alice.pk, n(5))
+        self.sent(self.alice.pk, n(5))  # an older text of hers, handed to the Site's phone before own phones existed
         self.incoming(n(5), ref="in_plat", token=PLATFORM_TOKEN)
         self.assertTrue(InquiryConversation.objects.filter(member=self.alice, contact_mobile=n(5)).exists())
         self.assertEqual(Conversation.objects.count(), 0)
@@ -589,7 +604,7 @@ class ReplyRoutingTests(DistCase):
     def test_stop_is_site_wide_whoever_was_texting(self):
         row = self.contact(self.alice, n(1), "Lena")
         self.sent(self.alice.pk, n(1))
-        self.incoming(n(1), text="STOP")
+        self.incoming(n(1), text="STOP", token=TOKEN)
         self.assertTrue(InquirySmsOptOut.objects.filter(site=self.site, mobile=n(1)).exists())
         mine = self.compose(row)
         bobs = self.contact(self.bob, n(1), "Lena")
@@ -645,14 +660,15 @@ class ScheduleTests(DistCase):
         self.pump(4, now=AFTER)
         self.assertEqual(self.records().filter(member_ref=self.alice.pk).count(), 2)
 
-    def test_a_due_batch_at_the_distributors_cap_ends_with_that_reason(self):
+    def test_a_due_batch_is_not_ended_by_a_cap_but_by_a_missing_phone(self):
         self.alice_list(2)
         made = self.make()
         set_policy(distributor_daily_limit=1)
         self.compose(self.contact(self.alice, n(900)))
+        SmsDevice.objects.filter(pk=self.alice_phone.pk).update(is_active=False)  # she disabled her phone
         self.assertEqual(store_bulk_schedule.start_due(site=self.site, now=AFTER), 1)
         batch = StoreBulkBatch.objects.get(public_id=made["id"])
-        self.assertEqual((batch.state, batch.end_reason), ("ended", "distributor_cap"))
+        self.assertEqual((batch.state, batch.end_reason), ("ended", "no_line"))
 
     def test_at_most_twenty_scheduled_per_distributor(self):
         self.alice_list(1)
@@ -680,3 +696,464 @@ class ScheduleTests(DistCase):
         self.assertEqual(self.b("conversations/sms_" + "00" * 12 + "/close/").status_code, 404)
         self.assertEqual(self.b("conversations/bad ref/close/").status_code, 404)
         self.assertEqual(stored.find(self.site, ref), None)  # still never in the store's own inbox
+
+
+# -- DIST-OWN-PHONE (z8uq9mqqqe) ------------------------------------------------------------------------------------
+
+
+class PhoneCase(DistCase):
+    """Polls of the real gateway, with every phone holding a token."""
+
+    def setUp(self):
+        super().setUp()
+        SmsDevice.objects.filter(pk=self.platform.pk).update(token_hash=sms.token_hash(PLATFORM_TOKEN))
+        self.platform.refresh_from_db()
+
+    def poll(self, token):
+        response = self.client.post(
+            "/gateway/v1/poll", data="{}", content_type="application/json", secure=True,
+            HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def handed(self, token):
+        return {m["id"] for m in self.poll(token)["messages"]}
+
+    def mine(self, member):
+        return set(SmsMessage.objects.filter(member_ref=member.pk).values_list("public_id", flat=True))
+
+    def queue_everything_of_alice(self):
+        """A compose, a reply, one bulk text and one scheduled-batch text, all queued for Alice."""
+        row = self.contact(self.alice, n(1), "Lena")
+        self.assertEqual(self.compose(row).status_code, 200)
+        ref = InquiryConversation.objects.get(member=self.alice).external_id
+        self.assertEqual(self.a(f"conversations/{ref}/reply/", text="More", idempotency_key="key-reply-0001").status_code, 200)
+        self.alice_list(1)
+        self.start_bulk("a", "key-batch-a001")
+        self.feed()
+        made = self.make_schedule()
+        store_bulk_schedule.start_due(site=self.site, now=AFTER)
+        return made
+
+    def make_schedule(self):
+        response = self.a("bulk/scheduled/create/", text=TEXT, audience="all", scheduled_at=LATER, idempotency_key="key-sched-0001")
+        self.assertEqual(response.status_code, 201, response.content)
+        return response.json()
+
+
+class OwnPhoneRoutingTests(PhoneCase):
+    def test_no_phone_is_no_line_before_anything_queues_and_nothing_falls_back(self):
+        SmsDevice.objects.filter(member=self.alice).update(is_active=False)
+        row = self.contact(self.alice, n(1), "Lena")
+        self.alice_list(1)
+        for response in (
+            self.compose(row), self.a("bulk/test/", text=TEXT, idempotency_key="key-test-0001"),
+            self.a("bulk/batches/create/", text=TEXT, audience="all", idempotency_key="key-batch-a001", confirm=True),
+        ):
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_line"))
+        body = self.a("status/").json()
+        self.assertEqual((body["own_phone"], body["line_ready"], body["blocked"]), (False, False, "no_line"))
+        self.assertFalse(SmsMessage.objects.exists())
+        # the platform's and the Site's phones are online, yet a text of hers is refused at the service too
+        from apps.notifications.services import send_sms
+        result = send_sms(to=n(1), purpose="distributor_compose", text=TEXT, site=self.site, member=self.alice)
+        self.assertEqual((result.outcome, result.reason), (sms.REFUSED, "no_line"))
+        self.assertEqual(SmsMessage.objects.get().status, SmsMessage.Status.REFUSED)
+        for token in (PLATFORM_TOKEN, TOKEN, BOB_TOKEN):
+            self.assertEqual(self.handed(token), set())
+
+    def test_a_text_a_distributor_has_no_phone_for_is_never_claimed_even_if_queued(self):
+        SmsDevice.objects.filter(member=self.alice).update(is_active=False)
+        queued = SmsMessage.objects.create(
+            recipient=n(1), category="storebulk", purpose="distributor_compose", priority=20, site=self.site,
+            member_ref=self.alice.pk, expires_at=timezone.now() + timedelta(hours=1))
+        sms.hold_text(queued, TEXT, 600)
+        with override_settings(SMS_CODE_SITE_PUBLIC_ID=self.site.public_id):
+            for token in (PLATFORM_TOKEN, TOKEN, BOB_TOKEN):
+                self.assertEqual(self.handed(token), set(), token)
+        queued.refresh_from_db()
+        self.assertEqual(queued.status, SmsMessage.Status.QUEUED)
+
+    def test_every_text_of_a_paired_distributor_is_claimed_only_by_her_phone(self):
+        self.queue_everything_of_alice()
+        mine = self.mine(self.alice)
+        self.assertGreaterEqual(len(mine), 3)
+        self.assertEqual(SmsMessage.objects.filter(member_ref=self.alice.pk).exclude(category="storebulk").count(), 0)
+        with override_settings(SMS_CODE_SITE_PUBLIC_ID=self.site.public_id):
+            for token in (PLATFORM_TOKEN, TOKEN, BOB_TOKEN):  # the platform, Site (and code) and another distributor's phone
+                self.assertEqual(self.handed(token), set(), token)
+        self.assertTrue(all(m.status == "queued" for m in SmsMessage.objects.filter(member_ref=self.alice.pk)))
+        claimed = set()
+        for _ in range(4):
+            claimed |= self.handed(ALICE_TOKEN)
+            SmsMessage.objects.filter(status="dispatched").update(status="sent")
+        self.assertEqual(claimed & mine, claimed)
+        self.assertTrue(claimed)
+        self.assertEqual(set(SmsMessage.objects.filter(device=self.alice_phone).values_list("member_ref", flat=True)), {self.alice.pk})
+
+    def test_claimable_is_exactly_her_own_texts_for_her_phone_and_never_for_any_other(self):
+        self.queue_everything_of_alice()
+        rows = SmsMessage.objects.filter(member_ref=self.alice.pk)
+        self.assertEqual(SmsMessage.objects.filter(sms.claimable(self.alice_phone)).count(), rows.count())
+        self.assertEqual(SmsMessage.objects.filter(sms.claimable(self.bob_phone)).count(), 0)
+        for phone in (self.line, self.platform):
+            self.assertFalse(SmsMessage.objects.filter(sms.claimable(phone), member_ref__isnull=False).exists(), phone)
+        with override_settings(SMS_CODE_SITE_PUBLIC_ID=self.site.public_id):
+            self.assertFalse(SmsMessage.objects.filter(sms.claimable(self.line), member_ref__isnull=False).exists())
+
+    def test_the_site_and_platform_phones_never_feed_a_distributors_batch(self):
+        self.alice_list(2)
+        batch = self.start_bulk("a", "key-batch-a001")
+        store_bulk.feed(self.site, DAY)  # the store's phone
+        store_bulk.feed_platform(self.platform, DAY)
+        self.assertFalse(SmsMessage.objects.exists())
+        store_bulk.feed_member(SmsDevice.objects.get(pk=self.bob_phone.pk), DAY)  # another distributor's phone
+        self.assertFalse(SmsMessage.objects.exists())
+        store_bulk.feed_member(SmsDevice.objects.get(pk=self.alice_phone.pk), DAY)
+        self.assertEqual(SmsMessage.objects.count(), 1)
+        self.assertEqual(batch.recipients.filter(state="queued").count(), 1)
+
+    def test_the_owners_batch_goes_on_the_store_phone_and_never_on_a_distributors(self):
+        self.owner_list(2)
+        owner = store_bulk.confirm(self.site, self.account, {
+            "text": TEXT, "audience": "all", "idempotency_key": "key-owner-001", "confirm": True})[0]
+        self.assertTrue(owner["id"])
+        store_bulk.feed_member(SmsDevice.objects.get(pk=self.alice_phone.pk), DAY)
+        self.assertFalse(SmsMessage.objects.exists())
+        store_bulk.feed(self.site, DAY)
+        (row,) = SmsMessage.objects.all()
+        self.assertIsNone(row.member_ref)
+        self.assertEqual(self.handed(ALICE_TOKEN), set())
+        self.assertEqual(self.handed(TOKEN), {row.public_id})
+
+    def test_an_offline_own_phone_is_refused_not_moved(self):
+        SmsDevice.objects.filter(pk=self.alice_phone.pk).update(last_contact_at=timezone.now() - timedelta(minutes=10))
+        row = self.contact(self.alice, n(1), "Lena")
+        response = self.compose(row)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["error_code"], "site_phone_offline")
+        self.assertEqual(SmsMessage.objects.get().status, SmsMessage.Status.REFUSED)
+        self.assertEqual(self.handed(TOKEN), set())
+
+    def test_the_distributor_switch_off_stops_her_phone_taking_anything(self):
+        self.queue_everything_of_alice()
+        with override_settings(DISTRIBUTOR_SMS_ENABLED=False):
+            self.assertEqual(self.handed(ALICE_TOKEN), set())
+
+    def test_a_site_without_a_line_gives_its_distributors_no_line(self):
+        self.has_line.return_value = False
+        self.assertIsNone(sms.member_phone(self.alice.pk))
+        self.assertFalse(SmsMessage.objects.filter(sms.claimable(self.alice_phone)).exists())
+
+    def test_a_distributors_texts_are_not_the_stores_in_its_counts_or_the_platforms(self):
+        self.assertEqual(self.compose(self.contact(self.alice, n(1))).status_code, 200)
+        self.assertEqual(sms.store_bulk_used_today(self.site), 0)
+        self.assertEqual(sms.distributor_used_today(self.site, self.alice.pk), 1)
+        self.assertEqual(sms.platform_count(), 0)
+
+    def test_the_owners_cap_still_applies_to_the_owners_own_texts(self):
+        self.owner_list(3)
+        set_policy(store_bulk_daily_limit=2)
+        owner = store_bulk.confirm(self.site, self.account, {
+            "text": TEXT, "audience": "all", "idempotency_key": "key-owner-001", "confirm": True})[0]
+        self.assertTrue(owner["id"])
+        self.pump(5)
+        self.assertEqual(SmsMessage.objects.filter(member_ref__isnull=True, status="sent").count(), 2)
+
+
+class GatewayApiTests(PhoneCase):
+    def setUp(self):
+        super().setUp()
+        self.carol = self.distributor("carol@buyer.test", "09175550203", "Carol Dist")
+        Member.objects.filter(pk=self.carol.pk).update(email_state="verified")
+        self.carol_token = self.token(self.carol)
+
+    def c(self, path, **body):
+        return self.call("gateway/" + path, self.carol_token, **body)
+
+    def register(self):
+        response = self.c("register/")
+        self.assertEqual(response.status_code, 201, response.content)
+        return response.json()["token"], response
+
+    def code(self):
+        self.age_challenges(181)  # the 3-minute wait between codes
+        sent = self.c("step-up/")
+        self.assertEqual((sent.status_code, sent.json()["sent"]), (200, True), sent.content)
+        return re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1)
+
+    def test_register_returns_the_token_once_hashed_in_the_database_with_no_store(self):
+        self.assertEqual(self.c("").json()["device"], None)
+        token, response = self.register()
+        self.assertEqual(response["Cache-Control"], "no-store")
+        body = response.json()
+        self.assertEqual(set(body), {"server_address", "device", "token"})
+        self.assertEqual(len(token), 8)
+        device = SmsDevice.objects.get(member=self.carol)
+        self.assertEqual((device.site_id, device.is_active), (self.site.pk, True))
+        self.assertTrue(device.name.startswith("line-m-"))
+        self.assertEqual(device.token_hash, sms.token_hash(token))
+        self.assertNotEqual(device.token_hash, token)
+        for text in (json.dumps(self.c("").json()), json.dumps(self.a("gateway/").json()), json.dumps(self.a("status/").json())):
+            self.assertNotIn(token, text)
+            self.assertNotIn(device.token_hash, text)
+        status = self.c("")
+        self.assertEqual(status["Cache-Control"], "no-store")
+        shown = status.json()["device"]
+        self.assertEqual(set(shown), {"name", "enabled", "forwards_incoming", "last_poll_at", "app_version", "battery", "charging", "connection"})
+        self.assertEqual((shown["connection"], shown["enabled"]), ("waiting", True))
+        self.assertIn("channel", status.json()["step_up"])
+
+    def test_the_token_is_never_in_a_log(self):
+        with self.assertLogs("apps.notifications.devices", "ERROR") as logs:
+            token, _ = self.register()
+        self.assertNotIn(token, "\n".join(logs.output))
+        self.assertNotIn(sms.token_hash(token), "\n".join(logs.output))
+        self.assertIn(self.carol.public_id, "\n".join(logs.output))
+        self.assertNotIn(self.carol.mobile, "\n".join(logs.output))
+
+    def test_a_second_active_phone_is_a_409_phone_exists(self):
+        self.register()
+        response = self.c("register/")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "phone_exists"))
+        self.assertEqual(SmsDevice.objects.filter(member=self.carol).count(), 1)
+
+    def test_the_new_token_works_on_the_gateway_and_reads_connected(self):
+        token, _ = self.register()
+        self.assertEqual(self.poll(token)["messages"], [])
+        shown = self.c("").json()["device"]
+        self.assertEqual(shown["connection"], "connected")
+
+    def test_rotate_needs_the_step_up_code(self):
+        token, _ = self.register()
+        for fields in ({}, {"step_up_code": "123456"}):
+            response = self.c("rotate/", **fields)
+            self.assertGreaterEqual(response.status_code, 400, response.content)
+        self.assertEqual(SmsDevice.objects.get(member=self.carol).token_hash, sms.token_hash(token))
+        code = self.code()
+        response = self.c("rotate/", step_up_code=code)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        new = response.json()["token"]
+        self.assertNotEqual(new, token)
+        self.assertEqual(SmsDevice.objects.get(member=self.carol).token_hash, sms.token_hash(new))
+        self.assertEqual(self.client.post(
+            "/gateway/v1/poll", data="{}", content_type="application/json", secure=True,
+            HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7").status_code, 401)
+        self.assertEqual(self.poll(new)["messages"], [])
+        # the code is used up: it cannot rotate again, and it is no Security check proof for anything else
+        again = self.c("rotate/", step_up_code=code)
+        self.assertGreaterEqual(again.status_code, 400)
+        self.assertFalse(contact_gate._code_proof(self.site, self.carol, self.carol_token, "mobile", timezone.now()))
+
+    def test_rotate_with_no_phone_or_a_disabled_one_is_a_409(self):
+        code = self.code()
+        response = self.c("rotate/", step_up_code=code)
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_phone"))
+        self.register()
+        self.c("disable/")
+        response = self.c("rotate/", step_up_code=self.code())
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "phone_disabled"))
+
+    def test_disable_stops_the_phone_and_a_new_one_can_be_paired(self):
+        token, _ = self.register()
+        response = self.c("disable/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["device"]["connection"], "disabled")
+        self.assertNotIn("token", response.json())
+        self.assertEqual(self.client.post(
+            "/gateway/v1/poll", data="{}", content_type="application/json", secure=True,
+            HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7").status_code, 401)
+        self.assertEqual(self.c("disable/").status_code, 409)
+        again, _ = self.register()
+        self.assertNotEqual(again, token)
+        self.assertEqual(SmsDevice.objects.filter(member=self.carol).count(), 2)
+        self.assertEqual(SmsDevice.objects.filter(member=self.carol, is_active=True).count(), 1)
+
+    def test_a_distributors_phone_is_hers_alone(self):
+        self.register()
+        self.assertEqual(self.a("gateway/").json()["device"]["name"], "line-m-alice")  # her own, not Carol's
+        self.assertIsNone(self.c("").json()["device"] and None)
+        other = self.b("gateway/disable/")
+        self.assertEqual(other.status_code, 200)  # Bob disables his own
+        self.assertTrue(SmsDevice.objects.get(member=self.carol).is_active)
+        self.assertTrue(SmsDevice.objects.get(member=self.alice).is_active)
+
+    def test_the_store_owners_phone_screens_never_show_a_distributors_phone(self):
+        from apps.notifications import devices
+        self.assertEqual(devices.site_phone(self.site), SmsDevice.objects.get(pk=self.line.pk))
+        SmsDevice.objects.filter(pk=self.line.pk).update(is_active=False)
+        self.assertEqual(devices.site_phone(self.site).pk, self.line.pk)
+        with self.assertRaises(devices.DeviceError):
+            devices.rotate_site(self.account, self.site)  # no active Site phone: Alice's and Bob's are not it
+        self.assertEqual(devices.register_site(self.account, self.site)[0].member_id, None)
+
+    def test_writes_are_limited_to_twenty_an_hour_per_member(self):
+        for _ in range(20):
+            self.assertEqual(self.c("disable/").status_code, 409)  # nothing paired: still counted
+        self.assertEqual(self.c("disable/").status_code, 429)
+
+    def test_the_gateway_switch_off_is_a_404(self):
+        with override_settings(SMS_GATEWAY_ENABLED=False):
+            for path in ("", "register/", "step-up/", "disable/"):
+                self.assertEqual(self.c(path).status_code, 404, path)
+
+    def test_a_member_of_type_member_cannot_pair(self):
+        self.assertEqual(self.call("gateway/register/", self.member_token).status_code, 403)
+        self.assertFalse(SmsDevice.objects.filter(member=self.member).exists())
+
+    def test_the_status_of_a_phone_reports_battery_and_version_never_the_token(self):
+        token, _ = self.register()
+        self.client.post(
+            "/gateway/v1/poll", data=json.dumps({"app_version": "0.2.0", "battery": 71, "charging": True}),
+            content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7")
+        shown = self.c("").json()["device"]
+        self.assertEqual((shown["app_version"], shown["battery"], shown["charging"], shown["connection"]), ("0.2.0", 71, True, "connected"))
+
+
+class MemberInboundTests(PhoneCase):
+    def incoming(self, sender, text="Yes please", ref="in_1", token=ALICE_TOKEN):
+        response = self.client.post(
+            "/gateway/v1/received", data=json.dumps({"messages": [{"id": ref, "from": sender, "text": text}]}),
+            content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_REAL_IP="203.0.113.7")
+        self.assertEqual(response.status_code, 204, response.content)
+
+    def test_the_phone_is_told_to_forward(self):
+        self.assertTrue(self.poll(ALICE_TOKEN)["incoming"])
+        with override_settings(SMS_SITE_INCOMING_ENABLED=False):
+            self.assertFalse(self.poll(ALICE_TOKEN)["incoming"])
+        with override_settings(DISTRIBUTOR_SMS_ENABLED=False):
+            self.assertFalse(self.poll(ALICE_TOKEN)["incoming"])
+
+    def test_every_text_from_a_number_she_never_texted_lands_in_her_own_inbox(self):
+        self.incoming(n(77), text="Hello, who is this?")
+        conv = InquiryConversation.objects.get(member=self.alice, contact_mobile=n(77))
+        self.assertEqual(InquiryMessage.objects.filter(conversation=conv, direction="in").count(), 1)
+        self.assertEqual(self.a("conversations/").json()["unread_total"], 1)
+        self.assertEqual(self.b("conversations/").json()["items"], [])
+        self.assertEqual(stored.list_items(self.site)[0], [])  # never the store owner's Inbox
+        self.assertEqual(Conversation.objects.count(), 0)  # never HQ's
+        self.incoming(n(77), text="And another", ref="in_2")
+        self.assertEqual(InquiryMessage.objects.filter(conversation=conv, direction="in").count(), 2)
+
+    def test_a_text_on_bobs_phone_goes_to_bobs_inbox_even_for_alices_contact(self):
+        self.assertEqual(self.compose(self.contact(self.alice, n(1), "Lena")).status_code, 200)
+        self.incoming(n(1), token=BOB_TOKEN)
+        self.assertTrue(InquiryConversation.objects.filter(member=self.bob, contact_mobile=n(1)).exists())
+        self.assertEqual(InquiryMessage.objects.filter(conversation__member=self.alice, direction="in").count(), 0)
+
+    def test_a_sender_name_is_dropped_unread(self):
+        before = (InquiryConversation.objects.count(), InquiryMessage.objects.count())
+        self.incoming("GCASH", text="Your balance")
+        self.assertEqual((InquiryConversation.objects.count(), InquiryMessage.objects.count()), before)
+
+    def test_stop_on_her_phone_is_the_sites_opt_out_and_the_promo_opt_out(self):
+        with mock.patch("apps.inquiries.sms_inbox.promo.opt_out_mobile") as promo_out:
+            self.incoming(n(8), text="stop.")
+        self.assertTrue(InquirySmsOptOut.objects.filter(site=self.site, mobile=n(8)).exists())
+        promo_out.assert_called_once_with(self.site, n(8))
+        self.assertFalse(DoNotText.objects.exists())  # not HQ's list
+        response = self.compose(self.contact(self.bob, n(8), "Stopped"), who="b")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "opted_out"))
+
+    def test_the_keep_or_drop_decision_is_one_function(self):
+        from apps.inbox import storing
+        with mock.patch.object(storing, "keep_member_incoming", return_value=False) as keep:
+            self.incoming(n(9))
+        keep.assert_called_once()
+        self.assertFalse(InquiryConversation.objects.filter(contact_mobile=n(9)).exists())
+        self.assertTrue(storing.keep_member_incoming(self.alice_phone, n(9), True, timezone.now()))
+        self.assertFalse(storing.keep_member_incoming(self.alice_phone, "GCASH", False, timezone.now()))
+
+    def test_an_ex_distributor_keeps_no_body_but_a_stop_still_counts(self):
+        Member.objects.filter(pk=self.alice.pk).update(membership_type="member")
+        before = (InquiryConversation.objects.count(), InquiryMessage.objects.count())
+        self.incoming(n(10), ref="in_x")
+        self.assertEqual((InquiryConversation.objects.count(), InquiryMessage.objects.count()), before)
+        with mock.patch("apps.inquiries.sms_inbox.promo.opt_out_mobile"):
+            self.incoming(n(10), text="STOP", ref="in_y")
+        self.assertTrue(InquirySmsOptOut.objects.filter(site=self.site, mobile=n(10)).exists())
+
+    def test_a_redelivery_stores_once(self):
+        self.incoming(n(11), ref="in_same")
+        self.incoming(n(11), ref="in_same")
+        self.assertEqual(InquiryMessage.objects.filter(direction="in").count(), 1)
+
+    def test_the_store_phone_never_receives_a_distributors_replies_any_more_than_before(self):
+        self.assertEqual(self.compose(self.contact(self.alice, n(1), "Lena")).status_code, 200)
+        self.assertEqual(SmsMessage.objects.get().device_id, None)  # queued for her phone only
+
+
+class CommandTests(DistCase):
+    def test_list_names_a_distributors_phone_by_member_public_id_never_by_mobile(self):
+        out = StringIO()
+        call_command("sms_device", "list", stdout=out)
+        text = out.getvalue()
+        self.assertIn(f"member={self.alice.public_id}", text)
+        self.assertIn(f"member={self.bob.public_id}", text)
+        self.assertNotIn("0917555", text)
+        self.assertNotIn("+63917555", text)
+        self.assertIn("store-line", text)
+
+
+@override_settings(SMS_GATEWAY_ENABLED=True, REDIS_URL="redis://redis.example.test/0", DISTRIBUTOR_SMS_ENABLED=True)
+class BeforeTheMemberMigrationTests(TransactionTestCase):
+    """notifications.0013 is not applied yet (Railway never migrates on deploy): every phone query still works."""
+
+    TOKEN = "token-of-the-platform-phone"
+
+    def setUp(self):
+        cache.clear()
+        later = mock.patch("apps.operators.background.run_later")
+        later.start()
+        self.addCleanup(later.stop)
+        self.phone = make_phone("system", self.TOKEN)
+        self.field = SmsDevice._meta.get_field("member")
+        self.constraints = list(SmsDevice._meta.constraints)
+        SmsDevice._meta.constraints = []
+        with connection.schema_editor() as editor:
+            editor.remove_field(SmsDevice, self.field)
+        self.addCleanup(self.restore)
+        models_module.forget_member_column_check()
+
+    def restore(self):
+        with connection.schema_editor() as editor:
+            editor.add_field(SmsDevice, self.field)
+            SmsDevice._meta.constraints = self.constraints
+            with connection.cursor() as cursor:  # PostgreSQL drops only the constraints that use the dropped column
+                present = set(connection.introspection.get_constraints(cursor, SmsDevice._meta.db_table))
+            for constraint in self.constraints:
+                if constraint.name not in present:
+                    editor.add_constraint(SmsDevice, constraint)
+        models_module.forget_member_column_check()
+
+    def test_the_column_is_really_missing_and_the_platform_phone_still_works(self):
+        self.assertFalse(models_module.member_column_exists())
+        self.assertEqual(sms.pick_device(), self.phone)
+        self.assertIsNone(sms.pick_device().member_id)
+        self.assertIsNone(sms.member_phone(1))
+        self.assertEqual(sms.code_phone(), self.phone)
+        message = SmsMessage.objects.create(
+            recipient="+639171234567", category="code", purpose="test", priority=SmsMessage.Priority.CODE,
+            expires_at=timezone.now() + timedelta(seconds=600))
+        sms.hold_text(message, "Your NegosyoOnline code is 123456.", 600)
+        response = self.client.post(
+            "/gateway/v1/poll", data="{}", content_type="application/json", secure=True,
+            HTTP_AUTHORIZATION=f"Bearer {self.TOKEN}", HTTP_X_REAL_IP="203.0.113.7")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual([m["id"] for m in response.json()["messages"]], [message.public_id])
+
+
+class DeleteMemberTests(PhoneCase):
+    def test_deleting_a_test_distributor_removes_her_phone_and_her_records_only(self):
+        from apps.common.test_data_deletion import delete_member
+
+        self.assertEqual(self.compose(self.contact(self.alice, n(1), "Lena")).status_code, 200)
+        self.assertEqual(self.compose(self.contact(self.bob, n(2), "Rey"), who="b").status_code, 200)
+        counts = delete_member(Member.objects.get(pk=self.alice.pk))
+        self.assertEqual((counts["distributor_phones"], counts["distributor_sms_records"]), (1, 1))
+        self.assertFalse(Member.objects.filter(pk=self.alice.pk).exists())
+        self.assertTrue(SmsDevice.objects.filter(member=self.bob).exists())
+        self.assertEqual(SmsMessage.objects.filter(member_ref=self.bob.pk).count(), 1)
+        self.assertTrue(SmsDevice.objects.filter(pk=self.line.pk).exists())

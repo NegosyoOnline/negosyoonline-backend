@@ -196,13 +196,13 @@ def with_names(site, batches, member=None):
 
 
 def get(site, public_id, member=None):
-    store_bulk.refresh(site)
+    store_bulk.refresh(site, member)
     return with_names(site, [_find_scheduled(site, public_id, member=member)], member)[0]
 
 
 def list_scheduled(site, *, cursor="", limit=None, member=None):
     """Every batch of the sender (the store owner's, or one distributor's) that has a scheduled time, soonest first."""
-    store_bulk.refresh(site)
+    store_bulk.refresh(site, member)
     rows = _of(site, member).filter(scheduled_at__isnull=False).select_related("site").order_by("scheduled_at", "pk")
     if cursor:
         last = None
@@ -232,10 +232,10 @@ def _start_reason(batch, now):
     site = batch.site
     return (
         store_bulk._end_reason(site)  # site_held, billing_only, line_disabled
-        or store_bulk.blocked(site)  # sms_off, replies_off, no_line
+        or store_bulk.blocked(site, batch.member)  # sms_off, replies_off, no_line
         or ("" if store_bulk.in_window(now) else "outside_window")
         or store_bulk._capped(site, batch.member)  # daily_cap, or distributor_cap for a distributor
-        or ("" if sms.gateway_online(site, sms.STORE_BULK) else "phone_offline")
+        or ("" if sms.gateway_online(site, sms.STORE_BULK, member_ref=batch.member_id) else "phone_offline")
     )
 
 

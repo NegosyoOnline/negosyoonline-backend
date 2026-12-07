@@ -9,7 +9,12 @@ the storefronts server's credential, a served Santé host (404 `not_found`), DIS
 `member` gets 403 on every route. Rows are read and written under the session's own member only: another
 distributor's, the store's or HQ's id answers the same 404 as a missing one.
 
-    status/                                  -> status (line_ready, you/site room today, window, active_batch, unread_total)
+    status/                                  -> status (own_phone, line_ready, blocked, phone_online, you.used_today, window, active_batch, unread_total)
+    gateway/                                 -> {server_address, device | null, step_up: {channel, masked_destination}}
+    gateway/register/                        -> 201 {server_address, device, token} (the token once; 409 `phone_exists`)
+    gateway/step-up/                         -> the Security check's {kind, step, channel, masked_destination, resend_after_seconds, no_code_needed, sent}
+    gateway/rotate/                          {step_up_code} -> {server_address, device, token}  (409 `no_phone`/`phone_disabled`)
+    gateway/disable/                         -> {server_address, device}
     contacts/                                {q?, group?, cursor?, limit?} -> {results, next, count}
     contacts/create/                         {first_name, last_name?, mobile, groups?} -> 201 row
     contacts/upload/check/                   {text, group?} -> {new, already, refused: [{line, reason}]}
@@ -39,13 +44,16 @@ distributor's, the store's or HQ's id answers the same 404 as a missing one.
     bulk/scheduled/{id}/update/              {text?, audience?, scheduled_at?, groups?, contacts?} -> the batch
     bulk/scheduled/{id}/cancel/              -> the batch
 
-Refusals: 409 `distributor_limit` (their own daily share, default 200, compose + bulk), 409 `bulk_limit`
-(the site's day, 2,000), 409 `no_line`/`sms_off`/`replies_off`/`site_held` (the site's line is not ready),
+Refusals: 409 `no_line` (the distributor has no active phone of their own: nothing falls back to the store's),
+409 `sms_off`/`site_held` (texting is off or the site is held); there is no daily cap on an own phone,
 409 `opted_out`, 409 `batch_running`, 409 `empty_audience`, 422 `invalid` with `fields` for a text over 160 characters,
 with a link or a non-plain character. Static paths come before the {id} paths so "create" is never read as an id.
 """
+from django.conf import settings
+from django.http import JsonResponse
+from django.utils import timezone
 from ninja import Router, Schema
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from apps.common.errors import ApiError
 from apps.common.masking import mask_mobile
@@ -64,8 +72,11 @@ from apps.inquiries.switch import (
     store_bulk_ready,
     stored_tables_exist,
 )
-from apps.members.api import _session, _site
+from apps.members import contact_gate, otp
+from apps.members.api import _ip, _session, _site
+from apps.members.models import MemberOtpChallenge
 from apps.members.types import is_distributor, refuse_affiliate
+from apps.notifications import devices, sms
 
 router = Router(tags=["member-sms"])
 
@@ -130,6 +141,112 @@ def _list_row(row):
 def sms_status(request, body: SessionIn):
     _, member = _gate(body)
     return distributor_sms.status(member)
+
+
+# -- the distributor's own phone (DIST-OWN-PHONE) -------------------------------------------
+
+GATEWAY_WRITE_LIMIT, GATEWAY_WINDOW = 20, 3600  # register / rotate / disable per member per hour
+
+
+class RotateIn(SessionIn):
+    step_up_code: str = Field("", max_length=20)
+
+
+def _gateway_gate(body, kind="read"):
+    """(site, member) as `_gate`, and only while the gateway itself is on (404 otherwise)."""
+    site, member = _gate(body, kind)
+    if not sms.gateway_on():
+        raise _not_found()
+    if kind == "write":
+        hit("dist-sms-gateway-write", member.pk, limit=GATEWAY_WRITE_LIMIT, window=GATEWAY_WINDOW)
+    return site, member
+
+
+def _gateway_json(device, token=None, status=200, member=None):
+    """{server_address, device | null, [token], [step_up]}. The token only on register and rotate, once, and
+    always Cache-Control: no-store. The device is `devices.status`: never a token or a hash."""
+    shown = devices.status(device) if device is not None else None
+    answer = {"server_address": settings.SMS_GATEWAY_PUBLIC_URL, "device": shown}
+    if token is not None:
+        answer["token"] = token
+    if member is not None:
+        target = contact_gate.gate_target(member, "mobile")
+        answer["step_up"] = {
+            "channel": target[0] if target else "",
+            "masked_destination": contact_gate._mask_for(target[0], target[1]) if target else "",
+        }
+    response = JsonResponse(answer, status=status)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/sms/gateway/")
+def gateway_status(request, body: SessionIn):
+    _, member = _gateway_gate(body)
+    return _gateway_json(devices.member_phone(member), member=member)
+
+
+@router.post("/sms/gateway/register/")
+def gateway_register(request, body: SessionIn):
+    _, member = _gateway_gate(body, "write")
+    try:
+        device, token = devices.register_member(member)
+    except devices.DeviceError as error:
+        raise ApiError(error.code, error.message, status=409) from None
+    return _gateway_json(device, token, status=201)
+
+
+@router.post("/sms/gateway/step-up/")
+def gateway_step_up(request, body: SessionIn):
+    """Send the one-time code that Replace needs: the member's own Security check (the same code and channel
+    as Account > Contact & Security), to their own verified email or mobile. Answers the check's
+    {kind, step, channel, masked_destination, resend_after_seconds, no_code_needed, sent}."""
+    site, member = _gateway_gate(body, "write")
+    session = _session(site, body.token)
+    # A Security check proof still open would skip the send: Replace always asks for a fresh code.
+    MemberOtpChallenge.objects.filter(
+        site=site, member=member, purpose=contact_gate.GATE_PURPOSE["mobile"], replacement_for=contact_gate.GATE_FOR["mobile"],
+        binding_hash=otp.binding_hash(body.token), used_at__isnull=False, superseded_at__isnull=True,
+    ).update(superseded_at=timezone.now())
+    return contact_gate.gate_send(site, member, session, body.token, "mobile", ip=_ip(body.visitor_ip))
+
+
+def _require_step_up(site, member, session, body):
+    """The step-up for Replace: a fresh one-time code (used up here, so it proves nothing else). With no verified
+    channel to send one to, only a sign-in by one-time code under 10 minutes ago counts, as the Security check."""
+    if contact_gate.gate_target(member, "mobile") is None:
+        if contact_gate.signed_in_by_code(site, member, session, timezone.now()):
+            return
+        raise ApiError("reauth_required", contact_gate.REAUTH, status=403)
+    code = (body.step_up_code or "").strip()
+    if not code:
+        raise ApiError("step_up_required", "Enter the code we sent you.", status=403)
+    otp.throttle_verify(_ip(body.visitor_ip))
+    challenge = otp.verify_challenge(site, purpose=contact_gate.GATE_PURPOSE["mobile"], binding_raw=body.token, code=code)
+    if challenge.member_id != member.pk or challenge.replacement_for != contact_gate.GATE_FOR["mobile"]:
+        raise otp.error("expired")
+    MemberOtpChallenge.objects.filter(pk=challenge.pk).update(superseded_at=timezone.now())
+
+
+@router.post("/sms/gateway/rotate/")
+def gateway_rotate(request, body: RotateIn):
+    site, member = _gateway_gate(body, "write")
+    _require_step_up(site, member, _session(site, body.token), body)
+    try:
+        device, token = devices.rotate_member(member)
+    except devices.DeviceError as error:
+        raise ApiError(error.code, error.message, status=409) from None
+    return _gateway_json(device, token)
+
+
+@router.post("/sms/gateway/disable/")
+def gateway_disable(request, body: SessionIn):
+    _, member = _gateway_gate(body, "write")
+    try:
+        device = devices.disable_member(member)
+    except devices.DeviceError as error:
+        raise ApiError(error.code, error.message, status=409) from None
+    return _gateway_json(device)
 
 
 # -- contacts and groups (static paths first) -----------------------------------------------

@@ -4,9 +4,17 @@ send. Bulk and schedule are the store's `store_bulk` and `store_bulk_schedule` r
 
 Everything is the distributor's own: contacts and groups of `apps.inbox` with owner kind "member", conversations
 of `InquiryConversation.member`, batches of `StoreBulkBatch.member`. The store owner's Inbox never lists or
-counts them (`stored.py` filters `member__isnull=True`). Texts go on the Santé site's own line (the platform
-pays), count toward the site's bulk day (`store_bulk_daily_limit`) and the distributor's own share
-(`SmsPolicy.distributor_daily_limit`). A STOP anywhere is the site-wide `InquirySmsOptOut`.
+counts them (`stored.py` filters `member__isnull=True`).
+
+Texts go ONLY through the distributor's OWN phone (DIST-OWN-PHONE, Coach Ed 2026-12-08, rulings log
+DISTRIBUTOR-OWN-PHONE-AND-GROUPS and DIST-OWN-PHONE-YES-ALL-3; `SmsDevice.member`, `notifications.devices.*_member`),
+which supersedes the first design ("texts go on the Santé site's own line, the platform pays", which put them on
+the store owner's phone). With no active phone of their own the text is refused `no_line` before it queues: it
+never falls back to the store's, the platform's or the code phone, and no other phone ever claims it
+(`sms.claimable`). Own-phone texts take no daily cap: not the distributor's 200, not the store's bulk day, not the
+platform's (as STORE-TEXT-NO-CAP); the 06:00 to 22:00 bulk window, the 18 to 25 s pacing gap and the STOP list
+still apply. Replies arrive on the same phone and land in the distributor's own inbox (`storing._store_member`).
+A STOP anywhere is the site-wide `InquirySmsOptOut`.
 
 Nothing here logs or audits a number or a text."""
 from django.db import IntegrityError, transaction
@@ -16,6 +24,7 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
+from apps.inbox import storing
 from apps.inquiries import outcomes, sms_inbox, store_bulk, stored
 from apps.inquiries.models import InquiryConversation, InquiryMessage, InquiryReply
 from apps.notifications import sms
@@ -25,7 +34,7 @@ BLOCKED_TEXT = {
     store_bulk.SITE_HELD: NOT_AVAILABLE,
     sms_inbox.SMS_OFF: NOT_AVAILABLE,
     sms_inbox.REPLIES_OFF: NOT_AVAILABLE,
-    store_bulk.NO_LINE: NOT_AVAILABLE,
+    store_bulk.NO_LINE: "Connect your phone in Settings to send.",
 }
 LIST_LIMIT = 30
 THREAD_LIMIT = 200
@@ -33,58 +42,42 @@ THREAD_LIMIT = 200
 
 # -- availability and room ------------------------------------------------------------------
 
-def blocked(site):
-    """Why the site's line cannot carry a text now (`site_held`, `sms_off`, `replies_off`, `no_line`), else ""."""
-    return store_bulk.blocked(site)
-
-
-def room(member):
-    """(distributor used, distributor limit, site used, site limit) for today (Manila time)."""
-    site = member.site
-    return (
-        sms.distributor_used_today(site, member.pk), sms.distributor_limit(),
-        sms.store_bulk_used_today(site), sms.policy().store_bulk_daily_limit,
-    )
-
-
-def cap_reason(member):
-    """`distributor_limit` when this distributor's own share is used up, `bulk_limit` when the site's day is, else ""."""
-    own, own_limit, site_used, site_limit = room(member)
-    if own >= own_limit:
-        return "distributor_limit"
-    if site_used >= site_limit:
-        return "bulk_limit"
-    return ""
+def blocked(member):
+    """Why this distributor cannot send now (`site_held`, `sms_off`, `no_line`), else "". `no_line` is the
+    distributor having no active phone of their own: nothing else can carry their text."""
+    return store_bulk.blocked(member.site, member)
 
 
 def refuse_if_blocked(member, mobile=None):
-    code = blocked(member.site)
+    """Refuse (409, before anything queues) when the distributor cannot send: no own phone (`no_line`), a held
+    site, texting off, or a number that sent STOP. There is no daily cap on an own phone."""
+    code = blocked(member)
     if code:
         raise ApiError(code, BLOCKED_TEXT.get(code, NOT_AVAILABLE), status=409)
     if mobile and sms_inbox.opted_out(member.site, mobile):
         raise ApiError(sms_inbox.OPTED_OUT, "That number has asked for no more texts (STOP).", status=409)
-    reason = cap_reason(member)
-    if reason:
-        raise ApiError(reason, sms_inbox.REASON_TEXTS[reason], status=409)
 
 
 def status(member):
     """The SMS Marketing screen's state for this distributor."""
     site = member.site
-    store_bulk.refresh(site)
-    code = blocked(site)
-    own, own_limit, site_used, site_limit = room(member)
+    store_bulk.refresh(site, member)
+    code = blocked(member)
+    phone = sms.member_phone(member.pk)
     on = sms.gateway_on()
     return {
         "available": True,
+        "own_phone": phone is not None,
         "line_ready": not code,
         "blocked": code,
         "blocked_message": BLOCKED_TEXT.get(code, NOT_AVAILABLE) if code else "",
-        "incoming_ready": sms_inbox.incoming_ready(),
-        "phone_online": bool(on and sms.gateway_online(site, sms.STORE_BULK)),
-        "you": {"daily_limit": own_limit, "used_today": own, "left_today": max(own_limit - own, 0)},
-        "site": {"daily_limit": site_limit, "used_today": site_used, "left_today": max(site_limit - site_used, 0)},
-        "left_today": max(min(own_limit - own, site_limit - site_used), 0),
+        "incoming_ready": bool(phone is not None and sms_inbox.inbox_on() and storing.wanted(phone)),
+        "phone_online": bool(on and sms.gateway_online(member_ref=member.pk)),
+        # No daily cap on an own phone (DIST-OWN-PHONE): the limits are null and `left_today` is null. `used_today`
+        # is still the day's count of this distributor's texts, for display.
+        "you": {"daily_limit": None, "used_today": sms.distributor_used_today(site, member.pk), "left_today": None},
+        "site": {"daily_limit": None, "used_today": None, "left_today": None},
+        "left_today": None,
         "max_length": sms.MAX_LENGTH,
         "window": {
             "start": store_bulk.WINDOW[0].strftime("%H:%M"), "end": store_bulk.WINDOW[1].strftime("%H:%M"),
@@ -197,7 +190,7 @@ def thread(member, ref):
             item["error_code"], item["error_message"] = m.error_code, sms_inbox.message_error(m)
         messages.append(item)
     out_of = sms_inbox.opted_out(member.site, conv.contact_mobile)
-    code = blocked(member.site)
+    code = blocked(member)
     reason = sms_inbox.OPTED_OUT if out_of else code
     return {
         "ref": conv.external_id,

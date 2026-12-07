@@ -71,6 +71,8 @@ RELEASED = {"members.DistributorInvite"} | {
     # a distributor's own SMS Marketing rows: delete_member removes them (test_data_deletion._distributor_sms_rows)
     "inbox.Contact", "inbox.ContactGroup", "inquiries.InquiryConversation", "inquiries.InquiryReply",
     "inquiries.InquiryMessage", "inquiries.InquirySmsOptOut", "notifications.StoreBulkBatch", "notifications.StoreBulkRecipient",
+    # a distributor's own phone (DIST-OWN-PHONE) and their send records: delete_member removes both
+    "notifications.SmsDevice", "notifications.SmsMessage",
 }
 
 
@@ -166,7 +168,7 @@ class DeleteTestOrderTests(TestCase):
                 for field in model._meta.get_fields():
                     if isinstance(field, (ForeignKey, OneToOneField)) and field.related_model._meta.label in targets:
                         seen.add(model._meta.label)
-            targets = targets | (seen - {"shop.ShopOrder", "sites.Site"})  # a shop order only keeps its member; a site only its owner link
+            targets = targets | (seen - {"shop.ShopOrder", "sites.Site", "notifications.SmsDevice"})  # a shop order only keeps its member; a site only its owner link; a phone only its member (the rest of what points at a phone is the platform's)
         # DistributorInvite is released (claimed_member cleared), never deleted, so it is not counted.
         self.assertEqual(seen - HANDLED - RELEASED, set())
 

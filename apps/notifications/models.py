@@ -32,6 +32,36 @@ def forget_site_column_check():
     _SITE_COLUMN.update(found=False, checked=0.0)
 
 
+_MEMBER_COLUMN = {"found": False, "checked": 0.0}
+
+
+def member_column_exists():
+    """Whether notifications.0013 is applied (SmsDevice.member_id exists, DIST-OWN-PHONE). Until it is,
+    every SmsDevice query leaves the column out and behaves as before: the code is released before its
+    migration and must not stop a sign-in code. Remembered once found; a missing one is looked for
+    again every 30 s."""
+    if _MEMBER_COLUMN["found"]:
+        return True
+    now = time.monotonic()
+    if _MEMBER_COLUMN["checked"] and now - _MEMBER_COLUMN["checked"] < _RECHECK_AFTER:
+        return False
+    table = SmsDevice._meta.db_table
+    with connection.cursor() as cursor:
+        columns = {c.name for c in connection.introspection.get_table_description(cursor, table)}
+    _MEMBER_COLUMN.update(found="member_id" in columns, checked=now)
+    return _MEMBER_COLUMN["found"]
+
+
+def forget_member_column_check():
+    _MEMBER_COLUMN.update(found=False, checked=0.0)
+
+
+def without_member(phones):
+    """`phones` (SmsDevice rows) less every distributor's own phone: the Site, platform and code phones
+    are never a member's. Before notifications.0013 no phone has a member, so nothing is filtered."""
+    return phones.filter(member__isnull=True) if member_column_exists() else phones
+
+
 _STORE_LIMITS = {"found": False, "checked": 0.0}
 
 
@@ -110,7 +140,12 @@ def forget_distributor_limit_check():
 class SmsDeviceManager(models.Manager):
     def get_queryset(self):
         queryset = super().get_queryset()
-        return queryset if site_column_exists() else queryset.defer("site")
+        missing = []
+        if not site_column_exists():
+            missing.append("site")
+        if not member_column_exists():
+            missing.append("member")
+        return queryset.defer(*missing) if missing else queryset
 
 
 class EmailMessage(models.Model):
@@ -144,6 +179,12 @@ class SmsDevice(models.Model):
     site = models.ForeignKey(
         "sites.Site", null=True, blank=True, on_delete=models.PROTECT, related_name="sms_devices"
     )
+    # Set: this phone is that distributor's OWN phone (DIST-OWN-PHONE, Coach Ed 2026-12-08). It then also
+    # stores `site` = the member's site. It carries only that distributor's texts (`sms.claimable`) and
+    # no other phone ever carries them. Empty: a Site, platform or code phone.
+    member = models.ForeignKey(
+        "members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="sms_devices"
+    )
     token_hash = models.CharField(max_length=64, unique=True)
     is_active = models.BooleanField(default=True)
     forwards_incoming = models.BooleanField("forwards incoming texts", default=False)
@@ -161,6 +202,7 @@ class SmsDevice(models.Model):
         instance = super().from_db(db, field_names, values)
         # Before notifications.0005 the column is not read: no phone has a Site.
         instance.__dict__.setdefault("site_id", None)
+        instance.__dict__.setdefault("member_id", None)  # likewise before notifications.0013
         return instance
 
     class Meta:
@@ -169,9 +211,18 @@ class SmsDevice(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["site"],
-                condition=models.Q(is_active=True, site__isnull=False),
+                condition=models.Q(is_active=True, site__isnull=False, member__isnull=True),
                 name="sms_device_one_active_per_site",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["member"],
+                condition=models.Q(is_active=True, member__isnull=False),
+                name="sms_device_one_active_per_member",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(member__isnull=True) | models.Q(site__isnull=False),
+                name="sms_device_member_has_site",
+            ),
         ]
 
     def __str__(self):

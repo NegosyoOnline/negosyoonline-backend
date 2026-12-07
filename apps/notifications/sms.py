@@ -21,7 +21,8 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from apps.notifications.models import (
-    SmsDevice, SmsLineDisable, SmsMessage, SmsPolicy, site_column_exists,
+    SmsDevice, SmsLineDisable, SmsMessage, SmsPolicy, member_column_exists, site_column_exists,
+    without_member,
 )
 
 logger = logging.getLogger(__name__)
@@ -240,10 +241,10 @@ def _counted(message=None):
 def _platform_counted(message=None):
     """Today's texts that used a platform slot: `_counted` less the store texts that went from a
     store's own phone (STORE-TEXT-NO-CAP), which take no platform slot."""
-    rows = _counted(message)
+    rows = _counted(message).filter(member_ref__isnull=True)  # a distributor's text rides their own phone (DIST-OWN-PHONE)
     if not site_lines_on() or not site_column_exists():
         return rows
-    own = [d.site_id for d in SmsDevice.objects.filter(is_active=True, site__isnull=False).select_related("site")
+    own = [d.site_id for d in without_member(SmsDevice.objects.filter(is_active=True, site__isnull=False)).select_related("site")
            if site_has_line(d.site)]
     return rows.exclude(category=STORE, site_id__in=own) if own else rows
 
@@ -295,8 +296,9 @@ def store_used_today(site):
 
 
 def store_bulk_used_today(site):
-    """Today's bulk texts of this Site that used a slot (a test send counts as one), from the records."""
-    return _counted().filter(site=site, category=STORE_BULK).count()
+    """Today's bulk texts of this Site that used a slot (a test send counts as one), from the records. A
+    distributor's own-phone texts are not the store's (DIST-OWN-PHONE) and are never counted here."""
+    return _counted().filter(site=site, category=STORE_BULK, member_ref__isnull=True).count()
 
 
 def _distributor_key(site, member_ref):
@@ -325,6 +327,13 @@ def refusal(message):
     rules = policy()
     if rules.sending_stopped:
         return "paused"
+    if message.member_ref:
+        # A distributor's text (DIST-OWN-PHONE, Coach Ed 2026-12-08) goes only from that distributor's own phone,
+        # and takes no daily slot: not their 200, not the store's bulk day, not the platform's. The window, the
+        # pacing gap and the STOP list are applied elsewhere. No phone of their own: refused, never moved.
+        if member_phone(message.member_ref) is None:
+            return "no_line"
+        return "" if gateway_online(member_ref=message.member_ref) else "site_phone_offline"
     taken = []  # the slots claimed so far, given back when a later rule refuses
 
     def refuse(reason):
@@ -346,13 +355,9 @@ def refusal(message):
         # A store's bulk text uses its own daily cap only: not NegosyoOnline's daily limit or the room kept
         # for codes. It goes from the store's own paired phone; a store entitled to a line with no phone of its own
         # goes from the platform phone (ONE-PHONE, Coach Ed 2026-11-26).
-        mine = _counted(message).filter(site=message.site, category=STORE_BULK)
+        mine = _counted(message).filter(site=message.site, category=STORE_BULK, member_ref__isnull=True)
         if not claim(_store_bulk_key(message.site), rules.store_bulk_daily_limit, mine.count):
             return refuse("bulk_limit")
-        if message.member_ref:  # a distributor's own share of the store's day (compose and bulk together)
-            own = mine.filter(member_ref=message.member_ref)
-            if not claim(_distributor_key(message.site, message.member_ref), rules.distributor_daily_limit, own.count):
-                return refuse("distributor_limit")
         if bulk_phone(message.site) is None:
             return refuse("no_line")
         if not gateway_online(message.site, message.category):
@@ -454,7 +459,7 @@ def pick_device():
     phone with a Site can never become it, so a Site's phone is never handed other texts. It carries
     the sign-in codes only when the named code store has no lined active phone (`code_phone`,
     OTP-SANTE-PHONE-FIRST, Coach Ed 2026-12-06)."""
-    phones = SmsDevice.objects.filter(is_active=True)
+    phones = without_member(SmsDevice.objects.filter(is_active=True))
     if site_column_exists():  # before notifications.0005 no phone has a Site
         phones = phones.filter(site__isnull=True)
     return phones.order_by("pk").first()
@@ -483,7 +488,25 @@ def _lined(site):
     """The Site's own active phone when its texts go through it, else None."""
     if site is None or not site_lines_on() or not site_column_exists() or not site_has_line(site):
         return None
-    return SmsDevice.objects.filter(is_active=True, site=site).first()
+    return without_member(SmsDevice.objects.filter(is_active=True, site=site)).first()
+
+
+def member_lines_on():
+    """DISTRIBUTOR_SMS_ENABLED: a distributor's own phone carries their texts. Off, it carries nothing."""
+    return bool(getattr(settings, "DISTRIBUTOR_SMS_ENABLED", False))
+
+
+def member_phone(member_id):
+    """A distributor's OWN active phone (DIST-OWN-PHONE) when it may carry their texts, else None: the switch is
+    on and the member's site has a line now (billing serving, not disabled by HQ). It is the only phone that ever
+    carries a text whose `member_ref` is this member: with none, the text is refused `no_line`, never moved to
+    the Site, platform or code phone."""
+    if not member_id or not member_lines_on() or not member_column_exists():
+        return None
+    phone = SmsDevice.objects.filter(is_active=True, member_id=member_id).select_related("site").first()
+    if phone is None or phone.site is None or not site_has_line(phone.site):
+        return None
+    return phone
 
 
 def bulk_phone(site):
@@ -518,14 +541,17 @@ def code_phone():
     return pick_device()
 
 
-def line_for(site, category=None):
+def line_for(site, category=None, member_ref=None):
     """The phone that carries a text of this Site (None: a platform text): the Site's own active
     phone when the switch is on and the Site is entitled, otherwise the platform phone. A code
     (`category` CODE) is never a Site's own to send: it goes from `code_phone`, the phone of the
     one named code store when it has a lined phone, otherwise the platform phone (D1,
     OTP-SANTE-PHONE-FIRST, Coach Ed 2026-12-06). A
     store's bulk text (`bulk_phone`) goes from the store's own phone, or from the platform phone
-    when the store is entitled to a line but has no phone of its own (ONE-PHONE, 2026-11-26)."""
+    when the store is entitled to a line but has no phone of its own (ONE-PHONE, 2026-11-26). A text with a
+    `member_ref` (a distributor's) goes from that distributor's own phone or from none (DIST-OWN-PHONE)."""
+    if member_ref:
+        return member_phone(member_ref)
     if category == CODE:
         return code_phone()
     if category == STORE_BULK:
@@ -545,7 +571,20 @@ def claimable(device):
     lined active phone), codes are excluded from the platform phone, so a stale platform row can
     never grab one. A Site phone: only its own Site's texts other than codes, and nothing while
     its Site has no line (switch off, billing ended, or disabled by HQ). Exception: when this Site
-    phone is the `code_phone` (the named code store's), it also takes every code, of any Site."""
+    phone is the `code_phone` (the named code store's), it also takes every code, of any Site.
+
+    A distributor's own phone (DIST-OWN-PHONE) takes exactly that distributor's bulk-category texts and
+    nothing else. No other phone ever takes a text with a `member_ref`."""
+    if not site_column_exists():  # before notifications.0005 there is one phone and nothing is split
+        return Q()
+    if device.member_id is not None:
+        if member_phone(device.member_id) == device:
+            return Q(member_ref=device.member_id) & Q(category=STORE_BULK)
+        return Q(pk__in=[])
+    return _site_claimable(device) & Q(member_ref__isnull=True)
+
+
+def _site_claimable(device):
     if device.site_id is not None:
         if site_lines_on() and site_has_line(device.site):
             own = Q(site_id=device.site_id) & ~Q(category=CODE)
@@ -564,7 +603,7 @@ def _platform_claimable():
     never_bulk = ~Q(category=STORE_BULK)
     if not site_lines_on():
         return never_bulk  # bulk_phone is None with the switch off: the platform phone takes no bulk
-    sites = SmsDevice.objects.filter(is_active=True, site__isnull=False).select_related("site")
+    sites = without_member(SmsDevice.objects.filter(is_active=True, site__isnull=False)).select_related("site")
     own = [phone.site_id for phone in sites]  # a store with its own phone keeps its bulk off this phone
     lined = [phone.site_id for phone in sites if site_has_line(phone.site)]
     if not own:
@@ -574,15 +613,19 @@ def _platform_claimable():
 
 
 def may_be_handed_texts(device):
-    """True for the platform phone, and for a Site phone whose Site has a line now."""
+    """True for the platform phone, for a Site phone whose Site has a line now, and for a distributor's own
+    phone while it may carry their texts."""
+    if device.member_id is not None:
+        return member_phone(device.member_id) == device
     if device.site_id is None:
         return device == pick_device()
     return _lined(device.site) == device
 
 
-def gateway_online(site=None, category=None):
-    """The phone that would carry a text of this Site asked for texts in the last minute."""
-    device = line_for(site, category)
+def gateway_online(site=None, category=None, member_ref=None):
+    """The phone that would carry a text of this Site (or of this distributor, `member_ref`) asked for texts in
+    the last minute."""
+    device = line_for(site, category, member_ref)
     if device is None or device.last_contact_at is None:
         return False
     return device.last_contact_at >= timezone.now() - ONLINE_WITHIN

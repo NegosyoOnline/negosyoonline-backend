@@ -116,15 +116,18 @@ def _billing_only(site):
     return bool(billing.position(site).billing_only)
 
 
-def blocked(site):
+def blocked(site, member=None):
     """Why this store cannot start a batch now: `site_held`, a text-inbox reason (`sms_off`,
     `replies_off`) or `no_line`; "" when it can. (A Billing-only store never gets this far: the
-    owner router answers 403 `billing_only` first.)"""
+    owner router answers 403 `billing_only` first.) For a distributor (`member`, DIST-OWN-PHONE) the line is
+    their own phone, and only that: no own active phone is `no_line`, whatever phones the store has."""
     if _held(site):
         return SITE_HELD
-    code = sms_inbox.unavailable(site)
+    code = sms_inbox.unavailable(site, member)
     if code:
         return code
+    if member is not None:
+        return NO_LINE if sms.member_phone(member.pk) is None else ""
     if sms.bulk_phone(site) is None:
         return NO_LINE
     return ""
@@ -155,11 +158,11 @@ def _at_member_cap(member):
 
 
 def _capped(site, member=None):
-    """`daily_cap` when the store's bulk day is used up, `distributor_cap` when the distributor's own share is, else ""."""
-    if _at_cap(site):
+    """`daily_cap` when the store's bulk day is used up, else "". A distributor sends from their own phone and
+    has no daily cap at all (DIST-OWN-PHONE, as STORE-TEXT-NO-CAP): the window, the pacing gap and the STOP list
+    are their only limits."""
+    if member is None and _at_cap(site):
         return "daily_cap"
-    if member is not None and _at_member_cap(member):
-        return "distributor_cap"
     return ""
 
 
@@ -359,8 +362,8 @@ def preview(site, text):
     return {"text": full, "length": len(full), "max_length": sms.MAX_LENGTH, "remaining": sms.MAX_LENGTH - len(full)}
 
 
-def _refuse_if_blocked(site):
-    code = blocked(site)
+def _refuse_if_blocked(site, member=None):
+    code = blocked(site, member)
     if code:
         raise ApiError(code, BLOCKED_TEXTS[code], status=409)
 
@@ -382,7 +385,7 @@ def test_send(site, account, text, key, member=None):
     """One text to the owner's own account mobile (a distributor's: their own verified mobile), from the
     store's phone. It counts as one of the day's bulk texts (and a distributor's own). The same key twice
     sends once."""
-    _refuse_if_blocked(site)
+    _refuse_if_blocked(site, member)
     template = template_text(site, text)
     if member is not None:
         mobile = member.mobile if member.mobile_state == "verified" and not member.mobile.startswith("+63900") else ""
@@ -427,7 +430,7 @@ def paused_reason(batch):
     capped = _capped(batch.site, batch.member)
     if capped:
         return capped
-    if not sms.gateway_online(batch.site, sms.STORE_BULK):
+    if not sms.gateway_online(batch.site, sms.STORE_BULK, member_ref=batch.member_id):
         return "phone_offline"
     return ""
 
@@ -444,7 +447,7 @@ def _cannot_continue(batch):
     """Why an ended batch cannot be continued now: (code, message), or None when it can."""
     if batch.state != StoreBulkBatch.ENDED:
         return "not_ended", "Only an ended batch can continue."
-    code = blocked(batch.site) or _end_reason(batch.site)
+    code = blocked(batch.site, batch.member) or _end_reason(batch.site)
     if code:
         return code, BLOCKED_TEXTS.get(code) or REASON_TEXTS[code]
     if _of(batch.site, batch.member).filter(state__in=StoreBulkBatch.ACTIVE).exists():
@@ -520,7 +523,7 @@ def confirm(site, account, data, member=None, via=""):
     if data.get("confirm") is not True:
         raise ApiError("invalid", "Tick the box to confirm.", status=422, fields={"confirm": ["Tick the box to confirm."]})
     kind = _kind(data["audience"])
-    _refuse_if_blocked(site)
+    _refuse_if_blocked(site, member)
     full = template_text(site, data["text"])
     if _of(site, member).filter(state__in=StoreBulkBatch.ACTIVE).exists():
         raise ApiError("batch_running", "A batch is already sending. Wait for it to finish or stop it.", status=409)
@@ -706,33 +709,42 @@ def _drive(batch, now):
     settle(batch)
 
 
-def _settle_over(site):
-    """Settle the batches of the store that are over but whose last texts the phone had not reported
-    yet, so their numbers are masked once those are in."""
+def _settle_over(site, member=None):
+    """Settle the batches of the store (or of this distributor, `member`) that are over but whose last texts the
+    phone had not reported yet, so their numbers are masked once those are in."""
     holding = StoreBulkRecipient.objects.filter(
-        batch__site=site, state=StoreBulkRecipient.QUEUED).exclude(batch__state__in=StoreBulkBatch.ACTIVE)
+        batch__site=site, batch__member=member, state=StoreBulkRecipient.QUEUED).exclude(
+        batch__state__in=StoreBulkBatch.ACTIVE)
     # skip_locked: a batch another request holds is being settled by it
     for batch in StoreBulkBatch.objects.select_for_update(skip_locked=True, of=("self",)).select_related("site").filter(
             pk__in=holding.values("batch_id")):
         settle(batch)
 
 
-def feed(site, now=None):
-    """Queue the next text of the store's active batch. Runs inside the store's phone's poll."""
+def feed(site, now=None, member=None):
+    """Queue the next text of the store's active batch (the store owner's, `member` None), or of this
+    distributor's active batch (`member`). Runs inside the poll of the phone that carries that sender's texts:
+    the store's phone feeds only the owner's batch, a distributor's own phone feeds only theirs, so no phone
+    ever queues, or is handed, another sender's text (DIST-OWN-PHONE)."""
     from apps.inquiries import store_bulk_schedule  # not at import: that module imports this one
 
     now = now or timezone.now()
     store_bulk_schedule.start_due(site=site, now=now)  # a due scheduled batch starts on the phone's pull
     with transaction.atomic():
-        # The store owner's active batch and each distributor's (one each) are driven in turn, the one
-        # that has sent the fewest first, and each queues at most one text per poll: no sender starves another
-        # (DISTRIBUTOR-SMS, round-robin). The phone then takes the queued texts one at a time, in the order queued.
+        # One sender's batch per phone: the sender's active batch is driven and queues at most one text per poll.
+        # The phone then takes the queued texts one at a time, in the order queued.
         batches = list(StoreBulkBatch.objects.select_for_update(of=("self",)).select_related("site").filter(
-            site=site, state__in=StoreBulkBatch.ACTIVE).order_by("sent", "pk"))
+            site=site, member=member, state__in=StoreBulkBatch.ACTIVE).order_by("sent", "pk"))
         for batch in batches:
             _drive(batch, now)
         if not batches:
-            _settle_over(site)
+            _settle_over(site, member)
+
+
+def feed_member(device, now=None):
+    """A distributor's own phone is asking (DIST-OWN-PHONE): queue the next text of their active batch."""
+    if device.member_id is not None and sms.member_phone(device.member_id) == device:
+        feed(device.site, now, member=device.member)
 
 
 PLATFORM_FEED_SITES = 50  # stores fed in one poll of the platform phone
@@ -747,9 +759,11 @@ def feed_platform(device, now=None):
     from apps.sites.models import Site
 
     now = now or timezone.now()
-    live = StoreBulkBatch.objects.filter(state__in=StoreBulkBatch.ACTIVE).values_list("site_id", flat=True)
+    # Only the store owner's batches: a distributor's batch is fed by that distributor's own phone alone.
+    live = StoreBulkBatch.objects.filter(
+        member__isnull=True, state__in=StoreBulkBatch.ACTIVE).values_list("site_id", flat=True)
     due = StoreBulkBatch.objects.filter(
-        state=StoreBulkBatch.SCHEDULED, scheduled_at__lte=now).values_list("site_id", flat=True)
+        member__isnull=True, state=StoreBulkBatch.SCHEDULED, scheduled_at__lte=now).values_list("site_id", flat=True)
     ids = sorted(set(live.distinct()) | set(due.distinct()))
     done = 0
     for site in Site.objects.filter(pk__in=ids[:PLATFORM_FEED_SITES * 4]).order_by("pk"):
@@ -834,17 +848,18 @@ def continue_batch(site, account, public_id, via=""):
     return batch_out(batch)
 
 
-def refresh(site):
-    """Settle the store's active batch without queuing anything, so a read is true with the phone away.
-    A scheduled batch of the store that is due starts first (so it works with no beat running)."""
+def refresh(site, member=None):
+    """Settle the store's active batch (or this distributor's, `member`) without queuing anything, so a read is
+    true with the phone away. A scheduled batch of the store that is due starts first (so it works with no beat
+    running)."""
     from apps.inquiries import store_bulk_schedule  # not at import: that module imports this one
 
     store_bulk_schedule.start_due(site=site)
-    rows = StoreBulkBatch.objects.select_related("site").filter(site=site, state__in=StoreBulkBatch.ACTIVE)
+    rows = StoreBulkBatch.objects.select_related("site").filter(site=site, member=member, state__in=StoreBulkBatch.ACTIVE)
     batches = list(rows.order_by("pk"))
     if not batches:
         with transaction.atomic():
-            _settle_over(site)
+            _settle_over(site, member)
     for batch in batches:
         if needs_settle(batch):  # an unchanged batch is read with no lock and no write
             with transaction.atomic():
@@ -884,7 +899,7 @@ def status(site):
 
 
 def list_batches(site, *, cursor="", limit=None, member=None):
-    refresh(site)
+    refresh(site, member)
     rows = _of(site, member).exclude(
         state__in=(StoreBulkBatch.SCHEDULED, StoreBulkBatch.CANCELLED)).select_related("site").order_by("-pk")
     if cursor:
@@ -902,7 +917,7 @@ def list_batches(site, *, cursor="", limit=None, member=None):
 
 
 def open_batch(site, public_id, *, cursor="", limit=None, member=None):
-    refresh(site)
+    refresh(site, member)
     batch = _find(site, public_id, member=member)
     if batch.state in (StoreBulkBatch.SCHEDULED, StoreBulkBatch.CANCELLED):  # see store_bulk_schedule
         raise ApiError("not_found", "Not found.", status=404)
