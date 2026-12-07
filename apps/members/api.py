@@ -67,6 +67,7 @@ def capabilities(member):
     """What this member may use. sms_marketing: a distributor, while DISTRIBUTOR_SMS_ENABLED is on.
     store_owner: the member linked as this store's owner (apps/members/owner_link.py)."""
     return {"sms_marketing": bool(settings.DISTRIBUTOR_SMS_ENABLED and types.is_distributor(member)),
+            "affiliate": types.is_affiliate(member),
             "store_owner": owner_link.is_owner(member.site, member),
             # The Legacy Distributor menu: the store owner of the one allowed store only (legacy_access.py).
             "legacy_distributor": owner_link.is_owner(member.site, member) and legacy_access.is_allowed(member.site)}
@@ -246,13 +247,45 @@ class ClaimVerifyOut(Schema):
     ticket: str
     full_name: str
     email: str
-    username: str = ""  # the prefill for the finish step: "" when none is usable
+    username: str = ""  # the prefill for the finish step: "" when none is usable, and always "" for an affiliate invite
+    username_step: bool = True  # false for an AFFILIATE invite: show no "Your Santé User" step; finish takes no username
+    email_proof_required: bool = False  # an overseas (not +63) mobile: verify the email by code before finish
 
 
 @router.post("/claim/verify/", response=ClaimVerifyOut)
 def claim_verify(request, body: VerifyIn):
     site, binding = _claim_site(body.host), _binding(body.binding)
     return claim.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip))
+
+
+class ClaimEmailSendIn(Schema):
+    host: str = ""
+    visitor_ip: str = ""
+    binding: str = ""
+    ticket: str = ""
+    email: str = ""
+
+
+class ClaimEmailVerifyIn(Schema):
+    host: str = ""
+    visitor_ip: str = ""
+    binding: str = ""
+    ticket: str = ""
+    code: str = ""
+
+
+@router.post("/claim/email/send/", response=ClaimOut)
+def claim_email_send(request, body: ClaimEmailSendIn):
+    site, binding, ip = _claim_site(body.host), _binding(body.binding), _ip(body.visitor_ip)
+    message = claim.request_email_code(site, ticket=body.ticket, email=body.email, binding_raw=binding, ip=ip)
+    return {"step": "email_code", "message": message}
+
+
+@router.post("/claim/email/verify/", response=StatusOut)
+def claim_email_verify(request, body: ClaimEmailVerifyIn):
+    site, binding = _claim_site(body.host), _binding(body.binding)
+    return {"status": claim.verify_email_code(site, ticket=body.ticket, code=body.code, binding_raw=binding,
+                                              ip=_ip(body.visitor_ip))}
 
 
 class ClaimFinishIn(Schema):
@@ -262,15 +295,19 @@ class ClaimFinishIn(Schema):
     ticket: str = ""
     full_name: str = ""
     email: str = ""
-    username: str = ""  # required: 400 invalid_request fields.username when blank, malformed or taken
+    username: str = ""  # a distributor's: 400 invalid_request fields.username when blank, malformed or taken. An affiliate claim ignores it (may be absent or blank)
 
 
-@router.post("/claim/finish/", response=VerifyOut)
+class ClaimFinishOut(VerifyOut):
+    kept_type: bool = False  # an affiliate invite claimed by a member or distributor: they kept their type
+
+
+@router.post("/claim/finish/", response=ClaimFinishOut)
 def claim_finish(request, body: ClaimFinishIn):
     site, binding = _claim_site(body.host), _binding(body.binding)
     member, token = claim.finish(site, ticket=body.ticket, full_name=body.full_name, email=body.email,
                                  username=body.username, binding_raw=binding, ip=_ip(body.visitor_ip))
-    return {"token": token, "member": _member_out(member)}
+    return {"token": token, "member": _member_out(member), "kept_type": bool(getattr(member, "claim_kept_type", False))}
 
 
 class SessionIn(Schema):

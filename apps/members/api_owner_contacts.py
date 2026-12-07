@@ -21,7 +21,7 @@ differs from the dash route.
         | distributors/{invite_id}/rank/ {rank}  (the updated row; "" clears; 404 / 400 invalid_request as the dash route)
         (every row these routes answer also carries the full `mobile`: the claimed Member's number, else the invite's;
         the dash/HQ rows stay mobile_masked only; never in a log or the audit)
-        (the Legacy Distributor tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash, and only the one
+        (the Legacy Subscribers tab, apps/members/api_distributors.py; gate = MEMBERS_ENABLED like the dash, and only the one
         store of apps/members/legacy_access.py: any other store answers 404)
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own switches
@@ -199,10 +199,10 @@ def contact_main_group(request, contact_id: str, body: OwnerIn):
     return dash.main_group_out(Call(body).scope, contact_id)
 
 
-# --- Legacy Distributor tab of the dash Contacts page (apps/members/api_distributors.py) ------------------
+# --- Legacy Subscribers tab of the dash Contacts page (apps/members/api_distributors.py) ------------------
 
 def _legacy_gate(body):
-    """The owner gate, then the one store the Legacy Distributor tab is for (apps/members/legacy_access.py): any other
+    """The owner gate, then the one store the Legacy Subscribers tab is for (apps/members/legacy_access.py): any other
     store's owner gets the same 404 as an unknown route."""
     g = Gate(body, _members_on)
     legacy_access.require(g.site)
@@ -213,6 +213,7 @@ class LegacyListBody(OwnerIn):
     state: str = "all"
     q: str = ""
     page: int = 1
+    type: str = ""  # ignored: one list of every legacy subscriber (LEGACY-SUBSCRIBERS-ONE-PAGE); kept so an older page still posts
 
 
 class LegacyAddBody(OwnerIn, legacy.AddIn):

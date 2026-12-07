@@ -22,6 +22,8 @@ def needs_code(site, token):
     buyer in as that member. A contact that stopped being usable stays on the code step;
     placement gives the refusal."""
     contact = token.pending_contact or {}
+    if contact.get("member_id"):  # a signed-in affiliate's checkout (AFF-UPGRADE-SAME-ACCOUNT): their session is the proof
+        return False
     try:
         return checkout.match_existing(site, contact.get("mobile"), contact.get("email")) is not None
     except ApiError:

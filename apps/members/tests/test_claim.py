@@ -354,15 +354,15 @@ class CapabilityTests(ClaimCase):
         Member.objects.filter(pk=member.pk).update(membership_type="distributor")
         member.refresh_from_db()
         with override_settings(DISTRIBUTOR_SMS_ENABLED=False):
-            self.assertEqual(self.me(member)["capabilities"], {"sms_marketing": False, "store_owner": False, "legacy_distributor": False})
+            self.assertEqual(self.me(member)["capabilities"], {"sms_marketing": False, "affiliate": False, "store_owner": False, "legacy_distributor": False})
         with override_settings(DISTRIBUTOR_SMS_ENABLED=True):
             out = self.me(member)
-            self.assertEqual((out["membership_type"], out["capabilities"]), ("distributor", {"sms_marketing": True, "store_owner": False, "legacy_distributor": False}))
+            self.assertEqual((out["membership_type"], out["capabilities"]), ("distributor", {"sms_marketing": True, "affiliate": False, "store_owner": False, "legacy_distributor": False}))
 
     def test_a_member_type_never_has_sms_marketing(self):
         with override_settings(DISTRIBUTOR_SMS_ENABLED=True):
             out = self.me(self.member)
-        self.assertEqual((out["membership_type"], out["capabilities"]), ("member", {"sms_marketing": False, "store_owner": False, "legacy_distributor": False}))
+        self.assertEqual((out["membership_type"], out["capabilities"]), ("member", {"sms_marketing": False, "affiliate": False, "store_owner": False, "legacy_distributor": False}))
 
     def test_is_distributor_helper(self):
         from apps.members.types import is_distributor

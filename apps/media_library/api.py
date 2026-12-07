@@ -23,6 +23,7 @@ from ninja import Router, Schema
 from pydantic import model_serializer
 
 from apps.members.api import _session, _site
+from apps.members.types import refuse_affiliate
 
 from . import services
 
@@ -93,6 +94,6 @@ class MediaOut(Schema):
 
 @router.post("/media/", response=MediaOut)
 def media_list(request, body: MediaQuery):
-    member = _session(_site(body.host), body.token).member
+    member = refuse_affiliate(_session(_site(body.host), body.token).member)
     params = body.dict(exclude={"host", "token"})
     return services.list_assets(member, params)

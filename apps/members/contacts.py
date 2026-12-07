@@ -4,7 +4,7 @@ from django.core.validators import validate_email
 
 from apps.common.errors import ApiError
 from apps.common.masking import mask_email, mask_mobile
-from apps.common.phones import normalise_ph_mobile
+from apps.common.phones import normalise_mobile, normalise_ph_mobile
 
 MOBILE_ERROR = "Enter a valid Philippine mobile number."
 EMAIL_ERROR = "Enter a valid email address."
@@ -23,9 +23,10 @@ def clean_email(raw, field="email"):
     return value
 
 
-def clean_mobile(raw, field="mobile"):
+def clean_mobile(raw, field="mobile", international=False):
+    """A member's mobile. Philippine only unless `international` (claim and sign-in, E.164: members.0017)."""
     try:
-        value = normalise_ph_mobile(raw)
+        value = (normalise_mobile if international else normalise_ph_mobile)(raw)
     except ValueError:
         raise _invalid(field, MOBILE_ERROR) from None
     if not value.isascii():  # the pattern's \d takes other scripts' digits; the database check does not
@@ -38,7 +39,7 @@ def parse_identifier(raw, field="contact"):
     value = (raw or "").strip()
     if "@" in value:
         return "email", clean_email(value, field)
-    return "mobile", clean_mobile(value, field)
+    return "mobile", clean_mobile(value, field, international=True)
 
 
 def mask(kind, value):

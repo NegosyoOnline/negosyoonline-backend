@@ -38,7 +38,7 @@ from apps.pack import (
     access, address_zip, checkout, visits, constants as C, dashboard, interfaces, notices, onboarding, panels, placement, policies, portal, records,
     onboarding_resume, registration, registration_rules, review, xendit,
 )
-from apps.members import promo, referral, sessions
+from apps.members import promo, referral, sessions, types
 from apps.pack.models import PackOrder, PackProofSubmission, SanteRegistration
 from apps.storefront.services import served_sante_site
 
@@ -75,6 +75,7 @@ class ContactIn(Schema):
     agreement_version_id: str = ""
     agreement_accept: str = ""
     enrollment_authorized: str = ""
+    member_token: str = ""  # the signed-in AFFILIATE's member session (AFF-UPGRADE-SAME-ACCOUNT); any other session is ignored
 
 
 class ContactOut(Schema):
@@ -103,10 +104,11 @@ def checkout_contact(request, body: ContactIn):
         "delivery_address": body.delivery_address,
     }
     token = checkout.current(site, body.token) if body.token else None
+    affiliate = checkout.bound_member(site, body.member_token)
     if token is None:
-        token, raw = checkout.start_checkout(site, data, extras=extras, ip=ip)
+        token, raw = checkout.start_checkout(site, data, extras=extras, ip=ip, member=affiliate)
     else:
-        token, raw = checkout.save_contact(site, token, data, extras=extras, ip=ip), ""
+        token, raw = checkout.save_contact(site, token, data, extras=extras, ip=ip, member=affiliate), ""
     token.refresh_from_db()
     out = {"token": raw, "expires_at": token.expires_at.isoformat()}
     if promo.enabled():
@@ -154,6 +156,7 @@ class PlaceIn(Schema):
     pay_method: str = "direct"  # "direct" (proof) or "xendit" (hosted invoice, no proof)
     package: str = ""  # "regular" (default), "sale_a" or "sale_b" (Upgrade Sale); an unknown one is 422
     sante_member_id: str = ""  # optional: the buyer's existing Santé member ID
+    member_token: str = ""  # the signed-in affiliate's member session; required when the contact step bound this checkout to one
     promo_sms_ok: str = ""  # "1" opts in to promotional texts; read only while PROMO_SMS_CONSENT_ENABLED is on
 
 
@@ -174,7 +177,7 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         "consent": body.meta_consent == "1", "host": body.host, "url": body.source_url, "fbp": body.fbp,
         "fbc": body.fbc, "user_agent": body.user_agent, "visitor_ref": body.visitor_ref,
     }
-    for name in ("meta_consent", "fbp", "fbc", "user_agent", "source_url", "visitor_ref", "pay_method", "promo_sms_ok", "package", "sante_member_id"):  # not proof fields
+    for name in ("meta_consent", "fbp", "fbc", "user_agent", "source_url", "visitor_ref", "pay_method", "promo_sms_ok", "package", "sante_member_id", "member_token"):  # not proof fields
         data.pop(name)
     for name in ("sender_name", "sender_first_name", "sender_last_name"):
         if name not in request.POST:  # an absent field is not an empty one (the name rule reads presence)
@@ -183,7 +186,7 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         site, token, body.token, submit_key=body.submit_key, data=data, upload=proof,
         ip=_ip(body.visitor_ip), meta=meta, pay_method=body.pay_method or C.PAYMENT_METHOD,
         promo_sms_ok=body.promo_sms_ok == "1" and promo.enabled(),
-        package=body.package or C.REGULAR, sante_member_id=body.sante_member_id,
+        package=body.package or C.REGULAR, sante_member_id=body.sante_member_id, member_token=body.member_token,
     )
     visits.link_order(site, body.visitor_ref, placed.order)
     _attach_referrer(placed.order)
@@ -676,6 +679,25 @@ def _member(host, token):
     return site, session.member
 
 
+def _member_only(host, token):
+    """_member for the member-only pages (pack, dashboard tiles, registration, proofs): an affiliate gets 403
+    `affiliate_not_allowed`. My Orders alone keeps `_member`."""
+    site, member = _member(host, token)
+    types.refuse_affiliate(member)
+    return site, member
+
+
+def _member_pack_access(host, token):
+    """_member_only, except that an affiliate whose upgrade order the owner rejected (the account went back to affiliate,
+    AFF-MORNING-ROUND1-FEEDBACK) still sees that order's payment card and may send a new proof."""
+    site, member = _member(host, token)
+    if types.is_affiliate(member):
+        order = checkout.live_order(member)
+        if order is None or order.payment_status != C.REJECTED:
+            types.refuse_affiliate(member)
+    return site, member
+
+
 class MemberPackOut(Schema):
     pack: dict | None
     registration: dict | None
@@ -685,7 +707,7 @@ class MemberPackOut(Schema):
 def member_pack(request, body: MemberIn):
     """The payment card, the rejection reason (only here, after sign-in) and the member's own
     proofs. The registration card is shown while benefits are on (TWCinc AC-68) and for a bank-transfer buyer awaiting the verify."""
-    _, member = _member(body.host, body.token)
+    _, member = _member_pack_access(body.host, body.token)
     return {
         "pack": panels.pack_panel(member),
         "registration": panels.registration_panel(member) if interfaces.benefits_active(member) or interfaces.bank_order_placed(member) else None,
@@ -704,7 +726,7 @@ class OrdersOut(Schema):
 @router.post("/member/home/", response=HomeOut)
 def member_home(request, body: MemberIn):
     """The Dashboard tiles (`summary`) and Order Monitoring card over the member's pack orders."""
-    _, member = _member(body.host, body.token)
+    _, member = _member_only(body.host, body.token)
     return dashboard.home(member)
 
 
@@ -722,7 +744,7 @@ class MemberProofIn(MemberIn):
 @router.post("/member/pack/proof/")
 def member_pack_proof(request, body: MemberProofIn):
     """The member's own proof file. Another member's id answers the same 404."""
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     sub = PackProofSubmission.objects.filter(
         site=site, public_id=body.proof_id, order__member=member
     ).first()
@@ -743,7 +765,7 @@ class ResubmitIn(PlaceIn):
 def member_pack_resubmit(request, body: Form[ResubmitIn], proof: File[UploadedFile] = None):
     """Multipart, like the checkout proof, plus `token` (the member session). Only from `rejected`:
     409 `not_rejected` otherwise. The lock stays until the Subscriber approves."""
-    site, member = _member(body.host, body.token)
+    site, member = _member_pack_access(body.host, body.token)
     data = body.dict()
     for name in ("sender_name", "sender_first_name", "sender_last_name"):
         if name not in request.POST:
@@ -796,20 +818,20 @@ def _reg_out(member):
 
 @router.post("/member/registration/", response=MemberRegOut)
 def member_registration(request, body: MemberRegIn):
-    _, member = _member(body.host, body.token)
+    _, member = _member_only(body.host, body.token)
     return _reg_out(member)
 
 
 @router.post("/member/registration/mobile/send/", response=MemberRegOut)
 def member_mobile_send(request, body: MemberRegIn):
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     onboarding.send_member_code(site, member, body.mobile or member.mobile, ip=_ip(body.visitor_ip))
     return _reg_out(member)
 
 
 @router.post("/member/registration/mobile/verify/", response=MemberRegOut)
 def member_mobile_verify(request, body: MemberRegIn):
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     onboarding.verify_member_code(site, member, body.code, ip=_ip(body.visitor_ip))
     return _reg_out(member)
 
@@ -820,7 +842,7 @@ def member_details(request, body: MemberRegIn):
     `agreement_version_id` only while `registration.terms_required` (the order has no acceptance;
     the note names the version on record or just accepted), and a delivery address block asked for while the
     member has none. The three dob_* parts still work when `date_of_birth` is empty."""
-    site, member = _member(body.host, body.token)
+    site, member = _member_only(body.host, body.token)
     dob = body.date_of_birth
     if not dob:
         parts = (body.dob_year, body.dob_month, body.dob_day)
