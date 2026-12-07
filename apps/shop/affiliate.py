@@ -6,13 +6,7 @@ whole centavos, round half up. The server is the only source of the price.
 TWCinc source: app/commerce/services/catalog.py (customer_price = SRP for the order builder)."""
 from django.conf import settings
 
-AFFILIATE = "affiliate"
-
-
-def is_affiliate(member) -> bool:
-    # TODO: swap for apps.members.types.is_affiliate once the SANTE branch
-    # (feat/sante-legacy-affiliates-be) is on main. Same test: membership_type == "affiliate".
-    return member is not None and getattr(member, "membership_type", None) == AFFILIATE
+from apps.members.types import AFFILIATE, is_affiliate  # noqa: F401 (re-exported: other shop modules call affiliate.is_affiliate)
 
 
 def discount_pct() -> int:
