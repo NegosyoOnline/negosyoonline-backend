@@ -560,6 +560,52 @@ class ValidationTests(PimBase):
         self.assertEqual(m.ProductFamily.objects.get().tagline, "Family tag")
 
 
+class AdvantagesTests(PimBase):
+    def test_validation(self):
+        cat = self.category()
+        fam = self.family(cat)
+        path = f"families/{fam['id']}/"
+        bad = lambda rows_: self.refused(self.api("PATCH", path, {"content": {"advantages": rows_}}), 400, "invalid_request")
+        bad([{"text": ""}])
+        bad([{"text": "x" * 301}])
+        bad([{"text": "x", "bogus": 1}])
+        bad([{"text": "x"}] * 13)
+        self.ok(self.api("PATCH", path, {"content": {"advantages": [{"text": "x" * 300}] + [{"text": "y"}] * 11}}))
+        got = self.ok(self.api("PATCH", path, {"content": {"advantages": [
+            {"text": "One", "enabled": True}, {"text": "Hidden", "enabled": False}]}}))
+        self.assertEqual(got["content"]["advantages"], [{"text": "One", "enabled": True}, {"text": "Hidden", "enabled": False}])
+        self.assertEqual(m.ProductFamily.objects.get().content["advantages"][1], {"text": "Hidden", "enabled": False})
+
+    def test_detail_family_variant_hidden_and_empty(self):
+        cat, fam, var = self.tree()
+        url = f"variants/{var['id']}/preview/"
+        self.assertEqual(self.ok(self.get(url))["advantages"], [])
+        self.ok(self.api("PATCH", f"families/{fam['id']}/", {"content": {"advantages": [
+            {"text": "A"}, {"text": "Off", "enabled": False}, {"text": "B", "enabled": True}]}}))
+        self.assertEqual(self.ok(self.get(url))["advantages"], ["A", "B"])
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {"advantages": [{"text": "Own"}]}}))
+        self.assertEqual(self.ok(self.get(url))["advantages"], ["Own"])
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {"advantages": {"$hidden": True}}}))
+        self.assertEqual(self.ok(self.get(url))["advantages"], [])
+
+    def test_nutrition_facts_image_family_variant_hidden_and_empty(self):
+        cat, fam, var = self.tree()
+        path, url = f"families/{fam['id']}/", f"variants/{var['id']}/preview/"
+        self.assertIsNone(self.ok(self.get(url))["nutrition_facts_image"])
+        for bad in ("https://x.example/a.png", "../etc", 5):
+            self.refused(self.api("PATCH", path, {"content": {"nutrition_facts_image": bad}}), 400, "invalid_request")
+        self.ok(self.api("PATCH", path, {"content": {"nutrition_facts_image": "products/facts.png"}}))
+        got = self.ok(self.get(url))["nutrition_facts_image"]
+        self.assertTrue(got["url"].endswith("products/facts.png"))
+        self.assertIn("alt", got)
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {"nutrition_facts_image": "products/own.png"}}))
+        self.assertTrue(self.ok(self.get(url))["nutrition_facts_image"]["url"].endswith("products/own.png"))
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {"nutrition_facts_image": {"$hidden": True}}}))
+        self.assertIsNone(self.ok(self.get(url))["nutrition_facts_image"])
+        self.ok(self.api("PATCH", f"variants/{var['id']}/", {"overrides": {"nutrition_facts_image": None}}))
+        self.assertTrue(self.ok(self.get(url))["nutrition_facts_image"]["url"].endswith("products/facts.png"))
+
+
 class VariantToolsTests(PimBase):
     def test_new_variant_from_family(self):
         cat = self.category()
