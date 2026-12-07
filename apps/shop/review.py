@@ -83,17 +83,38 @@ def cancel(account, site, order_id, *, state_version, note, actor_label=None):
     return order
 
 
-def ship(account, site, order_id, *, state_version, courier, tracking_no="", shipped_on=None, actor_label=None):
-    courier = " ".join((courier or "").split())
-    tracking_no = (tracking_no or "").strip()
-    if not 1 <= len(courier) <= C.COURIER_MAX:
+def courier_name(courier, other=""):
+    """The courier as stored (its label from the shared list, apps/pack/constants.py COURIERS), or 422.
+    `courier` is a code of that list (or its label, any case); "other" needs the typed name."""
+    from apps.pack import constants as P  # the one shared courier list: reused, never forked
+
+    wanted = " ".join((courier or "").split()).lower()
+    code = next((c for c, label in P.COURIERS if wanted in (c, label.lower())), None)
+    if code is None:
+        raise ApiError("invalid_courier", C.MSG_BAD_COURIER, status=422, fields={"courier": [C.MSG_BAD_COURIER]})
+    if code == P.COURIER_OTHER:
+        other = " ".join((other or "").split())
+        if not 1 <= len(other) <= C.COURIER_MAX:
+            raise ApiError(
+                "invalid_courier", C.MSG_COURIER_OTHER, status=422, fields={"courier_other_name": [C.MSG_COURIER_OTHER]}
+            )
+        return other
+    return P.COURIER_LABELS[code]
+
+
+def _tracking(value):
+    value = (value or "").strip()
+    if not 1 <= len(value) <= C.TRACKING_MAX:
         raise ApiError(
-            "courier_required", C.MSG_COURIER, status=422, fields={"courier": [C.MSG_COURIER]}
+            "invalid_tracking", C.MSG_COURIER, status=422, fields={"tracking_no": ["Enter the tracking number."]}
         )
-    if len(tracking_no) > C.TRACKING_MAX:
-        raise ApiError(
-            "invalid_tracking", C.MSG_COURIER, status=422, fields={"tracking_no": ["Tracking number is too long."]}
-        )
+    return value
+
+
+def ship(account, site, order_id, *, state_version, courier, tracking_no="", shipped_on=None, actor_label=None,
+         courier_other_name=""):
+    courier = courier_name(courier, courier_other_name)
+    tracking_no = _tracking(tracking_no)
     shipped_on = _date(shipped_on, "shipped_on")
     kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
@@ -101,9 +122,51 @@ def ship(account, site, order_id, *, state_version, courier, tracking_no="", shi
         if order.payment_status != C.VERIFIED or order.shipped_on is not None:
             raise _wrong_status()
         order.courier, order.tracking_no, order.shipped_on = courier, tracking_no, shipped_on
-        _save(order, ["courier", "tracking_no", "shipped_on"])
+        order.shipment_recorded_at = timezone.now()
+        _save(order, ["courier", "tracking_no", "shipped_on", "shipment_recorded_at"])
         order.add_event(C.EVENT_SHIPPED, actor_type=kind, actor_ref=ref, actor_label=label)
         notices.after_commit(notices.order_shipped, order.pk)
+    return order
+
+
+def correct_shipment(account, site, order_id, *, state_version, courier, tracking_no, shipped_on=None,
+                     actor_label=None, courier_other_name=""):
+    """Fix the courier, tracking number or shipped date of a shipped order (not after delivery or return)."""
+    courier = courier_name(courier, courier_other_name)
+    tracking_no = _tracking(tracking_no)
+    kind, ref, label = subscriber_actor(account, actor_label)
+    with transaction.atomic():
+        order = _lock(site, order_id, state_version)
+        if order.returned_at is not None:
+            raise ApiError("returned_final", C.MSG_RETURNED_FINAL, status=409)
+        if order.delivered_on is not None:
+            raise ApiError("delivered_final", C.MSG_DELIVERED_FINAL, status=409)
+        if order.shipped_on is None:
+            raise ApiError("not_shipped", C.MSG_NOT_SHIPPED, status=409)
+        day = _date(shipped_on, "shipped_on") if shipped_on is not None else order.shipped_on
+        old = f"{order.courier} {order.tracking_no} {order.shipped_on}"
+        order.courier, order.tracking_no, order.shipped_on = courier, tracking_no, day
+        _save(order, ["courier", "tracking_no", "shipped_on"])
+        order.add_event(
+            C.EVENT_CORRECTED, note=f"was {old}"[:C.NOTE_MAX], actor_type=kind, actor_ref=ref, actor_label=label,
+        )
+    return order
+
+
+def mark_returned(account, site, order_id, *, state_version, actor_label=None):
+    """Returned to sender: one-way, shipped and not delivered only. No refund or stock effect."""
+    kind, ref, label = subscriber_actor(account, actor_label)
+    with transaction.atomic():
+        order = _lock(site, order_id, state_version)
+        if order.shipped_on is None:
+            raise ApiError("not_shipped", C.MSG_NOT_SHIPPED, status=409)
+        if order.delivered_on is not None:
+            raise ApiError("delivered_final", C.MSG_DELIVERED_FINAL, status=409)
+        if order.returned_at is not None:
+            raise ApiError("returned_final", C.MSG_ALREADY_RETURNED, status=409)
+        order.returned_at = timezone.now()
+        _save(order, ["returned_at"])
+        order.add_event(C.EVENT_RETURNED, actor_type=kind, actor_ref=ref, actor_label=label)
     return order
 
 
@@ -112,7 +175,7 @@ def deliver(account, site, order_id, *, state_version, delivered_on=None, actor_
     kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
-        if order.shipped_on is None or order.delivered_on is not None:
+        if order.shipped_on is None or order.delivered_on is not None or order.returned_at is not None:
             raise _wrong_status()
         if delivered_on < order.shipped_on:
             raise ApiError(

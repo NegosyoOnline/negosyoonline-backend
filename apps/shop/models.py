@@ -32,7 +32,7 @@ class ShopOrder(models.Model):
     public_id = models.CharField(max_length=40, unique=True, default=new_order_id, editable=False)
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="shop_orders")
     order_number = models.CharField(max_length=8)  # SO00001
-    buyer_kind = models.CharField(max_length=8, choices=C.BUYER_KINDS)
+    buyer_kind = models.CharField(max_length=12, choices=C.BUYER_KINDS)
     member = models.ForeignKey(
         "members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="shop_orders"
     )
@@ -47,6 +47,15 @@ class ShopOrder(models.Model):
     contact_email = models.EmailField(max_length=254, blank=True)
     delivery_address = models.JSONField(default=dict)  # province, city, barangay, line, zip, landmark
     payment_status = models.CharField(max_length=16, choices=C.PAYMENT_STATUSES)
+    # How it is paid: "direct" (transfer with proof) or "xendit" (hosted invoice on the site's own key,
+    # the only way an affiliate pays). Adapted from apps/pack/models.py PackOrder.
+    payment_method = models.CharField(max_length=8, default=C.DIRECT)
+    xendit_external_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    xendit_invoice_id = models.CharField(max_length=64, blank=True, default="")
+    xendit_invoice_url = models.URLField(max_length=500, blank=True, default="")
+    xendit_paid_method = models.CharField(max_length=32, blank=True, default="")
+    xendit_paid_channel = models.CharField(max_length=32, blank=True, default="")
+    xendit_expires_at = models.DateTimeField(null=True, blank=True)
     currency = models.CharField(max_length=3, default=C.CURRENCY)
     subtotal_centavos = models.PositiveBigIntegerField()
     shipping_charged_centavos = models.PositiveBigIntegerField(default=0)
@@ -64,6 +73,8 @@ class ShopOrder(models.Model):
     tracking_no = models.CharField(max_length=C.TRACKING_MAX, blank=True)
     shipped_on = models.DateField(null=True, blank=True)
     delivered_on = models.DateField(null=True, blank=True)
+    shipment_recorded_at = models.DateTimeField(null=True, blank=True)  # set when the owner records the shipment
+    returned_at = models.DateTimeField(null=True, blank=True)  # returned to sender (one-way)
     state_version = models.PositiveIntegerField(default=1)  # every write that changes the order bumps it
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
@@ -86,12 +97,20 @@ class ShopOrder(models.Model):
                 name="shop_order_shipped_needs_verified",
             ),
             models.CheckConstraint(
-                condition=(Q(buyer_kind=C.GUEST, member__isnull=True) | Q(buyer_kind=C.MEMBER, member__isnull=False)),
+                condition=(
+                    Q(buyer_kind=C.GUEST, member__isnull=True)
+                    | Q(buyer_kind__in=[C.MEMBER, C.AFFILIATE], member__isnull=False)
+                ),
                 name="shop_order_buyer_matches_member",
             ),
             models.CheckConstraint(
                 condition=Q(buyer_kind=C.MEMBER) | Q(ship_mode=C.GUEST),
-                name="shop_order_ship_mode_needs_member",
+                name="shop_order_ship_mode_needs_member",  # an affiliate's order is always ship_mode guest
+            ),
+            models.CheckConstraint(condition=Q(payment_method__in=C.PAYMENT_METHODS), name="shop_order_method"),
+            models.CheckConstraint(
+                condition=Q(payment_method=C.DIRECT) | Q(xendit_external_id__isnull=False),
+                name="shop_order_xendit_has_ref",
             ),
             models.CheckConstraint(
                 condition=Q(total_centavos=models.F("subtotal_centavos") + models.F("shipping_charged_centavos")),
@@ -242,3 +261,33 @@ class ProductReview(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ImmutableRecordError("Product reviews are never deleted.")
+
+
+class ShopSettings(models.Model):
+    """The store's shop settings, one row per site (no row = defaults). `free_shipping_min_centavos`:
+    an affiliate order whose charged subtotal reaches it ships free; 0 (the default) means always free."""
+
+    site = models.OneToOneField("sites.Site", on_delete=models.CASCADE, related_name="shop_settings")
+    free_shipping_min_centavos = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+def new_recipient_id():
+    return new_public_id("shr")
+
+
+class ShopRecipient(models.Model):
+    """An affiliate's saved receiver (TWCinc's recipient book): name, mobile and the delivery address
+    (line, barangay, city, province, zip, landmark). Archived, never deleted. Site and member scoped."""
+
+    public_id = models.CharField(max_length=40, unique=True, default=new_recipient_id, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="shop_recipients")
+    member = models.ForeignKey("members.Member", on_delete=models.PROTECT, related_name="shop_recipients")
+    name = models.CharField(max_length=C.RECEIVER_NAME_MAX)
+    mobile = models.CharField(max_length=13)
+    address = models.JSONField(default=dict)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["name", "pk"]

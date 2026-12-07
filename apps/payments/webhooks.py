@@ -78,7 +78,8 @@ def _not_found():
 def _dispatch(site, state):
     """(outcome, order pk) from the app whose order the reference names, else no_match."""
     from apps.pack import xendit as pack_xendit
-    return pack_xendit.handle(site, state) or ("no_match", None)
+    from apps.shop import xendit as shop_xendit  # an affiliate shop order: reference sp-...
+    return pack_xendit.handle(site, state) or shop_xendit.handle(site, state) or ("no_match", None)
 
 
 def record_unverified(site, state, *, event_id, event_type, body_sha256, source):

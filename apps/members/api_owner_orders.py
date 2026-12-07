@@ -15,7 +15,8 @@ code or a JSON shape never differs from the dash route.
     pack/payment-problems/{order}/recheck|accept|contact|close/   the dash's JSON fields (apps/pack/resolution.py)
     pack/registrations/                                {filter?}            -> {registrations}
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
-    shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|deliver/
+    shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|shipment/correct|deliver|return/
+    shop/settings/ {} -> {free_shipping_minimum_centavos}; shop/settings/update/ {free_shipping_minimum_centavos}
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own
 switches (PACK_ENABLED, SHOP_ENABLED, MEMBERS_ENABLED answer 404 while off) and its Billing-only rule
@@ -276,6 +277,18 @@ class ShopShipIn(OwnerIn, shop.ShipIn):
     state_version: int | None = None
 
 
+class ShopCorrectIn(ShopShipIn):
+    pass
+
+
+class ShopReturnIn(OwnerIn, shop.VersionIn):
+    state_version: int | None = None
+
+
+class ShopSettingsIn(OwnerIn):
+    free_shipping_minimum_centavos: int | None = None
+
+
 class ShopDeliverIn(OwnerIn, shop.DeliverIn):
     state_version: int | None = None
 
@@ -316,7 +329,37 @@ def shop_order_ship(request, order_id: str, body: ShopShipIn):
     need(state_version=body.state_version)
     return shop.ship_order(
         g.account, g.site, order_id, body.state_version, body.courier, body.tracking_no, body.shipped_on, g.label,
+        courier_other_name=body.courier_other_name,
     )
+
+
+@router.post("/shop/orders/{order_id}/shipment/correct/")
+def shop_order_correct(request, order_id: str, body: ShopCorrectIn):
+    g = Gate(body, _shop_on)
+    need(state_version=body.state_version)
+    return shop.correct_order_shipment(
+        g.account, g.site, order_id, body.state_version, body.courier, body.tracking_no, body.shipped_on, g.label,
+        courier_other_name=body.courier_other_name,
+    )
+
+
+@router.post("/shop/orders/{order_id}/return/")
+def shop_order_return(request, order_id: str, body: ShopReturnIn):
+    g = Gate(body, _shop_on)
+    need(state_version=body.state_version)
+    return shop.return_order(g.account, g.site, order_id, body.state_version, g.label)
+
+
+@router.post("/shop/settings/")
+def shop_settings(request, body: OwnerIn):
+    return shop.settings_out(Gate(body, _shop_on).site)
+
+
+@router.post("/shop/settings/update/")
+def shop_settings_update(request, body: ShopSettingsIn):
+    g = Gate(body, _shop_on)
+    need(free_shipping_minimum_centavos=body.free_shipping_minimum_centavos)
+    return shop.set_settings(g.account, g.site, body.free_shipping_minimum_centavos, g.label)
 
 
 @router.post("/shop/orders/{order_id}/deliver/")

@@ -10,7 +10,7 @@ from apps.members.models import (
     MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
 )
 from apps.pack.models import PackBuyerNotice, PackOrder, SanteRegistration
-from apps.shop.models import ShopOrder
+from apps.shop.models import ShopOrder, ShopRecipient
 from apps.training.models import LessonProgress
 
 
@@ -88,6 +88,7 @@ def delete_member(member):
         ("member_legal_acceptances", MemberLegalAcceptance.objects.filter(**by_member)),
         ("pack_buyer_notices", PackBuyerNotice.objects.filter(**by_member)),
         ("lesson_progress", LessonProgress.objects.filter(**by_member)),
+        ("shop_recipients", ShopRecipient.objects.filter(**by_member)),
     ]:
         counts[name] = gone(queryset)
     gone(Member.objects.filter(pk=member.pk))
