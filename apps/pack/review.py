@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.common import private_files
 from apps.common.errors import ApiError
-from apps.pack import constants as C, notices, proofs, registration
+from apps.pack import constants as C, notices, proofs, registration, upgrade
 from apps.pack.models import PackOrder, PackProofDecision
 
 
@@ -66,6 +66,7 @@ def approve(account, site, order_id, *, state_version, actor_label=None):
         order.rejection_lock_active = False
         _save(order, ["payment_status", "verified_at", "rejection_lock_active", "benefits_active_at"])
         registration.on_payment_verified(order)  # T8
+        upgrade.on_payment_confirmed(order)  # an affiliate's pack: the same account becomes a member (before the auto-groups refresh)
         notices.after_commit(notices.payment_verified, decision.pk)
         _auto_groups(order)
     return order

@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from apps.common import throttle
 from apps.common.errors import ApiError
-from apps.members import contacts, services as members
+from apps.members import contacts, services as members, sessions, types
 from apps.members.models import Member
 from apps.pack import constants as C
 from apps.pack.models import CheckoutToken, PackOrder
@@ -119,9 +119,66 @@ def match_existing(site, mobile, email):
         and not benefits_active(by_mobile) and live_order(by_mobile) is None
     ):
         raise members.contact_in_use("mobile" if by_mobile is not None else "email")
+    if by_mobile is not None and types.is_affiliate(by_mobile):
+        # AFF-UPGRADE-SAME-ACCOUNT: the "returning member" of typed contacts is never an affiliate. An affiliate becomes a
+        # member only from their signed-in session (bound_member), on the same account, so typed contacts cannot pay
+        # for a pack that would leave them an affiliate.
+        raise ApiError(
+            "affiliate_sign_in", C.MSG_AFFILIATE_SIGN_IN, status=409,
+            fields={"mobile": [C.MSG_AFFILIATE_SIGN_IN], "email": [C.MSG_AFFILIATE_SIGN_IN]},
+        )
     members.require_free_elsewhere(site, "mobile", mobile)
     members.require_free_elsewhere(site, "email", email)
     return by_mobile
+
+
+def bound_member(site, member_token):
+    """The signed-in affiliate this member session names, or None (no session, a dead one, or a member or a
+    distributor: those keep the anonymous checkout exactly as before). AFF-UPGRADE-SAME-ACCOUNT."""
+    session = sessions.find_session(site, member_token) if member_token else None
+    member = session.member if session is not None else None
+    return member if types.is_affiliate(member) else None
+
+
+def require_no_live_order(member):
+    """One live pack order per member: a second is refused, never merged (the order they have is under Orders)."""
+    if live_order(member) is not None:
+        raise ApiError("order_in_progress", C.MSG_ORDER_IN_PROGRESS, status=409)
+
+
+def bound_contact(member, data):
+    """The contact of a signed-in affiliate: their own name, mobile and email, whatever was typed (the page locks them).
+    Only the delivery address, collected after payment, is read from the post."""
+    address, fields = {}, {}
+    given = (data or {}).get("delivery_address")
+    if given and any(str(v or "").strip() for v in given.values()):
+        try:
+            address = members.clean_address(given)
+        except ApiError as exc:
+            fields = exc.fields or {}
+    if fields:
+        raise ApiError("invalid_contact", C.MSG_CHECK_FIELDS, status=422, fields=fields)
+    return {
+        "full_name": member.full_name, "mobile": member.mobile, "email": member.email,
+        "delivery_address": address, "member_id": member.pk,
+    }
+
+
+def bound_for_place(site, token, member_token):
+    """Under the site lock at placement: None for an anonymous checkout; for one the contact step bound to an
+    affiliate, that affiliate (row locked) only while the SAME member session is presented and they are still an
+    affiliate with no live pack order. Anything else is the expired checkout, never a second account."""
+    member_id = (token.pending_contact or {}).get("member_id")
+    if not member_id:
+        return None
+    member = bound_member(site, member_token)
+    if member is None or member.pk != member_id:
+        raise ApiError("checkout_expired", C.MSG_CHECKOUT_EXPIRED, status=409)
+    member = Member.objects.select_for_update().filter(pk=member.pk, site=site).first()
+    if member is None or not types.is_affiliate(member):
+        raise ApiError("checkout_expired", C.MSG_CHECKOUT_EXPIRED, status=409)
+    require_no_live_order(member)
+    return member
 
 
 def release_abandoned(site, mobile, email):
@@ -191,23 +248,31 @@ def check_contact(site, mobile, email, *, ip=None):
     return errors
 
 
-def start_checkout(site, data, *, extras=None, ip=None):
+def start_checkout(site, data, *, extras=None, ip=None, member=None):
     """Returns (token, raw). `extras(token)` returns the agreement and enrollment acceptance the
     call keeps (it runs after the limit, before the contact is judged); a token without them
     cannot place."""
     throttle_contact(None, ip)
     kept = extras(None) if extras else None
-    c = clean_contact(data)
-    match_existing(site, c["mobile"], c["email"])
+    if member is not None:  # a signed-in affiliate (bound_member): their own contacts, no match against themselves
+        require_no_live_order(member)
+        c = bound_contact(member, data)
+    else:
+        c = clean_contact(data)
+        match_existing(site, c["mobile"], c["email"])
     token, raw = begin(site)
     return _store_contact(site, token, c, kept), raw
 
 
-def save_contact(site, token, data, *, extras=None, ip=None):
+def save_contact(site, token, data, *, extras=None, ip=None, member=None):
     throttle_contact(token, ip)
     kept = extras(token) if extras else None
-    c = clean_contact(data)
-    match_existing(site, c["mobile"], c["email"])
+    if member is not None:
+        require_no_live_order(member)
+        c = bound_contact(member, data)
+    else:
+        c = clean_contact(data)
+        match_existing(site, c["mobile"], c["email"])
     return _store_contact(site, token, c, kept)
 
 
@@ -220,7 +285,8 @@ def _store_contact(site, token, c, extras=None):
             t.onboarding_challenge_id, t.verified_mobile = None, ""
         t.pending_contact = {
             "full_name": c["full_name"], "mobile": c["mobile"], "email": c["email"],
-            "delivery_address": c["delivery_address"], **(extras or {}),
+            "delivery_address": c["delivery_address"], **({"member_id": c["member_id"]} if c.get("member_id") else {}),
+            **(extras or {}),
         }
         t.save(update_fields=["pending_contact", "onboarding_challenge_id", "verified_mobile"])
     return t

@@ -113,7 +113,7 @@ def _placed_new(pay_method, promo_sms_ok):
 
 
 def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip=None, meta=None, pay_method=C.PAYMENT_METHOD, promo_sms_ok=False,
-                     package=C.REGULAR, sante_member_id=""):
+                     package=C.REGULAR, sante_member_id="", member_token=""):
     key = idempotency_key(token, submit_key)
     first = _replay(site, key)
     if first is not None:
@@ -163,7 +163,11 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
                 raise ApiError("checkout_used", C.MSG_CHECKOUT_EXPIRED, status=409)
             version, accepted_at = records.require_current(tok, lock=True)  # the second check, under the locks
             enrolled_at = records.require_enrollment(tok)
-            member, challenge_id = (None, _hold_contact(locked, tok, raw)) if by_xendit else (_member(locked, tok, raw), None)
+            bound = checkout.bound_for_place(locked, tok, member_token)  # a signed-in affiliate's own account, or None
+            if bound is not None:  # AFF-UPGRADE-SAME-ACCOUNT: the order is theirs from placement, both methods; the pack payment upgrades them (apps/pack/upgrade.py)
+                member, challenge_id = bound, None
+            else:
+                member, challenge_id = (None, _hold_contact(locked, tok, raw)) if by_xendit else (_member(locked, tok, raw), None)
             now = timezone.now()
             if package in C.SALE_PACKAGES and not C.sale_open(C.sale_clock()):  # decided under the lock, by the server's clock
                 raise ApiError("sale_ended", C.MSG_SALE_ENDED, status=409)
@@ -175,8 +179,8 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
                 benefits_active_at=None, idempotency_key=key,  # benefits come on only at verify (1100430000578068)
                 policy_version=_policy_version(locked),
                 xendit_external_id=xendit.new_external_id(locked) if by_xendit else None,
-                buyer_mobile=tok.requested_mobile if by_xendit else "",
-                buyer_email=tok.pending_contact["email"] if by_xendit else "",
+                buyer_mobile=tok.requested_mobile if by_xendit and member is None else "",
+                buyer_email=tok.pending_contact["email"] if by_xendit and member is None else "",
                 onboarding_challenge_id=challenge_id,
             )
             order.add_event(
