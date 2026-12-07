@@ -152,11 +152,12 @@ def detail(order):
 
 def list_row(order):
     """A list row: the row plus what the one Orders table shows without opening the order (ClickUp z8uq9mqquh):
-    the product names and quantities, the tracking number and the ship and delivery days."""
+    the product names and quantities, the courier and tracking number and the ship and delivery days."""
     return {
         **row(order),
         "lines": [{"name": l.name, "quantity": l.quantity} for l in order.lines.all()],
-        "tracking_no": order.tracking_no, "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
+        "courier_label": order.courier, "tracking_no": order.tracking_no,
+        "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
     }
 
 

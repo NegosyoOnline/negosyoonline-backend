@@ -18,7 +18,7 @@ class OwnerListLinesTests(OwnerTestCase):
         )
         row = shop.list_orders(self.site)["orders"][0]
         self.assertEqual(row["lines"], [{"name": "Fixture A", "quantity": 1}, {"name": "Fixture B", "quantity": 3}])
-        self.assertEqual(row["tracking_no"], "T123")
+        self.assertEqual((row["courier_label"], row["tracking_no"]), ("J&T", "T123"))
         self.assertTrue(row["shipped_on"] and row["delivered_on"])
 
     def test_unshipped_row_has_empty_days(self):
