@@ -237,6 +237,7 @@ CONTENT = {
                     "transcript": text(5000), "enabled": boolean}, 10),
     "featured_video": media_key,
     "primary_image": media_key,
+    "nutrition_facts_image": media_key,
     "seo": obj({"title": text(70), "description": text(200)}),
     "talking_points": rows({"text": text(500, required=True), "enabled": boolean}, 30),
     "customer_questions": rows({"question": text(300, required=True), "response": text(2000),
