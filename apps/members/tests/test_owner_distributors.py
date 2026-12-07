@@ -149,7 +149,8 @@ class RankTests(DistributorListCase):
         self.invite("ben")
         body = self.data()
         self.assertEqual([r["code"] for r in body["ranks"]], [
-            "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed"])
+            "director", "senior_director", "executive_director", "gold_ed", "platinum_ed", "diamond_ed", "affiliate"])
+        self.assertEqual(body["ranks"][-1], {"code": "affiliate", "label": "Affiliate"})
         rows = {r["username"]: r for r in body["distributors"]}
         self.assertEqual((rows["anna"]["rank"], rows["anna"]["rank_label"]), ("gold_ed", "Gold ED"))
         self.assertEqual((rows["ben"]["rank"], rows["ben"]["rank_label"]), (None, None))

@@ -123,6 +123,51 @@ class ImporterTests(MembersTestCase):
         run(self.site, rows)
         self.assertIsNone(DistributorInvite.objects.get(username="z").rank)
 
+    def test_rank_affiliate_means_type_affiliate_no_rank_with_sponsor_and_diamond(self):
+        head = "username,mobile,first_name,last_name,type,rank,sponsor_username,diamond_username\n"
+        rows = parsed(head + "a1,09170000011,A,One,,Affiliate,sp1,dia1\na2,09170000012,A,Two,affiliate,  AFFILIATE ,sp2,\n"
+                      "d1,09170000013,D,One,,Gold ED,sp1,dia1\n")
+        counts, _ = run(self.site, rows)
+        self.assertEqual(counts["new"], 3)
+        a1 = DistributorInvite.objects.get(username="a1")
+        self.assertEqual((a1.membership_type, a1.rank, a1.sponsor_username, a1.diamond_username), ("affiliate", None, "sp1", "dia1"))
+        self.assertEqual(DistributorInvite.objects.get(username="a2").membership_type, "affiliate")
+        d1 = DistributorInvite.objects.get(username="d1")
+        self.assertEqual((d1.membership_type, d1.rank), ("distributor", "gold_ed"))
+
+    def test_rank_affiliate_with_another_type_is_refused_with_a_reason(self):
+        head = "username,mobile,first_name,last_name,type,rank,sponsor_username,diamond_username\n"
+        rows = parsed(head + "c1,09170000021,C,One,distributor,Affiliate,,\nc2,09170000022,C,Two,member,affiliate,,\n"
+                      "ok,09170000023,O,K,,affiliate,,\n")
+        counts, lines = run(self.site, rows)
+        self.assertEqual((counts["new"], counts["conflicting_type"], lines["conflicting_type"]), (1, 2, [2, 3]))
+        self.assertEqual(list(DistributorInvite.objects.values_list("username", flat=True)), ["ok"])
+        self.assertIn("Affiliate", di.REASONS["conflicting_type"])
+        from apps.members import services
+
+        result = services.import_distributors(self.site, head + "c3,09170000024,C,Three,distributor,Affiliate,,\n", None)
+        self.assertEqual(result["counts"]["refused"], 1)
+        self.assertEqual(result["refused"][0]["reason"], di.REASONS["conflicting_type"])
+
+    def test_a_real_rank_with_no_type_moves_an_unclaimed_affiliate_to_distributor(self):
+        head = "username,mobile,first_name,last_name,type,rank,sponsor_username,diamond_username\n"
+        run(self.site, parsed(head + "x,09170000031,X,X,,Affiliate,sp,dia\n"))
+        counts, _ = run(self.site, parsed(head + "x,09170000031,X,X,,Director,,\n"))
+        self.assertEqual(counts["updated"], 1)
+        x = DistributorInvite.objects.get(username="x")
+        self.assertEqual((x.membership_type, x.rank, x.sponsor_username, x.diamond_username), ("distributor", "director", "sp", "dia"))
+        counts, _ = run(self.site, parsed(head + "x,09170000031,X,X,,Affiliate,,\n"))
+        x.refresh_from_db()
+        self.assertEqual((counts["updated"], x.membership_type, x.rank), (1, "affiliate", None))
+
+    def test_the_old_layouts_still_read(self):
+        rows = parsed("a,09170000041,Name,a@x.test,director\n")  # old positional, no header
+        run(self.site, rows)
+        self.assertEqual(DistributorInvite.objects.get(username="a").rank, "director")
+        rows = parsed(TWC + "r1,09170000042,,affiliate,sp\n")
+        run(self.site, rows)
+        self.assertEqual(DistributorInvite.objects.get(username="r1").membership_type, "affiliate")
+
     def test_the_type_filter_loads_one_type(self):
         rows = parsed(TWC + "aff1,09170000001,,affiliate,\ndis1,09170000002,,distributor,\n")
         counts, lines = run(self.site, rows, only_type="affiliate")
@@ -262,6 +307,33 @@ class ClaimTests(ClaimCase):
     def test_an_affiliate_invite_never_downgrades_a_distributor(self):
         self._never_downgrades("distributor")
 
+    def test_a_row_loaded_with_rank_affiliate_claims_as_an_affiliate_and_never_downgrades(self):
+        from apps.members import services
+
+        DistributorInvite.objects.filter(pk=self.invite.pk).delete()
+        head = "username,mobile,first_name,last_name,type,rank,sponsor_username,diamond_username\n"
+        services.import_distributors(self.site, head + "TWC_Dist1,09170000001,Dina,D,,Affiliate,sp,dia\n", None)
+        self.assertEqual(DistributorInvite.objects.get(username="TWC_Dist1").membership_type, "affiliate")
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        done = self.finish(ticket, email="x@example.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(done.json()["member"]["membership_type"], "affiliate")
+
+    def test_a_row_added_with_rank_affiliate_never_downgrades_a_distributor(self):
+        from apps.members import services
+
+        DistributorInvite.objects.filter(pk=self.invite.pk).delete()
+        services.add_distributor(self.site, {"username": "TWC_Dist1", "mobile": TYPED, "rank": "Affiliate"}, None)
+        m = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        Member.objects.filter(pk=m.pk).update(membership_type="distributor")
+        self.ask()
+        ticket = self.claim("verify/", code=self.sent[-1][1]).json()["ticket"]
+        done = self.finish(ticket, email="x@example.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(done.json()["member"]["membership_type"], "distributor")
+        self.assertIs(done.json()["kept_type"], True)
+
     def test_a_distributor_invite_still_switches_a_member(self):
         m = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
         self.ask()
@@ -278,60 +350,126 @@ class OwnerListTests(DistributorListCase):
                                                 membership_type=kind, claimed_member=claimed_by,
                                                 claimed_at=None if claimed_by is None else timezone.now())
 
-    def test_default_is_distributor_and_excludes_affiliates(self):
+    def test_one_list_holds_every_row_and_affiliates_show_rank_affiliate(self):
         self.make("d1", "distributor")
         self.make("m1", "member")
         self.make("a1", "affiliate")
         self.make("a2", "affiliate")
         body = self.data()
-        self.assertEqual(sorted(r["username"] for r in body["distributors"]), ["d1", "m1"])
-        self.assertEqual((body["type"], body["counts"]["invited"], body["tabs"]), ("distributor", 2, {"distributor": 2, "affiliate": 2}))
+        self.assertEqual(sorted(r["username"] for r in body["distributors"]), ["a1", "a2", "d1", "m1"])
+        self.assertEqual(body["counts"], {"invited": 4, "claimed": 0, "unclaimed": 4})
+        self.assertNotIn("tabs", body)
+        self.assertEqual(self.data("?type=affiliate")["counts"]["invited"], 4)  # the old filter is ignored
+        rows = {r["username"]: r for r in body["distributors"]}
+        self.assertEqual((rows["a1"]["rank"], rows["a1"]["rank_label"]), ("affiliate", "Affiliate"))
+        self.assertEqual((rows["d1"]["rank"], rows["d1"]["rank_label"]), (None, None))
+        self.assertEqual(body["ranks"][-1], {"code": "affiliate", "label": "Affiliate"})
+        self.assertNotIn("affiliate", {c for c, _ in di.DISTRIBUTOR_RANKS})  # a UI value only, never a model rank
 
-    def test_type_affiliate_shows_only_affiliates_with_their_own_counts(self):
+    def test_counts_cover_the_whole_site_and_claimed_affiliates(self):
         self.make("d1", "distributor")
-        self.make("a1", "affiliate")
         member = Member.objects.create(site=self.site, full_name="A", mobile="+639179999999", email="a@x.test",
                                        membership_type="affiliate")
         self.make("a2", "affiliate", claimed_by=member)
-        body = self.data("?type=affiliate")
-        self.assertEqual([r["username"] for r in body["distributors"]], ["a1", "a2"])
-        self.assertEqual(body["counts"], {"invited": 2, "claimed": 1, "unclaimed": 1})
-        self.assertEqual(self.data("?type=bogus")["type"], "distributor")
+        self.assertEqual(self.data("?state=claimed")["counts"], {"invited": 2, "claimed": 1, "unclaimed": 1})
 
     def test_a_kept_type_claim_shows_already_a_member(self):
         member = Member.objects.create(site=self.site, full_name="M", mobile="+639178888888", email="m@x.test",
                                        membership_type="member")
         self.make("a1", "affiliate", claimed_by=member)
-        row = self.data("?type=affiliate")["distributors"][0]
+        row = self.data()["distributors"][0]
         self.assertEqual((row["membership_type"], row["already_member"]), ("member", True))
 
     def test_lists_page_and_counts_stay_cheap(self):
         DistributorInvite.objects.bulk_create(
             [DistributorInvite(site=self.site, username=f"u{i:05d}", mobile=f"+6391{i:08d}", membership_type="affiliate")
              for i in range(60)])
-        body = self.data("?type=affiliate")
+        body = self.data()
         self.assertEqual((len(body["distributors"]), body["has_more"], body["counts"]["invited"]), (20, True, 60))
         from apps.members import api_distributors
 
-        with self.assertNumQueries(1):  # the counts of both tabs: one grouped query, whatever the size
-            api_distributors._counts(self.site, "affiliate")
-        self.assertEqual(len(self.data("?type=affiliate&page=3")["distributors"]), 20)
+        with self.assertNumQueries(1):  # the counts: one aggregate query, whatever the size
+            api_distributors._counts(self.site)
+        self.assertEqual(len(self.data("?page=3")["distributors"]), 20)
 
-    def test_add_and_edit_can_set_affiliate_and_rank_stays_null(self):
-        response = self.send("post", self.url(), {"username": "newaff", "mobile": "09171110000", "type": "affiliate",
-                                                  "first_name": "N", "rank": "director"})
+    def test_add_with_rank_affiliate_stores_type_affiliate_and_no_rank(self):
+        response = self.send("post", self.url(), {"username": "newaff", "mobile": "09171110000", "rank": "Affiliate",
+                                                  "first_name": "N", "sponsor_username": "sp", "diamond_username": "dia"})
         self.assertEqual(response.status_code, 201, response.content)
         row = response.json()
-        self.assertEqual((row["membership_type"], row["rank"]), ("affiliate", None))
+        self.assertEqual((row["membership_type"], row["rank"], row["rank_label"]), ("affiliate", "affiliate", "Affiliate"))
+        self.assertEqual((row["sponsor_username"], row["diamond_username"]), ("sp", "dia"))
+        invite = DistributorInvite.objects.get(username="newaff")
+        self.assertEqual((invite.membership_type, invite.rank), ("affiliate", None))
+
+    def test_add_with_rank_affiliate_and_another_type_is_refused(self):
+        response = self.send("post", self.url(), {"username": "x", "mobile": "09171110001", "rank": "affiliate",
+                                                  "type": "distributor"})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("rank", response.json()["error"]["fields"])
+        self.assertFalse(DistributorInvite.objects.filter(username="x").exists())
+
+    def test_edit_switches_an_unclaimed_row_between_affiliate_and_a_rank(self):
         invite = self.make("plain", "distributor")
         invite.rank = "director"
         invite.save()
-        done = self.send("patch", self.url(f"{invite.public_id}/"), {"type": "affiliate"})
+        done = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": "affiliate", "sponsor_username": "boss"})
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual((done.json()["rank"], done.json()["membership_type"]), ("affiliate", "affiliate"))
+        invite.refresh_from_db()
+        self.assertEqual((invite.membership_type, invite.rank, invite.sponsor_username), ("affiliate", None, "boss"))
+        back = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": "gold_ed"})
+        self.assertEqual(back.status_code, 200, back.content)
+        invite.refresh_from_db()
+        self.assertEqual((invite.membership_type, invite.rank), ("distributor", "gold_ed"))
+        again = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": "affiliate"})
+        self.assertEqual(again.status_code, 200)
+        cleared = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": ""})
+        self.assertEqual(cleared.status_code, 200)
+        invite.refresh_from_db()
+        self.assertEqual((invite.membership_type, invite.rank), ("distributor", None))
+
+    def test_an_edit_that_leaves_rank_out_keeps_an_affiliate_an_affiliate(self):
+        invite = self.make("aff", "affiliate")
+        done = self.send("patch", self.url(f"{invite.public_id}/"), {"first_name": "New"})
         self.assertEqual(done.status_code, 200, done.content)
         invite.refresh_from_db()
-        self.assertEqual((invite.membership_type, invite.rank), ("affiliate", None))
+        self.assertEqual((invite.membership_type, invite.full_name), ("affiliate", "New"))
+
+    def test_edit_with_rank_affiliate_and_a_distributor_type_is_refused(self):
+        invite = self.make("plain", "distributor")
+        response = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": "affiliate", "type": "distributor"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_the_rank_route_still_refuses_a_rank_for_an_affiliate(self):
+        invite = self.make("aff", "affiliate")
         refused = self.send("post", self.url(f"{invite.public_id}/rank/"), {"rank": "director"})
         self.assertEqual(refused.status_code, 400)
+
+    def test_a_claimed_affiliate_row_is_never_switched(self):
+        member = Member.objects.create(site=self.site, full_name="A", mobile="+639176666666", email="a6@x.test",
+                                       membership_type="affiliate")
+        invite = self.make("ca", "affiliate", claimed_by=member)
+        refused = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": "director"})
+        self.assertEqual(refused.status_code, 400)
+        same = self.send("patch", self.url(f"{invite.public_id}/"), {"rank": "affiliate", "sponsor_username": "s2"})
+        self.assertEqual(same.status_code, 200, same.content)
+        invite.refresh_from_db()
+        self.assertEqual((invite.membership_type, invite.sponsor_username), ("affiliate", "s2"))
+        dist_member = Member.objects.create(site=self.site, full_name="D", mobile="+639175555555", email="d5@x.test",
+                                            membership_type="distributor")
+        d = self.make("cd", "distributor", claimed_by=dist_member)
+        self.assertEqual(self.send("patch", self.url(f"{d.public_id}/"), {"rank": "affiliate"}).status_code, 400)
+        d.refresh_from_db()
+        self.assertEqual(d.membership_type, "distributor")
+
+    def test_explicit_type_affiliate_still_works_for_old_callers(self):
+        response = self.send("post", self.url(), {"username": "newaff", "mobile": "09171110000", "type": "affiliate",
+                                                  "first_name": "N", "rank": "director"})
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual((response.json()["membership_type"], response.json()["rank"]), ("affiliate", "affiliate"))
+        invite = DistributorInvite.objects.get(username="newaff")
+        self.assertIsNone(invite.rank)
 
     def test_add_takes_an_overseas_mobile_and_refuses_a_corrupt_one(self):
         response = self.send("post", self.url(), {"username": "ov", "mobile": "+971501234567", "type": "affiliate"})

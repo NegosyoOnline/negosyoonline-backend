@@ -7,6 +7,8 @@ Two CSV layouts, told apart by the header line:
                        /Users/edgeronilla/Dev/twcinc/app/accounts/services/legacy_roster.py; account_type affiliate or distributor)
   new (the owner's):   username, mobile, first_name, last_name, type, rank, sponsor_username, diamond_username
                        (a header naming first_name is the new layout; columns are found by their header, any order)
+                       Rank "Affiliate" (any case or spacing) means type affiliate with no rank; a Type column that
+                       says anything else beside it refuses the row (conflicting_type)
 A row is upserted by (site, lower(username)); a claimed row is never touched. Blank rank, type, sponsor or diamond
 on an existing row keeps what it has; a new row's blank type is a distributor. Sponsor and diamond are tracking
 text as given (stripped): never checked against a rank or against the list, which may be partial. Nothing here
@@ -26,7 +28,7 @@ USERNAME_MAX, NAME_MAX = 80, 120
 MAX_ROWS = 5000
 CATEGORIES = ("new", "updated", "unchanged", "already_claimed", "invalid_mobile", "invalid_row", "missing_username",
               "duplicate_in_file", "mobile_used_by_another_invite", "invalid_email", "unknown_rank", "unknown_type",
-              "duplicate_mobile", "skipped_type")
+              "duplicate_mobile", "skipped_type", "conflicting_type")
 QUIET = ("new", "updated", "unchanged", "skipped_type")  # counted, but no line numbers listed
 REASONS = {  # a short message for each refused line of the owner's upload
     "already_claimed": "Already claimed by the distributor; it cannot be changed.",
@@ -38,6 +40,7 @@ REASONS = {  # a short message for each refused line of the owner's upload
     "unknown_rank": "Unknown rank.",
     "unknown_type": "Unknown type (use Member, Distributor or Affiliate).",
     "duplicate_mobile": "Same mobile as an earlier row in this file; fix it in Edit.",
+    "conflicting_type": "Rank Affiliate and Type disagree; leave Type blank or set it to Affiliate.",
 }
 TYPES = {"member": MEMBER_TYPE, "distributor": DISTRIBUTOR_TYPE, "affiliate": AFFILIATE}
 FILTER_TYPES = (AFFILIATE, DISTRIBUTOR_TYPE)  # a load may be restricted to one of these
@@ -48,6 +51,9 @@ _HEADERS = {
     "email": "email", "type": "type", "account_type": "type", "rank": "rank", "sponsor_username": "sponsor", "sponsor": "sponsor",
     "diamond_username": "diamond", "diamond": "diamond",
 }
+
+
+AFFILIATE_RANK = "affiliate"  # the Rank value that means type affiliate (never a DISTRIBUTOR_RANKS code)
 
 
 def _rank_key(text):
@@ -125,16 +131,23 @@ def clean(row):
         mobile = ""
     if not mobile or not mobile.isascii():
         return None, "invalid_mobile"
-    rank = None
+    rank, rank_affiliate = None, False
     if row["rank"]:
-        rank = RANK_LOOKUP.get(_rank_key(row["rank"]))
-        if rank is None:
-            return None, "unknown_rank"
+        if _rank_key(row["rank"]) == AFFILIATE_RANK:
+            rank_affiliate = True  # Rank "Affiliate" is a UI / API / file value only: stored as type affiliate, no rank
+        else:
+            rank = RANK_LOOKUP.get(_rank_key(row["rank"]))
+            if rank is None:
+                return None, "unknown_rank"
     kind = ""
     if row["type"]:
         kind = TYPES.get(row["type"].strip().lower())
         if kind is None:
             return None, "unknown_type"
+    if rank_affiliate:
+        if kind and kind != AFFILIATE:
+            return None, "conflicting_type"
+        kind = AFFILIATE
     if kind == AFFILIATE:
         rank = None  # an affiliate has no rank
     return {"username": username, "mobile": mobile, "full_name": name, "rank": rank, "type": kind,
@@ -217,9 +230,12 @@ def load(site, rows, counts, lines, only_type=None):
             new_rows.append(invite)
             note("new", number)
             continue
+        # A real rank with no type moves an affiliate row to distributor (Rank carries the choice, LEGACY-SUBSCRIBERS-ONE-PAGE).
+        new_type = got["type"] or (DISTRIBUTOR_TYPE if got["rank"] and invite.membership_type == AFFILIATE
+                                   else invite.membership_type)
         want = {"mobile": mobile, "full_name": got["full_name"] or invite.full_name, "email": email or invite.email,
-                "rank": None if (got["type"] or invite.membership_type) == AFFILIATE else (got["rank"] or invite.rank),
-                "membership_type": got["type"] or invite.membership_type,
+                "rank": None if new_type == AFFILIATE else (got["rank"] or invite.rank),
+                "membership_type": new_type,
                 "sponsor_username": got["sponsor"] or invite.sponsor_username,
                 "diamond_username": got["diamond"] or invite.diamond_username}
         changed = [f for f, v in want.items() if getattr(invite, f) != v]

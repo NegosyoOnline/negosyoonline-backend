@@ -354,6 +354,7 @@ _ADD_FIELD_ERRORS = {  # a refused category of distributor_import.clean, as the 
     "invalid_mobile": ("mobile", "Enter a valid Philippine mobile number."),
     "unknown_rank": ("rank", "Choose one of the listed ranks."),
     "unknown_type": ("type", "Choose Member, Distributor or Affiliate."),
+    "conflicting_type": ("rank", "Rank Affiliate cannot be combined with another type."),
 }
 
 
@@ -431,10 +432,26 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
             full_name = " ".join(p for p in (given.get("first_name", ""), given.get("last_name", "")) if p)
         else:
             full_name = invite.full_name
+        current_type = invite.membership_type  # the row's own type (a claimed Member may have kept a higher one)
+        # Rank carries the affiliate/distributor choice (LEGACY-SUBSCRIBERS-ONE-PAGE): Affiliate -> type affiliate; any
+        # other rank (or a cleared one) on an unclaimed affiliate row -> distributor. An explicit `type` still wins
+        # (and a conflicting one is refused by clean). A claimed row never changes type.
+        rank_is_affiliate = "rank" in given and di._rank_key(given["rank"]) == di.AFFILIATE_RANK
+        if given.get("type"):
+            row_type = given["type"]
+        elif "rank" in given and not claimed:
+            row_type = AFFILIATE if rank_is_affiliate else (DISTRIBUTOR_TYPE if current_type == AFFILIATE else current_type)
+        else:
+            row_type = current_type
+        if claimed and "rank" in given:
+            if rank_is_affiliate and current_type != AFFILIATE:
+                raise _invalid("rank", "A claimed row keeps its type.")
+            if given["rank"] and not rank_is_affiliate and current_type == AFFILIATE:
+                raise _invalid("rank", "An affiliate has no rank.")
         row = {"username": given.get("username", invite.username),
                "mobile": invite.mobile if keep_mobile else given["mobile"], "email": "",
-               "type": given.get("type") or (member.membership_type if claimed and member else invite.membership_type),
-               "rank": given["rank"] if "rank" in given else (invite.rank or ""),
+               "type": row_type,
+               "rank": given["rank"] if "rank" in given else (invite.rank or (di.AFFILIATE_RANK if current_type == AFFILIATE else "")),
                "sponsor": given.get("sponsor_username", invite.sponsor_username),
                "diamond": given.get("diamond_username", invite.diamond_username), "full_name": full_name}
         got, refused = di.clean(row)
