@@ -342,7 +342,7 @@ class PreviewTests(PimBase):
         self.assertEqual(got["highlights"], ["A"])
         self.assertEqual([f["label"] for f in got["quick_facts"]][-1], "Servings")
         self.assertEqual([s["title"] for s in got["usage"]["steps"]], ["Mix"])
-        self.assertEqual(got["order"], {"url": GLOBAL, "enabled": True,
+        self.assertEqual(got["order"], {"url": "https://partner.mysante.com/p/storefront-b-200?country=PH&cart=premium", "enabled": True,
                                         "note": "Orders are processed through the official Santé website.",
                                         "ref_applied": False})
         self.assertEqual(got["distributor"], None)  # nothing to show tiles for yet
