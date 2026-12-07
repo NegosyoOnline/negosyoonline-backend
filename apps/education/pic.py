@@ -622,7 +622,7 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
         "gallery": _gallery(fam, var), "highlights": highlights, "advantages": advantages,
         "nutrition_facts_image": image(_txt(_val(fam, var, "nutrition_facts_image")), f"{name} nutrition facts"),
         "quick_facts": _quick_facts(fam, var, cat),
-        "order": order_out(var["order_url"], ref_code), "about": _about(fam, var),
+        "order": order_out(var["order_url"], ref_code, row.product.code), "about": _about(fam, var),
         "health": _health_out(fam, var, row.family_id),
         "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),
         "quality": _quality_out(fam, var, row.family_id, catalog), "research": research,
