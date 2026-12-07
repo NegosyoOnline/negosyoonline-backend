@@ -354,8 +354,8 @@ def _quick_facts(fam, var, cat):
     return rows
 
 
-def _gallery(fam, var):
-    name = _product_name(var)
+def _gallery_rows(fam, var):
+    """The gallery's rows (key, alt, kind, and the Media Library's optional caption and new flag), primary first."""
     if is_hidden(var, "gallery"):
         return []
     custom = (var.get("overrides") or {}).get("set", {}).get("gallery")
@@ -368,6 +368,12 @@ def _gallery(fam, var):
         found = next((i for i in custom if i.get("key") == primary), {"key": primary})
         custom = [{**found, "kind": "primary"}, *[{**i, "kind": "photo" if i.get("kind") == "primary" else i.get("kind")}
                                                    for i in rest]]
+    return custom
+
+
+def _gallery(fam, var):
+    name = _product_name(var)
+    custom = _gallery_rows(fam, var)
     videos = _VIDEOS.get() or {}
     out = []
     for item in custom:
@@ -442,6 +448,46 @@ def _videos_out(fam, var):
     if lead is None and featured and (video := _video(featured)):
         lead = {**video, "featured": True}
     return ([lead] if lead else []) + out
+
+
+def _media_library_out(fam, var, cat):
+    """The product's Media Library, in the shape of the member Media Library (apps/media_library/api.py) so the page draws the same cards:
+    its photos and videos (gallery, then the video list), each with the editor's optional `caption` and `new` flag. Every item is in the
+    one category "Product media" and in the product's own category. No file is stored here: a photo is its public media file, a video its Bunny player link."""
+    name = _product_name(var)
+    out, seen = [], set()
+    base = {"category": "product", "category_label": "Product media", "product_category": cat["slug"],
+            "product_category_label": cat["name"], "crop_ratio": "", "width": 0, "height": 0, "file_size": 0,
+            "duration_seconds": 0, "published_at": None, "file_url": "", "thumb_url": "", "poster_url": "",
+            "embed_url": ""}
+
+    def add(kind, title, raw, **fields):
+        item = raw if isinstance(raw, dict) else {}
+        out.append({**base, "id": f"{kind[0]}{len(out) + 1}", "title": title, "asset_type": kind,
+                    "caption": _txt(item.get("caption")), "is_new": item.get("new") is True, **fields})
+
+    videos = _VIDEOS.get() or {}
+    for item in _gallery_rows(fam, var):
+        key = item.get("key")
+        if key in videos:
+            embed = videos[key]["url"]
+            if embed not in seen:
+                seen.add(embed)
+                add("video", item.get("alt") or videos[key]["name"], item, embed_url=embed)
+            continue
+        url = media.url_for(key)
+        if url and url not in seen:
+            seen.add(url)
+            add("image", item.get("alt") or (_ALTS.get() or {}).get(key) or name, item, file_url=url, thumb_url=url)
+    raw = {i.get("key"): i for i in _on(_blocks(_val(fam, var, "videos"))) if isinstance(i, dict)}
+    by_url = {v["url"]: k for k, v in videos.items()}
+    for v in _videos_out(fam, var):
+        if v["url"] in seen:
+            continue
+        seen.add(v["url"])
+        poster = (v["poster"] or {}).get("url", "")
+        add("video", v["title"], raw.get(by_url.get(v["url"])), embed_url=v["url"], thumb_url=poster, poster_url=poster)
+    return out
 
 
 def _benefits_out(fam, var):
@@ -611,6 +657,7 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
                     "publications": pub_cards}
     highlights = [h for h in (_highlight(i) for i in _on(_val(fam, var, "highlights") or []))
                   if isinstance(h, str) and h][:5]
+    advantages = [t for t in (_highlight(i) for i in _on(_val(fam, var, "advantages") or [])) if isinstance(t, str) and t]
     short = _txt(_val(fam, var, "short_description") or var["product"].get("short_description"))
     return {
         "slug": var["slug"], "name": name, "variant_label": var["variant_label"], "packaging": var["packaging"],
@@ -618,7 +665,9 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
         "short_description": _txt(_val(fam, var, "short_description") or var["product"].get("short_description")),
         "is_sample": row.is_sample,
         "category": {"slug": cat["slug"], "name": cat["name"]},
-        "gallery": _gallery(fam, var), "highlights": highlights, "quick_facts": _quick_facts(fam, var, cat),
+        "gallery": _gallery(fam, var), "highlights": highlights, "advantages": advantages,
+        "nutrition_facts_image": image(_txt(_val(fam, var, "nutrition_facts_image")), f"{name} nutrition facts"),
+        "quick_facts": _quick_facts(fam, var, cat),
         "order": order_out(var["order_url"], ref_code, row.product.code), "about": _about(fam, var),
         "health": _health_out(fam, var, row.family_id),
         "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),
@@ -633,6 +682,7 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
         "seo": _seo_out(fam, var, name, short),
         "distributor_education": _education_out(fam, var) if distributor else None,
         "group": _group_block(catalog, row),
+        "media_library": _media_library_out(fam, var, cat),
     }
 
 

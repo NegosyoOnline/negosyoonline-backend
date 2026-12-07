@@ -213,6 +213,7 @@ ICON_OR_BLANK = choice(PIC_ICONS, blank=True)
 CONTENT = {
     "about": obj({"blocks": blocks, "image_key": media_key}),
     "highlights": rows({"text": text(200, required=True), "icon": ICON_OR_BLANK, "enabled": boolean}, 12),
+    "advantages": rows({"text": text(300, required=True), "enabled": boolean}, 12),
     "quick_facts": rows({"label": text(60, required=True), "value": text(120, required=True),
                          "icon": ICON_OR_BLANK, "enabled": boolean}, 20),
     "nutrition": obj({
@@ -233,16 +234,18 @@ CONTENT = {
     "benefits": rows({"title": text(120, required=True), "text": text(500), "icon": ICON_OR_BLANK,
                       "enabled": boolean}, 12),
     "videos": rows({"key": media_key, "title": text(120), "description": text(500), "poster_key": media_key,
-                    "transcript": text(5000), "enabled": boolean}, 10),
+                    "transcript": text(5000), "caption": text(1000), "new": boolean, "enabled": boolean}, 10),
     "featured_video": media_key,
     "primary_image": media_key,
+    "nutrition_facts_image": media_key,
     "seo": obj({"title": text(70), "description": text(200)}),
     "talking_points": rows({"text": text(500, required=True), "enabled": boolean}, 30),
     "customer_questions": rows({"question": text(300, required=True), "response": text(2000),
                                 "enabled": boolean}, 30),
 }
 TOP = {"tagline": text(200), "short_description": text(2000)}
-GALLERY = rows({"key": media_key, "alt": text(120), "kind": choice(("primary", "photo", "video"))}, 12)
+GALLERY = rows({"key": media_key, "alt": text(120), "kind": choice(("primary", "photo", "video")),
+                "caption": text(1000), "new": boolean}, 12)
 
 # What a variant may override (a value) and what it may only hide.
 SET_KEYS = {**TOP, **CONTENT, "gallery": GALLERY}
