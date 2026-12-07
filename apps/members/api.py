@@ -247,7 +247,8 @@ class ClaimVerifyOut(Schema):
     ticket: str
     full_name: str
     email: str
-    username: str = ""  # the prefill for the finish step: "" when none is usable
+    username: str = ""  # the prefill for the finish step: "" when none is usable, and always "" for an affiliate invite
+    username_step: bool = True  # false for an AFFILIATE invite: show no "Your Santé User" step; finish takes no username
     email_proof_required: bool = False  # an overseas (not +63) mobile: verify the email by code before finish
 
 
@@ -294,7 +295,7 @@ class ClaimFinishIn(Schema):
     ticket: str = ""
     full_name: str = ""
     email: str = ""
-    username: str = ""  # required: 400 invalid_request fields.username when blank, malformed or taken
+    username: str = ""  # a distributor's: 400 invalid_request fields.username when blank, malformed or taken. An affiliate claim ignores it (may be absent or blank)
 
 
 class ClaimFinishOut(VerifyOut):

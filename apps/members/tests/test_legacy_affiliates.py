@@ -291,6 +291,79 @@ class ClaimTests(ClaimCase):
         self.assertIs(done.json()["kept_type"], False)
         self.assertIs(done.json()["member"]["capabilities"]["affiliate"], True)
 
+    def _affiliate_ticket(self, **invite):
+        DistributorInvite.objects.filter(pk=self.invite.pk).update(membership_type="affiliate", mobile=MOBILE, **invite)
+        return self.to_ticket()
+
+    def test_an_affiliate_verify_says_no_username_step_and_offers_no_prefill(self):
+        verified = self._affiliate_ticket()
+        self.assertIs(verified["username_step"], False)
+        self.assertEqual(verified["username"], "")
+
+    def test_a_distributor_verify_still_says_username_step(self):
+        verified = self.to_ticket()
+        self.assertIs(verified["username_step"], True)
+        self.assertEqual(verified["username"], "TWC_Dist1")
+
+    def _finish_without_username(self, **extra):
+        ticket = self._affiliate_ticket()["ticket"]
+        done = self.claim("finish/", ticket=ticket, full_name="Dina D", email="x@example.test", **extra)
+        self.assertEqual(done.status_code, 200, done.content)
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        self.assertEqual(member.membership_type, "affiliate")
+        self.assertEqual(member.referral_username, "TWC_Dist1")  # the invite's username, assigned internally, never shown
+        self.assertIsNotNone(member.username_confirmed_at)
+        self.assertIs(done.json()["member"]["username_step"], False)
+
+    def test_an_affiliate_finishes_with_the_username_missing(self):
+        self._finish_without_username()
+
+    def test_an_affiliate_finishes_with_the_username_blank(self):
+        self._finish_without_username(username="")
+
+    def test_an_affiliate_finishes_with_the_username_only_spaces(self):
+        self._finish_without_username(username="   ")
+
+    def test_an_affiliate_username_typed_anyway_is_ignored(self):
+        ticket = self._affiliate_ticket()["ticket"]
+        done = self.finish(ticket, email="x@example.test", username="Something Else")
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(Member.objects.get(site=self.site, mobile=MOBILE).referral_username, "TWC_Dist1")
+
+    def test_an_affiliate_claim_whose_handle_is_held_by_another_member_still_succeeds_with_no_handle(self):
+        holder = self.new_member(email="h@buyer.test", mobile="09170000099", name="Holder")
+        Member.objects.filter(pk=holder.pk).update(referral_username="twc_dist1")
+        ticket = self._affiliate_ticket()["ticket"]
+        done = self.claim("finish/", ticket=ticket, full_name="Dina D", email="x@example.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        self.assertEqual(member.referral_username, "")
+        self.assertIsNotNone(member.username_confirmed_at)
+
+    def test_an_affiliate_who_later_becomes_a_member_is_never_asked_for_a_username(self):
+        ticket = self._affiliate_ticket()["ticket"]
+        self.claim("finish/", ticket=ticket, full_name="Dina D", email="x@example.test")
+        member = Member.objects.get(site=self.site, mobile=MOBILE)
+        Member.objects.filter(pk=member.pk).update(membership_type="member")
+        member.refresh_from_db()
+        from apps.members import referral
+        self.assertFalse(referral.username_step(member))
+
+    def test_a_distributor_claim_without_a_username_is_still_refused(self):
+        ticket = self.to_ticket()["ticket"]
+        done = self.claim("finish/", ticket=ticket, full_name="Dina D", email="x@example.test")
+        self.assertEqual((done.status_code, done.json()["error"]["code"]), (400, "invalid_request"))
+        self.assertIn("username", done.json()["error"]["fields"])
+
+    def test_a_kept_type_affiliate_claim_leaves_the_existing_handle_alone(self):
+        m = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
+        Member.objects.filter(pk=m.pk).update(membership_type="member", referral_username="mine")
+        ticket = self._affiliate_ticket()["ticket"]
+        done = self.claim("finish/", ticket=ticket, full_name="Dina D", email="x@example.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        m.refresh_from_db()
+        self.assertEqual((m.membership_type, m.referral_username), ("member", "mine"))
+
     def _never_downgrades(self, kind):
         done = self._claim(kind)
         self.assertEqual(done.status_code, 200, done.content)

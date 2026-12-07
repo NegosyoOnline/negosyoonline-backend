@@ -173,6 +173,11 @@ def bound_for_place(site, token, member_token):
         return None
     member = bound_member(site, member_token)
     if member is None or member.pk != member_id:
+        session = sessions.find_session(site, member_token) if member_token else None
+        owner = session.member if session is not None else None
+        if owner is not None and owner.pk == member_id and live_order(owner) is not None:
+            # their first order already switched them to a member (a bank transfer upgrades at placement): a second is refused as such
+            raise ApiError("order_in_progress", C.MSG_ORDER_IN_PROGRESS, status=409)
         raise ApiError("checkout_expired", C.MSG_CHECKOUT_EXPIRED, status=409)
     member = Member.objects.select_for_update().filter(pk=member.pk, site=site).first()
     if member is None or not types.is_affiliate(member):
@@ -230,6 +235,12 @@ def check_contact(site, mobile, email, *, ip=None):
         if not value or field in errors:
             continue
         member = Member.objects.filter(site=site, **{field: value}).first()
+        if member is not None and types.is_affiliate(member):
+            # AFF-MORNING-ROUND1-FEEDBACK: a claimed affiliate's mobile or email is a field error on its own (a mobile
+            # typed before the email, or alone), the same sign-in message the Continue step gives. Their order, if
+            # any, does not matter.
+            errors[field] = [C.MSG_AFFILIATE_SIGN_IN]
+            continue
         if member is not None and not abandoned(member):
             # Each contact is unique, so each is judged on its own. One held by a member who has
             # benefits or a live order can never be taken again; any other may be a returning

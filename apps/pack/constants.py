@@ -153,6 +153,8 @@ EVENT_ADDRESS_ADDED = "address_added"
 EVENT_ONBOARDING_LINK_SENT = "onboarding_link_sent"
 # An affiliate's pack payment was confirmed and the same account became a member (AFF-UPGRADE-SAME-ACCOUNT). Not in ORDER_EVENT_KINDS either: no migration.
 EVENT_AFFILIATE_UPGRADED = "affiliate_upgraded"
+# The owner rejected the bank proof of an affiliate's upgrade order and the account went back to affiliate (AFF-MORNING-ROUND1-FEEDBACK). Also outside ORDER_EVENT_KINDS (no migration).
+EVENT_AFFILIATE_UPGRADE_REVERTED = "affiliate_upgrade_reverted"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_SUPERSEDED = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_paid_superseded",
 )

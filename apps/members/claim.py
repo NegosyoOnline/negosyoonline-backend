@@ -100,8 +100,10 @@ def verify(site, *, binding_raw, code, ip=None):
         raise otp.error("expired")  # claimed since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=ch.target).first()
+    affiliate = invite.membership_type == AFFILIATE  # an affiliate has no Santé username to give (AFF-MORNING-ROUND1-FEEDBACK)
     return {"ticket": ticket, "full_name": invite.full_name, "email": invite.email,
-            "username": referral.prefill(site, existing, invite),
+            "username": "" if affiliate else referral.prefill(site, existing, invite),
+            "username_step": not affiliate,
             "email_proof_required": not is_ph_mobile(ch.target)}
 
 
@@ -210,9 +212,16 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
                 member.save(update_fields=["email_state", "email_verified_at", "updated_at"])
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
-            # The username is final here (USERNAME-FINAL-AT-ONBOARDING): the member's own choice, prefilled from the
-            # invite; the invite's username is left as imported.
-            referral.confirm(site, member, username, via="claim", invite=invite)
+            if invite.membership_type == AFFILIATE:
+                # No username step for an affiliate (AFF-MORNING-ROUND1-FEEDBACK): any typed value is ignored and the
+                # referral handle is assigned from the invite, never shown. Someone who kept their own type keeps
+                # their handle untouched.
+                if not getattr(member, "claim_kept_type", False):
+                    referral.assign_internal(site, member, invite)
+            else:
+                # The username is final here (USERNAME-FINAL-AT-ONBOARDING): the member's own choice, prefilled from the
+                # invite; the invite's username is left as imported.
+                referral.confirm(site, member, username, via="claim", invite=invite)
             _, raw = sessions.create_session(site, member, ip=ip, now=now)
             from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the new distributor joins their group
 

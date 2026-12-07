@@ -687,6 +687,17 @@ def _member_only(host, token):
     return site, member
 
 
+def _member_pack_access(host, token):
+    """_member_only, except that an affiliate whose upgrade order the owner rejected (the account went back to affiliate,
+    AFF-MORNING-ROUND1-FEEDBACK) still sees that order's payment card and may send a new proof."""
+    site, member = _member(host, token)
+    if types.is_affiliate(member):
+        order = checkout.live_order(member)
+        if order is None or order.payment_status != C.REJECTED:
+            types.refuse_affiliate(member)
+    return site, member
+
+
 class MemberPackOut(Schema):
     pack: dict | None
     registration: dict | None
@@ -696,7 +707,7 @@ class MemberPackOut(Schema):
 def member_pack(request, body: MemberIn):
     """The payment card, the rejection reason (only here, after sign-in) and the member's own
     proofs. The registration card is shown while benefits are on (TWCinc AC-68) and for a bank-transfer buyer awaiting the verify."""
-    _, member = _member_only(body.host, body.token)
+    _, member = _member_pack_access(body.host, body.token)
     return {
         "pack": panels.pack_panel(member),
         "registration": panels.registration_panel(member) if interfaces.benefits_active(member) or interfaces.bank_order_placed(member) else None,
@@ -754,7 +765,7 @@ class ResubmitIn(PlaceIn):
 def member_pack_resubmit(request, body: Form[ResubmitIn], proof: File[UploadedFile] = None):
     """Multipart, like the checkout proof, plus `token` (the member session). Only from `rejected`:
     409 `not_rejected` otherwise. The lock stays until the Subscriber approves."""
-    site, member = _member_only(body.host, body.token)
+    site, member = _member_pack_access(body.host, body.token)
     data = body.dict()
     for name in ("sender_name", "sender_first_name", "sender_last_name"):
         if name not in request.POST:

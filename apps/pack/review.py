@@ -100,6 +100,7 @@ def reject(account, site, order_id, *, state_version, reason_code, other_text=""
         order.payment_status = C.REJECTED
         order.rejection_lock_active = True
         _save(order, ["payment_status", "rejection_lock_active"])
+        upgrade.on_proof_rejected(order)  # an affiliate's upgrade order: the account goes back to affiliate
         notices.after_commit(notices.proof_rejected, decision.pk)
     return order
 
@@ -121,6 +122,8 @@ def resubmit(site, member, *, data, upload, ip=None):
             sub = proofs.write(order, proof, file_key, seq=seq, ip=ip)
             order.payment_status = C.PENDING_REVIEW  # the lock stays
             _save(order, ["payment_status"])
+            if upgrade.last_switch(order) == C.EVENT_AFFILIATE_UPGRADE_REVERTED:  # a reverted affiliate re-sent a proof: a member again
+                upgrade.on_proof_placed(order, actor_type="member", actor_ref=member.pk)
             notices.after_commit(notices.review_needed, sub.pk)
     except BaseException:
         private_files.discard(file_key)

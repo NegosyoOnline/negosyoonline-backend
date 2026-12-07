@@ -24,7 +24,7 @@ from apps.members.models import MemberOtpChallenge
 from apps.members.otp import binding_hash
 from apps.meta_ads import services as meta_ads
 from apps.payments import services as payments
-from apps.pack import checkout, constants as C, notices, policies, portal, proofs, records, registration, xendit
+from apps.pack import checkout, constants as C, notices, policies, portal, proofs, records, registration, upgrade, xendit
 from apps.pack.models import CheckoutToken, PackOrder
 from apps.sites.models import Site
 
@@ -192,6 +192,8 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
                 promo.opt_in_from_order(order, member)  # a yes only; never clears (z8uq9mbreu)
             if version is not None:  # posted by an older storefront; otherwise accepted at the details step
                 records.write_acceptance(order, version, accepted_at)
+            if bound is not None and not by_xendit:  # a bank transfer: the same account is a member as soon as the proof is placed (AFF-MORNING-ROUND1-FEEDBACK)
+                upgrade.on_proof_placed(order, actor_type="member", actor_ref=member.pk)
             if not by_xendit:
                 registration.activate(order, now)  # T1 (a Xendit order's T1 comes with its payment)
             records.write_enrollment(order, enrolled_at)

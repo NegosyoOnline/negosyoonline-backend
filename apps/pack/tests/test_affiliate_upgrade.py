@@ -70,16 +70,17 @@ class BankTransferTests(AffiliateCase):
         self.assertEqual(order.member_id, member.pk)
         self.assertEqual(Member.objects.count(), 1)  # no second account
         member.refresh_from_db()
-        self.assertEqual(member.membership_type, "affiliate")  # still one until the transfer is verified
-        self.assertEqual(self.me(raw)["membership_type"], "affiliate")
+        self.assertEqual(member.membership_type, "member")  # switched when the proof was placed (AFF-MORNING-ROUND1-FEEDBACK)
+        self.assertEqual(self.me(raw)["membership_type"], "member")
+        self.assertEqual([e.kind for e in order.events.all()].count(C.EVENT_AFFILIATE_UPGRADED), 1)
         order = self.approve(order)
         member.refresh_from_db()
-        self.assertEqual(member.membership_type, "member")
+        self.assertEqual(member.membership_type, "member")  # the approval keeps it
         self.assertEqual((member.mobile, member.email, member.source), (PH_E164, PH_EMAIL, "distributor_claim"))
         self.assertEqual(Member.objects.count(), 1)
         self.assertEqual(order.member_id, member.pk)
         self.assertIsNotNone(order.benefits_active_at)
-        self.assertIn(C.EVENT_AFFILIATE_UPGRADED, [e.kind for e in order.events.all()])
+        self.assertEqual([e.kind for e in order.events.all()].count(C.EVENT_AFFILIATE_UPGRADED), 1)  # no second event
         me = self.me(raw)  # the same session now reads as a member: the dashboard shows the member Home
         self.assertEqual(me["membership_type"], "member")
         self.assertFalse(me["capabilities"]["affiliate"])
@@ -230,7 +231,8 @@ class LiveOrderTests(AffiliateCase):
     def test_an_affiliate_with_an_unpaid_pack_order_cannot_start_a_second(self):
         member, raw = self.affiliate()
         token = self.start_bound(raw)
-        self.place_bank(token, raw)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.place_xendit(token, member_token=raw)  # an unpaid Xendit order: still an affiliate
         response = self.bound_contact(raw)  # a new checkout
         self.assertEqual(response.status_code, 409, response.content)
         self.assertEqual(response.json()["error"]["code"], "order_in_progress")
@@ -292,7 +294,8 @@ class UnaffectedTests(AffiliateCase):
 class AffiliateMatchBeforeInUseTests(AffiliateCase):
     def test_an_affiliate_with_a_live_order_still_gets_the_sign_in_message(self):
         member, raw = self.affiliate()
-        self.place_bank(self.start_bound(raw), raw)  # a live, unpaid pack order
+        with self.captureOnCommitCallbacks(execute=True):
+            self.place_xendit(self.start_bound(raw), member_token=raw)  # a live, unpaid pack order
         response = self.contact(full_name=NAME, mobile=PH_MOBILE, email=PH_EMAIL)
         self.assertEqual(response.status_code, 409, response.content)
         self.assertEqual(response.json()["error"]["code"], "affiliate_sign_in")
@@ -307,7 +310,8 @@ class AffiliateMatchBeforeInUseTests(AffiliateCase):
 
     def test_check_marks_both_fields_for_an_affiliate_with_a_live_order(self):
         member, raw = self.affiliate()
-        self.place_bank(self.start_bound(raw), raw)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.place_xendit(self.start_bound(raw), member_token=raw)
         errors = checkout.check_contact(self.site, PH_MOBILE, PH_EMAIL)
         self.assertEqual(set(errors), {"mobile", "email"})
         self.assertEqual(errors["mobile"], [C.MSG_AFFILIATE_SIGN_IN])
