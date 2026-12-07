@@ -234,7 +234,7 @@ CONTENT = {
     "benefits": rows({"title": text(120, required=True), "text": text(500), "icon": ICON_OR_BLANK,
                       "enabled": boolean}, 12),
     "videos": rows({"key": media_key, "title": text(120), "description": text(500), "poster_key": media_key,
-                    "transcript": text(5000), "enabled": boolean}, 10),
+                    "transcript": text(5000), "caption": text(1000), "new": boolean, "enabled": boolean}, 10),
     "featured_video": media_key,
     "primary_image": media_key,
     "nutrition_facts_image": media_key,
@@ -244,7 +244,8 @@ CONTENT = {
                                 "enabled": boolean}, 30),
 }
 TOP = {"tagline": text(200), "short_description": text(2000)}
-GALLERY = rows({"key": media_key, "alt": text(120), "kind": choice(("primary", "photo", "video"))}, 12)
+GALLERY = rows({"key": media_key, "alt": text(120), "kind": choice(("primary", "photo", "video")),
+                "caption": text(1000), "new": boolean}, 12)
 
 # What a variant may override (a value) and what it may only hide.
 SET_KEYS = {**TOP, **CONTENT, "gallery": GALLERY}

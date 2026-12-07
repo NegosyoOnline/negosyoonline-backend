@@ -707,3 +707,40 @@ class SampleCommandTests(MembersTestCase):
         self.assertEqual(m.PicMedia.objects.count(), 8)
         self.assertEqual(m.MarketingResource.objects.filter(file_key__startswith="pic/resources/").count(), 2)
         self.assertEqual(len(list(Path(directory).rglob("*.pdf"))), 2)  # kept on the second run
+
+
+class MediaLibraryTests(PicBase):
+    """The product's Media Library (z8uq9m92fv round 5): the member Media Library's shape, with the editor's caption and new flag."""
+    URL = FeaturedVideoTests.URL
+
+    def setUp(self):
+        super().setUp()
+        for key in ("video/a", "video/b"):
+            m.PicMedia.objects.create(catalog=self.catalog, key=key, name=key.upper(), kind="video", url=f"{self.URL}{key[-1]}")
+
+    def library(self, content, overrides=None):
+        fam = self.family(self.category(slug="catml", code="CML"), slug="famml", content=content)
+        self.variant(fam, code="VML", slug="varml", overrides=overrides or {})
+        return self.detail("varml").json()["media_library"]
+
+    def test_gallery_photos_and_videos_carry_caption_and_new_flag_in_the_member_media_shape(self):
+        got = self.library({"videos": [{"key": "video/a", "title": "Intro", "caption": "Watch this", "new": True}, {"key": "video/b"}]},
+                           {"set": {"gallery": [{"key": "products/a.png", "alt": "Front", "caption": "Front photo", "new": True},
+                                                {"key": "products/b.png"}]}})
+        self.assertEqual([(i["asset_type"], i["title"], i["caption"], i["is_new"]) for i in got],
+                         [("image", "Front", "Front photo", True), ("image", got[1]["title"], "", False),
+                          ("video", "Intro", "Watch this", True), ("video", "VIDEO/B", "", False)])
+        first = got[0]
+        self.assertEqual(first["file_url"], "https://media.example.test/products/a.png")
+        self.assertEqual((first["category"], first["category_label"]), ("product", "Product media"))
+        self.assertEqual(first["product_category"], "catml")
+        self.assertEqual(got[2]["embed_url"], f"{self.URL}a")
+        self.assertEqual(got[2]["file_url"], "")
+        self.assertEqual(len({i["id"] for i in got}), 4)
+
+    def test_a_video_in_the_gallery_and_the_list_appears_once_and_nothing_gives_an_empty_list(self):
+        got = self.library({"videos": [{"key": "video/a"}]}, {"set": {"gallery": [{"key": "video/a", "kind": "video"}]}})
+        self.assertEqual([i["asset_type"] for i in got], ["video"])
+        fam = self.family(self.category(slug="catml2", code="CML2"), slug="famml2", content={})
+        self.variant(fam, code="VML2", slug="varml2", overrides={"set": {"gallery": []}})
+        self.assertEqual(self.detail("varml2").json()["media_library"], [])
