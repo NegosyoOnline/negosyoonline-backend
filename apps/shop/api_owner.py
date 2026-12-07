@@ -150,12 +150,22 @@ def detail(order):
 # The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py):
 # `account` is the Subscriber's Account, `actor_label` the audit label that replaces its email there.
 
+def list_row(order):
+    """A list row: the row plus what the one Orders table shows without opening the order (ClickUp z8uq9mqquh):
+    the product names and quantities, the tracking number and the ship and delivery days."""
+    return {
+        **row(order),
+        "lines": [{"name": l.name, "quantity": l.quantity} for l in order.lines.all()],
+        "tracking_no": order.tracking_no, "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
+    }
+
+
 def list_orders(site, filter="all"):
     orders = (
-        ShopOrder.objects.select_related("member").filter(site=site, **FILTERS.get(filter, {}))
+        ShopOrder.objects.select_related("member").prefetch_related("lines").filter(site=site, **FILTERS.get(filter, {}))
         .order_by("-created_at", "-pk")[:C.OWNER_LIST_MAX]
     )
-    return {"orders": [row(o) for o in orders]}
+    return {"orders": [list_row(o) for o in orders]}
 
 
 def order_out(site, order_id):
