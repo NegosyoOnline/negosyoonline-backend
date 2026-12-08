@@ -578,10 +578,56 @@ def _encoding_details(reg):
     }
 
 
-def registration_row(reg):
+_NO_DIAMOND = {"sponsor_username": None, "sponsor_name": None, "diamond_username": None, "diamond_name": None}
+
+
+def sponsor_diamonds(site, members):
+    """{member pk: {sponsor_username, sponsor_name, diamond_username, diamond_name}} for the registration
+    cards (ClickUp z8uq9mqwt1). Sponsor = the buyer's referred_by. If the sponsor's own Legacy invite has rank
+    diamond_ed the sponsor is the Diamond; else the invite's diamond_username, its name looked up as
+    api_distributors._names does (invite full_name by lower username, same site). Unknown stays None: never
+    guessed. A fixed number of queries for the whole list."""
+    from django.db.models.functions import Lower
+
+    from apps.members.models import DistributorInvite
+
+    sponsors = {m.pk: m.referred_by for m in members if m.referred_by_id}
+    out = {m.pk: dict(_NO_DIAMOND) for m in members}
+    if not sponsors:
+        return out
+    sponsor_pks = {s.pk for s in sponsors.values()}
+    invites = {
+        i.claimed_member_id: i
+        for i in DistributorInvite.objects.filter(site=site, claimed_member_id__in=sponsor_pks).order_by("-pk")
+    }
+    wanted = {i.diamond_username.lower() for i in invites.values() if i.diamond_username and i.rank != "diamond_ed"}
+    names = {}
+    if wanted:
+        found = DistributorInvite.objects.annotate(low=Lower("username")).filter(site=site, low__in=wanted)
+        names = dict(found.values_list("low", "full_name"))
+    for pk, sponsor in sponsors.items():
+        invite = invites.get(sponsor.pk)
+        info = out[pk]
+        info["sponsor_username"] = (invite.username if invite else None) or sponsor.referral_username or None
+        info["sponsor_name"] = (invite.full_name if invite else "") or sponsor.full_name or None
+        if invite is None:
+            continue
+        if invite.rank == "diamond_ed":
+            info["diamond_username"] = invite.username
+            info["diamond_name"] = info["sponsor_name"]
+        elif invite.diamond_username:
+            info["diamond_username"] = invite.diamond_username
+            info["diamond_name"] = names.get(invite.diamond_username.lower()) or None
+    return out
+
+
+def registration_row(reg, diamonds=None):
     """The registration as the Subscriber sees it. The data-minimisation rule is here: the
     encoding details are added only while the row is being worked on, never on a registered row."""
+    if diamonds is None:
+        diamonds = sponsor_diamonds(reg.site, [reg.member])
     out = {
+        **diamonds.get(reg.member_id, _NO_DIAMOND),
         "id": reg.member.public_id, "name": reg.member.full_name, "status": reg.status,
         "order_number": reg.pack_order.order_number, "state_version": reg.state_version,
         "status_entered_at": reg.status_entered_at.isoformat(),
@@ -597,7 +643,7 @@ def registration_row(reg):
 def _order_registration(site, order):
     """This order's registration as registration_row shows it (same data-minimisation), or None."""
     reg = (
-        SanteRegistration.objects.select_related("member", "pack_order", "registered_notice")
+        SanteRegistration.objects.select_related("member__referred_by", "pack_order", "registered_notice")
         .filter(site=site, pack_order=order, status__in=REG_FILTERS["all"]).order_by("-pk").first()
     )
     return registration_row(reg) if reg is not None else None
@@ -605,7 +651,7 @@ def _order_registration(site, order):
 
 def _registration(site, member_id):
     reg = (
-        SanteRegistration.objects.select_related("member", "pack_order", "registered_notice")
+        SanteRegistration.objects.select_related("member__referred_by", "pack_order", "registered_notice")
         .filter(site=site, member__public_id=member_id, status__in=REG_FILTERS["all"]).first()
     )
     if reg is None:
@@ -615,11 +661,13 @@ def _registration(site, member_id):
 
 def list_registrations(site, filter="to_register"):
     rows = (
-        SanteRegistration.objects.select_related("member", "pack_order", "registered_notice")
+        SanteRegistration.objects.select_related("member__referred_by", "pack_order", "registered_notice")
         .filter(site=site, status__in=REG_FILTERS.get(filter, REG_FILTERS["to_register"]))
         .order_by("-status_entered_at", "-pk")[:LIST_MAX]
     )
-    return {"registrations": [registration_row(r) for r in rows]}
+    rows = list(rows)
+    diamonds = sponsor_diamonds(site, [r.member for r in rows])
+    return {"registrations": [registration_row(r, diamonds) for r in rows]}
 
 
 def start_registration(account, site, member_id, state_version, actor_label=None):
