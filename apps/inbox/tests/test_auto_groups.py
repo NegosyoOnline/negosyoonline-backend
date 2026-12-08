@@ -119,6 +119,20 @@ class SyncTests(MapCase):
         self.assertEqual(contact.created_by_account, self.site.account)
         self.assertEqual(self.mobiles_in(groups["member"]), {member.mobile})
 
+    def test_a_number_that_cannot_be_a_contact_is_skipped_by_the_store_paths(self):
+        groups = self.four()
+        long_one = self.member("Olga Overseas", pack=True, mobile="+447700900123456")  # 16 characters: Member allows it, Contact does not
+        fine = self.member("Pia Reyes", pack=True)
+        self.assertGreater(len(long_one.mobile), Contact._meta.get_field("mobile").max_length)
+        with self.assertLogs("apps.inbox.auto_groups", level="INFO") as logged:
+            self.run_changed(long_one)
+            self.refill()
+        self.assertFalse(Contact.objects.filter(mobile=long_one.mobile).exists())
+        self.assertEqual(self.mobiles_in(groups["member"]), {fine.mobile})
+        self.assertTrue(all(len(m) <= 13 for m in Contact.objects.values_list("mobile", flat=True)))
+        self.assertNotIn(long_one.mobile, " ".join(logged.output))
+        self.assertEqual(auto_groups.sync_member(long_one.pk), {"add": 0, "remove": 0, "move": 0, "create": 0})
+
     def test_an_existing_contact_keeps_its_name_and_matches_by_mobile(self):
         groups = self.four()
         member = self.member("Pia Reyes", pack=True)
@@ -284,6 +298,31 @@ class BuiltinTests(MapCase):
             [ContactGroup.objects.get(public_id=r["id"]).auto_fill for r in rows],
             ["member", "distributor", "executive_director", "diamond_ed", "affiliate"],
         )
+
+    def test_an_owner_made_affiliates_group_is_renamed_never_taken_over_and_audited(self):
+        from apps.operators.models import OperatorAuditEntry
+
+        mine = self.group("Affiliate")
+        group = ContactGroup.objects.get(public_id=mine["id"])
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Kept", mobile="+639170009999",
+                               created_by_account=self.site.account).groups.add(group)
+        rows = self.listed()
+        self.assertEqual([r["name"] for r in rows], self.LABELS + ["Affiliate (mine)"])
+        row = self.group_row(rows, mine["id"])
+        self.assertEqual(row["builtin"], False)
+        self.assertEqual(row["count"], 1)  # her contacts stay in her group
+        fresh = ContactGroup.objects.get(site=self.site, auto_fill="affiliate")
+        self.assertNotEqual(fresh.pk, group.pk)
+        self.assertEqual((fresh.name, group.auto_fill), ("Affiliates", ""))
+        entry = OperatorAuditEntry.objects.get(action="auto_group_owner_group_renamed")
+        self.assertEqual(entry.detail, {"group": mine["id"], "status": "affiliate"})
+        self.assertEqual(self.listed(), rows)  # once only
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="auto_group_owner_group_renamed").count(), 1)
+
+    def test_the_four_older_statuses_are_still_taken_over(self):
+        old = self.group("Members")
+        rows = self.listed()
+        self.assertEqual(rows[0]["id"], old["id"])
 
     def test_diamond_eds_wins_over_diamond_ed_and_the_other_stays_plain(self):
         keep = self.group("Diamond EDs")

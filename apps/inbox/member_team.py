@@ -26,19 +26,26 @@ def referred(member):
     return list(partnership.team_members(member)[:partnership.MAX_ROWS])
 
 
-def mobiles(member):
-    """The numbers of her paid referrals."""
-    return {m.mobile for m in referred(member) if m.mobile}
+def mobiles(member, people=None):
+    """The numbers of her paid referrals (`people`: the list `referred` already gave, to read it once per request)."""
+    return {m.mobile for m in (referred(member) if people is None else people) if m.mobile}
 
 
-def sync(member):
+def overseas(member, people=None):
+    """[Member] her paid referrals whose number cannot be a Contact (overseas E.164, or longer than Contact.mobile). They are shown
+    on her My Team as read-only rows (AFFILIATES-INTL) and are never contacts, never in her groups or a bulk audience.
+    Follow-up: a migration widening Contact.mobile would make them contacts."""
+    return [m for m in (referred(member) if people is None else people) if m.mobile and not auto_groups.placeable(m.mobile)]
+
+
+def sync(member, people=None):
     """Make her referrals contacts of hers and put them in her built-in groups. Safe to run twice. Counts, or None while
     SANTE_AUTO_GROUPS_ENABLED is off or the site is not a Santé store."""
     if not auto_groups.enabled() or not auto_groups.is_sante(member.site) or member.site.deleted_at is not None:
         return None
     with transaction.atomic():
         auto_groups.ensure_member_builtin(member)
-        people = [m for m in referred(member) if m.mobile]
+        people = [m for m in (referred(member) if people is None else people) if m.mobile and auto_groups.placeable(m.mobile)]
         owner = auto_groups.Owner(member=member)
         have = auto_groups._existing_mobiles(owner, [m.mobile for m in people])
         fresh = []

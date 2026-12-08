@@ -306,18 +306,21 @@ def contacts_status(request, body: SessionIn):
     """The owner's `contacts/status/` answer, for her scope: {contacts, count, max, referrals}."""
     _, member = _gate(body)
     scope = _scope(member)
+    team = member_team.referred(member)
     if contacts.auto_on():
-        member_team.sync(member)  # her referrals are contacts of hers before they are counted
-    return {**dash.status_out(scope), "referrals": scope.contacts.filter(mobile__in=list(member_team.mobiles(member))).count()}
+        member_team.sync(member, team)  # her referrals are contacts of hers before they are counted
+    return {**dash.status_out(scope), "referrals": scope.contacts.filter(mobile__in=list(member_team.mobiles(member, team))).count()
+            + len(member_team.overseas(member, team))}  # her overseas referrals are read-only rows of the list (AFFILIATES-INTL)
 
 
 @router.post("/sms/contacts/", response=dict)
 def contacts_list(request, body: ListIn):
     """The owner's My Team list (apps/inbox/contacts_owner.team_list_out), scoped to her own contacts and paid referrals."""
     _, member = _gate(body)
+    team = member_team.referred(member)  # once per request
     return dash.team_list_out(
         _scope(member), body.group or None, body.q, body.cursor or "", body.limit, body.kind or None, body.rank or None,
-        member_team.mobiles(member) if body.referrals else None,
+        member_team.mobiles(member, team) if body.referrals else None, team=team,
     )
 
 

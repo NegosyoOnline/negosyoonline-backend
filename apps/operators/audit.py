@@ -53,6 +53,7 @@ ACTIONS = {
     "pack_test_order_deleted": KEPT,
     "members_distributors_imported": KEPT,
     "members_distributor_added": KEPT,  # invite public_id only
+    "auto_group_owner_group_renamed": KEPT,  # site public_id and group public_id only: an owner group named like a new built-in is renamed
     "members_distributor_main_group_changed": KEPT,  # invite public_id and old/new type and rank codes only
     "members_referral_username_changed": KEPT,  # member and site public ids and via (claim, confirm, account, owner) only, never the username
     "members_distributor_rank_changed": KEPT,  # invite public_id and old/new rank codes only

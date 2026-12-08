@@ -19,9 +19,11 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from apps.common.phones import normalise_ph_mobile
 from apps.inbox.models import Contact, ContactGroup
 from apps.members import auto_groups as status_map
 from apps.members.models import Member
+from apps.operators import audit
 from apps.sites import templates
 from apps.sites.models import Site
 
@@ -33,6 +35,23 @@ Through = Contact.groups.through
 
 def enabled():
     return bool(settings.SANTE_AUTO_GROUPS_ENABLED)
+
+
+def placeable(mobile):
+    """True when `mobile` can be a Contact: a Philippine mobile in its stored form (+639XXXXXXXXX) that fits Contact.mobile.
+    An overseas E.164 (up to 16 characters, members.0017) is not a Contact: it would be a Postgres DataError."""
+    try:
+        return normalise_ph_mobile(mobile) == mobile and len(mobile) <= Contact._meta.get_field("mobile").max_length
+    except (ValueError, TypeError):
+        return False
+
+
+def only_placeable(desired):
+    """`desired` ({mobile: ...}) without the numbers that cannot be Contacts. Logs a count, never a number."""
+    kept = {mobile: value for mobile, value in desired.items() if placeable(mobile)}
+    if len(kept) != len(desired):
+        log.info("auto_groups skipped not-a-contact numbers count=%s", len(desired) - len(kept))
+    return kept
 
 
 def split_name(full_name):
@@ -139,6 +158,24 @@ def _take_over(site, group, status):
     return True
 
 
+def _unique_mine(others, group):
+    """`group`'s name with " (mine)" added (a counter when that is taken), within the 60 characters of a group name."""
+    taken = {_norm(g.name) for g in others}
+    for count in range(1, 100):
+        tail = " (mine)" if count == 1 else f" (mine {count})"
+        name = group.name.strip()[:60 - len(tail)].rstrip() + tail
+        if _norm(name) not in taken:
+            return name
+    return f"Group {group.pk} (mine)"
+
+
+def _step_aside(owner, group):
+    """An owner's own group named like a built-in is never taken over (Affiliates, a distributor's groups): it is renamed
+    "<name> (mine)", keeping its contacts, so the built-in can be created fresh."""
+    group.name = _unique_mine(list(owner.groups().exclude(pk=group.pk)), group)
+    group.save(update_fields=["name", "updated_at"])
+
+
 def _create(site, status):
     try:
         with transaction.atomic():
@@ -164,6 +201,18 @@ def ensure_builtin(site):
         if status in have:
             continue
         taken = None
+        if status == status_map.AFFILIATE_STATUS:  # a new built-in: an owner-made "Affiliates" is renamed, never taken over
+            try:
+                with transaction.atomic():
+                    for group in [g for g in plain if _norm(g.name) in TAKEOVER_NAMES[status]]:
+                        plain.remove(group)
+                        _step_aside(Owner(site=site), group)
+                        audit.record(None, "auto_group_owner_group_renamed", target_type="site", target_id=site.public_id,
+                                     detail={"group": group.public_id, "status": status})
+            except IntegrityError:
+                continue
+            changed = _create(site, status) or changed
+            continue
         for wanted in TAKEOVER_NAMES[status]:
             taken = next((group for group in plain if _norm(group.name) == wanted), None)
             if taken is not None:
@@ -179,23 +228,24 @@ def ensure_builtin(site):
 
 
 def ensure_member_builtin(member):
-    """A distributor's own built-in groups (DIST-MY-TEAM-EXACT-COPY): the same names as the store's. A group of hers already named
-    like one is that group (case and spaces ignored). True when it created any. Nothing while the switch is off or the site is not Santé."""
+    """A distributor's own built-in groups (DIST-MY-TEAM-EXACT-COPY): the same names as the store's, made together. A group of hers
+    that already has a built-in name before they exist is hers, never taken over: it is renamed "<name> (mine)" with its
+    contacts and a fresh built-in is created. True when it created them. Nothing while the switch is off or the site is not Santé."""
     if not enabled() or not is_sante(member.site) or member.site.deleted_at is not None:
         return False
     owner = Owner(member=member)
-    have = owner.linked()
-    changed = False
-    for status in FUNNEL:
-        if status in have:
-            continue
-        try:
-            with transaction.atomic():
+    if len(owner.linked()) == len(FUNNEL):
+        return False
+    try:
+        with transaction.atomic():
+            for group in owner.groups().order_by("pk"):
+                if status_for_name(group.name) is not None:
+                    _step_aside(owner, group)
+            for status in FUNNEL:
                 ContactGroup.objects.create(owner_kind="member", site=member.site, member=member, name=status_map.LABELS[status])
-            changed = True
-        except IntegrityError:  # made by another request
-            pass
-    return changed
+    except IntegrityError:  # made by another request
+        return False
+    return True
 
 
 def queue_fill(site_id):
@@ -245,6 +295,7 @@ def reconcile(site, desired, *, mobiles=None, apply=True):
     linked = site.linked()
     if not linked:
         return _empty_counts()
+    desired = only_placeable(desired)  # an overseas or too-long number is never a Contact row
     wanted = {
         (mobile, linked[status].pk) for mobile, (_, status) in desired.items() if status in linked
     }

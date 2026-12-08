@@ -1247,7 +1247,8 @@ class MyTeamExactCopyTests(DistCase):
         made = self.a("groups/create/", name="VIP").json()
         self.assertFalse(self.groups()["VIP"]["builtin"])
         self.assertEqual(made["builtin"], False)
-        self.assertEqual(self.a("groups/create/", name="members").status_code, 409)  # the built-in holds the name
+        refused = self.a("groups/create/", name="members")  # the built-in holds the name, and the name is kept for it
+        self.assertEqual((refused.status_code, refused.json()["error"]["fields"]["name"]), (400, ["That name is kept for a built-in group."]))
 
     def test_built_in_groups_cannot_be_renamed_deleted_or_filled_by_hand(self):
         members = self.groups()["Members"]
@@ -1352,6 +1353,102 @@ class MyTeamExactCopyTests(DistCase):
         zed = Contact.objects.get(owner_kind="member", member=self.alice, mobile=self.zed.mobile)
         self.assertEqual(self.b(f"contacts/{zed.public_id}/").status_code, 404)
         self.assertEqual(self.b(f"contacts/{zed.public_id}/main-group/").status_code, 404)
+
+    def overseas(self, name, mobile, kind="member", referrer=None):
+        m = self.referred(referrer or self.alice, name, f"0917555{40 + self.n:04d}", kind=kind)
+        Member.objects.filter(pk=m.pk).update(mobile=mobile)
+        return m
+
+    def test_an_overseas_referral_is_a_read_only_row_never_a_contact_group_member_or_bulk_audience(self):
+        self.overseas("Olga Overseas", "+447700900123")  # 13 characters: still not a PH mobile
+        self.overseas("Long Lee", "+447700900123456", kind="affiliate")  # 16 characters
+        groups = self.groups()
+        rows = Contact.objects.filter(owner_kind="member", member=self.alice)
+        self.assertEqual(sorted(rows.values_list("first_name", flat=True)), ["Abe", "Amy", "Zed"])  # no Contact for them
+        self.assertTrue(all(len(m) <= Contact._meta.get_field("mobile").max_length for m in rows.values_list("mobile", flat=True)))
+        self.assertEqual({k: g["count"] for k, g in groups.items()}, {"Members": 1, "Distributors": 1, "Executive Directors": 0,
+                                                                         "Diamond EDs": 0, "Affiliates": 1})
+        body = self.a("contacts/").json()
+        self.assertEqual(body["count"], 5)
+        by = {r["first_name"]: r for r in body["results"]}
+        self.assertEqual([r["first_name"] for r in body["results"]][-2:], ["Long", "Olga"])  # after the contacts, by name
+        olga = by["Olga"]
+        self.assertEqual((olga["mobile"], olga["read_only"], olga["groups"]), ("+447700900123", True, []))
+        self.assertEqual((olga["rank"], olga["rank_label"]), ("member", "Member"))
+        self.assertEqual((by["Long"]["rank"], by["Long"]["rank_label"]), ("affiliate", "Affiliate"))
+        self.assertEqual(self.names(self.a("contacts/", kind="affiliate")), ["Abe", "Long"])
+        self.assertEqual(self.a("contacts/", kind="member").json()["count"], 2)
+        self.assertEqual(self.names(self.a("contacts/", referrals=True)), ["Abe", "Amy", "Long", "Olga", "Zed"])
+        self.assertEqual(self.names(self.a("contacts/", q="olga")), ["Olga"])
+        self.assertEqual(self.names(self.a("contacts/", q="7700900123456")), ["Long"])
+        self.assertEqual(self.a("contacts/", group=groups["Members"]["id"]).json()["count"], 1)  # a group never holds them
+        self.assertEqual(self.a("contacts/status/").json()["referrals"], 5)
+        paged = self.a("contacts/", limit=2).json()  # the extras come on the last page only
+        self.assertEqual((len(paged["results"]), paged["count"]), (2, 5))
+        self.assertNotIn("read_only", paged["results"][0])
+        # no id of theirs reaches a contact route
+        for extra in (olga, by["Long"]):
+            self.assertEqual(self.a(f"contacts/{extra['id']}/").status_code, 404)
+            self.assertEqual(self.a(f"contacts/{extra['id']}/update/", first_name="X").status_code, 404)
+            self.assertEqual(self.a(f"contacts/{extra['id']}/delete/").status_code, 404)
+        # never a bulk audience or a send
+        audience = self.a("bulk/audience/", audience="all").json()
+        self.assertEqual(audience["total_members"], 3)
+        self.assertFalse(Contact.objects.filter(mobile__in=["+447700900123", "+447700900123456"]).exists())
+
+    def test_another_distributors_overseas_referral_is_not_shown(self):
+        self.overseas("Bob Overseas", "+447700900124", referrer=self.bob)
+        self.assertEqual(self.a("contacts/").json()["count"], 4 - 1)
+        self.assertEqual(self.names(self.b("contacts/")), ["Bea", "Bob"])
+
+    def test_the_list_reads_her_referrals_once(self):
+        self.a("groups/")
+        from apps.inbox import member_team
+
+        with mock.patch.object(member_team, "referred", wraps=member_team.referred) as read:
+            self.a("contacts/", referrals=True, kind="member")
+        self.assertEqual(read.call_count, 1)
+
+    def test_a_plain_group_with_a_built_in_name_is_renamed_not_taken_over(self):
+        mine = self.group(self.alice, "members")
+        keep = self.contact(self.alice, n(160), "Kept", mine)
+        taken = self.group(self.alice, "Affiliate")
+        groups = self.groups()
+        self.assertEqual(sorted(g for g in groups if "mine" in g), ["Affiliate (mine)", "members (mine)"])
+        self.assertTrue(all(groups[k]["builtin"] for k in ("Members", "Affiliates", "Distributors")))
+        self.assertFalse(groups["members (mine)"]["builtin"])
+        mine.refresh_from_db(), taken.refresh_from_db()
+        self.assertEqual((mine.name, taken.name), ("members (mine)", "Affiliate (mine)"))
+        self.assertEqual(list(mine.contacts.all()), [keep])  # her hand-added people stay
+        self.assertEqual(groups["Members"]["count"], 1)  # the fresh built-in holds only Zed
+        self.assertFalse(Contact.objects.get(pk=keep.pk).groups.filter(name="Members").exists())
+        self.a("groups/")  # a second read changes nothing
+        self.assertEqual(ContactGroup.objects.filter(owner_kind="member", member=self.alice).count(), 7)
+
+    def test_a_renamed_name_takes_a_counter_when_taken(self):
+        self.group(self.alice, "Members")
+        self.group(self.alice, "Members (mine)")
+        names = set(self.groups())
+        self.assertIn("Members (mine)", names)
+        self.assertIn("Members (mine 2)", names)
+
+    def test_a_built_in_name_is_refused_on_create_and_rename_and_a_look_alike_is_not_locked(self):
+        plain = self.a("groups/create/", name="Buyers").json()
+        for name in ("Affiliate", "affiliates", " Diamond ED ", "Members"):
+            for path, body in (("groups/create/", {"name": name}), (f"groups/{plain['id']}/update/", {"name": name})):
+                response = self.a(path, **body)
+                self.assertEqual((response.status_code, response.json()["error"]["fields"]["name"]),
+                                 (400, ["That name is kept for a built-in group."]), (name, path))
+        self.assertEqual(self.a("groups/create/", name="Affiliates club").status_code, 201)
+        self.assertEqual(self.groups()["Buyers"]["builtin"], False)
+
+    def test_only_the_group_the_owner_code_picks_is_built_in_when_two_share_a_status(self):
+        self.groups()
+        extra = self.group(self.alice, "Diamond ED")  # a legacy second group for the Diamond EDs status
+        groups = self.groups()
+        self.assertTrue(groups["Diamond EDs"]["builtin"])
+        self.assertFalse(groups["Diamond ED"]["builtin"])
+        self.assertEqual(self.a(f"groups/{extra.public_id}/delete/").json(), {"deleted": True})
 
     def test_the_owner_routes_that_change_a_members_account_stay_closed_to_her(self):
         for path, body in (

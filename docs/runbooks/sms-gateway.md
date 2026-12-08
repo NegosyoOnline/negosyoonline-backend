@@ -368,3 +368,17 @@ MY-TEAM-AFFILIATE-FILTER: a legacy affiliate (`membership_type` "affiliate") has
 the store too: the next groups listing or the nightly reconcile creates and fills it); `kind=affiliate` filters it, it is never also a
 Member or Distributor, and its Ranks chip says "Affiliate". `AUTO_FILL_CHOICES` is deliberately not extended (that would be a
 migration); add `affiliate` to it with the next approved migration.
+
+Review fixes (2026-12-08). `Contact.mobile` is 13 characters but `Member.mobile` allows 16 (overseas E.164, members.0017), and Postgres
+refuses the longer value, so only a Philippine mobile in its stored form that fits (`auto_groups.placeable`) is ever written as a
+Contact, by her sync and by the store's `reconcile`, `desired_for_site` and `sync_member` (skipped silently; a count is logged, never a
+number). Her paid referrals who are not placeable (overseas) are still on her My Team: `contacts_owner.listing_out` appends them as
+read-only rows (`read_only: true`, the member's public id as `id`, so contact detail, update and delete answer 404) after her contacts
+on the last page, and counts them in `count` and `contacts/status/` `referrals`; the kind, rank, "My referrals" and search filters
+apply, a group filter never shows them, and they are in no group or bulk audience. The store's table never showed such people.
+Follow-up for an approved migration: widen `Contact.mobile` (and let the PH-only normaliser accept E.164) so they become real contacts;
+the front end needs `if (c.read_only !== true)` around the Edit and Delete buttons of a row (`store-contacts.js` row builder).
+A group of hers named like a built-in one is never taken over: when her built-ins are first made, hers is renamed "<name> (mine)"
+(a counter when taken) with its contacts, and a fresh built-in is made; the store's new Affiliates built-in does the same to an
+owner-made "Affiliates"/"Affiliate" group (audit action `auto_group_owner_group_renamed`; the four older statuses still take over).
+She may not make or rename a group to a built-in name (400, field `name`), and only the group `Owner.linked` picks per status is built-in.
