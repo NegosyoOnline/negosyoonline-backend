@@ -119,6 +119,20 @@ class SyncTests(MapCase):
         self.assertEqual(contact.created_by_account, self.site.account)
         self.assertEqual(self.mobiles_in(groups["member"]), {member.mobile})
 
+    def test_a_number_that_cannot_be_a_contact_is_skipped_by_the_store_paths(self):
+        groups = self.four()
+        long_one = self.member("Olga Overseas", pack=True, mobile="+447700900123456")  # 16 characters: Member allows it, Contact does not
+        fine = self.member("Pia Reyes", pack=True)
+        self.assertGreater(len(long_one.mobile), Contact._meta.get_field("mobile").max_length)
+        with self.assertLogs("apps.inbox.auto_groups", level="INFO") as logged:
+            self.run_changed(long_one)
+            self.refill()
+        self.assertFalse(Contact.objects.filter(mobile=long_one.mobile).exists())
+        self.assertEqual(self.mobiles_in(groups["member"]), {fine.mobile})
+        self.assertTrue(all(len(m) <= 13 for m in Contact.objects.values_list("mobile", flat=True)))
+        self.assertNotIn(long_one.mobile, " ".join(logged.output))
+        self.assertEqual(auto_groups.sync_member(long_one.pk), {"add": 0, "remove": 0, "move": 0, "create": 0})
+
     def test_an_existing_contact_keeps_its_name_and_matches_by_mobile(self):
         groups = self.four()
         member = self.member("Pia Reyes", pack=True)
@@ -249,24 +263,24 @@ class SyncTests(MapCase):
 
 @on
 class BuiltinTests(MapCase):
-    LABELS = ["Members", "Distributors", "Executive Directors", "Diamond EDs"]
+    LABELS = ["Members", "Distributors", "Executive Directors", "Diamond EDs", "Affiliates"]  # Affiliates: MY-TEAM-AFFILIATE-FILTER
 
     def listed(self, **kw):
         response = self.get(self.base + "groups/", **kw)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
-    def test_a_first_listing_makes_the_four_in_funnel_order_then_the_owners_own(self):
+    def test_a_first_listing_makes_the_built_ins_in_funnel_order_then_the_owners_own(self):
         self.group("Zebra club")
         self.group("Apple club")
         rows = self.listed()
         self.assertEqual([r["name"] for r in rows], self.LABELS + ["Apple club", "Zebra club"])
-        self.assertEqual([r["builtin"] for r in rows], [True] * 4 + [False] * 2)
+        self.assertEqual([r["builtin"] for r in rows], [True] * 5 + [False] * 2)
         for row in rows:
             self.assertNotIn("auto_fill", row)
             self.assertNotIn("auto_fill_label", row)
         self.assertEqual(self.listed(), rows)  # a second listing changes nothing
-        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 6)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 7)
 
     def test_a_new_group_made_by_the_owner_is_not_built_in(self):
         row = self.group("Mine")
@@ -277,13 +291,38 @@ class BuiltinTests(MapCase):
         ids = {ContactGroup.objects.get(public_id=g["id"]).pk for g in old.values()}
         rows = self.listed()
         self.assertEqual([r["name"] for r in rows], self.LABELS)
-        self.assertEqual({r["id"] for r in rows}, {g["id"] for g in old.values()})  # the same four rows, not new ones
-        self.assertEqual({ContactGroup.objects.get(public_id=r["id"]).pk for r in rows}, ids)
-        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 4)
+        self.assertEqual({g["id"] for g in old.values()} - {r["id"] for r in rows}, set())  # the same four rows, not new ones (plus Affiliates)
+        self.assertEqual({ContactGroup.objects.get(public_id=r["id"]).pk for r in rows} & ids, ids)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 5)
         self.assertEqual(
             [ContactGroup.objects.get(public_id=r["id"]).auto_fill for r in rows],
-            ["member", "distributor", "executive_director", "diamond_ed"],
+            ["member", "distributor", "executive_director", "diamond_ed", "affiliate"],
         )
+
+    def test_an_owner_made_affiliates_group_is_renamed_never_taken_over_and_audited(self):
+        from apps.operators.models import OperatorAuditEntry
+
+        mine = self.group("Affiliate")
+        group = ContactGroup.objects.get(public_id=mine["id"])
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Kept", mobile="+639170009999",
+                               created_by_account=self.site.account).groups.add(group)
+        rows = self.listed()
+        self.assertEqual([r["name"] for r in rows], self.LABELS + ["Affiliate (mine)"])
+        row = self.group_row(rows, mine["id"])
+        self.assertEqual(row["builtin"], False)
+        self.assertEqual(row["count"], 1)  # her contacts stay in her group
+        fresh = ContactGroup.objects.get(site=self.site, auto_fill="affiliate")
+        self.assertNotEqual(fresh.pk, group.pk)
+        self.assertEqual((fresh.name, group.auto_fill), ("Affiliates", ""))
+        entry = OperatorAuditEntry.objects.get(action="auto_group_owner_group_renamed")
+        self.assertEqual(entry.detail, {"group": mine["id"], "status": "affiliate"})
+        self.assertEqual(self.listed(), rows)  # once only
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="auto_group_owner_group_renamed").count(), 1)
+
+    def test_the_four_older_statuses_are_still_taken_over(self):
+        old = self.group("Members")
+        rows = self.listed()
+        self.assertEqual(rows[0]["id"], old["id"])
 
     def test_diamond_eds_wins_over_diamond_ed_and_the_other_stays_plain(self):
         keep = self.group("Diamond EDs")
@@ -291,7 +330,7 @@ class BuiltinTests(MapCase):
         rows = self.listed()
         self.assertEqual(rows[3]["id"], keep["id"])
         self.assertEqual(self.group_row(rows, other["id"])["builtin"], False)
-        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 5)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 6)
 
     def group_row(self, rows, public_id):
         return next(r for r in rows if r["id"] == public_id)
@@ -339,13 +378,13 @@ class BuiltinTests(MapCase):
         ben, _, ben_site = self.ben_site()
         auto_groups.reconcile_all()
         for site in (self.site, ben_site):
-            self.assertEqual(ContactGroup.objects.filter(site=site).exclude(auto_fill="").count(), 4)
+            self.assertEqual(ContactGroup.objects.filter(site=site).exclude(auto_fill="").count(), 5)
 
     def test_one_stores_groups_are_not_shared_with_another(self):
         ben, ben_base, ben_site = self.ben_site()
         mine = {r["id"] for r in self.listed()}
         theirs = {r["id"] for r in self.get(ben_base + "groups/", client=ben).json()}
-        self.assertEqual(len(theirs), 4)
+        self.assertEqual(len(theirs), 5)
         self.assertFalse(mine & theirs)
         self.assertEqual(self.send("patch", self.base + f"groups/{next(iter(theirs))}/", {"name": "X"}).status_code, 404)
 

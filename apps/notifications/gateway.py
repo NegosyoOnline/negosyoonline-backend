@@ -194,10 +194,12 @@ def _feed_store_bulk(device, now):
     from apps.inquiries.switch import store_bulk_ready
 
     if store_bulk_ready():
-        if device.site_id is None:
+        if device.member_id is not None:
+            store_bulk.feed_member(device, now)  # DIST-OWN-PHONE: only this distributor's own batch
+        elif device.site_id is None:
             store_bulk.feed_platform(device, now)  # ONE-PHONE: stores with no phone of their own
         else:
-            store_bulk.feed(device.site, now)
+            store_bulk.feed(device.site, now)  # the store owner's batch only, never a distributor's
 
 
 @phone_call
@@ -213,7 +215,7 @@ def poll(request, device):
     if sms.policy().sending_stopped:
         answer["wait"] = WAIT_STOPPED
     elif sms.may_be_handed_texts(device):
-        if bulk_on():
+        if bulk_on() and device.member_id is None:  # HQ's bulk never reaches a distributor's own phone
             bulk.feed(now)
         _feed_store_bulk(device, now)
         answer["messages"] = _hand_out(device, now)

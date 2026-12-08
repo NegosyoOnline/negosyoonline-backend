@@ -104,13 +104,14 @@ def incoming_ready():
     return bool(inbox_on() and services.sms_phone_forwards())
 
 
-def unavailable(site):
-    """Why the store cannot write now: `site_held`, `sms_off`, `replies_off`, or "" when it can."""
+def unavailable(site, member=None):
+    """Why the store cannot write now: `site_held`, `sms_off`, `replies_off`, or "" when it can. A distributor
+    (`member`) writes through their own phone, so the shared phone's forwarding is not theirs to wait for."""
     if site.operator_hold:
         return SITE_HELD
     if not enabled(site):
         return SMS_OFF
-    if not incoming_ready():
+    if member is None and not incoming_ready():
         return REPLIES_OFF
     return ""
 

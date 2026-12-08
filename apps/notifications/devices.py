@@ -13,7 +13,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.notifications import sms
-from apps.notifications.models import SmsDevice, site_column_exists
+from apps.notifications.models import SmsDevice, site_column_exists, without_member
 from apps.operators import audit
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def platform_phone():
     """The phone the screens show: the one that sends (the first active phone), else the newest
     disabled one, else None. A Site's own phone is never a platform phone: the HQ screens and the
     CLI can neither show nor change it."""
-    disabled = SmsDevice.objects.order_by("-pk")
+    disabled = without_member(SmsDevice.objects.order_by("-pk"))
     if site_column_exists():  # before notifications.0005 no phone has a Site
         disabled = disabled.filter(site__isnull=True)
     return sms.pick_device() or disabled.first()
@@ -154,7 +154,7 @@ def status(device=None):
 
 def site_phone(site):
     """The Site's phone as the owner sees it: its active one, else its newest disabled one."""
-    phones = SmsDevice.objects.filter(site=site)
+    phones = without_member(SmsDevice.objects.filter(site=site))
     return phones.filter(is_active=True).first() or phones.order_by("-pk").first()
 
 
@@ -176,7 +176,7 @@ def register_site(account, site):
     the Site has an active phone: a disabled one stays as history and a new one is added."""
     try:
         with transaction.atomic():
-            if SmsDevice.objects.select_for_update().filter(site=site, is_active=True).exists():
+            if without_member(SmsDevice.objects.select_for_update().filter(site=site, is_active=True)).exists():
                 raise DeviceError("phone_exists", "This store already has a phone.")
             token = sms.new_token()
             device = SmsDevice.objects.create(
@@ -192,9 +192,9 @@ def rotate_site(account, site):
     """A new token for the Site's active phone; the old one fails at once. Returns (device,
     token). A disabled phone is never revived: pair a new one."""
     with transaction.atomic():
-        device = SmsDevice.objects.select_for_update().filter(site=site, is_active=True).first()
+        device = without_member(SmsDevice.objects.select_for_update().filter(site=site, is_active=True)).first()
         if device is None:
-            if SmsDevice.objects.filter(site=site).exists():
+            if without_member(SmsDevice.objects.filter(site=site)).exists():
                 raise DeviceError("phone_disabled", "This phone is switched off.")
             raise DeviceError("no_phone", "No phone is paired yet.")
         token = sms.new_token()
@@ -208,10 +208,80 @@ def rotate_site(account, site):
 def disable_site(account, site):
     """Switch the Site's active phone off. Returns the device. There is no enable: pair again."""
     with transaction.atomic():
-        device = SmsDevice.objects.select_for_update().filter(site=site, is_active=True).first()
+        device = without_member(SmsDevice.objects.select_for_update().filter(site=site, is_active=True)).first()
         if device is None:
             raise DeviceError("no_phone", "No phone is paired.")
         device.is_active = False
         device.save(update_fields=["is_active"])
         _record_site(account, "sms_line_disable", site, device)
+    return device
+
+
+# --- a distributor's own phone (DIST-OWN-PHONE, Coach Ed 2026-12-08) ---------------------------
+# The member SMS API calls these. A phone is always found through its member, never by name or id, so one
+# distributor can never reach another's, a Site's or the platform's. No audit table takes a member as its
+# actor (accounts.AccountAuditEvent needs an Account), so each change is one log line with the phone's id and
+# the member's public id (never a token, a hash or a number) and the phone row keeps created_at / rotated_at /
+# is_active as the durable record.
+
+
+def member_phone(member):
+    """The distributor's phone as they see it: their active one, else their newest disabled one."""
+    phones = SmsDevice.objects.filter(member=member)
+    return phones.filter(is_active=True).first() or phones.order_by("-pk").first()
+
+
+def _record_member(event, member, device):
+    logger.error("sms-line-change: %s on phone %s of member %s", event, device.pk, member.public_id)
+
+
+def _member_name(member):
+    base = "line-m-" + member.public_id.lower().replace("_", "-")
+    taken = SmsDevice.objects.filter(name__startswith=base).count()
+    return f"{base}-{taken + 1}"
+
+
+def register_member(member):
+    """Pair the distributor's own phone. Returns (device, token); the token is shown once. Refused while
+    they have an active phone: a disabled one stays as history and a new one is added."""
+    try:
+        with transaction.atomic():
+            if SmsDevice.objects.select_for_update().filter(member=member, is_active=True).exists():
+                raise DeviceError("phone_exists", "You already have a phone.")
+            token = sms.new_token()
+            device = SmsDevice.objects.create(
+                name=_member_name(member), site=member.site, member=member, token_hash=sms.token_hash(token)
+            )
+            _record_member("sms_line_register", member, device)
+    except IntegrityError:  # a second pairing at the same moment
+        raise DeviceError("phone_exists", "You already have a phone.") from None
+    return device, token
+
+
+def rotate_member(member):
+    """A new token for the distributor's active phone; the old one fails at once. Returns (device, token).
+    A disabled phone is never revived: pair a new one."""
+    with transaction.atomic():
+        device = SmsDevice.objects.select_for_update().filter(member=member, is_active=True).first()
+        if device is None:
+            if SmsDevice.objects.filter(member=member).exists():
+                raise DeviceError("phone_disabled", "This phone is switched off.")
+            raise DeviceError("no_phone", "No phone is paired yet.")
+        token = sms.new_token()
+        device.token_hash = sms.token_hash(token)
+        device.rotated_at = timezone.now()
+        device.save(update_fields=["token_hash", "rotated_at"])
+        _record_member("sms_line_rotate", member, device)
+    return device, token
+
+
+def disable_member(member):
+    """Switch the distributor's active phone off. Returns the device. There is no enable: pair again."""
+    with transaction.atomic():
+        device = SmsDevice.objects.select_for_update().filter(member=member, is_active=True).first()
+        if device is None:
+            raise DeviceError("no_phone", "No phone is paired.")
+        device.is_active = False
+        device.save(update_fields=["is_active"])
+        _record_member("sms_line_disable", member, device)
     return device

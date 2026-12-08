@@ -16,7 +16,7 @@ from django.db import transaction
 
 from apps.inbox.switch import inbox_on
 from apps.notifications import devices, sms
-from apps.notifications.models import SmsDevice
+from apps.notifications.models import SmsDevice, member_column_exists
 from apps.operators import audit
 
 logger = logging.getLogger(__name__)
@@ -118,7 +118,8 @@ class Command(BaseCommand):
             self.stdout.write("Texts this phone receives are now stored in the inbox, for 365 days.")
 
     def _list(self):
-        devices = list(SmsDevice.objects.order_by("pk"))
+        rows = SmsDevice.objects.order_by("pk")
+        devices = list(rows.select_related("member") if member_column_exists() else rows)
         system = sms.pick_device()
         for device in devices:
             contact = device.last_contact_at.isoformat(timespec="seconds") if device.last_contact_at else "never"
@@ -127,6 +128,8 @@ class Command(BaseCommand):
                 f"\tincoming={'on' if device.forwards_incoming else 'off'}"
                 f"\tsends={device == system}\tlast_contact={contact}"
                 f"\tapp={device.app_version or '-'}"
+                # A distributor's own phone is named by the member's public id, never by a mobile number.
+                + (f"\tmember={device.member.public_id}" if device.member_id else "")
             )
         if not devices:
             self.stdout.write("No phones.")
