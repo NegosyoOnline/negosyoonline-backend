@@ -95,13 +95,19 @@ def prospects(member):
     return out
 
 
-def team(member):
-    """Members this member referred who have paid (a paid_at or a verified_at on a Pack order: the same
-    meaning of paid as the prospects list, so nobody is in both). Joined is the first payment."""
+def team_members(member):
+    """The members this member referred who have paid (a paid_at or a verified_at on a Pack order: the same
+    meaning of paid as the prospects list, so nobody is in both), annotated with `joined_at` (the first
+    payment), newest first, unsliced. Partner HQ's My Team and the distributor's My Team table share it."""
     paid = Q(pack_orders__paid_at__isnull=False) | Q(pack_orders__verified_at__isnull=False)
-    rows = (Member.objects.filter(site=member.site_id, referred_by=member)
+    return (Member.objects.filter(site=member.site_id, referred_by=member)
             .annotate(joined_at=Min(Coalesce("pack_orders__paid_at", "pack_orders__verified_at"), filter=paid))
-            .filter(joined_at__isnull=False).order_by("-joined_at", "-pk")[:MAX_ROWS])
+            .filter(joined_at__isnull=False).order_by("-joined_at", "-pk"))
+
+
+def team(member):
+    """Members this member referred who have paid (see `team_members`). Joined is the first payment."""
+    rows = team_members(member)[:MAX_ROWS]
     return [{
         "id": _opaque("member", member.site_id, m.pk), "name": short_name(m.full_name, "Member"),
         "type": "distributor" if types.is_distributor(m) else "member", "joined": m.joined_at.isoformat(),

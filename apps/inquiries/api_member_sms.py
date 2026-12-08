@@ -16,7 +16,8 @@ distributor's, the store's or HQ's id answers the same 404 as a missing one.
     gateway/step-up/                         -> the Security check's {kind, step, channel, masked_destination, resend_after_seconds, no_code_needed, sent}
     gateway/rotate/                          {step_up_code} -> {server_address, device, token}  (409 `no_phone`/`phone_disabled`)
     gateway/disable/                         {step_up_code} -> {server_address, device}  (403 `step_up_required` without a code)
-    contacts/                                {q?, group?, cursor?, limit?} -> {results, next, count}
+    contacts/                                {q?, group?, cursor?, limit?, referrals?, kind?} -> {results, next, count}
+                                             (her contacts plus her referred members as read-only rows: apps/inquiries/distributor_team.py)
     contacts/create/                         {first_name, last_name?, mobile, groups?} -> 201 row
     contacts/upload/check/                   {text, group?} -> {new, already, refused: [{line, reason}]}
     contacts/upload/save/                    {text, group?, expected_new} -> 201 counts
@@ -62,6 +63,7 @@ from apps.common.throttle import hit
 from apps.inbox import contacts
 from apps.inquiries import (
     distributor_sms,
+    distributor_team,
     outcomes,
     store_bulk,
     store_bulk_schedule,
@@ -294,6 +296,8 @@ class ListIn(SessionIn):
     group: str | None = None
     cursor: str | None = None
     limit: int | None = None
+    referrals: bool | None = None  # true: only her referrals (DIST-MY-TEAM-ONE-TABLE)
+    kind: str | None = None  # "member" | "distributor": only the referred of that type
 
 
 _ENVELOPE = {"host", "token", "visitor_ip"}
@@ -302,8 +306,9 @@ _ENVELOPE = {"host", "token", "visitor_ip"}
 @router.post("/sms/contacts/", response=dict)
 def contacts_list(request, body: ListIn):
     _, member = _gate(body)
-    rows, following, total = contacts.list_contacts_by_name(
-        _scope(member), group=body.group or None, query=body.q, cursor=body.cursor or "", limit=body.limit,
+    rows, following, total = distributor_team.listing(
+        _scope(member), member, group=body.group or None, query=body.q, cursor=body.cursor or "", limit=body.limit,
+        referrals=bool(body.referrals), kind=body.kind or None,
     )
     return {"results": [_list_row(row) for row in rows], "next": following, "count": total}
 
