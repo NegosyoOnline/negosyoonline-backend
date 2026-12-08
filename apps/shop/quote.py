@@ -175,12 +175,16 @@ def fingerprint_of(lines, ship_mode, shipping_charged, total):
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 
+DEFAULT_FREE_SHIPPING_MIN_CENTAVOS = 150_000  # PHP 1,500, until the store owner saves a value
+
+
 def free_shipping_min(site):
-    """The store's free-shipping minimum in centavos (ShopSettings; no row = 0 = always free)."""
+    """The store's free-shipping minimum in centavos (ShopSettings). No row = the default, PHP 1,500;
+    a saved 0 = always free (a promo)."""
     from apps.shop.models import ShopSettings
 
     row = ShopSettings.objects.filter(site=site).first()
-    return row.free_shipping_min_centavos if row else 0
+    return row.free_shipping_min_centavos if row else DEFAULT_FREE_SHIPPING_MIN_CENTAVOS
 
 
 def _affiliate_shipping(items, address, subtotal, site):

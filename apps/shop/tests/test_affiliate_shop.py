@@ -111,9 +111,13 @@ class AffiliateShopTests(ShopTestCase):
     @override_settings(SHOP_SHIPPING_POLICY="charge")
     def test_free_shipping_minimum(self):
         member = self.affiliate_member()
-        free = self.call("quote/", member, lines=self.cart(1, 0)).json()  # no row = 0 = always free
+        default = self.call("quote/", member, lines=self.cart(1, 0), address=MANILA_ADDRESS).json()  # no row = PHP 1,500
+        self.assertGreater(default["shipping"]["charged_centavos"], 0)
+        self.assertEqual(default["shipping"]["more_for_free_centavos"], 150000 - 10000)
+        ShopSettings.objects.create(site=self.site, free_shipping_min_centavos=0)  # a saved 0 = always free (promo)
+        free = self.call("quote/", member, lines=self.cart(1, 0), address=MANILA_ADDRESS).json()
         self.assertEqual((free["shipping"]["charged_centavos"], free["shipping"]["more_for_free_centavos"]), (0, None))
-        ShopSettings.objects.create(site=self.site, free_shipping_min_centavos=150000)
+        ShopSettings.objects.filter(site=self.site).update(free_shipping_min_centavos=150000)
         below = self.call("quote/", member, lines=self.cart(1, 0), address=MANILA_ADDRESS).json()
         self.assertGreater(below["shipping"]["charged_centavos"], 0)
         self.assertEqual(below["shipping"]["more_for_free_centavos"], 150000 - 10000)

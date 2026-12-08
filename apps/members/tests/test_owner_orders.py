@@ -463,15 +463,6 @@ class AffiliateShopOwnerTests(OwnerOrdersCase):
         res = self.o(f"shop/orders/{order.public_id}/return/", state_version=body["state_version"])
         self.assertEqual((res.status_code, res.json()["error"]["code"]), (409, "not_shipped"))
 
-    def test_free_shipping_minimum_setting(self):
-        from apps.shop.models import ShopSettings
-
-        self.assertEqual(self.o("shop/settings/").json(), {"free_shipping_minimum_centavos": 0})
-        res = self.o("shop/settings/update/", free_shipping_minimum_centavos=150000)
-        self.assertEqual((res.status_code, res.json()), (200, {"free_shipping_minimum_centavos": 150000}))
-        self.assertEqual(self.o("shop/settings/").json(), {"free_shipping_minimum_centavos": 150000})
-        self.assertEqual(self.o("shop/settings/update/", free_shipping_minimum_centavos=-1).status_code, 422)
-        self.assertEqual(self.o("shop/settings/update/").status_code, 400)
-        self.assertEqual(self.o("shop/settings/", token=self.buyer_token).status_code, 404)
-        self.assertEqual(self.o("shop/settings/update/", token=self.buyer_token, free_shipping_minimum_centavos=5).status_code, 404)
-        self.assertEqual(ShopSettings.objects.get(site=self.site).free_shipping_min_centavos, 150000)
+    def test_shop_settings_are_not_on_the_storefront_gateway(self):
+        for tail in ("shop/settings/", "shop/settings/update/"):
+            self.assertEqual(self.o(tail, free_shipping_minimum_centavos=5).status_code, 404, tail)
