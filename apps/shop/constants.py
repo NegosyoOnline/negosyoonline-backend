@@ -48,12 +48,14 @@ EVENT_CORRECTED, EVENT_RETURNED = "corrected", "returned"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_LATE = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_late",
 )
+EVENT_STOCK_RELEASED, EVENT_STOCK_RECLAIMED = "stock_released", "stock_reclaimed"  # 12.12 sale stock
 EVENT_KINDS = [
     (EVENT_PLACED, "Placed"), (EVENT_VERIFIED, "Payment confirmed"), (EVENT_CANCELLED, "Cancelled"),
     (EVENT_SHIPPED, "Shipped"), (EVENT_DELIVERED, "Delivered"),
     (EVENT_CORRECTED, "Shipment corrected"), (EVENT_RETURNED, "Returned to sender"),
     (EVENT_XENDIT_PAID, "Paid with Xendit"), (EVENT_XENDIT_EXPIRED, "Xendit payment expired"),
     (EVENT_XENDIT_MISMATCH, "Xendit amount mismatch"), (EVENT_XENDIT_LATE, "Late Xendit payment"),
+    (EVENT_STOCK_RELEASED, "Sale stock released"), (EVENT_STOCK_RECLAIMED, "Sale stock held again"),
 ]
 ACTOR_TYPES = [("buyer", "Buyer"), ("subscriber", "Subscriber"), ("system", "System")]
 

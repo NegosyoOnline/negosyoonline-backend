@@ -373,6 +373,13 @@ try:
     SHOP_AFFILIATE_DISCOUNT_PCT = max(0, min(50, int(os.environ.get("SHOP_AFFILIATE_DISCOUNT_PCT", "0") or 0)))
 except ValueError:
     SHOP_AFFILIATE_DISCOUNT_PCT = 0
+# 12.12 Mega Sale (apps/shop/sale_1212.py): comma list of Site public ids that serve the sale routes
+# (empty = off, the routes answer 404 everywhere). SALE_1212_TEST_NOW (ISO datetime, +08:00 assumed) fixes
+# the campaign clock for local before/during/after tests; honoured only with DJANGO_DEBUG or
+# SALE_1212_ALLOW_TEST_NOW=1. Never set it in production.
+SALE_1212_SITE_PUBLIC_IDS = os.environ.get("SALE_1212_SITE_PUBLIC_IDS", "").strip()
+SALE_1212_TEST_NOW = os.environ.get("SALE_1212_TEST_NOW", "").strip()
+SALE_1212_ALLOW_TEST_NOW = os.environ.get("SALE_1212_ALLOW_TEST_NOW", "").strip() == "1"
 # Meta Pixel and Conversions API (apps/meta_ads): the Subscriber's per-site settings routes, the
 # storefront events route and the sender. "1" turns it on. Off, every one of them answers the 404
 # of an unknown site, no meta table is read or written and nothing is sent to Meta. Needs

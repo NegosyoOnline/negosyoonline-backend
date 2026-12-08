@@ -76,6 +76,7 @@ class ShopOrder(models.Model):
     shipment_recorded_at = models.DateTimeField(null=True, blank=True)  # set when the owner records the shipment
     returned_at = models.DateTimeField(null=True, blank=True)  # returned to sender (one-way)
     state_version = models.PositiveIntegerField(default=1)  # every write that changes the order bumps it
+    campaign = models.CharField(max_length=20, blank=True, default="")  # "sale_1212" for a 12.12 sale order
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -261,6 +262,22 @@ class ProductReview(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ImmutableRecordError("Product reviews are never deleted.")
+
+
+class ShopCampaignStock(models.Model):
+    """Component units left for one campaign of one site (apps/shop/sale_1212.py). Placement locks the rows
+    and deducts the cart's component totals; an unpaid order's units come back once (apps/shop/sale_stock.py)."""
+
+    site = models.ForeignKey("sites.Site", on_delete=models.CASCADE, related_name="campaign_stock")
+    campaign = models.CharField(max_length=20)
+    component_code = models.CharField(max_length=64)
+    units_left = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["site", "campaign", "component_code"], name="shop_campaign_stock_uniq"),
+        ]
 
 
 class ShopSettings(models.Model):
