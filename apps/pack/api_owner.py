@@ -621,13 +621,21 @@ def sponsor_diamonds(site, members):
     return out
 
 
+def split_name(full_name):
+    """(first, last) of the one full name the member gave (the data holds no separate fields): the last word is the
+    last name, everything before it the first name; one word is a first name only."""
+    parts = (full_name or "").split()
+    return (" ".join(parts[:-1]), parts[-1]) if len(parts) > 1 else (parts[0] if parts else "", "")
+
+
 def registration_row(reg, diamonds=None):
     """The registration as the Subscriber sees it. The data-minimisation rule is here: the
     encoding details are added only while the row is being worked on, never on a registered row."""
     if diamonds is None:
         diamonds = sponsor_diamonds(reg.site, [reg.member])
+    first, last = split_name(reg.member.full_name)
     out = {
-        **diamonds.get(reg.member_id, _NO_DIAMOND),
+        **diamonds.get(reg.member_id, _NO_DIAMOND), "first_name": first, "last_name": last,
         "id": reg.member.public_id, "name": reg.member.full_name, "status": reg.status,
         "order_number": reg.pack_order.order_number, "state_version": reg.state_version,
         "status_entered_at": reg.status_entered_at.isoformat(),

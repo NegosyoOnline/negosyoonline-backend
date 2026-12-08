@@ -254,7 +254,7 @@ class OwnerReadTests(RegistrationBase):
         self.assertNotIn("details", row)
         self.assertEqual(
             sorted(row),
-            ["diamond_name", "diamond_username", "email", "id", "name", "order_number", "registered_at",
+            ["diamond_name", "diamond_username", "email", "first_name", "id", "last_name", "name", "order_number", "registered_at",
              "sante_member_id", "sponsor_name", "sponsor_username", "state_version", "status", "status_entered_at"],
         )
         self.assertEqual((row["name"], row["sante_member_id"]), (reg.member.full_name, "SA-1234567"))

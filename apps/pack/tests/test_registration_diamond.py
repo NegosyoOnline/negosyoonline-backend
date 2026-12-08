@@ -76,3 +76,12 @@ class DiamondTests(RegistrationBase):
         r = Client().get(self.url("?filter=all"))
         self.assertIn(r.status_code, (401, 403, 404))
         self.assertNotIn(b"diamond_username", r.content)
+
+    def test_first_and_last_name_split_from_the_full_name(self):
+        from apps.pack.api_owner import split_name
+        self.assertEqual(split_name("Maria Santos"), ("Maria", "Santos"))
+        self.assertEqual(split_name("Maria Cruz dela Santos"), ("Maria Cruz dela", "Santos"))
+        self.assertEqual(split_name("Cher"), ("Cher", ""))
+        self.assertEqual(split_name(""), ("", ""))
+        r = self.row(None)
+        self.assertEqual(f'{r["first_name"]} {r["last_name"]}', r["name"])
