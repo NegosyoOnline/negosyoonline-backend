@@ -251,6 +251,7 @@ def settings_out(site):
 def set_settings(account, site, minimum_centavos, actor_label=None):
     """Set the free-shipping minimum (0 = always free). Audited on the Account like other owner writes."""
     from apps.accounts.services import record_event
+    from apps.shop import quote
     from apps.shop.models import ShopSettings
 
     _limit(account, C.SETTINGS_WRITE_LIMIT)
@@ -259,7 +260,7 @@ def set_settings(account, site, minimum_centavos, actor_label=None):
             "invalid_minimum", "Enter an amount from 0 to 1,000,000 pesos.", status=422,
             fields={"free_shipping_minimum_centavos": ["Enter an amount from 0 to 1,000,000 pesos."]},
         )
-    before = ShopSettings.objects.filter(site=site).values_list("free_shipping_min_centavos", flat=True).first() or 0
+    before = quote.free_shipping_min(site)
     ShopSettings.objects.update_or_create(site=site, defaults={"free_shipping_min_centavos": minimum_centavos})
     record_event(
         account, "shop_free_shipping_minimum_set", site=site.public_id, old=before, new=minimum_centavos,

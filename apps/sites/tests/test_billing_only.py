@@ -25,6 +25,7 @@ from apps.media_library.api_owner import router as media_library_router
 from apps.members.api_notices import router as member_notices_router
 from apps.members.api_owner import router as member_recovery_router
 from apps.payments.api import router as payments_router
+from apps.shop.api_dash import router as shop_settings_router
 from apps.statements.api import router as statements_router
 from apps.training.api_owner import router as training_router
 from apps.accounts.tests.base import ORIGIN
@@ -53,6 +54,8 @@ TURNED_OFF = [
     ("POST", "/sites/{site_id}/payment-methods/accounts/"),
     ("POST", "/sites/{site_id}/payment-methods/accounts/{account_id}/"),
     ("DELETE", "/sites/{site_id}/payment-methods/accounts/{account_id}/"),
+    ("GET", "/sites/{site_id}/shop-settings/"),
+    ("PATCH", "/sites/{site_id}/shop-settings/"),
     ("GET", "/sites/{site_id}/pack/journey/"),
     ("GET", "/sites/{site_id}/pack/journey/prospects/"),
     ("GET", "/sites/{site_id}/pack/orders/"),
@@ -239,6 +242,10 @@ class BillingOnlyTestCase(SitesApiTestCase):
             return pack_call(self, method, path, client=client)
         if "/payment-methods/" in path:
             return payments_call(self, method, path, client=client)
+        if "/shop-settings/" in path:
+            if method == "GET":
+                return self.get(path, client=client)
+            return self.send("patch", path, {"free_shipping_minimum_centavos": 150000}, client=client)
         if path.endswith("/business-profile/seal/"):
             if method == "POST":
                 return (client or self.client).post(
@@ -430,6 +437,7 @@ class RouteInventoryTests(BillingOnlyTestCase):
             + routes_under_a_site(sante_router)
             + routes_under_a_site(catalog_router)
             + routes_under_a_site(payments_router)
+            + routes_under_a_site(shop_settings_router)
             + routes_under_a_site(pack_router)
             + routes_under_a_site(pack_journey_router)
             + routes_under_a_site(meta_router)
