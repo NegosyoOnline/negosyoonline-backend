@@ -61,13 +61,14 @@ class TypesTests(MembersTestCase):
         self.assertIs(me["capabilities"]["sms_marketing"], False)
         self.assertEqual(me["membership_type"], "affiliate")
 
-    def test_an_affiliate_is_in_no_auto_group(self):
+    def test_an_affiliate_is_in_the_affiliates_group_only(self):  # MY-TEAM-AFFILIATE-FILTER: its own status, never Members or Distributors
         from apps.members import auto_groups
 
-        self.assertIsNone(auto_groups.status_of("affiliate", None, True, True))
+        self.assertEqual(auto_groups.status_of("affiliate", None, True, True), "affiliate")
+        self.assertEqual(auto_groups.status_of("affiliate", None, False, False), "affiliate")
         Member.objects.filter(pk=self.member.pk).update(membership_type="affiliate")
         self.member.refresh_from_db()
-        self.assertIsNone(auto_groups.status(self.member))
+        self.assertEqual(auto_groups.status(self.member), "affiliate")
 
 
 @override_settings(DISTRIBUTOR_SMS_ENABLED=True, STORE_CONTACTS_ENABLED=True, PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True)

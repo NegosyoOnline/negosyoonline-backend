@@ -30,7 +30,7 @@ The gate is the S0 owner check (404 for anything else, see api_owner_store.py); 
 distributor contacts. Writes run as the site's Account and the store audit entries carry `via` "(Santé
 Dashboard)" (no name, no number). The list rows here also carry the contact's full `mobile` next to `mobile_masked` (Coach Ed, 2026-12-04,
 MY-TEAM-CONTACTS-COLUMNS: the My Team table shows the full number, as the prospects list does). The list also takes
-`kind` (member | distributor = every rank above Member) and `rank` (one Santé rank code), ANDed with group, referrals and
+`kind` (member | distributor = every rank above Member | affiliate = a legacy affiliate; the three are exclusive, MY-TEAM-AFFILIATE-FILTER) and `rank` (one Santé rank code), ANDed with group, referrals and
 the search (CONTACTS-FILTER-BAR-2; the status is read from the Legacy invite or the member, no new data); the dash list
 stays masked. No new audit entry, as for the prospects list: the existing contact_find entry on a number search
 and contact_open on a single contact remain. Unknown body keys answer 400 invalid_request. Every answer is
@@ -39,7 +39,7 @@ Cache-Control: no-store (the surface wrapper sets it).
 from ninja import Router
 
 from apps.common.errors import ApiError
-from apps.inbox import contact_main_group as main_groups, contacts, contacts_owner as dash
+from apps.inbox import contacts, contacts_owner as dash
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
@@ -92,7 +92,7 @@ class ListBody(OwnerIn):
     q: str | None = None
     cursor: str | None = None
     limit: int | None = None
-    kind: str | None = None  # "member" or "distributor" (Distributor and every higher rank); ANDed with the rest
+    kind: str | None = None  # "member", "distributor" (Distributor and every higher rank) or "affiliate"; exclusive; ANDed with the rest
     rank: str | None = None  # one Santé rank code (member, distributor, director, senior_director, executive_director, gold_ed, platinum_ed, diamond_ed)
     referrals: bool | None = None  # true: only the contacts who are members the owner referred ("My referrals")
 
@@ -159,14 +159,8 @@ def upload_save(request, body: UploadSaveBody):
 @router.post("/contacts/")
 def contacts_list(request, body: ListBody):
     c = Call(body)
-    mobiles = _referred_mobiles(c) if body.referrals else None
-    if body.kind or body.rank:  # the Rank filters: ANDed with referrals, the group and the search
-        ranked = set(main_groups.mobiles_matching(c.gate.site, body.kind or None, body.rank or None))
-        mobiles = ranked if mobiles is None else ranked & {m["mobile"] for m in mobiles}
-    # MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the search also finds a member by username or email.
-    also = main_groups.mobiles_by_username_or_email(c.gate.site, body.q)
-    return dash.listing_out(c.scope, body.group, body.q, body.cursor, body.limit, mobiles, full_mobile=True,
-                            also_mobiles=also)
+    return dash.team_list_out(c.scope, body.group, body.q, body.cursor, body.limit, body.kind, body.rank,
+                              _referred_mobiles(c) if body.referrals else None)
 
 
 @router.post("/contacts/add/", response={201: dict})

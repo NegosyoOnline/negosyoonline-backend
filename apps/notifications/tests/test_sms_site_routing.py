@@ -306,7 +306,7 @@ class BeforeTheMigrationTests(TransactionTestCase):
         self.phone = make_phone("system", self.TOKEN)
         self.site = make_site(make_account("pre@example.test"), "store-pre", "Store Pre")
         self.field = SmsDevice._meta.get_field("site")
-        self.constraint = SmsDevice._meta.constraints[0]
+        self.constraints = list(SmsDevice._meta.constraints)
         SmsDevice._meta.constraints = []  # SQLite rebuilds the table from the model
         with connection.schema_editor() as editor:
             editor.remove_field(SmsDevice, self.field)
@@ -316,8 +316,12 @@ class BeforeTheMigrationTests(TransactionTestCase):
     def restore_column(self):
         with connection.schema_editor() as editor:
             editor.add_field(SmsDevice, self.field)
-            SmsDevice._meta.constraints = [self.constraint]
-            editor.add_constraint(SmsDevice, self.constraint)
+            SmsDevice._meta.constraints = self.constraints
+            with connection.cursor() as cursor:  # PostgreSQL drops only the constraints that use the dropped column
+                present = set(connection.introspection.get_constraints(cursor, SmsDevice._meta.db_table))
+            for constraint in self.constraints:
+                if constraint.name not in present:
+                    editor.add_constraint(SmsDevice, constraint)
         models_module.forget_site_column_check()
 
     def call(self, name, body=None):

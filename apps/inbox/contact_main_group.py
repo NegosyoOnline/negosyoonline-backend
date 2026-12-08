@@ -65,59 +65,102 @@ def block(invite):
     return data
 
 
-def mobiles_by_choice(site, claimed_only=False):
+AFFILIATE = "affiliate"  # a legacy affiliate (MY-TEAM-AFFILIATE-FILTER): the Ranks chip says "Affiliate"; never a main-group choice
+AFFILIATE_LABEL = "Affiliate"
+
+
+def label_of(code):
+    """The Ranks chip text for a choice code ("" for none)."""
+    return AFFILIATE_LABEL if code == AFFILIATE else LABELS.get(code, "")
+
+
+def _shown(invite, member=None):
+    """The choice the Ranks chip shows for an invite (and its claimed member): "affiliate" for an affiliate (the member's own type
+    first, so an upgraded affiliate shows what they are now), else `choice_of`."""
+    if member is not None and member.membership_type == AFFILIATE:
+        return AFFILIATE
+    if (member is None or member.membership_type == AFFILIATE) and invite.membership_type == AFFILIATE:
+        return AFFILIATE
+    return choice_of(invite)
+
+
+def mobiles_by_choice(site, claimed_only=False, only=None):
     """{mobile: choice code} for every person of a Santé store that has a status: the same answer as `main_group` for each
     number (a claimed verified member's invite first, else an unclaimed invite, else a pack-only Member), read in a few
     queries for the My Team Rank filter (MY-TEAM filters, Coach Ed, 2026-12-04). {} when the screen is not on.
     `claimed_only` (MYTEAM-CLAIMED-ONLY, Coach Ed 2026-12-05) leaves out unclaimed Legacy invites: only claimed verified
-    members and pack-only Members remain."""
+    members and pack-only Members remain. `only` (a distributor's team: her referrals' numbers) reads just those people."""
     if not _on(site):
         return {}
     found = {}
-    invites = list(DistributorInvite.objects.filter(site=site).select_related("claimed_member").order_by("pk"))
+    base = DistributorInvite.objects.filter(site=site)
+    if only is not None:
+        only = list(only)
+        base = base.filter(Q(mobile__in=only) | Q(claimed_member__mobile__in=only))
+    invites = list(base.select_related("claimed_member").order_by("pk"))
     for invite in invites:
         if not claimed_only and invite.claimed_member_id is None and invite.mobile:
-            found.setdefault(invite.mobile, choice_of(invite))
+            found.setdefault(invite.mobile, _shown(invite))
     for invite in invites:
         member = invite.claimed_member
         if member is not None and member.mobile_state == "verified" and member.mobile:
-            found[member.mobile] = choice_of(invite)
-    for mobile, _name, status in status_map.statuses_for_site(site).values():
+            found[member.mobile] = _shown(invite, member)
+    for mobile, _name, status in status_map.statuses_for_site(site, mobiles=only).values():
         if status == status_map.MEMBER and mobile and mobile not in found:
             found[mobile] = "member"
+        elif status == status_map.AFFILIATE_STATUS and mobile and mobile not in found:
+            found[mobile] = AFFILIATE
+    if only is not None:
+        found = {m: c for m, c in found.items() if m in set(only)}
     return found
 
 
-def mobiles_by_status(site):
+def mobiles_by_status(site, only=None):
     """{mobile: choice code} for exactly the people the built-in group counts count (MYTEAM-FILTER-COUNT-BUG, z8uq9mq871):
     `auto_groups.statuses_for_site`, so an unclaimed Legacy invite never appears. Status member -> "member"; a distributor
-    status -> the rank on the person's claimed invite, or "distributor" when there is none. {} when the screen is not on."""
+    status -> the rank on the person's claimed invite, or "distributor" when there is none; an affiliate status -> "affiliate".
+    {} when the screen is not on. `only`: just those numbers (a distributor's own team)."""
     if not _on(site):
         return {}
-    ranks = dict(DistributorInvite.objects.filter(site=site, claimed_member__isnull=False)
-                 .values_list("claimed_member_id", "rank"))
+    invites = DistributorInvite.objects.filter(site=site, claimed_member__isnull=False)
+    if only is not None:
+        only = list(only)
+        invites = invites.filter(claimed_member__mobile__in=only)
+    ranks = dict(invites.values_list("claimed_member_id", "rank"))
     found = {}
-    for pk, (mobile, _name, status) in status_map.statuses_for_site(site).items():
+    for pk, (mobile, _name, status) in status_map.statuses_for_site(site, mobiles=only).items():
         if not mobile:
             continue
         rank = ranks.get(pk)
-        found[mobile] = "member" if status == status_map.MEMBER else (rank if rank in LABELS else "distributor")
+        if status == status_map.MEMBER:
+            found[mobile] = "member"
+        elif status == status_map.AFFILIATE_STATUS:
+            found[mobile] = AFFILIATE
+        else:
+            found[mobile] = rank if rank in LABELS else "distributor"
     return found
 
 
-def mobiles_matching(site, kind=None, rank=None):
+KINDS = ("member", "distributor", AFFILIATE)
+
+
+def _kind_of(code):
+    return AFFILIATE if code == AFFILIATE else ("member" if code == "member" else "distributor")
+
+
+def mobiles_matching(site, kind=None, rank=None, only=None):
     """The numbers (of people the group counts count, see `mobiles_by_status`) whose choice is `rank` (one of LABELS),
-    and/or whose `kind` is "member" (choice member) or "distributor" (every other choice). Raises 400 for a code that
-    is not listed."""
-    if kind is not None and kind not in ("member", "distributor"):
-        raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"kind": ["Choose member or distributor."]})
+    and/or whose `kind` is "member" (choice member), "affiliate" (a legacy affiliate: never also a member or a distributor) or
+    "distributor" (every other choice). Raises 400 for a code that is not listed."""
+    if kind is not None and kind not in KINDS:
+        raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"kind": ["Choose member, distributor or affiliate."]})
     if rank is not None and rank not in LABELS:
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"rank": ["Choose one of the listed ranks."]})
     out = []
-    for mobile, code in mobiles_by_status(site).items():
+    for mobile, code in mobiles_by_status(site, only).items():
         if rank is not None and code != rank:
             continue
-        if kind == "member" and code != "member" or kind == "distributor" and code == "member":
+        if kind is not None and _kind_of(code) != kind:
             continue
         out.append(mobile)
     return out

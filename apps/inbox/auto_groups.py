@@ -19,9 +19,11 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from apps.common.phones import normalise_ph_mobile
 from apps.inbox.models import Contact, ContactGroup
 from apps.members import auto_groups as status_map
 from apps.members.models import Member
+from apps.operators import audit
 from apps.sites import templates
 from apps.sites.models import Site
 
@@ -35,6 +37,23 @@ def enabled():
     return bool(settings.SANTE_AUTO_GROUPS_ENABLED)
 
 
+def placeable(mobile):
+    """True when `mobile` can be a Contact: a Philippine mobile in its stored form (+639XXXXXXXXX) that fits Contact.mobile.
+    An overseas E.164 (up to 16 characters, members.0017) is not a Contact: it would be a Postgres DataError."""
+    try:
+        return normalise_ph_mobile(mobile) == mobile and len(mobile) <= Contact._meta.get_field("mobile").max_length
+    except (ValueError, TypeError):
+        return False
+
+
+def only_placeable(desired):
+    """`desired` ({mobile: ...}) without the numbers that cannot be Contacts. Logs a count, never a number."""
+    kept = {mobile: value for mobile, value in desired.items() if placeable(mobile)}
+    if len(kept) != len(desired):
+        log.info("auto_groups skipped not-a-contact numbers count=%s", len(desired) - len(kept))
+    return kept
+
+
 def split_name(full_name):
     """(first, last): the last word is the last name; one word is a first name alone."""
     words = (full_name or "").split()
@@ -45,10 +64,56 @@ def split_name(full_name):
     return " ".join(words[:-1])[:NAME_MAX], words[-1][:NAME_MAX]
 
 
+class Owner:
+    """Whose contacts and groups a fill works on: a store (`site`) or one distributor (`member`, DIST-MY-TEAM-EXACT-COPY).
+    A store's built-in groups are the groups whose `auto_fill` is set. A distributor's are the groups named like a built-in
+    one (the `auto_fill` column is the store's only: a check constraint), so `linked` reads them by name."""
+
+    def __init__(self, site=None, member=None):
+        self.site, self.member = site, member
+
+    @property
+    def is_member(self):
+        return self.member is not None
+
+    @property
+    def store(self):
+        return self.member.site if self.is_member else self.site
+
+    def contacts(self):
+        return (Contact.objects.filter(owner_kind="member", member=self.member) if self.is_member
+                else Contact.objects.filter(owner_kind="site", site=self.site))
+
+    def groups(self):
+        return (ContactGroup.objects.filter(owner_kind="member", member=self.member) if self.is_member
+                else ContactGroup.objects.filter(owner_kind="site", site=self.site))
+
+    def new_contact(self, mobile, first, last):
+        if self.is_member:
+            return Contact(owner_kind="member", site=self.member.site, member=self.member, mobile=mobile,
+                           first_name=first, last_name=last, auto_created=True)
+        return Contact(owner_kind="site", site=self.site, mobile=mobile, first_name=first, last_name=last,
+                       created_by_account=self.site.account, auto_created=True)
+
+    def linked(self):
+        """{status: group} for the linked groups."""
+        if not self.is_member:
+            return {group.auto_fill: group for group in self.groups().exclude(auto_fill="")}
+        found = {}
+        for group in self.groups().order_by("pk"):
+            status = status_for_name(group.name)
+            if status is not None and (status not in found or _norm(group.name) == _norm(status_map.LABELS[status])):
+                found[status] = group
+        return found
+
+
+def _owner(value):
+    return value if isinstance(value, Owner) else Owner(site=value)
+
+
 def linked_groups(site):
     """{status: group} for the store's own linked groups."""
-    groups = ContactGroup.objects.filter(owner_kind="site", site=site).exclude(auto_fill="")
-    return {group.auto_fill: group for group in groups}
+    return Owner(site=site).linked()
 
 
 FUNNEL = status_map.STATUSES  # Members, Distributors, Executive Directors, Diamond EDs
@@ -57,7 +122,17 @@ TAKEOVER_NAMES = {  # the names (lower case, trimmed) of an owner-made group tha
     status_map.DISTRIBUTOR: ("distributors",),
     status_map.EXECUTIVE_DIRECTOR: ("executive directors",),
     status_map.DIAMOND_ED: ("diamond eds", "diamond ed"),
+    status_map.AFFILIATE_STATUS: ("affiliates", "affiliate"),
 }
+
+
+def status_for_name(name):
+    """The status whose built-in group is called `name` (case and spaces ignored), or None."""
+    wanted = _norm(name)
+    for status, names in TAKEOVER_NAMES.items():
+        if wanted in names:
+            return status
+    return None
 
 
 def is_sante(site):
@@ -81,6 +156,24 @@ def _take_over(site, group, status):
     except IntegrityError:  # another request took it between the read and the save
         return False
     return True
+
+
+def _unique_mine(others, group):
+    """`group`'s name with " (mine)" added (a counter when that is taken), within the 60 characters of a group name."""
+    taken = {_norm(g.name) for g in others}
+    for count in range(1, 100):
+        tail = " (mine)" if count == 1 else f" (mine {count})"
+        name = group.name.strip()[:60 - len(tail)].rstrip() + tail
+        if _norm(name) not in taken:
+            return name
+    return f"Group {group.pk} (mine)"
+
+
+def _step_aside(owner, group):
+    """An owner's own group named like a built-in is never taken over (Affiliates, a distributor's groups): it is renamed
+    "<name> (mine)", keeping its contacts, so the built-in can be created fresh."""
+    group.name = _unique_mine(list(owner.groups().exclude(pk=group.pk)), group)
+    group.save(update_fields=["name", "updated_at"])
 
 
 def _create(site, status):
@@ -108,6 +201,18 @@ def ensure_builtin(site):
         if status in have:
             continue
         taken = None
+        if status == status_map.AFFILIATE_STATUS:  # a new built-in: an owner-made "Affiliates" is renamed, never taken over
+            try:
+                with transaction.atomic():
+                    for group in [g for g in plain if _norm(g.name) in TAKEOVER_NAMES[status]]:
+                        plain.remove(group)
+                        _step_aside(Owner(site=site), group)
+                        audit.record(None, "auto_group_owner_group_renamed", target_type="site", target_id=site.public_id,
+                                     detail={"group": group.public_id, "status": status})
+            except IntegrityError:
+                continue
+            changed = _create(site, status) or changed
+            continue
         for wanted in TAKEOVER_NAMES[status]:
             taken = next((group for group in plain if _norm(group.name) == wanted), None)
             if taken is not None:
@@ -120,6 +225,27 @@ def ensure_builtin(site):
     if changed:
         log.info("auto_groups builtin site=%s", site.public_id)
     return changed
+
+
+def ensure_member_builtin(member):
+    """A distributor's own built-in groups (DIST-MY-TEAM-EXACT-COPY): the same names as the store's, made together. A group of hers
+    that already has a built-in name before they exist is hers, never taken over: it is renamed "<name> (mine)" with its
+    contacts and a fresh built-in is created. True when it created them. Nothing while the switch is off or the site is not Santé."""
+    if not enabled() or not is_sante(member.site) or member.site.deleted_at is not None:
+        return False
+    owner = Owner(member=member)
+    if len(owner.linked()) == len(FUNNEL):
+        return False
+    try:
+        with transaction.atomic():
+            for group in owner.groups().order_by("pk"):
+                if status_for_name(group.name) is not None:
+                    _step_aside(owner, group)
+            for status in FUNNEL:
+                ContactGroup.objects.create(owner_kind="member", site=member.site, member=member, name=status_map.LABELS[status])
+    except IntegrityError:  # made by another request
+        return False
+    return True
 
 
 def queue_fill(site_id):
@@ -147,10 +273,10 @@ def _current_pairs(group_ids, mobiles=None):
     return pairs
 
 
-def _existing_mobiles(site, mobiles):
+def _existing_mobiles(owner, mobiles):
     found = set()
     for batch in _chunks(mobiles):
-        found.update(Contact.objects.filter(owner_kind="site", site=site, mobile__in=batch).values_list("mobile", flat=True))
+        found.update(owner.contacts().filter(mobile__in=batch).values_list("mobile", flat=True))
     return found
 
 
@@ -159,15 +285,17 @@ def _empty_counts():
 
 
 def reconcile(site, desired, *, mobiles=None, apply=True):
-    """Make the linked groups of `site` match `desired`, {mobile: (full_name, status)}.
+    """Make the linked groups of `site` (a Site, or an `Owner`: one distributor's own) match `desired`, {mobile: (full_name, status)}.
 
     `mobiles` limits the check to those numbers (one member's sync); None checks every contact in a linked
     group and every number in `desired` (a fill). Returns counts: add, remove, move (a number that both
     leaves and joins), create (contacts that do not exist yet). With apply False nothing is written.
     A status with no linked group puts the person in no group."""
-    linked = linked_groups(site)
+    site = _owner(site)
+    linked = site.linked()
     if not linked:
         return _empty_counts()
+    desired = only_placeable(desired)  # an overseas or too-long number is never a Contact row
     wanted = {
         (mobile, linked[status].pk) for mobile, (_, status) in desired.items() if status in linked
     }
@@ -188,17 +316,14 @@ def reconcile(site, desired, *, mobiles=None, apply=True):
 
 def _apply_batch(site, batch, to_add, to_remove, desired):
     with transaction.atomic():
-        known = dict(Contact.objects.filter(owner_kind="site", site=site, mobile__in=batch).values_list("mobile", "pk"))
+        known = dict(site.contacts().filter(mobile__in=batch).values_list("mobile", "pk"))
         new = []
         for mobile in sorted({m for m, _ in to_add if m in batch} - set(known)):
             first, last = split_name(desired[mobile][0])
-            new.append(Contact(
-                owner_kind="site", site=site, mobile=mobile, first_name=first, last_name=last,
-                created_by_account=site.account, auto_created=True,
-            ))
+            new.append(site.new_contact(mobile, first, last))
         if new:
             Contact.objects.bulk_create(new, ignore_conflicts=True)
-            known = dict(Contact.objects.filter(owner_kind="site", site=site, mobile__in=batch).values_list("mobile", "pk"))
+            known = dict(site.contacts().filter(mobile__in=batch).values_list("mobile", "pk"))
         for mobile, group_id in sorted(p for p in to_remove if p[0] in batch):
             if mobile in known:
                 Through.objects.filter(contact_id=known[mobile], contactgroup_id=group_id).delete()

@@ -40,7 +40,7 @@ from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from django.db import transaction
 
-from apps.inbox import contact_main_group, contacts
+from apps.inbox import auto_groups, contact_main_group, contacts, member_team
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.api_owner import inquiries_site
 
@@ -117,25 +117,102 @@ def upload_check_out(scope, text, group):
     return {"new": answer["new"], "already": answer["existing"], "refused": answer["refused"]}
 
 
-def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False, also_mobiles=None):
+def _extra_members(scope, team, group, q, mobiles, also_mobiles):
+    """AFFILIATES-INTL: a distributor's paid referrals whose number cannot be a Contact (overseas E.164, over 13 characters), as the
+    members they are, after the same filters as the contacts (a group never holds them; a kind, rank or "My referrals" filter,
+    and the search by name, part of the number, username or email, do). Newest-first order is not kept: by name, as the contacts."""
+    if not scope.is_member or group:
+        return []
+    from apps.members.models import Member
+
+    people = member_team.overseas(scope.member, team)
+    if mobiles is not None:
+        allowed = {m["mobile"] if isinstance(m, dict) else m for m in mobiles}
+        people = [m for m in people if m.mobile in allowed]
+    query = q.strip() if isinstance(q, str) else ""
+    if query and people:
+        needle = query.lower()
+        digits = "".join(ch for ch in query if ch.isdigit()).removeprefix("0") if not query.strip("+- 0123456789") else ""
+        matched = set()
+        if also_mobiles is not None:
+            matched = set(Member.objects.filter(pk__in=[m.pk for m in people]).filter(also_mobiles).values_list("pk", flat=True))
+        kept = []
+        for m in people:
+            first, last = auto_groups.split_name(m.full_name)
+            if (needle in first.lower() or needle in last.lower() or (len(digits) >= contacts.QUERY_MIN and digits in m.mobile)
+                    or m.pk in matched):
+                kept.append(m)
+        people = kept
+    people.sort(key=lambda m: (auto_groups.split_name(m.full_name)[0].lower(), auto_groups.split_name(m.full_name)[1].lower(), m.pk))
+    return people
+
+
+def _extra_row(m, choices, opted_out):
+    first, last = auto_groups.split_name(m.full_name)
+    code = choices.get(m.mobile, "")
+    return {
+        "id": m.public_id,  # a member id: never a contact id, so contact detail, update and delete answer 404
+        "first_name": first, "last_name": last, "mobile": m.mobile, "mobile_masked": mask_mobile(m.mobile),
+        "groups": [], "opted_out": m.mobile in opted_out, "rank": code, "rank_label": contact_main_group.label_of(code),
+        "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
+    }
+
+
+def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False, also_mobiles=None, team=None):
     """`full_mobile` (only the owner's Santé Dashboard route, MY-TEAM-CONTACTS-COLUMNS) adds the stored number
-    as `mobile` next to `mobile_masked`, plus `rank` and `rank_label`; the dash route never sets it and stays masked."""
+    as `mobile` next to `mobile_masked`, plus `rank` and `rank_label`; the dash route never sets it and stays masked.
+    `team` (a distributor's `member_team.referred`, read once per request) is passed through, not read again."""
     rows, following, total = contacts.list_contacts_by_name(
         scope, group=group or None, query=q, cursor=cursor or "", limit=limit, mobiles=mobiles, full=full_mobile,
-        also_mobiles=also_mobiles,
+        also_mobiles=also_mobiles, team=team,
     )
     if full_mobile:
         # RANKS-CHIP-ACTUAL-RANK (Coach Ed, 2026-12-04): each row also carries the person's Santé `rank` (choice code) and
         # `rank_label`, from ONE lookup per request; "" for a person without a status.
-        choices = contact_main_group.mobiles_by_choice(scope.site)
+        # a distributor's rows: the status of her own referrals only, never another store member's
+        if scope.is_member and team is None:
+            team = member_team.referred(scope.member)
+        choices = contact_main_group.mobiles_by_choice(
+            scope.site, only=member_team.mobiles(scope.member, team) if scope.is_member else None)
         results = [
             {**_list_row(row), "mobile": row["mobile"], "mobile_masked": mask_mobile(row["mobile"]),
-             "rank": choices.get(row["mobile"], ""), "rank_label": contact_main_group.LABELS.get(choices.get(row["mobile"], ""), "")}
+             "rank": choices.get(row["mobile"], ""), "rank_label": contact_main_group.label_of(choices.get(row["mobile"], ""))}
             for row in rows
         ]
+        extra = _extra_members(scope, team, group, q, mobiles, also_mobiles)
+        if extra:  # after the contacts, on the last page; they count
+            total += len(extra)
+            if following is None:
+                shown = contacts._opted_out([m.mobile for m in extra], scope)
+                results += [_extra_row(m, choices, shown) for m in extra]
     else:
         results = [_list_row(row) for row in rows]
     return {"results": results, "next": following, "count": total}
+
+
+def team_list_out(scope, group, q, cursor, limit, kind=None, rank=None, referred=None, team=None):
+    """The My Team list, the same for the store owner and for a distributor (DIST-MY-TEAM-EXACT-COPY): `scope` is the store's or
+    hers. `referred` (None for no filter) is the numbers of "My referrals". `kind` (member | distributor | affiliate, exclusive) and `rank`
+    are ANDed with it, the group and the search. For a distributor the kinds, ranks and the username search read only her own referrals'
+    numbers, so a contact of hers who is someone else's member shows no status."""
+    from django.db.models import Q
+
+    if scope.is_member and team is None:
+        team = member_team.referred(scope.member)  # read once for the whole request
+    only = member_team.mobiles(scope.member, team) if scope.is_member else None
+    mobiles = referred
+    if kind or rank:
+        ranked = set(contact_main_group.mobiles_matching(scope.site, kind or None, rank or None, only=only))
+        if mobiles is None:
+            mobiles = ranked
+        else:
+            ranked &= {m["mobile"] if isinstance(m, dict) else m for m in mobiles}
+            mobiles = ranked
+    # MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the search also finds a member by username or email.
+    also = contact_main_group.mobiles_by_username_or_email(scope.site, q)
+    if also is not None and only is not None:
+        also &= Q(mobile__in=list(only))
+    return listing_out(scope, group, q, cursor, limit, mobiles, full_mobile=True, also_mobiles=also, team=team)
 
 
 def add_out(scope, data):

@@ -5,6 +5,9 @@ Site's phone forwards only when the server says so (`wanted`), and every text fr
 can be replied to (a mobile number) is kept, of any age, in the Site's own Inbox; only a sender name
 (carrier, bank or network alerts) is dropped unread (`_store_site`).
 
+A distributor's own phone (DIST-OWN-PHONE) forwards the same way (`_member_wanted`), and every text it keeps goes to
+that distributor's own inbox (`_store_member`, decided by `keep_member_incoming`).
+
 No log line, cache entry or audit entry made here ever holds a number or a text."""
 import logging
 import unicodedata
@@ -38,9 +41,36 @@ def wanted(device):
     """True when a text from this phone is to be stored. The platform phone: the inbox switch and
     the phone's own `forwards_incoming`. A Site's phone: the server decides (SITE-PHONE-REPLIES),
     see `_site_wanted`; `forwards_incoming` is not read for it."""
+    if device.member_id is not None:
+        return _member_wanted(device)
     if device.site_id is not None:
         return _site_wanted(device)
     return inbox_on() and device.forwards_incoming
+
+
+def _member_wanted(device):
+    """True when a distributor's own phone is to forward what it receives (DIST-OWN-PHONE): the inbox and
+    store-SMS switches and the store-phone incoming switch are on, the text conversations are on for the site, and
+    this phone is that distributor's active phone (`sms.member_phone`: the distributor switch on, the site's line
+    serving). Anything else and the phone is told not to forward. `forwards_incoming` is not read."""
+    from apps.inquiries import sms_inbox  # not at import: inquiries sits above the inbox
+    from apps.notifications import sms
+
+    live = sms.member_phone(device.member_id, require_distributor=False)  # an ex-distributor still forwards: a STOP counts
+    return bool(
+        settings.SMS_SITE_INCOMING_ENABLED and inbox_on() and sms_inbox.sms_ready()
+        and live is not None and live.pk == device.pk and sms_inbox.enabled(device.site)
+    )
+
+
+def keep_member_incoming(device, contact, can_reply, now):
+    """THE ONE keep/drop decision for a text a distributor's own phone received. True: keep it in that distributor's
+    own inbox. Today every text whose sender can be replied to (a mobile number) is kept, of any age, from any number
+    (SITE-INCOMING-NO-LIMIT, Coach Ed 2026-12-05; ED-ANSWERS-4 "no limitation"). A sender name (carrier, bank or
+    network alerts) cannot be answered and is dropped unread. A 7-day window (SITE-PHONE-INBOUND-A, Coach Ed
+    2026-11-26) could be switched on by changing only this function: it has the phone, the sender and the time.
+    A dropped text is never stored or logged."""
+    return can_reply
 
 
 def _site_wanted(device):
@@ -167,6 +197,37 @@ def _store_site(device, texts, now, sms_inbox):
     return True
 
 
+def _store_member(device, texts, now, sms_inbox):
+    """The texts of one `received` call from a distributor's own phone (DIST-OWN-PHONE). Each text that
+    `keep_member_incoming` keeps joins that distributor's OWN conversation with the sender, whoever it was texted by
+    before; none goes to the store owner, HQ or another distributor. A STOP also goes onto the Site's opt-out list
+    and ends the promotional yes (site-wide, as every STOP). A distributor who is no longer one keeps no body: only
+    a STOP is still the site's. Dropped texts are only counted. Always True: a dropped text is done with for good."""
+    from apps.members.types import is_distributor
+
+    member = device.member
+    distributor = member if is_distributor(member) else sms_inbox.GONE
+    dropped = 0
+    with transaction.atomic():
+        SmsDevice.objects.select_for_update().get(pk=device.pk)  # one call per phone at a time
+        seen = sms_inbox.seen_refs(device, [ref for ref, *_ in texts])
+        for ref, sender, text, received_at, _slot_unused in texts:
+            if ref in seen:
+                continue
+            seen.add(ref)
+            contact, can_reply = _contact(sender)
+            when = _when(received_at, now)
+            if not keep_member_incoming(device, contact, can_reply, when):
+                dropped += 1
+                continue
+            sms_inbox.store_incoming(
+                device.site, device, contact, ref, text, when, _is_stop(text), distributor=distributor,
+            )
+    if dropped:
+        logger.info("sms_member_incoming_dropped count=%s", dropped)  # a count only, never who or what
+    return True
+
+
 def store(device, body):
     """Store the texts of one `received` call. True when the call is done with: its good
     texts are stored or were already, and its bad ones are skipped for good. False when the
@@ -181,6 +242,8 @@ def store(device, body):
         return True
     now = timezone.now()
     from apps.inquiries import sms_inbox  # a store's own text conversations (SMS-OWNER)
+    if device.member_id is not None:
+        return _store_member(device, texts, now, sms_inbox)
     if device.site_id is not None:
         return _store_site(device, texts, now, sms_inbox)
     listing = dnt_tables_exist()
