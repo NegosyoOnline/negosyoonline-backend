@@ -85,3 +85,87 @@ class DiamondTests(RegistrationBase):
         self.assertEqual(split_name(""), ("", ""))
         r = self.row(None)
         self.assertEqual(f'{r["first_name"]} {r["last_name"]}', r["name"])
+
+
+class SourceTests(DiamondTests):
+    """ORDER-REG-SHOW-SOURCE and the top rows (ORDER-REG-NAME-DIST-EMAIL): the card's name, distributor, email and source."""
+
+    def reg_with(self, *, visit=None, sponsor_ref=None, member_sponsor=None, switch=False, funnel="pack_page", visit_referrer=None):
+        from apps.pack import constants as C
+        from apps.pack.models import PackVisit
+
+        reg = make_registration(self.site)
+        if member_sponsor is not None:
+            reg.member.referred_by = member_sponsor
+            reg.member.save(update_fields=["referred_by"])
+        if sponsor_ref is not None:
+            reg.pack_order.referred_by = sponsor_ref
+            reg.pack_order.save(update_fields=["referred_by"])
+        if visit:
+            _n[0] += 1
+            PackVisit.objects.create(site=self.site, visitor_ref=f"v{_n[0]:030d}", order=reg.pack_order, funnel=funnel, referrer=visit_referrer)
+        if switch:
+            reg.pack_order.add_event(C.EVENT_AFFILIATE_UPGRADED, actor_type="member")
+        return reg
+
+    def card(self, reg):
+        return next(r for r in self.listed() if r["id"] == reg.member.public_id)
+
+    def test_funnel_with_a_distributor_ref(self):
+        ref = self.sponsor(username="Distro", name="Dis Tro")
+        r = self.card(self.reg_with(visit=True, sponsor_ref=ref, visit_referrer=ref))
+        self.assertEqual(r["source"], {"kind": "funnel_link", "label": "Funnel (link of Distro - Dis Tro), Membership Pack page", "funnel": "Membership Pack page"})
+        self.assertEqual((r["sponsor_username"], r["sponsor_name"]), ("Distro", "Dis Tro"))
+
+    def test_funnel_ref_from_the_visit_when_the_order_has_none(self):
+        ref = self.sponsor(username="VisitRef", name="Vee Ref")
+        r = self.card(self.reg_with(visit=True, visit_referrer=ref, funnel="upgrade_sale"))
+        self.assertEqual(r["source"]["label"], "Funnel (link of VisitRef - Vee Ref), Upgrade Sale")
+        self.assertEqual(r["sponsor_username"], "VisitRef")
+
+    def test_funnel_store_link_has_no_distributor_even_if_the_member_has_a_sponsor(self):
+        member_sponsor = self.sponsor(rank="diamond_ed", username="OtherDia", name="Other Dia")
+        r = self.card(self.reg_with(visit=True, member_sponsor=member_sponsor))
+        self.assertEqual((r["source"]["kind"], r["source"]["label"]), ("funnel_store", "Funnel (store link), Membership Pack page"))
+        self.assertEqual((r["sponsor_username"], r["diamond_username"]), (None, None))
+
+    def test_funnel_sponsor_wins_over_the_buyers_own_sponsor_and_drives_the_diamond(self):
+        member_sponsor = self.sponsor(rank="diamond_ed", username="MemberDia", name="Member Dia")
+        funnel_ref = self.sponsor(diamond="funneldia", username="FunnelDist", name="Funnel Dist")
+        DistributorInvite.objects.create(site=self.site, username="FunnelDia", mobile="+639170007777", full_name="Funnel Dia")
+        r = self.card(self.reg_with(visit=True, sponsor_ref=funnel_ref, member_sponsor=member_sponsor))
+        self.assertEqual((r["sponsor_username"], r["diamond_username"], r["diamond_name"]), ("FunnelDist", "funneldia", "Funnel Dia"))
+
+    def test_no_visit_keeps_the_buyers_sponsor_and_says_not_recorded(self):
+        member_sponsor = self.sponsor(username="MemberSp", name="Member Sp")
+        r = self.card(self.reg_with(member_sponsor=member_sponsor))
+        self.assertEqual((r["source"]["kind"], r["source"]["label"]), ("not_recorded", "Source not recorded"))
+        self.assertEqual(r["sponsor_username"], "MemberSp")
+
+    def test_order_ref_without_a_visit_is_not_a_funnel(self):
+        ref = self.sponsor(username="NoVisit")
+        r = self.card(self.reg_with(sponsor_ref=ref))
+        self.assertEqual(r["source"]["kind"], "not_recorded")
+
+    def test_logged_in_member_only_where_an_upgrade_event_records_it(self):
+        r = self.card(self.reg_with(switch=True))
+        self.assertEqual((r["source"]["kind"], r["source"]["label"]), ("logged_in", "Logged-in member"))
+
+    def test_email_is_the_buyers_while_the_row_is_worked_on_and_not_on_a_registered_row(self):
+        reg = self.reg_with()
+        self.assertEqual(self.card(reg)["buyer_email"], reg.member.email)
+        self.assertEqual(self.card(reg)["name"], reg.member.full_name)
+        reg.status = "registered"
+        reg.save(update_fields=["status"])
+        self.assertNotIn("buyer_email", next(r for r in self.listed("registered") if r["id"] == reg.member.public_id))
+
+    def test_source_adds_no_queries_per_row(self):
+        def count(n):
+            for _ in range(n):
+                ref = self.sponsor(username=f"s{_n[0]}y")
+                self.reg_with(visit=True, sponsor_ref=ref, visit_referrer=ref, switch=True)
+            with CaptureQueriesContext(connection) as ctx:
+                self.listed()
+            return len(ctx)
+        base = count(1)
+        self.assertLessEqual(count(4), base + 1)

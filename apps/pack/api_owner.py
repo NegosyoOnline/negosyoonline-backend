@@ -581,17 +581,20 @@ def _encoding_details(reg):
 _NO_DIAMOND = {"sponsor_username": None, "sponsor_name": None, "diamond_username": None, "diamond_name": None}
 
 
-def sponsor_diamonds(site, members):
+def sponsor_diamonds(site, members, sponsors=None):
     """{member pk: {sponsor_username, sponsor_name, diamond_username, diamond_name}} for the registration
     cards (ClickUp z8uq9mqwt1). Sponsor = the buyer's referred_by. If the sponsor's own Legacy invite has rank
     diamond_ed the sponsor is the Diamond; else the invite's diamond_username, its name looked up as
     api_distributors._names does (invite full_name by lower username, same site). Unknown stays None: never
-    guessed. A fixed number of queries for the whole list."""
+    guessed. A fixed number of queries for the whole list. `sponsors` ({member pk: sponsor Member or None}) replaces
+    the buyer's referred_by: a funnel order's sponsor is the funnel's (ORDER-REG-SHOW-SOURCE, source_of)."""
     from django.db.models.functions import Lower
 
     from apps.members.models import DistributorInvite
 
-    sponsors = {m.pk: m.referred_by for m in members if m.referred_by_id}
+    if sponsors is None:
+        sponsors = {m.pk: m.referred_by for m in members if m.referred_by_id}
+    sponsors = {pk: sp for pk, sp in sponsors.items() if sp is not None}
     out = {m.pk: dict(_NO_DIAMOND) for m in members}
     if not sponsors:
         return out
@@ -621,6 +624,52 @@ def sponsor_diamonds(site, members):
     return out
 
 
+_SWITCH_KINDS = (C.EVENT_AFFILIATE_UPGRADED, C.EVENT_AFFILIATE_UPGRADE_REVERTED)
+
+
+def registration_queryset():
+    """The registrations with everything the card needs, a fixed number of queries for any list: the order's
+    funnel visits (first touch first) with their referrer, and the order's affiliate-upgrade events."""
+    from django.db.models import Prefetch
+
+    from apps.pack.models import PackOrderEvent, PackVisit
+
+    return SanteRegistration.objects.select_related(
+        "member__referred_by", "pack_order__referred_by", "registered_notice"
+    ).prefetch_related(
+        Prefetch("pack_order__visits", queryset=PackVisit.objects.select_related("referrer").order_by("pk"), to_attr="source_visits"),
+        Prefetch("pack_order__events", queryset=PackOrderEvent.objects.filter(kind__in=_SWITCH_KINDS), to_attr="source_switches"),
+    )
+
+
+def source_of(reg):
+    """Where this registration's order came from, and whose sponsor it counts (ORDER-REG-SHOW-SOURCE). Only what
+    the data records, never a guess:
+    - an order with a linked PackVisit came through a funnel (the Membership Pack page or the Upgrade Sale); the
+      funnel sponsor is PackOrder.referred_by (first-touch ref copied from the visit), else that visit's referrer;
+      no sponsor = the store's own link. The funnel sponsor drives the Distributor username and the Diamond.
+    - else an upgrade event on the order (apps/pack/upgrade.py) records that a signed-in affiliate placed it:
+      "Logged-in member"; the buyer's own referred_by sponsors it.
+    - else "Source not recorded"; the buyer's referred_by stays the sponsor.
+    Returns {kind, label, funnel, sponsor (Member or None, internal)}."""
+    order = reg.pack_order
+    visits = getattr(order, "source_visits", None)
+    visits = list(order.visits.order_by("pk").select_related("referrer")) if visits is None else visits
+    if visits:
+        first = visits[0]
+        sponsor = order.referred_by or next((v.referrer for v in visits if v.referrer_id), None)
+        funnel = dict(C.FUNNEL_CHOICES).get(first.funnel, "")
+        if sponsor is None:
+            return {"kind": "funnel_store", "funnel": funnel, "sponsor": None, "label": "Funnel (store link)" + (f", {funnel}" if funnel else "")}
+        return {"kind": "funnel_link", "funnel": funnel, "sponsor": sponsor, "label": None}  # the label names the sponsor as the card shows it
+    switches = getattr(order, "source_switches", None)
+    if switches is None:
+        switches = list(order.events.filter(kind__in=_SWITCH_KINDS))
+    if switches:
+        return {"kind": "logged_in", "funnel": "", "sponsor": reg.member.referred_by, "label": "Logged-in member"}
+    return {"kind": "not_recorded", "funnel": "", "sponsor": reg.member.referred_by, "label": "Source not recorded"}
+
+
 def split_name(full_name):
     """(first, last) of the one full name the member gave (the data holds no separate fields): the last word is the
     last name, everything before it the first name; one word is a first name only."""
@@ -628,11 +677,17 @@ def split_name(full_name):
     return (" ".join(parts[:-1]), parts[-1]) if len(parts) > 1 else (parts[0] if parts else "", "")
 
 
-def registration_row(reg, diamonds=None):
+def registration_row(reg, diamonds=None, source=None):
     """The registration as the Subscriber sees it. The data-minimisation rule is here: the
     encoding details are added only while the row is being worked on, never on a registered row."""
+    source = source or source_of(reg)
     if diamonds is None:
-        diamonds = sponsor_diamonds(reg.site, [reg.member])
+        diamonds = sponsor_diamonds(reg.site, [reg.member], {reg.member_id: source["sponsor"]})
+    info = diamonds.get(reg.member_id, _NO_DIAMOND)
+    label = source["label"]
+    if label is None:  # a funnel order with a sponsor: "Funnel (link of <username> - <name>)", the names as the Distributor username row has them
+        who = " - ".join(v for v in (info["sponsor_username"], info["sponsor_name"]) if v)
+        label = f"Funnel (link of {who})" + (f", {source['funnel']}" if source["funnel"] else "")
     first, last = split_name(reg.member.full_name)
     out = {
         **diamonds.get(reg.member_id, _NO_DIAMOND), "first_name": first, "last_name": last,
@@ -642,16 +697,18 @@ def registration_row(reg, diamonds=None):
         "sante_member_id": reg.sante_member_id if reg.status == "registered" else "",
         "registered_at": reg.registered_at.isoformat() if reg.registered_at else None,
         "email": email_status(reg),
+        "source": {"kind": source["kind"], "label": label, "funnel": source["funnel"]},
     }
     if reg.status in ENCODING_STATUSES:
         out["details"] = _encoding_details(reg)
+        out["buyer_email"] = reg.member.email or reg.pack_order.buyer_email or None  # personal data: only while the row is worked on, like the details
     return out
 
 
 def _order_registration(site, order):
     """This order's registration as registration_row shows it (same data-minimisation), or None."""
     reg = (
-        SanteRegistration.objects.select_related("member__referred_by", "pack_order", "registered_notice")
+        registration_queryset()
         .filter(site=site, pack_order=order, status__in=REG_FILTERS["all"]).order_by("-pk").first()
     )
     return registration_row(reg) if reg is not None else None
@@ -659,7 +716,7 @@ def _order_registration(site, order):
 
 def _registration(site, member_id):
     reg = (
-        SanteRegistration.objects.select_related("member__referred_by", "pack_order", "registered_notice")
+        registration_queryset()
         .filter(site=site, member__public_id=member_id, status__in=REG_FILTERS["all"]).first()
     )
     if reg is None:
@@ -669,13 +726,14 @@ def _registration(site, member_id):
 
 def list_registrations(site, filter="to_register"):
     rows = (
-        SanteRegistration.objects.select_related("member__referred_by", "pack_order", "registered_notice")
+        registration_queryset()
         .filter(site=site, status__in=REG_FILTERS.get(filter, REG_FILTERS["to_register"]))
         .order_by("-status_entered_at", "-pk")[:LIST_MAX]
     )
     rows = list(rows)
-    diamonds = sponsor_diamonds(site, [r.member for r in rows])
-    return {"registrations": [registration_row(r, diamonds) for r in rows]}
+    sources = {r.member_id: source_of(r) for r in rows}
+    diamonds = sponsor_diamonds(site, [r.member for r in rows], {pk: src["sponsor"] for pk, src in sources.items()})
+    return {"registrations": [registration_row(r, diamonds, sources[r.member_id]) for r in rows]}
 
 
 def start_registration(account, site, member_id, state_version, actor_label=None):
