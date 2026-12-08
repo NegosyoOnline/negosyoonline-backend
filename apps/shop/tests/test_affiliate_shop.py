@@ -12,7 +12,7 @@ from apps.payments.models import XenditEvent
 from apps.pack.tests.xendit_base import FERNET_KEY, give_key, post_webhook
 from apps.shop import affiliate, constants as C, xendit
 from apps.shop.models import ShopOrder, ShopRecipient, ShopSettings
-from apps.shop.tests.base import MANILA_ADDRESS, NOT_FOUND, PNG, ShopTestCase
+from apps.shop.tests.base import HOST, MANILA_ADDRESS, NOT_FOUND, PNG, ShopTestCase
 
 
 @override_settings(XENDIT_ENABLED=True, XENDIT_FAKE=True, PAYMENT_CREDENTIALS_KEY=FERNET_KEY)
@@ -139,6 +139,13 @@ class AffiliateShopTests(ShopTestCase):
         self.assertFalse(hasattr(order, "proof"))
         self.assertEqual(len(mail.outbox), 0)  # emails go out when it is paid
         self.assertEqual(body["order_number"], order.order_number)
+
+    def test_invoice_return_url_is_the_affiliate_shop_page(self):
+        _, order = self.placed(self.affiliate_member())
+        invoice = fake_xendit.get(order.xendit_invoice_id)
+        want = f"https://{HOST}{C.RETURN_PATH}?order={order.public_id}"
+        self.assertEqual(C.RETURN_PATH, "/dashboard/shop/return/")
+        self.assertEqual((invoice["success_redirect_url"], invoice["failure_redirect_url"]), (want, want))
 
     def test_a_proof_is_refused(self):
         member = self.affiliate_member()

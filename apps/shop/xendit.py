@@ -20,7 +20,7 @@ from django.utils import timezone
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.payments import services as payments, xendit_client
-from apps.shop import constants as C, notices
+from apps.shop import constants as C, notices, sale_1212, sale_stock
 from apps.shop.models import ShopOrder
 from apps.sites.models import Site
 
@@ -73,7 +73,8 @@ def return_url(order):
     from apps.sites import custom_hosts
 
     base = custom_hosts.public_base_url(order.site)
-    return f"{base}{C.RETURN_PATH}?order={order.public_id}" if base else ""
+    path = C.SALE_RETURN_PATH if order.campaign == sale_1212.CAMPAIGN else C.RETURN_PATH
+    return f"{base}{path}?order={order.public_id}" if base else ""
 
 
 def ensure_invoice(order_pk):
@@ -98,7 +99,7 @@ def ensure_invoice(order_pk):
                 _problem(order, "several_invoices")
             inv = xendit_client.newest_unexpired(found) or xendit_client.create_invoice(
                 api_key, external_id=order.xendit_external_id, amount=amount(order),
-                description=f"Order {order.order_number}", duration_seconds=C.INVOICE_SECONDS,
+                description=f"Order {order.order_number}", duration_seconds=sale_1212.INVOICE_SECONDS if order.campaign == sale_1212.CAMPAIGN else C.INVOICE_SECONDS,
                 success_url=back, failure_url=back,
             )
         except xendit_client.XenditError as exc:
@@ -154,7 +155,8 @@ def retry_invoice(order):
 
 def can_pay_again(order):
     """An expired Xendit order may get a fresh invoice (same order, new reference)."""
-    return order.payment_method == C.XENDIT and order.payment_status == C.XENDIT_EXPIRED
+    # A 12.12 sale order gave its stock back when it expired: it is placed again, not paid again.
+    return order.payment_method == C.XENDIT and order.payment_status == C.XENDIT_EXPIRED and not order.campaign
 
 
 def pay_again(order):
@@ -213,6 +215,7 @@ def apply_state(site, state, *, now=None):
             order.payment_status = C.XENDIT_EXPIRED
             _save(order, ["payment_status"])
             order.add_event(C.EVENT_XENDIT_EXPIRED, note=state.invoice_id[:C.NOTE_MAX])
+            sale_stock.release(order)
             return "applied", order.pk
         return "ignored", order.pk
     if not paid_like:
@@ -246,6 +249,7 @@ def confirm_paid(order, state, now):
     order.xendit_paid_channel = state.payment_channel
     _save(order, ["payment_status", "verified_at", "xendit_invoice_id", "xendit_paid_method", "xendit_paid_channel"])
     order.add_event(C.EVENT_XENDIT_PAID, note=state.invoice_id[:C.NOTE_MAX])
+    sale_stock.reclaim(order)  # a sale order paid after its units went back
     notices.after_commit(notices.payment_verified, order.pk)
     notices.after_commit(notices.new_order, order.pk)
     return "applied", order.pk
@@ -286,6 +290,7 @@ def handle_invoiceless(site, external_id, doc):
             order.payment_status = C.XENDIT_EXPIRED
             _save(order, ["payment_status"])
             order.add_event(C.EVENT_XENDIT_EXPIRED, note="no invoice")
+            sale_stock.release(order)
             _problem(order, "invoiceless_expired")
     return True
 
@@ -337,5 +342,6 @@ def expire_overdue(site, external_id, now):
         order.payment_status = C.XENDIT_EXPIRED
         _save(order, ["payment_status"])
         order.add_event(C.EVENT_XENDIT_EXPIRED, note="window passed")
+        sale_stock.release(order)
         _problem(order, "window_expired" if order.xendit_invoice_id else "invoiceless_expired")
     return True

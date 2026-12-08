@@ -12,7 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.errors import ApiError
-from apps.shop import constants as C, notices
+from apps.shop import constants as C, notices, sale_stock
 from apps.shop.models import ShopOrder
 
 
@@ -79,6 +79,7 @@ def cancel(account, site, order_id, *, state_version, note, actor_label=None):
         order.payment_status, order.cancelled_at, order.cancel_note = C.CANCELLED, timezone.now(), note
         _save(order, ["payment_status", "cancelled_at", "cancel_note"])
         order.add_event(C.EVENT_CANCELLED, note=note, actor_type=kind, actor_ref=ref, actor_label=label)
+        sale_stock.release(order)
         notices.after_commit(notices.order_cancelled, order.pk)
     return order
 
