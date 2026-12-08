@@ -614,7 +614,7 @@ class RankFilterTests(OwnerContactsCase):
         body = self.o("", kind="distributor", limit=2).json()
         self.assertEqual((body["count"], len(body["results"]), bool(body["next"])), (5, 2, True))
 
-    def test_unclaimed_legacy_rows_never_match_the_filters_but_keep_the_chip(self):  # MYTEAM-CLAIMED-ONLY
+    def test_unclaimed_legacy_rows_never_match_the_filters_and_carry_no_chip(self):  # MYTEAM-CLAIMED-ONLY
         DistributorInvite.objects.create(site=self.site, username="waiting", mobile="+639170001099", rank="director",
                                          membership_type="distributor")
         Contact.objects.create(owner_kind="site", site=self.site, first_name="Wait", mobile="+639170001099",
@@ -622,7 +622,7 @@ class RankFilterTests(OwnerContactsCase):
         self.assertEqual(self.names(rank="director"), ["Dora"])
         self.assertNotIn("Wait", self.names(kind="distributor"))
         rows = {r["first_name"]: r for r in self.o("").json()["results"]}
-        self.assertEqual(rows["Wait"]["rank"], "director")
+        self.assertEqual((rows["Wait"]["rank"], rows["Wait"]["rank_label"]), ("", ""))  # MYTEAM-TAG-CLAIMED-ONLY
 
     def test_an_unknown_code_is_400_and_the_dash_ignores_the_params(self):
         for fields in ({"kind": "boss"}, {"rank": "king"}):
@@ -691,8 +691,10 @@ class AffiliateFilterTests(OwnerContactsCase):
 
     def test_the_chip_says_affiliate_and_the_rank_filter_does_not_match_one(self):
         rows = {r["first_name"]: r for r in self.o("").json()["results"]}
-        for name in ("Abe", "Abby", "Wait"):
+        for name in ("Abe", "Abby"):
             self.assertEqual((rows[name]["rank"], rows[name]["rank_label"]), ("affiliate", "Affiliate"), name)
+        # MYTEAM-TAG-CLAIMED-ONLY: the unclaimed affiliate invite carries no tag
+        self.assertEqual((rows["Wait"]["rank"], rows["Wait"]["rank_label"]), ("", ""))
         self.assertEqual((rows["Mia"]["rank_label"], rows["Dan"]["rank_label"]), ("Member", "Distributor"))
         self.assertEqual(self.names(rank="member"), ["Mia"])
         self.assertNotIn("Abe", self.names(rank="distributor"))

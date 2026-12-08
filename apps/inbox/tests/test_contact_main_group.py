@@ -306,16 +306,65 @@ class ClaimedOnlyFilterTests(MainGroupCase):
         self.assertIn(member_m.mobile, self.matching(kind="member"))
         self.assertIn(pack.mobile, self.matching(kind="member"))
 
-    def test_the_rank_chip_on_the_unfiltered_list_still_shows_unclaimed_rows(self):
+    def rows(self, scope=None, **kw):
+        from apps.inbox import contacts, contacts_owner
+        scope = scope or contacts.site_scope(self.site.account, self.site, via="test")
+        out = contacts_owner.listing_out(scope, "", "", "", 50, None, full_mobile=True, **kw)
+        return {r["id"]: r for r in out["results"]}
+
+    def test_the_rank_chip_on_the_unfiltered_list_leaves_unclaimed_rows_untagged(self):
+        # MYTEAM-TAG-CLAIMED-ONLY: the row tags follow the counters and filters (claimed people only)
         from apps.inbox import contact_main_group
         contact, invite, _ = self.legacy(rank="director", claimed=False)
         self.assertEqual(contact_main_group.mobiles_by_choice(self.site)[invite.mobile], "director")
         self.assertNotIn(invite.mobile, contact_main_group.mobiles_by_choice(self.site, claimed_only=True))
-        from apps.inbox import contacts, contacts_owner
-        scope = contacts.site_scope(self.site.account, self.site, via="test")
-        out = contacts_owner.listing_out(scope, "", "", "", 50, None, full_mobile=True)
-        row = next(r for r in out["results"] if r["id"] == contact.public_id)
-        self.assertEqual(row["rank"], "director")
+        row = self.rows()[contact.public_id]
+        self.assertEqual((row["rank"], row["rank_label"]), ("", ""))
+
+    def test_an_unclaimed_affiliate_invite_has_no_tag_and_a_claimed_verified_affiliate_has_one(self):
+        un_contact, _, _ = self.legacy(kind="affiliate", claimed=False)
+        member = self.member(kind="affiliate")
+        DistributorInvite.objects.create(site=self.site, username=f"af{member.pk}", mobile=member.mobile, claimed_member=member,
+                                         membership_type="affiliate")
+        cl_contact = self.contact_of(member.mobile)
+        self.assertEqual(member.mobile_state, "verified")
+        rows = self.rows()
+        self.assertEqual((rows[un_contact.public_id]["rank"], rows[un_contact.public_id]["rank_label"]), ("", ""))
+        self.assertEqual((rows[cl_contact.public_id]["rank"], rows[cl_contact.public_id]["rank_label"]), ("affiliate", "Affiliate"))
+
+    def test_an_unclaimed_legacy_distributor_or_member_invite_has_no_tag(self):
+        d_contact, _, _ = self.legacy(rank="gold_ed", claimed=False)
+        m_contact, _, _ = self.legacy(kind="member", claimed=False)
+        rows = self.rows()
+        for contact in (d_contact, m_contact):
+            self.assertEqual((rows[contact.public_id]["rank"], rows[contact.public_id]["rank_label"]), ("", ""))
+
+    def test_a_distributors_list_tags_her_claimed_referrals_only(self):
+        from unittest import mock
+        from apps.inbox import contacts, member_team
+        un_contact, un_invite, _ = self.legacy(kind="affiliate", claimed=False)
+        cl_contact, cl_invite, member = self.legacy(rank="director")
+        distributor = self.member(kind="distributor")
+        scope = contacts.member_scope(distributor)
+        self.assertIsNotNone(scope)
+        mobiles = {un_invite.mobile, member.mobile}
+        with mock.patch.object(member_team, "referred", return_value=[]), \
+                mock.patch.object(member_team, "mobiles", return_value=mobiles), \
+                mock.patch.object(member_team, "overseas", return_value=[]):
+            from apps.inbox import contacts_owner
+            out = contacts_owner.listing_out(scope, "", "", "", 50, None, full_mobile=True, team=[])
+        # her own contacts are the ones she created; give her both numbers as contacts of her own
+        self.assertEqual(out["results"], [])
+        from apps.inbox.models import Contact
+        for mobile, first in ((un_invite.mobile, "Un"), (member.mobile, "Cl")):
+            Contact.objects.create(owner_kind="member", site=self.site, member=distributor, first_name=first, mobile=mobile)
+        with mock.patch.object(member_team, "referred", return_value=[]), \
+                mock.patch.object(member_team, "mobiles", return_value=mobiles), \
+                mock.patch.object(member_team, "overseas", return_value=[]):
+            out = contacts_owner.listing_out(scope, "", "", "", 50, None, full_mobile=True, team=[])
+        by = {r["first_name"]: r for r in out["results"]}
+        self.assertEqual((by["Un"]["rank"], by["Un"]["rank_label"]), ("", ""))
+        self.assertEqual((by["Cl"]["rank"], by["Cl"]["rank_label"]), ("director", "Director"))
 
     def test_another_sites_claimed_member_never_appears(self):
         _, _, ben_site = self.ben_site()
