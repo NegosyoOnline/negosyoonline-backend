@@ -70,7 +70,7 @@ api.add_router("/member/", member_content_router)  # notices and the bell (apps/
 api.add_router("/member/", member_sales_router)  # a member's own closed sales, read-only (apps/members/api_member_sales.py)
 api.add_router("/member/", shop_affiliate_router)  # the Affiliate Shop (apps/shop/api_affiliate.py)
 api.add_router("/sale-1212/", sale_1212_router)  # the 12.12 Mega Sale (apps/shop/api_sale_1212.py)
-api.add_router("/member/owner/", member_owner_router) # the store owner's Santé Dashboard (apps/members/api_owner_store.py)
+api.add_router("/member/owner/", member_owner_router)  # the store owner's Santé Dashboard (apps/members/api_owner_store.py)
 api.add_router("/member/owner/", member_owner_orders_router)  # the owner's Orders there (apps/members/api_owner_orders.py)
 api.add_router("/member/owner/", member_owner_prospects_router)  # the owner's Store Prospect List there (apps/members/api_owner_prospects.py)
 # S3 (z8uq9mpu7f): the owner's Inbox there (apps/members/api_owner_inbox.py)

@@ -331,6 +331,43 @@ class Sale1212Tests(ShopTestCase):
         self.assertEqual(order.payment_status, "verified")
         self.assertEqual(self.left()["SPHN01005"], 98)
 
+    # -- the member's own sale orders
+    def test_own_orders_list_and_detail(self):
+        mine = self.placed(self.buyer, lines(a=1), key="m1")[1]
+        newer = self.placed(self.buyer, lines(b=1), key="m2")[1]
+        other = self.member(email="other@example.test", mobile="09190000009", benefits=True)
+        theirs = self.placed(other, lines(a=1), key="o1")[1]
+        rows = self.call("orders/", self.buyer).json()["orders"]
+        self.assertEqual([r["id"] for r in rows], [newer.public_id, mine.public_id])
+        self.assertEqual(rows[0]["payment_state"], "awaiting_payment")
+        self.assertEqual(rows[0]["total_centavos"], 177600)
+        detail = self.call(f"orders/{mine.public_id}/", self.buyer).json()
+        self.assertEqual(detail["id"], mine.public_id)
+        self.assertEqual(detail["lines"][0]["code"], A)
+        self.assertEqual(detail["lines"][0]["line_charged_centavos"], 168000)
+        self.assertIn("status", detail)
+        hidden = self.call(f"orders/{theirs.public_id}/", self.buyer)
+        self.assertEqual((hidden.status_code, hidden.json()), (404, NOT_FOUND))
+
+    def test_own_orders_after_sale_ended_and_without_benefits(self):
+        order = self.placed(self.buyer, lines(a=1))[1]
+        with override_settings(SALE_1212_TEST_NOW="2026-12-20T10:00:00+08:00"):
+            self.assertEqual(len(self.call("orders/", self.buyer).json()["orders"]), 1)
+            self.assertEqual(self.call(f"orders/{order.public_id}/", self.buyer).status_code, 200)
+        from apps.pack.models import PackOrder
+        PackOrder.objects.filter(member=self.buyer).update(benefits_active_at=None)
+        self.assertEqual(len(self.call("orders/", self.buyer).json()["orders"]), 1)
+
+    def test_own_orders_refuse_affiliate_and_signed_out(self):
+        order = self.placed(self.buyer, lines(a=1))[1]
+        affiliate = self.affiliate_member()
+        for member in (affiliate, None):
+            for path in ("orders/", f"orders/{order.public_id}/"):
+                response = self.call(path, member)
+                self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), path)
+        with override_settings(SALE_1212_SITE_PUBLIC_IDS=""):
+            self.assertEqual(self.call("orders/", self.buyer).status_code, 404)
+
     # -- the stock command
     def test_stock_command(self):
         out = StringIO()
