@@ -1297,6 +1297,26 @@ class MyTeamOneTableTests(DistCase):
         self.assertEqual(seen, ["Amy", "Zed", "C0", "C1", "C2"])
         self.assertEqual(self.a("contacts/", limit=1, cursor="ref:abc").status_code, 400)
 
+    def test_a_non_ascii_digit_cursor_is_an_invalid_cursor_not_a_500(self):
+        for cursor in ("ref:\u00b2", "ref:\u0663", "ref:"):
+            with self.subTest(cursor=cursor):
+                response = self.a("contacts/", limit=1, cursor=cursor)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"]["code"], "invalid_cursor")
+
+    def test_a_referral_only_page_with_a_number_search_does_not_list_or_log_contacts(self):
+        from apps.inbox import contacts
+
+        self.contact(self.alice, n(100), "Mine")
+        with mock.patch.object(contacts, "list_contacts_by_name", wraps=contacts.list_contacts_by_name) as listed, \
+                mock.patch.object(contacts.ContactScope, "store_event", return_value=True) as event:
+            body = self.a("contacts/", q="09175550302", limit=1).json()
+        self.assertEqual([r["first_name"] for r in body["results"]], ["Amy"])
+        self.assertEqual(body["count"], 1)
+        self.assertIsNone(body["next"])
+        listed.assert_not_called()
+        event.assert_not_called()
+
     def test_a_page_that_ends_exactly_on_the_last_referral_still_continues_with_contacts(self):
         self.contact(self.alice, n(100), "C0")
         first = self.a("contacts/", limit=2).json()

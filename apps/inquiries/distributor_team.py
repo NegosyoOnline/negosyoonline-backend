@@ -77,16 +77,20 @@ def listing(scope, member, *, group=None, query=None, cursor="", limit=None, ref
         shared = [p["mobile"] for p in wanted if p["mobile"] in own]
     start, after = 0, ""
     if cursor.startswith(PREFIX):
-        if not cursor[len(PREFIX):].isdigit():
+        digits = cursor[len(PREFIX):]
+        if not (digits.isascii() and digits.isdecimal()):
             raise ApiError("invalid_cursor", "That page marker is not valid.")
-        start = int(cursor[len(PREFIX):])
+        start = int(digits)
     elif cursor:
         start, after = len(only), cursor
     take = only[start:start + limit]
     room = limit - len(take)
-    crows, cnext, total = contacts.list_contacts_by_name(
-        scope, group=group or None, query=text or None, cursor=after, limit=max(room, 1), mobiles=shared)
-    if room <= 0:
+    if room > 0:
+        crows, cnext, total = contacts.list_contacts_by_name(
+            scope, group=group or None, query=text or None, cursor=after, limit=room, mobiles=shared)
+    else:  # the page is all referrals: only the count of her contacts, no listing (and no contact_find entry)
+        found, _number = contacts._filtered(scope, group or None, text or None, shared)
+        total = found.count()
         crows, cnext = [], ("x" if total else None)
     ids = [r["id"] for r in crows]
     number_of = dict(scope.contacts.filter(public_id__in=ids).values_list("public_id", "mobile"))
