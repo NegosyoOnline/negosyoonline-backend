@@ -10,7 +10,7 @@ from django.utils import timezone
 
 CAMPAIGN = "sale_1212"
 TZ = ZoneInfo("Asia/Manila")
-STARTS_AT = datetime(2026, 12, 11, 0, 0, 0, tzinfo=TZ)  # inclusive
+STARTS_AT = datetime(2026, 12, 10, 0, 0, 0, tzinfo=TZ)  # inclusive
 ENDS_AT = datetime(2026, 12, 16, 0, 0, 0, tzinfo=TZ)  # exclusive (shown as Dec 15, 11:59 PM)
 INVOICE_SECONDS = 2 * 3600
 BEFORE, DURING, AFTER = "before", "during", "after"

@@ -132,8 +132,8 @@ class Sale1212Tests(ShopTestCase):
     # -- test 7: schedule, server side
     def test_schedule_before_during_after(self):
         for now, state, code in (
-            ("2026-12-10T23:59:59+08:00", "before", "sale_not_started"),
-            ("2026-12-11T00:00:00+08:00", "during", None),
+            ("2026-12-09T23:59:59+08:00", "before", "sale_not_started"),
+            ("2026-12-10T00:00:00+08:00", "during", None),
             ("2026-12-15T23:59:59+08:00", "during", None),
             ("2026-12-16T00:00:00+08:00", "after", "sale_ended"),
         ):
@@ -155,7 +155,7 @@ class Sale1212Tests(ShopTestCase):
         self.assertIsNone(body["reason"])
         self.assertEqual(body["payment_methods"], ["xendit"])
         self.assertTrue(body["server_now"].endswith("+08:00"))
-        self.assertEqual(body["starts_at"], "2026-12-11T00:00:00+08:00")
+        self.assertEqual(body["starts_at"], "2026-12-10T00:00:00+08:00")
         self.assertEqual(body["ends_at"], "2026-12-16T00:00:00+08:00")
         bundle_c = body["bundles"][2]
         self.assertEqual(

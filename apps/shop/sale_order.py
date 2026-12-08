@@ -25,7 +25,7 @@ from apps.shop import constants as C, placement, quote, sale_1212 as S, sale_sto
 from apps.shop.models import ShopOrder, ShopOrderLine
 from apps.sites.models import Site
 
-MSG_NOT_STARTED = "The 12.12 Mega Sale starts on December 11."
+MSG_NOT_STARTED = "The 12.12 Mega Sale starts on December 10."
 MSG_ENDED = "The 12.12 Mega Sale has ended."
 MSG_NOT_ELIGIBLE = "This promotion is exclusive to eligible Santé members and distributors."
 MSG_SOLD_OUT = "Some bundles in your cart are sold out or short on stock. Review your cart."
