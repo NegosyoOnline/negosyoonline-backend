@@ -73,7 +73,8 @@ def return_url(order):
     from apps.sites import custom_hosts
 
     base = custom_hosts.public_base_url(order.site)
-    return f"{base}{C.RETURN_PATH}?order={order.public_id}" if base else ""
+    path = C.SALE_RETURN_PATH if order.campaign == sale_1212.CAMPAIGN else C.RETURN_PATH
+    return f"{base}{path}?order={order.public_id}" if base else ""
 
 
 def ensure_invoice(order_pk):

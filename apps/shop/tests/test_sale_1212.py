@@ -243,6 +243,13 @@ class Sale1212Tests(ShopTestCase):
         self.assertEqual((first.srp_centavos, first.line_charged_centavos, first.revision), (560000, 168000, 1))
         self.assertEqual(self.left(), {"SPHN01005": 97, "SPHN01001": 88})
 
+    def test_invoice_return_url_is_the_sale_page(self):
+        _, order = self.placed(self.buyer, lines(1, 1, 1))
+        invoice = fake_xendit.get(order.xendit_invoice_id)
+        want = f"https://{HOST}{C.SALE_RETURN_PATH}?order={order.public_id}"
+        self.assertEqual(C.SALE_RETURN_PATH, "/dashboard/sale-1212/return/")
+        self.assertEqual((invoice["success_redirect_url"], invoice["failure_redirect_url"]), (want, want))
+
     def test_replay_does_not_deduct_twice(self):
         cart = lines(a=1)
         first, _ = self.placed(self.buyer, cart, key="same")
