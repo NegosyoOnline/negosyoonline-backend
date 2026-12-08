@@ -20,7 +20,7 @@ from apps.common.pagination import page
 from apps.common.phones import normalise_ph_mobile
 from django.conf import settings
 
-from apps.inbox import auto_groups
+from apps.inbox import auto_groups, member_team
 from apps.inbox.models import Contact, ContactGroup, DoNotText, InboxAccess
 from apps.accounts.services import record_event
 from apps.inbox.switch import (
@@ -81,6 +81,10 @@ class ContactScope:
     @property
     def is_site(self):
         return self.owner_kind == "site"
+
+    @property
+    def is_hq(self):
+        return self.owner_kind == "hq"
 
     @property
     def is_member(self):
@@ -254,8 +258,15 @@ def auto_on():
     return bool(settings.SANTE_AUTO_GROUPS_ENABLED)
 
 
+def is_builtin(group):
+    """A store's built-in group is one with `auto_fill` set; a distributor's is one named like a built-in group (DIST-MY-TEAM-EXACT-COPY)."""
+    if group.auto_fill:
+        return True
+    return group.owner_kind == "member" and auto_groups.status_for_name(group.name) is not None
+
+
 def _linked(group):
-    return auto_on() and bool(group.auto_fill)
+    return auto_on() and is_builtin(group)
 
 
 def _auto_error(group, tail=AUTO_PEOPLE):
@@ -264,8 +275,8 @@ def _auto_error(group, tail=AUTO_PEOPLE):
 
 def _group_row(group, count, scope=None):
     row = {"id": group.public_id, "name": group.name, "count": count}
-    if scope is not None and scope.is_site and auto_on():
-        row["builtin"] = bool(group.auto_fill)  # a built-in group fills itself; the owner cannot change it
+    if scope is not None and scope.store_like and not scope.is_hq and auto_on():
+        row["builtin"] = is_builtin(group)  # a built-in group fills itself; the owner cannot change it
     return row
 
 
@@ -372,6 +383,8 @@ def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=N
                           also_mobiles=None):
     """(rows, next cursor, count of every match): ordered by first name, last name, then id, ignoring
     case. The cursor is the public id of the last row returned."""
+    if scope.is_member and not cursor and auto_on():
+        member_team.sync(scope.member)  # a distributor's referrals are rows of her My Team (DIST-MY-TEAM-EXACT-COPY)
     contacts, number = _filtered(scope, group, query, mobiles, also_mobiles)
     contacts = contacts.annotate(first_key=Lower("first_name"), last_key=Lower("last_name"))
     total = contacts.count()
@@ -478,7 +491,7 @@ def edit_contact(scope, contact_id, data, partial=False, require_first_on_edit=F
         if auto_on():  # a linked group's people are the system's: only what the contact has now may stay
             now = {group.pk: group for group in contact.groups.all()}
             for group in [*groups, *now.values()]:
-                if group.auto_fill and (group.pk in now) != (group.pk in {g.pk for g in groups}):
+                if is_builtin(group) and (group.pk in now) != (group.pk in {g.pk for g in groups}):
                     raise _auto_error(group)
         changed = [
             name for name, value in (("first_name", first), ("last_name", last), ("mobile", mobile))
@@ -514,7 +527,7 @@ def delete_contact(scope, contact_id):
         if contact is None:
             return None
         if auto_on():
-            linked = contact.groups.exclude(auto_fill="").first()
+            linked = next((g for g in contact.groups.all() if is_builtin(g)), None)
             if linked is not None:
                 raise ApiError("auto_group", "This person is one of your Santé members, so the contact can't be deleted here.")
         groups = contact.groups.count()
@@ -530,10 +543,12 @@ def list_groups(scope):
     happens here, the first time it is listed (AUTO-GROUPS, z8uq9mn888)."""
     if scope.is_site and auto_on() and auto_groups.ensure_builtin(scope.site):
         transaction.on_commit(lambda: auto_groups.queue_fill(scope.site.pk))
+    if scope.is_member and auto_on():
+        member_team.sync(scope.member)  # her referrals are in her built-in groups before the counts are read
     groups = list(scope.groups.annotate(count=Count("contacts")).order_by(Lower("name"), "pk"))
-    if scope.is_site and auto_on():
+    if scope.store_like and auto_on():
         order = {status: place for place, status in enumerate(auto_groups.FUNNEL)}
-        groups.sort(key=lambda group: order.get(group.auto_fill, len(order)))  # stable: the owner's stay by name
+        groups.sort(key=lambda group: order.get(group.auto_fill or (auto_groups.status_for_name(group.name) if group.owner_kind == "member" else None), len(order)))  # stable: the owner's stay by name
     return [_group_row(group, group.count, scope) for group in groups[:MAX_GROUPS]]
 
 

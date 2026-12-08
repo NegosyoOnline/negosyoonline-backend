@@ -249,24 +249,24 @@ class SyncTests(MapCase):
 
 @on
 class BuiltinTests(MapCase):
-    LABELS = ["Members", "Distributors", "Executive Directors", "Diamond EDs"]
+    LABELS = ["Members", "Distributors", "Executive Directors", "Diamond EDs", "Affiliates"]  # Affiliates: MY-TEAM-AFFILIATE-FILTER
 
     def listed(self, **kw):
         response = self.get(self.base + "groups/", **kw)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
-    def test_a_first_listing_makes_the_four_in_funnel_order_then_the_owners_own(self):
+    def test_a_first_listing_makes_the_built_ins_in_funnel_order_then_the_owners_own(self):
         self.group("Zebra club")
         self.group("Apple club")
         rows = self.listed()
         self.assertEqual([r["name"] for r in rows], self.LABELS + ["Apple club", "Zebra club"])
-        self.assertEqual([r["builtin"] for r in rows], [True] * 4 + [False] * 2)
+        self.assertEqual([r["builtin"] for r in rows], [True] * 5 + [False] * 2)
         for row in rows:
             self.assertNotIn("auto_fill", row)
             self.assertNotIn("auto_fill_label", row)
         self.assertEqual(self.listed(), rows)  # a second listing changes nothing
-        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 6)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 7)
 
     def test_a_new_group_made_by_the_owner_is_not_built_in(self):
         row = self.group("Mine")
@@ -277,12 +277,12 @@ class BuiltinTests(MapCase):
         ids = {ContactGroup.objects.get(public_id=g["id"]).pk for g in old.values()}
         rows = self.listed()
         self.assertEqual([r["name"] for r in rows], self.LABELS)
-        self.assertEqual({r["id"] for r in rows}, {g["id"] for g in old.values()})  # the same four rows, not new ones
-        self.assertEqual({ContactGroup.objects.get(public_id=r["id"]).pk for r in rows}, ids)
-        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 4)
+        self.assertEqual({g["id"] for g in old.values()} - {r["id"] for r in rows}, set())  # the same four rows, not new ones (plus Affiliates)
+        self.assertEqual({ContactGroup.objects.get(public_id=r["id"]).pk for r in rows} & ids, ids)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 5)
         self.assertEqual(
             [ContactGroup.objects.get(public_id=r["id"]).auto_fill for r in rows],
-            ["member", "distributor", "executive_director", "diamond_ed"],
+            ["member", "distributor", "executive_director", "diamond_ed", "affiliate"],
         )
 
     def test_diamond_eds_wins_over_diamond_ed_and_the_other_stays_plain(self):
@@ -291,7 +291,7 @@ class BuiltinTests(MapCase):
         rows = self.listed()
         self.assertEqual(rows[3]["id"], keep["id"])
         self.assertEqual(self.group_row(rows, other["id"])["builtin"], False)
-        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 5)
+        self.assertEqual(ContactGroup.objects.filter(site=self.site).count(), 6)
 
     def group_row(self, rows, public_id):
         return next(r for r in rows if r["id"] == public_id)
@@ -339,13 +339,13 @@ class BuiltinTests(MapCase):
         ben, _, ben_site = self.ben_site()
         auto_groups.reconcile_all()
         for site in (self.site, ben_site):
-            self.assertEqual(ContactGroup.objects.filter(site=site).exclude(auto_fill="").count(), 4)
+            self.assertEqual(ContactGroup.objects.filter(site=site).exclude(auto_fill="").count(), 5)
 
     def test_one_stores_groups_are_not_shared_with_another(self):
         ben, ben_base, ben_site = self.ben_site()
         mine = {r["id"] for r in self.listed()}
         theirs = {r["id"] for r in self.get(ben_base + "groups/", client=ben).json()}
-        self.assertEqual(len(theirs), 4)
+        self.assertEqual(len(theirs), 5)
         self.assertFalse(mine & theirs)
         self.assertEqual(self.send("patch", self.base + f"groups/{next(iter(theirs))}/", {"name": "X"}).status_code, 404)
 

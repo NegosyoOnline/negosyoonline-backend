@@ -40,7 +40,7 @@ from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from django.db import transaction
 
-from apps.inbox import contact_main_group, contacts
+from apps.inbox import contact_main_group, contacts, member_team
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.api_owner import inquiries_site
 
@@ -127,15 +127,40 @@ def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False,
     if full_mobile:
         # RANKS-CHIP-ACTUAL-RANK (Coach Ed, 2026-12-04): each row also carries the person's Santé `rank` (choice code) and
         # `rank_label`, from ONE lookup per request; "" for a person without a status.
-        choices = contact_main_group.mobiles_by_choice(scope.site)
+        # a distributor's rows: the status of her own referrals only, never another store member's
+        choices = contact_main_group.mobiles_by_choice(
+            scope.site, only=member_team.mobiles(scope.member) if scope.is_member else None)
         results = [
             {**_list_row(row), "mobile": row["mobile"], "mobile_masked": mask_mobile(row["mobile"]),
-             "rank": choices.get(row["mobile"], ""), "rank_label": contact_main_group.LABELS.get(choices.get(row["mobile"], ""), "")}
+             "rank": choices.get(row["mobile"], ""), "rank_label": contact_main_group.label_of(choices.get(row["mobile"], ""))}
             for row in rows
         ]
     else:
         results = [_list_row(row) for row in rows]
     return {"results": results, "next": following, "count": total}
+
+
+def team_list_out(scope, group, q, cursor, limit, kind=None, rank=None, referred=None):
+    """The My Team list, the same for the store owner and for a distributor (DIST-MY-TEAM-EXACT-COPY): `scope` is the store's or
+    hers. `referred` (None for no filter) is the numbers of "My referrals". `kind` (member | distributor | affiliate, exclusive) and `rank`
+    are ANDed with it, the group and the search. For a distributor the kinds, ranks and the username search read only her own referrals'
+    numbers, so a contact of hers who is someone else's member shows no status."""
+    from django.db.models import Q
+
+    only = member_team.mobiles(scope.member) if scope.is_member else None
+    mobiles = referred
+    if kind or rank:
+        ranked = set(contact_main_group.mobiles_matching(scope.site, kind or None, rank or None, only=only))
+        if mobiles is None:
+            mobiles = ranked
+        else:
+            ranked &= {m["mobile"] if isinstance(m, dict) else m for m in mobiles}
+            mobiles = ranked
+    # MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): the search also finds a member by username or email.
+    also = contact_main_group.mobiles_by_username_or_email(scope.site, q)
+    if also is not None and only is not None:
+        also &= Q(mobile__in=list(only))
+    return listing_out(scope, group, q, cursor, limit, mobiles, full_mobile=True, also_mobiles=also)
 
 
 def add_out(scope, data):

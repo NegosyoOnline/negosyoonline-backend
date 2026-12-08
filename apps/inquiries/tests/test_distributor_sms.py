@@ -174,7 +174,7 @@ def every_route(c):
     cid, gid, ref, bid = "cont_x", "grp_x", "sms_abcdef", "sbk_x"
     return [
         ("status/", {}), ("gateway/", {}), ("gateway/register/", {}), ("gateway/step-up/", {}),
-        ("gateway/rotate/", {"step_up_code": "123456"}), ("gateway/disable/", {}), ("contacts/", {}), ("contacts/create/", {"first_name": "A", "mobile": "09171110000"}),
+        ("gateway/rotate/", {"step_up_code": "123456"}), ("gateway/disable/", {}), ("contacts/", {}), ("contacts/status/", {}), (f"contacts/cont_x/main-group/", {}), ("contacts/create/", {"first_name": "A", "mobile": "09171110000"}),
         ("contacts/upload/check/", {"text": "A,09171110000"}), ("contacts/upload/save/", {"text": "A,09171110000", "expected_new": 1}),
         (f"contacts/{cid}/", {}), (f"contacts/{cid}/update/", {"first_name": "B"}), (f"contacts/{cid}/delete/", {}),
         ("groups/", {}), ("groups/create/", {"name": "G"}), (f"groups/{gid}/update/", {"name": "H"}), (f"groups/{gid}/delete/", {}),
@@ -1192,8 +1192,10 @@ class DeleteMemberTests(PhoneCase):
         self.assertTrue(SmsDevice.objects.filter(pk=self.line.pk).exists())
 
 
-class MyTeamOneTableTests(DistCase):
-    """DIST-MY-TEAM-ONE-TABLE: a distributor's contacts list also holds the members she referred, read-only."""
+@override_settings(SANTE_AUTO_GROUPS_ENABLED=True, MEMBERS_ENABLED=True)
+class MyTeamExactCopyTests(DistCase):
+    """DIST-MY-TEAM-EXACT-COPY: her My Team is the store owner's screen with her own data: her contacts plus her paid referrals,
+    placed in her own built-in groups, answered by the owner's code."""
 
     def setUp(self):
         super().setUp()
@@ -1202,125 +1204,171 @@ class MyTeamOneTableTests(DistCase):
         self.amy = self.referred(self.alice, "Amy Santos", "09175550302", dist=True)
         self.unpaid = self.referred(self.alice, "Una Unpaid", "09175550303", paid=False)
         self.bobs = self.referred(self.bob, "Bea Bobs", "09175550304")
-        self.store = self.new_member(self.site, email="s@buyer.test", mobile="09175550305", name="Sam Store")
+        self.store = self.referred(None, "Sam Store", "09175550305")
+        self.aff = self.referred(self.alice, "Abe Affiliate", "09175550306", kind="affiliate")
 
-    def referred(self, referrer, name, mobile, dist=False, paid=True):
+    def referred(self, referrer, name, mobile, dist=False, paid=True, kind=None):
         from apps.pack import constants as C
         from apps.pack.models import PackOrder
 
         m = self.new_member(self.site, email=f"{mobile}@buyer.test", mobile=mobile, name=name)
-        Member.objects.filter(pk=m.pk).update(referred_by=referrer, **({"membership_type": "distributor"} if dist else {}))
+        kind = kind or ("distributor" if dist else "member")
+        Member.objects.filter(pk=m.pk).update(referred_by=referrer, membership_type=kind, mobile_state="verified")
         self.n += 1
         PackOrder.objects.create(
             site=self.site, member=m, order_number=f"SMT{self.n:05d}", price_centavos=C.PRICE_CENTAVOS, buyer_name=name,
             payment_status=C.VERIFIED if paid else C.PENDING_REVIEW, idempotency_key=f"t{self.n}",
-            **({"paid_at": timezone.now()} if paid else {}))
+            **({"paid_at": timezone.now(), "benefits_active_at": timezone.now()} if paid and referrer is not None else
+               {"paid_at": timezone.now(), "benefits_active_at": timezone.now()} if paid else {}))
         return m
 
     def names(self, response):
-        return [r["first_name"] for r in response.json()["results"]]
+        return sorted(r["first_name"] for r in response.json()["results"])
 
-    def test_her_referrals_are_rows_with_a_masked_mobile_type_and_marker(self):
+    def groups(self, who="a"):
+        response = self.call("groups/", self.alice_token if who == "a" else self.bob_token)
+        self.assertEqual(response.status_code, 200, response.content)
+        return {g["name"]: g for g in response.json()["groups"]}
+
+    def test_she_gets_her_own_built_in_groups_filled_with_her_paid_referrals(self):
+        groups = self.groups()
+        self.assertEqual(list(groups), ["Members", "Distributors", "Executive Directors", "Diamond EDs", "Affiliates"])
+        self.assertTrue(all(g["builtin"] is True for g in groups.values()))
+        self.assertEqual({k: g["count"] for k, g in groups.items()},
+                         {"Members": 1, "Distributors": 1, "Executive Directors": 0, "Diamond EDs": 0, "Affiliates": 1})
+        rows = Contact.objects.filter(owner_kind="member", member=self.alice)
+        self.assertEqual(sorted(rows.values_list("first_name", flat=True)), ["Abe", "Amy", "Zed"])
+        self.assertTrue(all(c.auto_created and c.site_id == self.site.pk for c in rows))
+        self.assertFalse(ContactGroup.objects.filter(owner_kind="site").exists())  # the store's own are untouched
+        self.assertFalse(Contact.objects.filter(owner_kind="site").exists())
+        self.assertEqual(self.groups("b")["Members"]["count"], 1)  # Bea, hers only
+
+    def test_a_group_a_distributor_made_by_hand_still_works_and_is_not_builtin(self):
+        made = self.a("groups/create/", name="VIP").json()
+        self.assertFalse(self.groups()["VIP"]["builtin"])
+        self.assertEqual(made["builtin"], False)
+        self.assertEqual(self.a("groups/create/", name="members").status_code, 409)  # the built-in holds the name
+
+    def test_built_in_groups_cannot_be_renamed_deleted_or_filled_by_hand(self):
+        members = self.groups()["Members"]
+        for path, body in ((f"groups/{members['id']}/update/", {"name": "Zzz"}), (f"groups/{members['id']}/delete/", {})):
+            response = self.a(path, **body)
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "auto_group"), response.content)
+        mine = self.contact(self.alice, n(150), "Own")
+        response = self.a(f"contacts/{mine.public_id}/update/", groups=[members["id"]])
+        self.assertEqual(response.json()["error"]["code"], "auto_group")
+
+    def test_the_list_is_the_owners_with_full_mobile_rank_and_counts(self):
         self.contact(self.alice, n(100), "Mine")
+        self.groups()
         body = self.a("contacts/").json()
-        self.assertEqual(body["count"], 3)
-        self.assertEqual([r["first_name"] for r in body["results"]], ["Amy", "Zed", "Mine"])  # referrals first
-        amy, zed, mine = body["results"]
-        self.assertEqual((amy["referral"], amy["type"], amy["read_only"], amy["last_name"]), (True, "distributor", True, "Santos"))
-        self.assertEqual((zed["type"], zed["groups"]), ("member", []))
-        self.assertEqual((mine["referral"], mine["type"], mine["read_only"]), (False, None, False))
-        self.assertEqual(zed["mobile_masked"], "+63917***0301")
-        dump = json.dumps(body)
-        for full in ("09175550301", "+639175550301", "+639175550302"):
-            self.assertNotIn(full, dump)
+        self.assertEqual(body["count"], 4)
+        by = {r["first_name"]: r for r in body["results"]}
+        self.assertEqual(by["Zed"]["mobile"], "+639175550301")
+        self.assertEqual(by["Zed"]["mobile_masked"].count("*") > 0, True)
+        self.assertEqual((by["Zed"]["rank"], by["Zed"]["rank_label"]), ("member", "Member"))
+        # a distributor with no Legacy invite has no rank code, as on the owner's list: the chip falls back to her group (Distributors)
+        self.assertEqual((by["Amy"]["rank"], [g["name"] for g in by["Amy"]["groups"]]), ("", ["Distributors"]))
+        self.assertEqual((by["Abe"]["rank"], by["Abe"]["rank_label"]), ("affiliate", "Affiliate"))
+        self.assertEqual((by["Mine"]["rank"], by["Mine"]["rank_label"]), ("", ""))
+        self.assertEqual([g["name"] for g in by["Zed"]["groups"]], ["Members"])
+        self.assertNotIn("referral", by["Zed"])
+        self.assertNotIn("read_only", by["Zed"])
 
-    def test_only_her_own_referrals_never_anothers_the_stores_or_the_unpaid(self):
-        dump = json.dumps(self.a("contacts/").json())
-        for other in ("Bea", "Sam", "Una"):
-            self.assertNotIn(other, dump)
-        self.assertEqual(self.names(self.b("contacts/")), ["Bea"])
-        self.assertNotIn("Zed", json.dumps(self.b("contacts/").json()))
-        self.assertEqual(self.a("contacts/").json()["count"], 2)
-
-    def test_referral_ids_are_not_found_on_detail_update_delete_and_compose(self):
-        ref = self.a("contacts/").json()["results"][0]["id"]
-        for path, body in ((f"contacts/{ref}/", {}), (f"contacts/{ref}/update/", {"first_name": "X"}),
-                           (f"contacts/{ref}/delete/", {})):
-            with self.subTest(path=path):
-                self.assertEqual(self.a(path, **body).status_code, 404)
-        self.assertEqual(self.a("compose/", contact_id=ref, text=TEXT, idempotency_key="key-compose-02").status_code, 404)
-        self.assertEqual(self.b(f"contacts/{ref}/").status_code, 404)
-
-    def test_referrals_filter_returns_only_referrals_and_kind_filters_the_type(self):
+    def test_the_status_answer_counts_her_contacts_and_referrals(self):
         self.contact(self.alice, n(100), "Mine")
-        self.assertEqual(self.names(self.a("contacts/", referrals=True)), ["Amy", "Zed"])
-        self.assertEqual(self.a("contacts/", referrals=True).json()["count"], 2)
-        self.assertEqual(self.names(self.a("contacts/", kind="distributor")), ["Amy"])
+        body = self.a("contacts/status/").json()
+        self.assertEqual((body["contacts"], body["count"], body["referrals"]), (True, 4, 3))
+
+    def test_kind_filters_are_exclusive_and_the_counts_match(self):
+        self.a("groups/")
         self.assertEqual(self.names(self.a("contacts/", kind="member")), ["Zed"])
-        self.assertEqual(self.a("contacts/", kind="rank").status_code, 422)
+        self.assertEqual(self.names(self.a("contacts/", kind="distributor")), ["Amy"])
+        self.assertEqual(self.names(self.a("contacts/", kind="affiliate")), ["Abe"])
+        self.assertEqual(self.a("contacts/", kind="affiliate").json()["count"], 1)
+        groups = self.groups()  # the counters the screen draws: Members, the other distributor groups, Affiliates
+        self.assertEqual((groups["Members"]["count"], groups["Distributors"]["count"], groups["Affiliates"]["count"]), (1, 1, 1))
+        self.assertEqual(self.a("contacts/", kind="nope").status_code, 400)
 
-    def test_group_filter_returns_only_her_contacts_in_that_group(self):
-        group, rows = self.alice_list(2)
-        self.contact(self.alice, n(150), "Outside")
-        body = self.a("contacts/", group=group.public_id).json()
-        self.assertEqual((body["count"], sorted(self.names(self.a("contacts/", group=group.public_id)))), (2, ["A0", "A1"]))
-        self.assertNotIn(True, [r["referral"] for r in body["results"]])
-
-    def test_search_finds_a_referral_by_name_and_by_full_number_but_not_part_of_one(self):
-        self.contact(self.alice, n(100), "Zeda")
-        self.assertEqual(self.names(self.a("contacts/", q="zam")), ["Zed"])
-        self.assertEqual(self.names(self.a("contacts/", q="Zed")), ["Zed", "Zeda"])
-        self.assertEqual(self.names(self.a("contacts/", q="09175550302")), ["Amy"])
-        self.assertEqual(self.a("contacts/", q="5550302").json()["count"], 0)
-        self.assertEqual(self.a("contacts/", q="nobody").json()["count"], 0)
-
-    def test_a_referral_who_is_also_her_contact_is_listed_once_editable_and_marked(self):
-        mine = self.contact(self.alice, self.zed.mobile, "Zedd")
-        body = self.a("contacts/").json()
-        self.assertEqual(body["count"], 2)
-        row = [r for r in body["results"] if r["id"] == mine.public_id][0]
-        self.assertEqual((row["referral"], row["type"], row["read_only"], row["first_name"]), (True, "member", False, "Zedd"))
-        self.assertEqual(self.a(f"contacts/{mine.public_id}/update/", first_name="Zee").status_code, 200)
-        self.assertEqual(self.names(self.a("contacts/", referrals=True)), ["Amy", "Zee"])
-
-    def test_paging_walks_referrals_then_contacts_and_count_is_the_total(self):
-        for i in range(3):
-            self.contact(self.alice, n(100 + i), f"C{i}")
-        seen, cursor = [], ""
-        for _ in range(6):
-            body = self.a("contacts/", limit=2, cursor=cursor).json()
-            self.assertEqual(body["count"], 5)
-            seen += [r["first_name"] for r in body["results"]]
-            cursor = body["next"]
-            if not cursor:
-                break
-        self.assertEqual(seen, ["Amy", "Zed", "C0", "C1", "C2"])
-        self.assertEqual(self.a("contacts/", limit=1, cursor="ref:abc").status_code, 400)
-
-    def test_a_non_ascii_digit_cursor_is_an_invalid_cursor_not_a_500(self):
-        for cursor in ("ref:\u00b2", "ref:\u0663", "ref:"):
-            with self.subTest(cursor=cursor):
-                response = self.a("contacts/", limit=1, cursor=cursor)
-                self.assertEqual(response.status_code, 400)
-                self.assertEqual(response.json()["error"]["code"], "invalid_cursor")
-
-    def test_a_referral_only_page_with_a_number_search_does_not_list_or_log_contacts(self):
-        from apps.inbox import contacts
-
+    def test_rank_referrals_group_and_search_filters_and_the_username_search_stay_in_her_team(self):
         self.contact(self.alice, n(100), "Mine")
-        with mock.patch.object(contacts, "list_contacts_by_name", wraps=contacts.list_contacts_by_name) as listed, \
-                mock.patch.object(contacts.ContactScope, "store_event", return_value=True) as event:
-            body = self.a("contacts/", q="09175550302", limit=1).json()
-        self.assertEqual([r["first_name"] for r in body["results"]], ["Amy"])
-        self.assertEqual(body["count"], 1)
-        self.assertIsNone(body["next"])
-        listed.assert_not_called()
-        event.assert_not_called()
+        self.a("groups/")
+        self.assertEqual(self.names(self.a("contacts/", rank="member")), ["Zed"])
+        self.assertEqual(self.names(self.a("contacts/", referrals=True)), ["Abe", "Amy", "Zed"])
+        self.assertEqual(self.names(self.a("contacts/", q="amy")), ["Amy"])
+        self.assertEqual(self.names(self.a("contacts/", q="+639175550301")), ["Zed"])
+        self.assertEqual(self.names(self.a("contacts/", group=self.groups()["Distributors"]["id"])), ["Amy"])
+        # a contact of hers who is the store's member, not hers: no status shows
+        store_mobile = self.store.mobile
+        self.contact(self.alice, store_mobile, "Samm")
+        row = [r for r in self.a("contacts/", q="Samm").json()["results"]][0]
+        self.assertEqual((row["rank"], row["rank_label"]), ("", ""))
+        self.assertEqual(self.names(self.a("contacts/", kind="member")), ["Zed"])
 
-    def test_a_page_that_ends_exactly_on_the_last_referral_still_continues_with_contacts(self):
-        self.contact(self.alice, n(100), "C0")
-        first = self.a("contacts/", limit=2).json()
-        self.assertEqual(self.names(self.a("contacts/", limit=2)), ["Amy", "Zed"])
-        second = self.a("contacts/", limit=2, cursor=first["next"]).json()
-        self.assertEqual([r["first_name"] for r in second["results"]], ["C0"])
-        self.assertIsNone(second["next"])
+    def test_she_never_sees_another_distributors_referrals_or_the_stores_members(self):
+        self.a("groups/")
+        self.b("groups/")
+        mine = self.names(self.a("contacts/"))
+        theirs = self.names(self.b("contacts/"))
+        self.assertEqual(mine, ["Abe", "Amy", "Zed"])
+        self.assertEqual(theirs, ["Bea"])
+        for name in ("Bea", "Sam", "Una"):
+            self.assertNotIn(name, mine)
+        self.assertEqual(Contact.objects.filter(owner_kind="member", member=self.bob).count(), 1)
+
+    def test_a_referral_who_is_already_her_contact_is_one_row(self):
+        existing = self.contact(self.alice, self.zed.mobile, "Zedd")
+        self.a("groups/")
+        rows = Contact.objects.filter(owner_kind="member", member=self.alice, mobile=self.zed.mobile)
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(rows.get().pk, existing.pk)
+        self.assertEqual([g.name for g in rows.get().groups.all()], ["Members"])
+
+    def test_a_status_change_moves_her_referral_between_groups_on_the_next_read(self):
+        self.a("groups/")
+        Member.objects.filter(pk=self.zed.pk).update(membership_type="distributor")
+        groups = self.groups()
+        self.assertEqual((groups["Members"]["count"], groups["Distributors"]["count"]), (0, 2))
+
+    def test_the_detail_has_the_full_mobile_and_no_main_group_and_the_sheet_edits_work(self):
+        self.a("groups/")
+        zed = Contact.objects.get(owner_kind="member", member=self.alice, mobile=self.zed.mobile)
+        detail = self.a(f"contacts/{zed.public_id}/").json()
+        self.assertEqual(detail["mobile"], "+639175550301")
+        self.assertIsNone(detail["main_group"])
+        self.assertEqual(self.a(f"contacts/{zed.public_id}/main-group/").json(), {"main_group": None})
+        self.assertEqual(self.a(f"contacts/{zed.public_id}/update/", first_name="Zedd").json()["first_name"], "Zedd")
+        refused = self.a(f"contacts/{zed.public_id}/update/", main_group="distributor")
+        self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (400, "invalid_request"))
+        self.assertEqual(Member.objects.get(pk=self.zed.pk).membership_type, "member")
+        mine = self.contact(self.alice, n(100), "Mine")
+        self.assertEqual(self.a(f"contacts/{mine.public_id}/delete/").json(), {"deleted": True})
+        gone = self.a(f"contacts/{zed.public_id}/delete/")  # a Santé member's contact, as on the owner's screen
+        self.assertEqual(gone.json()["error"]["code"], "auto_group")
+        self.assertTrue(Contact.objects.filter(pk=zed.pk).exists())
+
+    def test_another_distributors_contact_ids_are_not_found(self):
+        self.a("groups/")
+        zed = Contact.objects.get(owner_kind="member", member=self.alice, mobile=self.zed.mobile)
+        self.assertEqual(self.b(f"contacts/{zed.public_id}/").status_code, 404)
+        self.assertEqual(self.b(f"contacts/{zed.public_id}/main-group/").status_code, 404)
+
+    def test_the_owner_routes_that_change_a_members_account_stay_closed_to_her(self):
+        for path, body in (
+            (f"owner/members/{self.zed.public_id}/username/", {"username": "newname"}),
+            ("owner/members/distributors/inv_x/rank/", {"rank": "director"}),
+            ("owner/members/distributors/", {}),
+        ):
+            response = self.post(path, token=self.alice_token, **body)
+            self.assertEqual(response.status_code, 404, (path, response.content))
+        self.assertEqual(Member.objects.get(pk=self.zed.pk).referral_username, self.zed.referral_username)
+
+    def test_bulk_all_groups_reaches_her_built_in_groups_too(self):
+        self.a("groups/")
+        audience = self.a("bulk/audience/", audience="all").json()
+        self.assertEqual(audience["total_members"], 3)
+
+    def test_it_does_nothing_while_the_auto_groups_switch_is_off(self):
+        with override_settings(SANTE_AUTO_GROUPS_ENABLED=False):
+            self.assertEqual(self.a("groups/").json(), {"groups": []})
+            self.assertEqual(self.a("contacts/").json()["count"], 0)

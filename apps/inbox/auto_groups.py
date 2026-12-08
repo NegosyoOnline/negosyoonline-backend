@@ -45,10 +45,56 @@ def split_name(full_name):
     return " ".join(words[:-1])[:NAME_MAX], words[-1][:NAME_MAX]
 
 
+class Owner:
+    """Whose contacts and groups a fill works on: a store (`site`) or one distributor (`member`, DIST-MY-TEAM-EXACT-COPY).
+    A store's built-in groups are the groups whose `auto_fill` is set. A distributor's are the groups named like a built-in
+    one (the `auto_fill` column is the store's only: a check constraint), so `linked` reads them by name."""
+
+    def __init__(self, site=None, member=None):
+        self.site, self.member = site, member
+
+    @property
+    def is_member(self):
+        return self.member is not None
+
+    @property
+    def store(self):
+        return self.member.site if self.is_member else self.site
+
+    def contacts(self):
+        return (Contact.objects.filter(owner_kind="member", member=self.member) if self.is_member
+                else Contact.objects.filter(owner_kind="site", site=self.site))
+
+    def groups(self):
+        return (ContactGroup.objects.filter(owner_kind="member", member=self.member) if self.is_member
+                else ContactGroup.objects.filter(owner_kind="site", site=self.site))
+
+    def new_contact(self, mobile, first, last):
+        if self.is_member:
+            return Contact(owner_kind="member", site=self.member.site, member=self.member, mobile=mobile,
+                           first_name=first, last_name=last, auto_created=True)
+        return Contact(owner_kind="site", site=self.site, mobile=mobile, first_name=first, last_name=last,
+                       created_by_account=self.site.account, auto_created=True)
+
+    def linked(self):
+        """{status: group} for the linked groups."""
+        if not self.is_member:
+            return {group.auto_fill: group for group in self.groups().exclude(auto_fill="")}
+        found = {}
+        for group in self.groups().order_by("pk"):
+            status = status_for_name(group.name)
+            if status is not None and (status not in found or _norm(group.name) == _norm(status_map.LABELS[status])):
+                found[status] = group
+        return found
+
+
+def _owner(value):
+    return value if isinstance(value, Owner) else Owner(site=value)
+
+
 def linked_groups(site):
     """{status: group} for the store's own linked groups."""
-    groups = ContactGroup.objects.filter(owner_kind="site", site=site).exclude(auto_fill="")
-    return {group.auto_fill: group for group in groups}
+    return Owner(site=site).linked()
 
 
 FUNNEL = status_map.STATUSES  # Members, Distributors, Executive Directors, Diamond EDs
@@ -57,7 +103,17 @@ TAKEOVER_NAMES = {  # the names (lower case, trimmed) of an owner-made group tha
     status_map.DISTRIBUTOR: ("distributors",),
     status_map.EXECUTIVE_DIRECTOR: ("executive directors",),
     status_map.DIAMOND_ED: ("diamond eds", "diamond ed"),
+    status_map.AFFILIATE_STATUS: ("affiliates", "affiliate"),
 }
+
+
+def status_for_name(name):
+    """The status whose built-in group is called `name` (case and spaces ignored), or None."""
+    wanted = _norm(name)
+    for status, names in TAKEOVER_NAMES.items():
+        if wanted in names:
+            return status
+    return None
 
 
 def is_sante(site):
@@ -122,6 +178,26 @@ def ensure_builtin(site):
     return changed
 
 
+def ensure_member_builtin(member):
+    """A distributor's own built-in groups (DIST-MY-TEAM-EXACT-COPY): the same names as the store's. A group of hers already named
+    like one is that group (case and spaces ignored). True when it created any. Nothing while the switch is off or the site is not Santé."""
+    if not enabled() or not is_sante(member.site) or member.site.deleted_at is not None:
+        return False
+    owner = Owner(member=member)
+    have = owner.linked()
+    changed = False
+    for status in FUNNEL:
+        if status in have:
+            continue
+        try:
+            with transaction.atomic():
+                ContactGroup.objects.create(owner_kind="member", site=member.site, member=member, name=status_map.LABELS[status])
+            changed = True
+        except IntegrityError:  # made by another request
+            pass
+    return changed
+
+
 def queue_fill(site_id):
     from apps.inbox import tasks
 
@@ -147,10 +223,10 @@ def _current_pairs(group_ids, mobiles=None):
     return pairs
 
 
-def _existing_mobiles(site, mobiles):
+def _existing_mobiles(owner, mobiles):
     found = set()
     for batch in _chunks(mobiles):
-        found.update(Contact.objects.filter(owner_kind="site", site=site, mobile__in=batch).values_list("mobile", flat=True))
+        found.update(owner.contacts().filter(mobile__in=batch).values_list("mobile", flat=True))
     return found
 
 
@@ -159,13 +235,14 @@ def _empty_counts():
 
 
 def reconcile(site, desired, *, mobiles=None, apply=True):
-    """Make the linked groups of `site` match `desired`, {mobile: (full_name, status)}.
+    """Make the linked groups of `site` (a Site, or an `Owner`: one distributor's own) match `desired`, {mobile: (full_name, status)}.
 
     `mobiles` limits the check to those numbers (one member's sync); None checks every contact in a linked
     group and every number in `desired` (a fill). Returns counts: add, remove, move (a number that both
     leaves and joins), create (contacts that do not exist yet). With apply False nothing is written.
     A status with no linked group puts the person in no group."""
-    linked = linked_groups(site)
+    site = _owner(site)
+    linked = site.linked()
     if not linked:
         return _empty_counts()
     wanted = {
@@ -188,17 +265,14 @@ def reconcile(site, desired, *, mobiles=None, apply=True):
 
 def _apply_batch(site, batch, to_add, to_remove, desired):
     with transaction.atomic():
-        known = dict(Contact.objects.filter(owner_kind="site", site=site, mobile__in=batch).values_list("mobile", "pk"))
+        known = dict(site.contacts().filter(mobile__in=batch).values_list("mobile", "pk"))
         new = []
         for mobile in sorted({m for m, _ in to_add if m in batch} - set(known)):
             first, last = split_name(desired[mobile][0])
-            new.append(Contact(
-                owner_kind="site", site=site, mobile=mobile, first_name=first, last_name=last,
-                created_by_account=site.account, auto_created=True,
-            ))
+            new.append(site.new_contact(mobile, first, last))
         if new:
             Contact.objects.bulk_create(new, ignore_conflicts=True)
-            known = dict(Contact.objects.filter(owner_kind="site", site=site, mobile__in=batch).values_list("mobile", "pk"))
+            known = dict(site.contacts().filter(mobile__in=batch).values_list("mobile", "pk"))
         for mobile, group_id in sorted(p for p in to_remove if p[0] in batch):
             if mobile in known:
                 Through.objects.filter(contact_id=known[mobile], contactgroup_id=group_id).delete()

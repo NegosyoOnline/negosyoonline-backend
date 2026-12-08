@@ -255,6 +255,10 @@ def _group_contacts(site, account, member=None):
     scope = contacts.member_scope(member) if member is not None else contacts.site_scope(account, site)
     if scope is None:
         return []
+    if member is not None and contacts.auto_on():
+        from apps.inbox import member_team
+
+        member_team.sync(member)  # her built-in groups hold her paid referrals, as they stand now
     return list(scope.contacts.filter(groups__isnull=False).values_list("pk", "first_name", "last_name", "mobile").distinct().order_by("pk"))
 
 

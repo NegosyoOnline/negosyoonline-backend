@@ -637,6 +637,74 @@ class RankFilterTests(OwnerContactsCase):
         self.assertEqual([r["first_name"] for r in theirs["results"]], ["Bob"])
 
 
+@override_settings(SANTE_AUTO_GROUPS_ENABLED=True)
+class AffiliateFilterTests(OwnerContactsCase):
+    """MY-TEAM-AFFILIATE-FILTER (Coach Ed, 2026-12-08): All | Affiliates | Members | Distributors, each exclusive. A legacy affiliate
+    (membership_type "affiliate", no rank) is in the built-in Affiliates group and never also a Member or a Distributor."""
+
+    def person(self, first, mobile, kind, rank=None, claimed=True, pack=False):
+        from django.utils import timezone
+        from apps.pack import constants as C
+        from apps.pack.models import PackOrder
+        member = None
+        if claimed:
+            member = Member.objects.create(site=self.site, full_name=first, mobile=mobile, email=f"{first.lower()}@x.test",
+                                           membership_type=kind, mobile_state="verified")
+        DistributorInvite.objects.create(site=self.site, username=f"a{mobile[-4:]}", mobile=mobile, full_name=first, rank=rank,
+                                         membership_type=kind, claimed_member=member)
+        if pack:
+            PackOrder.objects.create(site=self.site, member=member, order_number=f"SMA9{mobile[-4:]}", price_centavos=C.PRICE_CENTAVOS,
+                                     buyer_name=first, payment_status=C.VERIFIED, idempotency_key=f"a{mobile[-4:]}",
+                                     benefits_active_at=timezone.now())
+        Contact.objects.create(owner_kind="site", site=self.site, first_name=first, mobile=mobile, created_by_account=self.site.account)
+
+    def names(self, **fields):
+        response = self.o("", **fields)
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["count"], len(body["results"]))
+        return sorted(r["first_name"] for r in body["results"])
+
+    def setUp(self):
+        super().setUp()
+        self.person("Mia", "+639170003001", "member", pack=True)
+        self.person("Dan", "+639170003002", "distributor")
+        self.person("Abe", "+639170003003", "affiliate")
+        self.person("Abby", "+639170003004", "affiliate", pack=True)  # even with a pack on file, an affiliate is not a Member
+        self.person("Wait", "+639170003005", "affiliate", claimed=False)  # an unclaimed affiliate invite
+
+    def test_the_four_filters_are_exclusive(self):
+        self.assertEqual(self.names(kind="affiliate"), ["Abby", "Abe"])
+        self.assertEqual(self.names(kind="member"), ["Mia"])
+        self.assertEqual(self.names(kind="distributor"), ["Dan"])
+        self.assertEqual(len(self.names()), 5)  # All
+
+    def test_the_built_in_affiliates_group_counts_them_and_members_do_not(self):
+        from apps.inbox import auto_groups as groups_fill
+        groups_fill.reconcile_site(self.site)
+        groups = {g["name"]: g for g in self.o("groups/").json()}
+        self.assertEqual(list(groups), ["Members", "Distributors", "Executive Directors", "Diamond EDs", "Affiliates"])
+        self.assertEqual({k: g["count"] for k, g in groups.items()},
+                         {"Members": 1, "Distributors": 1, "Executive Directors": 0, "Diamond EDs": 0, "Affiliates": 2})
+        self.assertTrue(groups["Affiliates"]["builtin"])
+        self.assertEqual(self.names(group=groups["Affiliates"]["id"]), ["Abby", "Abe"])
+
+    def test_the_chip_says_affiliate_and_the_rank_filter_does_not_match_one(self):
+        rows = {r["first_name"]: r for r in self.o("").json()["results"]}
+        for name in ("Abe", "Abby", "Wait"):
+            self.assertEqual((rows[name]["rank"], rows[name]["rank_label"]), ("affiliate", "Affiliate"), name)
+        self.assertEqual((rows["Mia"]["rank_label"], rows["Dan"]["rank_label"]), ("Member", "Distributor"))
+        self.assertEqual(self.names(rank="member"), ["Mia"])
+        self.assertNotIn("Abe", self.names(rank="distributor"))
+
+    def test_an_unclaimed_affiliate_never_matches_the_kind_filter(self):
+        self.assertNotIn("Wait", self.names(kind="affiliate"))
+
+    def test_filters_and_with_the_search_and_an_unknown_kind_is_400(self):
+        self.assertEqual(self.names(kind="affiliate", q="Abby"), ["Abby"])
+        self.assertEqual(self.o("", kind="boss").status_code, 400)
+
+
 class MyTeamCountMatchesListTests(OwnerContactsCase):
     """MYTEAM-FILTER-COUNT-BUG (z8uq9mq871): the kind and rank filters list exactly the people the built-in group counts
     count (apps/members/auto_groups.statuses_for_site): unclaimed Legacy invites never match."""

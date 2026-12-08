@@ -352,3 +352,19 @@ The app's debug build can take the fake phone's place on an Android emulator: `a
 - Until a beat service exists, the phone's `poll` starts the run: the first `poll` of each Manila day runs these two rules once, in the background, and writes one `retention_run` audit entry. A day with no `poll` has no run; the next run removes everything that is due. The daily start covers these two rules only: every other retention rule stays manual until slice 4.
 - The same daily start also runs `inbox_messages` (`apps/inbox/retention.py`), which deletes SMS inbox messages 365 days after they were stored and runs wherever the inbox tables exist: see "Incoming texts" above.
 - To run or count by hand, see `docs/runbooks/retention.md`.
+
+## A distributor's My Team (DIST-MY-TEAM-EXACT-COPY, 2026-12-08)
+
+Her My Team is the store owner's screen and code path (`apps/inbox/contacts_owner.team_list_out`), scoped to her own contacts plus her
+PAID referrals (`apps/members/partnership.team_members`). Her referrals are real contacts she owns (`owner_kind="member"`), made and
+placed by `apps/inbox/member_team.sync` into her own built-in groups (Members, Distributors, Executive Directors, Diamond EDs,
+Affiliates), using the store's `auto_groups.reconcile` and status map. `sync` runs when her groups, the first page of her contacts, her
+status or a bulk audience is read (at most 200 referrals); nothing runs while `SANTE_AUTO_GROUPS_ENABLED` is off. A group of hers is
+built-in when it is named like one: `ContactGroup.auto_fill` is store-only (check constraint `inbox_group_auto_fill_site_only`), and no
+migration was approved. The owner's Main group, Rank and Username controls change a member's account store-wide, so for her the detail
+read carries `main_group: null` and the owner member routes stay closed to her.
+
+MY-TEAM-AFFILIATE-FILTER: a legacy affiliate (`membership_type` "affiliate") has its own status and built-in group "Affiliates" (new for
+the store too: the next groups listing or the nightly reconcile creates and fills it); `kind=affiliate` filters it, it is never also a
+Member or Distributor, and its Ranks chip says "Affiliate". `AUTO_FILL_CHOICES` is deliberately not extended (that would be a
+migration); add `affiliate` to it with the next approved migration.

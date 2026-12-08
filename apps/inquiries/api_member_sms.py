@@ -16,12 +16,16 @@ distributor's, the store's or HQ's id answers the same 404 as a missing one.
     gateway/step-up/                         -> the Security check's {kind, step, channel, masked_destination, resend_after_seconds, no_code_needed, sent}
     gateway/rotate/                          {step_up_code} -> {server_address, device, token}  (409 `no_phone`/`phone_disabled`)
     gateway/disable/                         {step_up_code} -> {server_address, device}  (403 `step_up_required` without a code)
-    contacts/                                {q?, group?, cursor?, limit?, referrals?, kind?} -> {results, next, count}
-                                             (her contacts plus her referred members as read-only rows: apps/inquiries/distributor_team.py)
+    contacts/status/                         -> {contacts, count, max, referrals}
+    contacts/                                {q?, group?, cursor?, limit?, referrals?, kind? (member|distributor|affiliate), rank?}
+                                             -> {results, next, count}: the store owner's My Team list, scoped to her own contacts plus
+                                             her paid referrals, which are real contacts of hers in her own built-in groups
+                                             (DIST-MY-TEAM-EXACT-COPY: apps/inbox/member_team.py)
     contacts/create/                         {first_name, last_name?, mobile, groups?} -> 201 row
     contacts/upload/check/                   {text, group?} -> {new, already, refused: [{line, reason}]}
     contacts/upload/save/                    {text, group?, expected_new} -> 201 counts
     contacts/{id}/                           -> the row with its full `mobile`
+    contacts/{id}/main-group/                -> {main_group: null}
     contacts/{id}/update/                    {first_name?, last_name?, mobile?, groups?} -> row
     contacts/{id}/delete/                    -> {deleted: true}
     groups/                                  -> {groups: [{id, name, count}]}
@@ -58,12 +62,10 @@ from ninja import Router, Schema
 from pydantic import ConfigDict, Field
 
 from apps.common.errors import ApiError
-from apps.common.masking import mask_mobile
 from apps.common.throttle import hit
-from apps.inbox import contacts
+from apps.inbox import contacts, contacts_owner as dash, member_team
 from apps.inquiries import (
     distributor_sms,
-    distributor_team,
     outcomes,
     store_bulk,
     store_bulk_schedule,
@@ -131,12 +133,6 @@ def _key(value):
     if not isinstance(value, str) or not KEY_RE.match(value):
         raise _invalid("idempotency_key", "That key does not look right.")
     return value
-
-
-def _list_row(row):
-    row = dict(row)
-    row["mobile_masked"] = row.pop("mobile")
-    return row
 
 
 # -- status ---------------------------------------------------------------------------------
@@ -276,6 +272,7 @@ class ContactPatch(SessionIn):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
+    main_group: str | None = None  # refused for her (400): the member's group is the store's to change
 
 
 class GroupIn(SessionIn):
@@ -296,28 +293,38 @@ class ListIn(SessionIn):
     group: str | None = None
     cursor: str | None = None
     limit: int | None = None
-    referrals: bool | None = None  # true: only her referrals (DIST-MY-TEAM-ONE-TABLE)
-    kind: str | None = None  # "member" | "distributor": only the referred of that type
+    referrals: bool | None = None  # true: only her referrals ("My referrals")
+    kind: str | None = None  # "member" | "distributor" | "affiliate" (exclusive), as the owner's list
+    rank: str | None = None  # one Santé rank code, as the owner's list
 
 
 _ENVELOPE = {"host", "token", "visitor_ip"}
 
 
+@router.post("/sms/contacts/status/", response=dict)
+def contacts_status(request, body: SessionIn):
+    """The owner's `contacts/status/` answer, for her scope: {contacts, count, max, referrals}."""
+    _, member = _gate(body)
+    scope = _scope(member)
+    if contacts.auto_on():
+        member_team.sync(member)  # her referrals are contacts of hers before they are counted
+    return {**dash.status_out(scope), "referrals": scope.contacts.filter(mobile__in=list(member_team.mobiles(member))).count()}
+
+
 @router.post("/sms/contacts/", response=dict)
 def contacts_list(request, body: ListIn):
+    """The owner's My Team list (apps/inbox/contacts_owner.team_list_out), scoped to her own contacts and paid referrals."""
     _, member = _gate(body)
-    rows, following, total = distributor_team.listing(
-        _scope(member), member, group=body.group or None, query=body.q, cursor=body.cursor or "", limit=body.limit,
-        referrals=bool(body.referrals), kind=body.kind or None,
+    return dash.team_list_out(
+        _scope(member), body.group or None, body.q, body.cursor or "", body.limit, body.kind or None, body.rank or None,
+        member_team.mobiles(member) if body.referrals else None,
     )
-    return {"results": [_list_row(row) for row in rows], "next": following, "count": total}
 
 
 @router.post("/sms/contacts/create/", response={201: dict})
 def contacts_create(request, body: ContactIn):
     _, member = _gate(body, "write")
-    row = contacts.add_contact(_scope(member), body.model_dump(exclude=_ENVELOPE))
-    return 201, _list_row(row)
+    return 201, dash.add_out(_scope(member), body.model_dump(exclude=_ENVELOPE))
 
 
 @router.post("/sms/contacts/upload/check/", response=dict)
@@ -333,30 +340,23 @@ def contacts_upload_save(request, body: UploadSave):
     return 201, contacts.save_upload(_scope(member), body.text, body.group, body.expected_new)
 
 
+@router.post("/sms/contacts/{contact_id}/main-group/", response=dict)
+def contacts_main_group(request, contact_id: str, body: SessionIn):
+    """As the owner's: {main_group}, always null for her (the Main group, Rank and Username controls change a member's account store-wide)."""
+    _, member = _gate(body)
+    return dash.main_group_out(_scope(member), contact_id)
+
+
 @router.post("/sms/contacts/{contact_id}/", response=dict)
 def contacts_get(request, contact_id: str, body: SessionIn):
     _, member = _gate(body)
-    row = contacts.open_contact(_scope(member), contact_id)
-    if row is None:
-        raise _not_found()
-    return {**row, "mobile_masked": mask_mobile(row["mobile"])}
+    return dash.open_out(_scope(member), contact_id)
 
 
 @router.post("/sms/contacts/{contact_id}/update/", response=dict)
 def contacts_update(request, contact_id: str, body: ContactPatch):
     _, member = _gate(body, "write")
-    data = body.model_dump(exclude=_ENVELOPE, exclude_unset=True)
-    for name in ("first_name", "mobile"):
-        if name in data and data[name] is None:
-            raise ApiError(
-                "invalid_request", "Some values are missing or invalid.", fields={name: ["Enter a value."]},
-            )
-    if "last_name" in data and data["last_name"] is None:
-        data["last_name"] = ""
-    row = contacts.edit_contact(_scope(member), contact_id, data, partial=True, require_first_on_edit=True)
-    if row is None:
-        raise _not_found()
-    return _list_row(row)
+    return dash.edit_out(_scope(member), contact_id, body.model_dump(exclude=_ENVELOPE, exclude_unset=True))
 
 
 @router.post("/sms/contacts/{contact_id}/delete/", response=dict)
