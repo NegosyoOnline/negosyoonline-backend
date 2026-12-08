@@ -199,6 +199,9 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/payment-methods/accounts/"): 201,
     ("POST", "/sites/{site_id}/payment-methods/accounts/{account_id}/"): 200,
     ("DELETE", "/sites/{site_id}/payment-methods/accounts/{account_id}/"): 200,
+    # shop settings (the store owner's free-shipping minimum)
+    ("GET", "/sites/{site_id}/shop-settings/"): 200,
+    ("PATCH", "/sites/{site_id}/shop-settings/"): 200,
     # pack owner
     ("GET", "/sites/{site_id}/pack/orders/"): 200,
     ("GET", "/sites/{site_id}/pack/journey/"): 200,
@@ -308,6 +311,7 @@ OWNER_ROUTES = {
 APP_PREFIXES = [
     ("/sites/{site_id}/billing/", "billing"), ("/sites/{site_id}/sante/", "sante"),
     ("/sites/{site_id}/catalog/", "catalog"), ("/sites/{site_id}/payment-methods/", "payments"),
+    ("/sites/{site_id}/shop-settings/", "shop_settings"),
     ("/sites/{site_id}/pack/", "pack_owner"), ("/sites/{site_id}/meta/", "meta_ads"),
     ("/sites/{site_id}/sms-gateway/", "sms_line"),
     ("/sites/{site_id}/inquiries/", "inquiries"),
@@ -796,6 +800,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return {**PROFILE, "company_name": "Fixture Co"}
         if template.endswith("/payment-methods/"):
             return {"direct_enabled": True}
+        if template.endswith("/shop-settings/"):
+            return {"free_shipping_minimum_centavos": 150000}
         if template.endswith("/payment-methods/xendit/") and method == "PUT":
             return {"api_key": "xnd_development_fixturekey", "webhook_token": "fixture-token"}
         if "/shop/" in template:

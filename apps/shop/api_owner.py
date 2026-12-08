@@ -150,12 +150,23 @@ def detail(order):
 # The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py):
 # `account` is the Subscriber's Account, `actor_label` the audit label that replaces its email there.
 
+def list_row(order):
+    """A list row: the row plus what the one Orders table shows without opening the order (ClickUp z8uq9mqquh):
+    the product names and quantities, the courier and tracking number and the ship and delivery days."""
+    return {
+        **row(order),
+        "lines": [{"name": l.name, "quantity": l.quantity} for l in order.lines.all()],
+        "courier_label": order.courier, "tracking_no": order.tracking_no,
+        "shipped_on": _day(order.shipped_on), "delivered_on": _day(order.delivered_on),
+    }
+
+
 def list_orders(site, filter="all"):
     orders = (
-        ShopOrder.objects.select_related("member").filter(site=site, **FILTERS.get(filter, {}))
+        ShopOrder.objects.select_related("member").prefetch_related("lines").filter(site=site, **FILTERS.get(filter, {}))
         .order_by("-created_at", "-pk")[:C.OWNER_LIST_MAX]
     )
-    return {"orders": [row(o) for o in orders]}
+    return {"orders": [list_row(o) for o in orders]}
 
 
 def order_out(site, order_id):
@@ -240,6 +251,7 @@ def settings_out(site):
 def set_settings(account, site, minimum_centavos, actor_label=None):
     """Set the free-shipping minimum (0 = always free). Audited on the Account like other owner writes."""
     from apps.accounts.services import record_event
+    from apps.shop import quote
     from apps.shop.models import ShopSettings
 
     _limit(account, C.SETTINGS_WRITE_LIMIT)
@@ -248,7 +260,7 @@ def set_settings(account, site, minimum_centavos, actor_label=None):
             "invalid_minimum", "Enter an amount from 0 to 1,000,000 pesos.", status=422,
             fields={"free_shipping_minimum_centavos": ["Enter an amount from 0 to 1,000,000 pesos."]},
         )
-    before = ShopSettings.objects.filter(site=site).values_list("free_shipping_min_centavos", flat=True).first() or 0
+    before = quote.free_shipping_min(site)
     ShopSettings.objects.update_or_create(site=site, defaults={"free_shipping_min_centavos": minimum_centavos})
     record_event(
         account, "shop_free_shipping_minimum_set", site=site.public_id, old=before, new=minimum_centavos,
