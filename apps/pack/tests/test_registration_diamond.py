@@ -73,7 +73,7 @@ class DiamondTests(RegistrationBase):
 
     def test_owner_only(self):
         self.row(self.sponsor(rank="diamond_ed"))
-        r = Client().get(self.url("?filter=all"))
+        r = Client().get(self.url("?filter=all"), secure=True)
         self.assertIn(r.status_code, (401, 403, 404))
         self.assertNotIn(b"diamond_username", r.content)
 
