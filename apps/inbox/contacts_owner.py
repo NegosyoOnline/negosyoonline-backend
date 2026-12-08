@@ -172,8 +172,9 @@ def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False,
         # a distributor's rows: the status of her own referrals only, never another store member's
         if scope.is_member and team is None:
             team = member_team.referred(scope.member)
+        # MYTEAM-TAG-CLAIMED-ONLY: the tags follow the counters and filters, claimed people only (no unclaimed invite is tagged)
         choices = contact_main_group.mobiles_by_choice(
-            scope.site, only=member_team.mobiles(scope.member, team) if scope.is_member else None)
+            scope.site, claimed_only=True, only=member_team.mobiles(scope.member, team) if scope.is_member else None)
         results = [
             {**_list_row(row), "mobile": row["mobile"], "mobile_masked": mask_mobile(row["mobile"]),
              "rank": choices.get(row["mobile"], ""), "rank_label": contact_main_group.label_of(choices.get(row["mobile"], ""))}
