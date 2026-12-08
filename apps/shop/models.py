@@ -265,7 +265,7 @@ class ProductReview(models.Model):
 
 class ShopSettings(models.Model):
     """The store's shop settings, one row per site (no row = defaults). `free_shipping_min_centavos`:
-    an affiliate order whose charged subtotal reaches it ships free; 0 (the default) means always free."""
+    an affiliate order whose charged subtotal reaches it ships free; no row means PHP 1,500 (quote.DEFAULT_FREE_SHIPPING_MIN_CENTAVOS), a saved 0 means always free."""
 
     site = models.OneToOneField("sites.Site", on_delete=models.CASCADE, related_name="shop_settings")
     free_shipping_min_centavos = models.PositiveIntegerField(default=0)

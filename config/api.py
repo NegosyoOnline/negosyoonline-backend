@@ -27,6 +27,7 @@ from apps.pack.api_journey import router as pack_journey_router
 from apps.pack.api_owner import router as pack_owner_router
 from apps.notifications.api_owner import router as sms_line_router
 from apps.payments.api import router as payments_router
+from apps.shop.api_dash import router as shop_settings_router
 from apps.payments.api_xendit import public as xendit_public_router, router as xendit_router
 from apps.training.api_owner import router as training_owner_router
 from apps.sante.api_shared import router as sante_shared_router
@@ -54,6 +55,7 @@ api.add_router("", public_sites_router)
 api.add_router("", sante_router)
 api.add_router("", catalog_router)
 api.add_router("", payments_router)
+api.add_router("", shop_settings_router)
 api.add_router("", xendit_router)
 api.add_router("", xendit_public_router)
 api.add_router("", pack_owner_router)
