@@ -28,6 +28,7 @@ SETTINGS_WRITE_LIMIT = ("shop-settings-acct", 30, 600)
 RECIPIENT_LIMIT = ("shop-recipient-member", 60, 3600)
 RECIPIENTS_MAX = 50
 RETURN_PATH = "/dashboard/shop/return/"  # the page Xendit sends the affiliate back to; ?order=<id> is added
+SALE_RETURN_PATH = "/dashboard/sale-1212/return/"  # the 12.12 sale orders' return page; ?order=<id> is added
 
 # buyer_kind and ship_mode. A signed-in member without benefits buys as a guest at SRP
 # (buyer_kind "member" so the order shows in My Orders, ship_mode "guest").
@@ -48,12 +49,14 @@ EVENT_CORRECTED, EVENT_RETURNED = "corrected", "returned"
 EVENT_XENDIT_PAID, EVENT_XENDIT_EXPIRED, EVENT_XENDIT_MISMATCH, EVENT_XENDIT_LATE = (
     "xendit_paid", "xendit_expired", "xendit_mismatch", "xendit_late",
 )
+EVENT_STOCK_RELEASED, EVENT_STOCK_RECLAIMED = "stock_released", "stock_reclaimed"  # 12.12 sale stock
 EVENT_KINDS = [
     (EVENT_PLACED, "Placed"), (EVENT_VERIFIED, "Payment confirmed"), (EVENT_CANCELLED, "Cancelled"),
     (EVENT_SHIPPED, "Shipped"), (EVENT_DELIVERED, "Delivered"),
     (EVENT_CORRECTED, "Shipment corrected"), (EVENT_RETURNED, "Returned to sender"),
     (EVENT_XENDIT_PAID, "Paid with Xendit"), (EVENT_XENDIT_EXPIRED, "Xendit payment expired"),
     (EVENT_XENDIT_MISMATCH, "Xendit amount mismatch"), (EVENT_XENDIT_LATE, "Late Xendit payment"),
+    (EVENT_STOCK_RELEASED, "Sale stock released"), (EVENT_STOCK_RECLAIMED, "Sale stock held again"),
 ]
 ACTOR_TYPES = [("buyer", "Buyer"), ("subscriber", "Subscriber"), ("system", "System")]
 
