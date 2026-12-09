@@ -314,7 +314,7 @@ class TopicResearchTests(PicBase):
         self.make_distributor()
         body = self.post("pic/products/canister/topics/gut/", token=self.token).json()
         self.assertEqual(body["talking_guide"], [{"q": "q", "a": "a"}])
-        self.assertEqual(body["claims_to_avoid"], ["no cure"])
+        self.assertIsNone(body["claims_to_avoid"])  # the editor guide is never sent to the storefront
 
     def test_research_endpoint_and_filters(self):
         other = m.ResearchPublication.objects.create(catalog=self.catalog, title="Study B", year=2020, study_type="animal", scope="general")
