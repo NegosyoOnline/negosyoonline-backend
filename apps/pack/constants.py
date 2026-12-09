@@ -8,9 +8,9 @@ from zoneinfo import ZoneInfo
 PRICE_CENTAVOS = 148800  # PHP 1,488.00, the regular price, frozen on every order row
 
 # The Upgrade Sale (Coach Ed, SALE-DECISIONS-ANSWER, 2026-12-02): packages A and B at their own prices until
-# the end of Dec 10, Manila time. A code constant, no switch: after SALE_ENDS only `regular` is on offer.
+# the end of Dec 15, Manila time. A code constant, no switch: after SALE_ENDS only `regular` is on offer.
 REGULAR, SALE_A, SALE_B = "regular", "sale_a", "sale_b"
-SALE_ENDS = datetime(2026, 12, 11, 0, 0, tzinfo=ZoneInfo("Asia/Manila"))  # exclusive
+SALE_ENDS = datetime(2026, 12, 16, 0, 0, tzinfo=ZoneInfo("Asia/Manila"))  # exclusive
 # code: (price centavos, item line, retail centavos or None). The DB check pack_order_package_price
 # repeats the three prices; change both together.
 PACKAGES = {
@@ -28,7 +28,7 @@ def funnel_of(value):
     """A funnel key from a client: a known one, else the Pack page (an old client never fails)."""
     return value if value in (FUNNEL_PAGE, FUNNEL_SALE) else FUNNEL_PAGE
 PACKAGE_CHOICES = [(REGULAR, "Regular"), (SALE_A, "Upgrade Sale, Package A"), (SALE_B, "Upgrade Sale, Package B")]
-MSG_SALE_ENDED = "The Upgrade Sale ended on December 10. The Membership Pack is ₱1,488."
+MSG_SALE_ENDED = "The Upgrade Sale ended on December 15. The Membership Pack is ₱1,488."
 MSG_UNKNOWN_PACKAGE = "Choose a package."
 SANTE_MEMBER_ID_LABEL = "Your Santé member ID (if you have one)"
 

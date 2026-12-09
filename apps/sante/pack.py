@@ -21,7 +21,7 @@ def accounts(site):
 
 
 def sale_out(now=None):
-    """The Upgrade Sale window: open until SALE_ENDS (exclusive, Dec 11 00:00 Manila)."""
+    """The Upgrade Sale window: open until SALE_ENDS (exclusive, Dec 16 00:00 Manila)."""
     now = now or C.sale_clock()
     return {"open": C.sale_open(now), "ends_at": C.SALE_ENDS.isoformat()}
 
