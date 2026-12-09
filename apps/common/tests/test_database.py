@@ -16,6 +16,11 @@ def database(host="db.internal.example", engine=POSTGRES, **options):
     return {"ENGINE": engine, "HOST": host, "NAME": "app", "OPTIONS": dict(options)}
 
 
+class PersistentConnectionTests(SimpleTestCase):
+    def test_persistent_connections_are_disabled_under_asgi(self):
+        self.assertEqual(settings.DATABASES["default"]["CONN_MAX_AGE"], 0)
+
+
 class RequireDatabaseTlsTests(SimpleTestCase):
     def test_a_deployed_postgres_connection_requires_tls(self):
         result = require_database_tls(database(), debug=False)
