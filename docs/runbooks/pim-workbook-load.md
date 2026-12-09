@@ -54,7 +54,7 @@ Local (fresh database, Santé catalog seeded with `catalog_seed_sante`; no categ
 1. Dry run. It runs the whole load through the editor's rules and rolls it back:
    `uv run python manage.py pim_load_workbook apps/education/data/pim_workbook_2026-12-06.json`
 2. Check the counts per kind and the rejected rows (expected on an empty PIC: 4 categories, 15 families, 18 variants, 16 ingredients,
-   12 topics, 15 studies with 42 product links, 30 product topics, 28 FAQs, 15 claims items, 15 marketing
+   12 topics, 28 studies with 94 product links (z8uq9mqqua), 30 product topics, 28 FAQs, 15 claims items, 15 marketing
    resources, 3 certifications; zero rejected).
 3. Apply: add `--apply` (and `--manifest PATH`; the default is a file in the current folder; `--manifest -`
    prints it to stdout, used on Bunny, see below). It refuses
@@ -72,7 +72,7 @@ a temporary extra container, one environment at a time:
 
 1. Add a temporary container to the app with the `api` image, its tag and env copied from the running
    `django-api` container and never printed. The workbook JSON is in the image (committed file); the entry
-   script checks the sha256 the command prints (716e23ec...95ca for the 2026-12-06 file).
+   script checks the sha256 the command prints (d87bcb11...64cc for the 2026-12-06 file as of z8uq9mqqua).
 2. Its entry script runs the command and writes stdout to the private Blob store, then sleeps. It must never
    exit: Bunny marks the whole app failed if a container exits. First the dry run
    (`uv run python manage.py pim_load_workbook apps/education/data/pim_workbook_2026-12-06.json`); after the

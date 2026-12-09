@@ -714,7 +714,7 @@ def topic_out(site, member, slug, topic_slug):
         "practical": p["practical"],
         "talking_guide": p["talking_guide"] if distributor else None,
         "precautions": [*t["general_precautions"], *p["precautions"]],
-        "claims_to_avoid": p["claims_to_avoid"] if distributor else None,
+        "claims_to_avoid": None,  # editor guide only; never sent to the storefront (z8uq9mqqua)
         "references": [card_out(r, relevance_map(row.family_id)) for r in refs],
         "related_topics": [{"slug": r.published_data["slug"], "name": r.published_data["name"],
                             "icon": r.published_data["icon"]} for r in related],
