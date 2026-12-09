@@ -537,7 +537,8 @@ DATABASES = {
     "default": require_database_tls(
         dj_database_url.config(
             default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
-            conn_max_age=600,
+            # Under ASGI (gunicorn UvicornWorker) Django advises disabling persistent connections; they leaked and exhausted Postgres max_connections in prod on 2026-12-09.
+            conn_max_age=0,
             conn_health_checks=True,
         ),
         debug=DEBUG,
