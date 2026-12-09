@@ -581,22 +581,66 @@ def _encoding_details(reg):
 _NO_DIAMOND = {"sponsor_username": None, "sponsor_name": None, "diamond_username": None, "diamond_name": None}
 
 
-def sponsor_diamonds(site, members, sponsors=None):
+def buyer_legacy_rows(site, members):
+    """{member pk: the buyer's OWN legacy DistributorInvite on this site} (ClickUp z8uq9mrbmj, ruling
+    LEGACY-DIAMOND-FROM-SUBSCRIBER-LIST). First the row claimed by the buyer, else the unclaimed row with the buyer's
+    E.164 mobile (site+mobile is unique: at most one). Rank and type never filter; a name is never matched. Two
+    queries for the whole list."""
+    from apps.members.models import DistributorInvite
+
+    members = list(members)
+    out = {}
+    if not members:
+        return out
+    for i in DistributorInvite.objects.filter(site=site, claimed_member_id__in=[m.pk for m in members]).order_by("pk"):
+        out[i.claimed_member_id] = i
+    by_mobile = {m.mobile: m for m in members if m.mobile and m.pk not in out}
+    if by_mobile:
+        for i in DistributorInvite.objects.filter(site=site, claimed_member__isnull=True, mobile__in=list(by_mobile)):
+            out[by_mobile[i.mobile].pk] = i
+    return out
+
+
+def sponsor_diamonds(site, members, sponsors=None, legacy=None, blank_diamond=()):
     """{member pk: {sponsor_username, sponsor_name, diamond_username, diamond_name}} for the registration
     cards (ClickUp z8uq9mqwt1). Sponsor = the buyer's referred_by. If the sponsor's own Legacy invite has rank
     diamond_ed the sponsor is the Diamond; else the invite's diamond_username, its name looked up as
     api_distributors._names does (invite full_name by lower username, same site). Unknown stays None: never
     guessed. A fixed number of queries for the whole list. `sponsors` ({member pk: sponsor Member or None}) replaces
-    the buyer's referred_by: a funnel order's sponsor is the funnel's (ORDER-REG-SHOW-SOURCE, source_of)."""
+    the buyer's referred_by: a funnel order's sponsor is the funnel's (ORDER-REG-SHOW-SOURCE, source_of).
+    `legacy` ({member pk: the buyer's own invite}, buyer_legacy_rows) wins over the sponsor: its sponsor_username and
+    diamond_username are the card's. `blank_diamond` (member pks) = the store-owner fallback: no Diamond."""
     from django.db.models.functions import Lower
 
     from apps.members.models import DistributorInvite
 
     if sponsors is None:
         sponsors = {m.pk: m.referred_by for m in members if m.referred_by_id}
-    sponsors = {pk: sp for pk, sp in sponsors.items() if sp is not None}
+    legacy = legacy or {}
+    sponsors = {pk: sp for pk, sp in sponsors.items() if sp is not None and pk not in legacy}
     out = {m.pk: dict(_NO_DIAMOND) for m in members}
+    if legacy:
+        wanted_legacy = set()
+        for i in legacy.values():
+            wanted_legacy.update(u.lower() for u in (i.sponsor_username, i.diamond_username) if u)
+            if i.rank == "diamond_ed":
+                wanted_legacy.add(i.username.lower())
+        lnames = {}
+        if wanted_legacy:
+            found = DistributorInvite.objects.annotate(low=Lower("username")).filter(site=site, low__in=wanted_legacy)
+            lnames = dict(found.values_list("low", "full_name"))
+        for pk, i in legacy.items():
+            info = out[pk]
+            if i.sponsor_username:
+                info["sponsor_username"] = i.sponsor_username
+                info["sponsor_name"] = lnames.get(i.sponsor_username.lower()) or None
+            diamond = i.diamond_username or (i.username if i.rank == "diamond_ed" else "")
+            if diamond:
+                info["diamond_username"] = diamond
+                info["diamond_name"] = lnames.get(diamond.lower()) or None
     if not sponsors:
+        for pk in blank_diamond:
+            out[pk]["diamond_username"] = out[pk]["diamond_name"] = None
         return out
     sponsor_pks = {s.pk for s in sponsors.values()}
     invites = {
@@ -621,6 +665,8 @@ def sponsor_diamonds(site, members, sponsors=None):
         elif invite.diamond_username:
             info["diamond_username"] = invite.diamond_username
             info["diamond_name"] = names.get(invite.diamond_username.lower()) or None
+    for pk in blank_diamond:
+        out[pk]["diamond_username"] = out[pk]["diamond_name"] = None
     return out
 
 
@@ -642,7 +688,7 @@ def registration_queryset():
     )
 
 
-def source_of(reg):
+def source_of(reg, owner=None, legacy=None):
     """Where this registration's order came from, and whose sponsor it counts (ORDER-REG-SHOW-SOURCE). Only what
     the data records, never a guess:
     - an order with a linked PackVisit came through a funnel (the Membership Pack page or the Upgrade Sale); the
@@ -651,7 +697,24 @@ def source_of(reg):
     - else an upgrade event on the order (apps/pack/upgrade.py) records that a signed-in affiliate placed it:
       "Logged-in member"; the buyer's own referred_by sponsors it.
     - else "Source not recorded"; the buyer's referred_by stays the sponsor.
+    - the buyer's own legacy subscriber row (`legacy`, ClickUp z8uq9mrbmj) wins over all of these: "Legacy subscriber list".
+    - with no such row, a sponsor that is only the store-owner fallback (`owner`: the sponsor is the site's owner,
+      no visit has a referrer, no upgrade event) is "Store owner (no referral link)", no Diamond; the owner's own
+      ?ref= link (a visit whose referrer is the owner) is not the fallback.
     Returns {kind, label, funnel, sponsor (Member or None, internal)}."""
+    if legacy is not None:
+        return {"kind": "legacy_list", "funnel": "", "sponsor": None, "label": "Legacy subscriber list"}
+    src = _source_of(reg)
+    if owner is not None and src["sponsor"] is not None and src["sponsor"].pk == owner.pk and src["kind"] in ("not_recorded", "funnel_link"):
+        visits = getattr(reg.pack_order, "source_visits", None)
+        if visits is None:
+            visits = list(reg.pack_order.visits.all())
+        if not any(v.referrer_id for v in visits):
+            return {"kind": "store_owner", "funnel": src["funnel"], "sponsor": src["sponsor"], "label": "Store owner (no referral link)"}
+    return src
+
+
+def _source_of(reg):
     order = reg.pack_order
     visits = getattr(order, "source_visits", None)
     visits = list(order.visits.order_by("pk").select_related("referrer")) if visits is None else visits
@@ -680,9 +743,16 @@ def split_name(full_name):
 def registration_row(reg, diamonds=None, source=None):
     """The registration as the Subscriber sees it. The data-minimisation rule is here: the
     encoding details are added only while the row is being worked on, never on a registered row."""
-    source = source or source_of(reg)
+    legacy = None
+    if source is None:
+        from apps.members import owner_link
+
+        legacy = buyer_legacy_rows(reg.site, [reg.member])
+        source = source_of(reg, owner_link.owner_of(reg.site), legacy.get(reg.member_id))
     if diamonds is None:
-        diamonds = sponsor_diamonds(reg.site, [reg.member], {reg.member_id: source["sponsor"]})
+        diamonds = sponsor_diamonds(
+            reg.site, [reg.member], {reg.member_id: source["sponsor"]}, legacy=legacy,
+            blank_diamond=[reg.member_id] if source["kind"] == "store_owner" else ())
     info = diamonds.get(reg.member_id, _NO_DIAMOND)
     label = source["label"]
     if label is None:  # a funnel order with a sponsor: "Funnel (link of <username> - <name>)", the names as the Distributor username row has them
@@ -731,8 +801,14 @@ def list_registrations(site, filter="to_register"):
         .order_by("-status_entered_at", "-pk")[:LIST_MAX]
     )
     rows = list(rows)
-    sources = {r.member_id: source_of(r) for r in rows}
-    diamonds = sponsor_diamonds(site, [r.member for r in rows], {pk: src["sponsor"] for pk, src in sources.items()})
+    from apps.members import owner_link
+
+    owner = owner_link.owner_of(site)
+    legacy = buyer_legacy_rows(site, [r.member for r in rows])
+    sources = {r.member_id: source_of(r, owner, legacy.get(r.member_id)) for r in rows}
+    diamonds = sponsor_diamonds(
+        site, [r.member for r in rows], {pk: src["sponsor"] for pk, src in sources.items()}, legacy=legacy,
+        blank_diamond=[pk for pk, src in sources.items() if src["kind"] == "store_owner"])
     return {"registrations": [registration_row(r, diamonds, sources[r.member_id]) for r in rows]}
 
 
