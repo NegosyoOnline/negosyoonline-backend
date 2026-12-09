@@ -192,6 +192,35 @@ class Sale1212Tests(ShopTestCase):
         self.assertEqual(response.json()["error"]["code"], "not_eligible")
         self.assertEqual(ShopOrder.objects.count(), 0)
 
+    # -- SALE-1212-LEGACY-ELIGIBLE (Coach Ed, 2026-12-10): a legacy distributor claim is eligible without a pack order
+    def legacy_claim(self, email="legacy@example.test", mobile="09190000003", membership_type="distributor"):
+        member = self.member(email=email, mobile=mobile)
+        Member.objects.filter(pk=member.pk).update(source="distributor_claim", membership_type=membership_type)
+        member.refresh_from_db()
+        return member
+
+    def test_legacy_claim_distributor_eligible_without_pack(self):
+        legacy = self.legacy_claim()
+        state = self.call("state/", legacy).json()
+        self.assertEqual((state["eligible"], state["reason"]), (True, None))
+        self.assertEqual(self.call("quote/", legacy, lines=lines(a=1)).status_code, 200)
+        _, order = self.placed(legacy, lines(a=1))
+        self.assertEqual(order.member_id, legacy.pk)
+
+    def test_legacy_claim_affiliate_refused(self):
+        legacy = self.legacy_claim(membership_type="affiliate")
+        self.assertEqual(self.call("state/", legacy).json()["reason"], "affiliate")
+        self.assertEqual(self.call("quote/", legacy, lines=lines(a=1)).json()["error"]["code"], "not_eligible")
+
+    def test_non_legacy_without_benefits_still_no_benefits(self):
+        plain = self.member(email="plain2@example.test", mobile="09190000004")
+        Member.objects.filter(pk=plain.pk).update(membership_type="distributor")  # source stays onboarding
+        self.assertEqual(self.call("state/", plain).json()["reason"], "no_benefits")
+
+    def test_legacy_claim_source_but_member_type_needs_benefits(self):
+        legacy = self.legacy_claim(email="lm@example.test", mobile="09190000005", membership_type="member")
+        self.assertEqual(self.call("state/", legacy).json()["reason"], "no_benefits")
+
     def test_signed_out_state_still_lists_bundles(self):
         body = self.call("state/", None).json()
         self.assertFalse(body["eligible"])
