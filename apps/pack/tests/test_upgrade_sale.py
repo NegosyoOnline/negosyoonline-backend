@@ -14,8 +14,8 @@ from apps.pack.tests.base import EMAIL, HOST, SECRET, VISITOR, PackTestCase
 from apps.pack.tests.xendit_base import XenditPackCase
 
 MANILA = ZoneInfo("Asia/Manila")
-LAST_SECOND = datetime(2026, 12, 10, 23, 59, 59, tzinfo=MANILA)
-FIRST_AFTER = datetime(2026, 12, 11, 0, 0, 0, tzinfo=MANILA)
+LAST_SECOND = datetime(2026, 12, 15, 23, 59, 59, tzinfo=MANILA)
+FIRST_AFTER = datetime(2026, 12, 16, 0, 0, 0, tzinfo=MANILA)
 INSIDE = datetime(2026, 12, 5, 12, 0, tzinfo=MANILA)
 AMOUNT = {"regular": "1488.00", "sale_a": "1388.00", "sale_b": "1688.00"}
 PRICE = {"regular": 148800, "sale_a": 138800, "sale_b": 168800}
@@ -32,9 +32,10 @@ class ConstantsTests(PackTestCase):
         self.assertEqual(C.PRICE_CENTAVOS, 148800)
         self.assertEqual({k: v[0] for k, v in C.PACKAGES.items()}, PRICE)
         self.assertEqual((C.PACKAGES["sale_a"][2], C.PACKAGES["sale_b"][2]), (222000, 280000))
-        self.assertEqual(C.SALE_ENDS.isoformat(), "2026-12-11T00:00:00+08:00")
+        self.assertEqual(C.SALE_ENDS.isoformat(), "2026-12-16T00:00:00+08:00")
         self.assertTrue(C.sale_open(LAST_SECOND))
         self.assertFalse(C.sale_open(FIRST_AFTER))
+        self.assertTrue(C.sale_open(datetime(2026, 12, 11, 0, 0, 0, tzinfo=MANILA)))
 
     def test_the_rejection_text_carries_the_orders_own_amount(self):
         self.placed()
@@ -118,7 +119,7 @@ class PlaceTransferTests(PackTestCase):
             response = self.place(token, package="sale_a", amount_sent=AMOUNT["sale_a"])
         self.assertEqual(response.status_code, 409, response.content)
         self.assertIn("sale_ended", str(response.json()))
-        self.assertIn("The Upgrade Sale ended on December 10. The Membership Pack is ₱1,488.", str(response.json()))
+        self.assertIn("The Upgrade Sale ended on December 15. The Membership Pack is ₱1,488.", str(response.json()))
         self.assertEqual(PackOrder.objects.count(), 0)
         self.assertEqual(self.proof_files(), [])
         self.assertIsNone(self.token_row(token).order_ref)
@@ -268,7 +269,7 @@ class PackReadTests(XenditPackCase):
                 {"code": "sale_b", "item": ITEM_B, "price_centavos": 168800, "retail_centavos": 280000},
             ],
         )
-        self.assertEqual(body["sale"], {"open": True, "ends_at": "2026-12-11T00:00:00+08:00"})
+        self.assertEqual(body["sale"], {"open": True, "ends_at": "2026-12-16T00:00:00+08:00"})
 
     def test_the_last_second_lists_the_sale_and_the_first_after_lists_only_regular(self):
         with at(LAST_SECOND):
