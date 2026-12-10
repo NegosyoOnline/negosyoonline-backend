@@ -56,10 +56,10 @@ from apps.accounts.api import signed_in
 from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
-from apps.inquiries import outcomes, sms_inbox, store_bulk, store_bulk_schedule, stored
+from apps.inquiries import email_inbox, outcomes, sms_inbox, store_bulk, store_bulk_schedule, stored
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
-    contact_inbox_on, inquiries_on, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
+    contact_inbox_on, email_marketing_ready, inquiries_on, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
@@ -93,6 +93,21 @@ class ComposeIn(Schema):
     prospect_mobile: str | None = None
     text: str
     idempotency_key: str
+
+
+class EmailComposeIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    subject: str
+    text: str
+    idempotency_key: str
+
+
+class EmailSettingsIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    from_address: str
+    from_name: str = ""
+    bcc_sender: bool | None = None
 
 
 class ReplyIn(Schema):
@@ -185,8 +200,8 @@ def _channel(value):
     """`channel` (`sms` or `nosms`; missing or empty is every channel) -> None, "sms" or "nosms", else 422."""
     if value in (None, ""):
         return None
-    if value not in ("sms", "nosms"):
-        message = "Channel must be sms or nosms."
+    if value not in ("sms", "nosms", "email"):
+        message = "Channel must be sms, nosms or email."
         raise ApiError("invalid_channel", message, status=422, fields={"channel": [message]})
     return value
 
@@ -529,6 +544,66 @@ def bulk_schedule_cancel(request, site_id: str, batch_id: str):
 def bulk_schedule_cancel_out(site, account, batch_id, via=""):
     _need_bulk()
     return store_bulk_schedule.cancel(site, account, batch_id, via=via)
+
+
+# -- Email Marketing inbox (z8uq9mrxeg): a new email to a member, and the switch's status ------------
+
+def _need_email():
+    if not email_marketing_ready():
+        raise _not_found()
+
+
+@router.get("/sites/{site_id}/inquiries/email/status/")
+def email_status(request, site_id: str):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return email_status_out(request.inquiry_site)
+
+
+def email_status_out(site):
+    _need_email()
+    return email_inbox.status(site)
+
+
+@router.get("/sites/{site_id}/inquiries/email/settings/")
+def email_settings(request, site_id: str):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return email_settings_out(request.inquiry_site)
+
+
+def email_settings_out(site):
+    _need_email()
+    return email_inbox.settings_out(site)
+
+
+@router.put("/sites/{site_id}/inquiries/email/settings/")
+def email_settings_update(request, site_id: str, payload: EmailSettingsIn):
+    hit("inq-write", request.account.pk, limit=WRITE_LIMIT, window=WINDOW)
+    return email_settings_update_out(request.inquiry_site, payload)
+
+
+def email_settings_update_out(site, payload):
+    _need_email()
+    return email_inbox.update_settings(site, payload.from_address, payload.from_name, payload.bcc_sender)
+
+
+@router.post("/sites/{site_id}/inquiries/email/compose/")
+def email_compose(request, site_id: str, payload: EmailComposeIn):
+    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return email_compose_out(request.inquiry_site, request.account, payload)
+
+
+def email_compose_out(site, account, payload):
+    """`payload` has email, subject, text, idempotency_key (EmailComposeIn, or the owner's copy of it)."""
+    _need_email()
+    if not KEY_RE.match(payload.idempotency_key or ""):
+        raise _invalid("idempotency_key", "That key does not look right.")
+    code, data = email_inbox.compose(
+        site, account, payload.email, payload.subject, payload.text, payload.idempotency_key)
+    if code == "idempotency_conflict":
+        raise ApiError("conflict", "That key was already used for another conversation.", status=409)
+    if code != outcomes.OK:
+        raise _not_found()
+    return data
 
 
 # -- settings, close and reopen, read -----------------------------------------

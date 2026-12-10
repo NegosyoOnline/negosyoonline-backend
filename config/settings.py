@@ -678,6 +678,13 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 60,
         "options": {"expires": 60},
     },
+    # Bulk and scheduled email (Email Marketing, z8uq9mrxem): starts due scheduled batches and drains active ones.
+    # Does nothing while EMAIL_MARKETING_ENABLED is off.
+    "notifications-email-bulk-tick": {
+        "task": "notifications.email_bulk_tick",
+        "schedule": 60,
+        "options": {"expires": 60},
+    },
     # Custom domains: the state-machine sweep each minute, the hourly live check, the daily sweep
     # and registration read. Each does nothing while DOMAINS_ENABLED is off.
     "domains-sweep": {
@@ -880,6 +887,26 @@ RESEND_REGION = os.environ.get("RESEND_REGION", "").strip().lower()
 if RESEND_REGION not in ("us-east-1", "eu-west-1", "sa-east-1", "ap-northeast-1"):
     RESEND_REGION = ""
 DOMAINS_MAX_EMAIL_DOMAINS = _int_setting("DOMAINS_MAX_EMAIL_DOMAINS")
+# Email Marketing (z8uq9mrxeg) transport/inbound. Off by default; every route answers 404 while
+# EMAIL_MARKETING_ENABLED is off. The transport is `fake` (an in-memory outbox) unless set to `resend`.
+# Each store sends from its own address (inquiries.StoreEmailSettings); EMAIL_PROMO_FROM_* is only the fallback for a
+# store with none. Inbound mail is resolved by the recipient's domain == the store's inbound_domain. No prod values here.
+EMAIL_MARKETING_ENABLED = os.environ.get("EMAIL_MARKETING_ENABLED", "").strip() == "1"
+EMAIL_MARKETING_TRANSPORT = os.environ.get("EMAIL_MARKETING_TRANSPORT", "").strip().lower() or "fake"
+EMAIL_MARKETING_RESEND_API_KEY = os.environ.get("EMAIL_MARKETING_RESEND_API_KEY", "").strip()
+EMAIL_MARKETING_WEBHOOK_SECRET = os.environ.get("EMAIL_MARKETING_WEBHOOK_SECRET", "").strip()
+EMAIL_PROMO_FROM_ADDRESS = os.environ.get("EMAIL_PROMO_FROM_ADDRESS", "").strip()
+EMAIL_PROMO_FROM_NAME = os.environ.get("EMAIL_PROMO_FROM_NAME", "").strip()
+
+# Email Marketing (z8uq9mrxeg) bulk/unsubscribe. EMAIL_BULK_DAILY_LIMIT is the store's bulk emails a Manila day
+# (default 2000, as SMS). EMAIL_UNSUBSCRIBE_BASE_URL is the public origin of this API that the unsubscribe link in
+# every bulk email points at (no trailing slash); empty means no bulk email can start (local DEBUG falls back to
+# the local server). No prod value here.
+EMAIL_BULK_DAILY_LIMIT = int(os.environ.get("EMAIL_BULK_DAILY_LIMIT", "").strip() or "2000")
+EMAIL_UNSUBSCRIBE_BASE_URL = os.environ.get("EMAIL_UNSUBSCRIBE_BASE_URL", "").strip().rstrip("/") or (
+    "http://127.0.0.1:8000" if DEBUG else ""
+)
+
 # The Public Suffix List data file, vendored in the repo (source https://publicsuffix.org/list/public_suffix_list.dat,
 # licence MPL-2.0, downloaded 2026-11-22; refresh steps in docs/runbooks/custom-domains.md). This code never
 # downloads it; if the file is absent, every name is refused (fails closed).

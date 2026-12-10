@@ -10,13 +10,14 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
+from django.db import connection
 from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.models import MobileOtpChallenge
 from apps.common import retention
 from apps.notifications import sms
-from apps.notifications.models import EmailMessage, SmsMessage
+from apps.notifications.models import EmailBulkBatch, EmailMessage, SmsMessage
 from apps.operators import background
 
 MANILA = ZoneInfo("Asia/Manila")
@@ -156,7 +157,23 @@ retention.register("sms_messages", sms_messages)
 retention.register("mobile_challenges", mobile_challenges)
 
 
-DAILY_RULES = ("sms_messages", "mobile_challenges", "inbox_messages", "bulk_batches", "store_bulk_batches")
+EMAIL_BULK_RETENTION = timedelta(days=180)
+
+
+def email_bulk_batches(now, dry_run):
+    """A store's bulk emails that are over, 180 days after they were created: subject, text, counts and the
+    (already masked) recipients go together. An active batch is never deleted. It only deletes, so it runs
+    whatever the email switch says."""
+    if EmailBulkBatch._meta.db_table not in connection.introspection.table_names():  # released before its migration
+        return 0
+    rows = EmailBulkBatch.objects.filter(created_at__lte=now - EMAIL_BULK_RETENTION).exclude(
+        state__in=EmailBulkBatch.ACTIVE)
+    return retention.remove(rows, dry_run)
+
+
+retention.register("email_bulk_batches", email_bulk_batches)
+
+DAILY_RULES = ("sms_messages", "mobile_challenges", "inbox_messages", "bulk_batches", "store_bulk_batches", "email_bulk_batches")
 
 
 def run_daily_rules():

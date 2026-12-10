@@ -885,7 +885,7 @@ class ChannelFilterTests(InboxUiCase):
         self.assertEqual(len(self.items(channel="")[0]), 5)
 
     def test_a_bad_value_is_422_invalid_channel(self, _):
-        for bad in ("SMS", "all", "email", "sms,nosms", "1"):
+        for bad in ("SMS", "all", "EMAIL", "sms,nosms", "1"):
             for url in (f"{self.list_url}?channel={bad}", f"{self.unread_url}?channel={bad}"):
                 response = self.get(url)
                 self.error(response, 422, "invalid_channel")

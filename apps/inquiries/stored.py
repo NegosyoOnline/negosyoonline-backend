@@ -157,6 +157,8 @@ def by_channel(rows, channel):
         return rows.filter(provider=InquiryConversation.SMS)
     if channel == "nosms":
         return rows.exclude(provider=InquiryConversation.SMS)
+    if channel == "email":
+        return rows.filter(provider=InquiryConversation.EMAIL)
     return rows
 
 
@@ -277,6 +279,7 @@ def thread(site, ref):
         "unread": conversation.unread,
         "contact_email": conversation.contact_email,
         "contact_mobile": conversation.contact_mobile,
+        "auth_flag": conversation.auth_flag,
         "messages": [
             {
                 "id": str(m.pk), "direction": m.direction, "sender_kind": m.sender_kind, "text": m.body,
@@ -289,6 +292,10 @@ def thread(site, ref):
         "next_cursor": None,
         "replies": [_reply_out(r) for r in replies],
     }
+    if conversation.provider == InquiryConversation.EMAIL:  # z8uq9mrxeg: subject and attachment filenames (names only)
+        for item, m in zip(out["messages"], latest):
+            item["subject"] = m.subject
+            item["attachments"] = [{"filename": n} for n in m.attachment_names.split("\n") if n]
     if conversation.provider == InquiryConversation.SMS:  # a text conversation: live send states, masked number, room
         from apps.inquiries import sms_inbox
         sms_inbox.refresh(conversation, latest)
@@ -332,6 +339,10 @@ def reply(site, account, ref, text, idempotency_key):
         from apps.inquiries import sms_inbox
         return sms_inbox.reply(site, account, conversation, text, idempotency_key)
     if conversation.provider == InquiryConversation.EMAIL:
+        from apps.inquiries import email_inbox
+        from apps.inquiries.switch import email_marketing_on
+        if email_marketing_on():  # z8uq9mrxeg: the Email Marketing transport, threaded by Reply-To token
+            return email_inbox.reply(site, account, conversation, text, idempotency_key)
         return _reply_email(site, account, conversation, text, idempotency_key)
     now = timezone.now()
     try:

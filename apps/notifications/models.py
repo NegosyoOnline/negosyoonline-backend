@@ -482,3 +482,102 @@ class StoreBulkRecipient(models.Model):
 
     def __str__(self):  # never the number or the name
         return f"Recipient {self.pk} of batch {self.batch_id}"
+
+
+def new_email_bulk_id():
+    return new_public_id("ebk")
+
+
+class EmailBulkBatch(models.Model):
+    """One store's bulk or scheduled email to its members (Email Marketing, ClickUp z8uq9mrxeg). It holds
+    the subject and text as typed for 180 days, then the whole batch is deleted. Never logged or audited:
+    audit entries carry the batch id and counts only. One active batch per store."""
+
+    WAITING, SENDING, FINISHED, STOPPED, ENDED = "waiting", "sending", "finished", "stopped", "ended"
+    SCHEDULED, CANCELLED = "scheduled", "cancelled"  # a scheduled batch has no recipients until it starts
+    STATES = [
+        (WAITING, "Waiting"), (SENDING, "Sending"), (FINISHED, "Finished"), (STOPPED, "Stopped"), (ENDED, "Ended"),
+        (SCHEDULED, "Scheduled"), (CANCELLED, "Cancelled"),
+    ]
+    ACTIVE = (WAITING, SENDING)
+    ALL, PICK = "all", "pick"
+    AUDIENCES = [(ALL, "All members"), (PICK, "Groups and contacts I picked")]
+
+    public_id = models.CharField(max_length=40, unique=True, default=new_email_bulk_id, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="email_bulk_batches")
+    created_by = models.ForeignKey("accounts.Account", on_delete=models.PROTECT, related_name="+")
+    request_id = models.CharField(max_length=64)
+    subject = models.CharField(max_length=150)
+    text = models.TextField()  # exactly as the owner typed it (the unsubscribe footer is added per email)
+    audience = models.CharField(max_length=5, choices=AUDIENCES, default=ALL)
+    # For audience "pick": {"groups": [group public ids], "contacts": [contact public ids]}; ids only.
+    picked = models.JSONField(default=dict, blank=True)
+    state = models.CharField(max_length=10, choices=STATES, default=WAITING)
+    end_reason = models.CharField(max_length=30, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    sent = models.PositiveIntegerField(default=0)
+    failed = models.PositiveIntegerField(default=0)
+    not_sent = models.PositiveIntegerField(default=0)
+    left_out = models.JSONField(default=dict, blank=True)  # {reason: count} at confirm / start
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    stopped_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "email bulk batch"
+        constraints = [
+            models.UniqueConstraint(fields=["site", "request_id"], name="email_bulk_site_request_uniq"),
+            models.UniqueConstraint(
+                fields=["site"], condition=models.Q(state__in=["waiting", "sending"]),
+                name="email_bulk_one_active_per_site",
+            ),
+        ]
+
+    def __str__(self):  # never the subject or text
+        return f"Email bulk batch {self.public_id}"
+
+
+class EmailBulkRecipient(models.Model):
+    """One address of a batch. Held in full only while the batch needs it; once it is over it is masked."""
+
+    WAITING, SENT, FAILED, NOT_SENT = "waiting", "sent", "failed", "not_sent"
+
+    batch = models.ForeignKey(EmailBulkBatch, on_delete=models.CASCADE, related_name="recipients")
+    position = models.PositiveIntegerField()
+    member_ref = models.PositiveBigIntegerField(null=True, blank=True)  # the members.Member pk; no foreign key
+    name = models.CharField(max_length=120, blank=True)
+    email = models.CharField(max_length=254)  # the address, or its masked form once the batch is over
+    state = models.CharField(max_length=10, default=WAITING)
+    reason = models.CharField(max_length=40, blank=True)
+    provider_id = models.CharField(max_length=80, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "email bulk recipient"
+        constraints = [models.UniqueConstraint(fields=["batch", "position"], name="email_bulk_recipient_position_uniq")]
+        indexes = [models.Index(fields=["state", "sent_at"], name="email_bulk_rcpt_sent_idx")]
+
+    def __str__(self):  # never the address or the name
+        return f"Email recipient {self.pk} of batch {self.batch_id}"
+
+
+class EmailUnsubscribe(models.Model):
+    """An address a store will not send bulk email to again (bare compliance: Gmail/Yahoo one-click). `reason`
+    is `unsubscribed` (the person's own click) or `bounced` / `complained` (recorded from the provider).
+    Inbox replies are not affected."""
+
+    UNSUBSCRIBED, BOUNCED, COMPLAINED = "unsubscribed", "bounced", "complained"
+    REASONS = [(UNSUBSCRIBED, "Unsubscribed"), (BOUNCED, "Bounced"), (COMPLAINED, "Complained")]
+
+    site = models.ForeignKey("sites.Site", on_delete=models.CASCADE, related_name="email_unsubscribes")
+    email = models.CharField(max_length=254)  # lowercase
+    reason = models.CharField(max_length=12, choices=REASONS, default=UNSUBSCRIBED)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "email unsubscribe"
+        constraints = [models.UniqueConstraint(fields=["site", "email"], name="email_unsub_site_email_uniq")]
+
+    def __str__(self):  # never the address
+        return f"Email unsubscribe {self.pk}"
