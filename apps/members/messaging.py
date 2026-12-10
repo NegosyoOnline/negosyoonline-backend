@@ -24,12 +24,10 @@ MAIL_FAILED = "We could not send the email. Please try again."
 
 # The legacy claim through sign-in (ClickUp z8uq9mrr6p). The storefront shows these as sent.
 NOT_FOUND_MOBILE = "This mobile number is not registered in our system."
-CLAIM_USERNAME_PROMPT = "Enter your Santé username to activate your account."
+CLAIM_USERNAME_PROMPT = "Enter your TWC username to activate your account."
 CLAIM_MISMATCH = "This username does not match our records. Please check it and try again."
 CLAIM_NO_EMAIL = ("We can't send a code to an overseas number without an email address on file. "
                   "Please message our page Cyra with your email address so we can add it.")
-CLAIM_CLAIMED = ("This account has already been activated. Sign in with the mobile number or email on that "
-                 "account, or contact the store.")
 CLAIM_SENT_SMS = "We sent a code by text to the mobile number on your invitation."
 CLAIM_SENT_EMAIL = "We sent a code to the email on your invitation, {masked}."
 

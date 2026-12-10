@@ -94,14 +94,24 @@ class RoutingTests(SigninClaimCase):
                 self.assertEqual(response.json()["error"]["fields"], {"contact": ["Enter your mobile number."]})
         self.assertEqual((self.sent, mail.outbox), ([], []))
 
-    def test_the_store_owner_may_still_sign_in_by_email(self):
-        self.assertEqual(self.request_code("maria@buyer.test").status_code, 400)  # not linked as the owner yet
+    def test_the_store_owner_email_is_refused_like_every_other_email(self):
         self.site.owner_member = self.member
         self.site.save(update_fields=["owner_member"])
-        answer = self.request_ok("maria@buyer.test")
-        self.assertEqual((answer["next"], len(mail.outbox)), ("code_sent", 1))
-        other = self.new_member(email="pam@buyer.test", mobile="09175550123", name="Pam")
-        self.assertEqual(self.request_code(other.email).status_code, 400)  # a member who is not the owner
+        response = self.request_code("maria@buyer.test")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"))
+        self.assertEqual(response.json()["error"]["fields"], {"contact": ["Enter your mobile number."]})
+        self.assertEqual((self.sent, mail.outbox), ([], []))
+
+    def test_the_store_owner_signs_in_by_their_own_member_mobile(self):
+        self.site.owner_member = self.member
+        self.site.save(update_fields=["owner_member"])
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
+        answer = self.request_ok("09171234567")
+        self.assertEqual((answer["next"], answer["step"]), ("code_sent", "code"))
+        self.assertEqual([(s[0], s[1]) for s in self.sent], [("+639171234567", "signin")])
+        verified = self.post("signin/verify/", code=self.sent[0][2])
+        self.assertEqual((verified.status_code, verified.json()["member"]["id"]), (200, self.member.public_id))
+        self.assertTrue(verified.json()["member"]["capabilities"]["store_owner"])
 
     def test_not_found_has_a_visible_message_for_a_mobile(self):
         mobile = self.request_ok("09175550999")
@@ -111,16 +121,76 @@ class RoutingTests(SigninClaimCase):
         self.assertEqual((overseas["next"], overseas["message"]), ("not_found", mobile["message"]))
         self.assertEqual((self.sent, mail.outbox), ([], []))
 
-    def test_only_a_claimed_invite_answers_claimed(self):
+    def claimed_by(self, member, mobile=PH, **extra):
+        """An invite on `mobile` that `member` claimed (the member's own mobile has since changed)."""
+        return self.invite(mobile=mobile, claimed_at=timezone.now(), claimed_member=member, **extra)
+
+    def test_a_claimed_ph_invite_mobile_signs_in_the_member_who_claimed_it(self):
+        member = Member.objects.create(site=self.site, full_name="Dina", mobile="+639175550123", email=INVITE_EMAIL,
+                                       mobile_state="verified", email_state="verified", source="distributor_claim")
+        self.claimed_by(member)
+        answer = self.request_ok(PH_TYPED)
+        self.assertEqual((answer["next"], answer["step"], answer["offer_email"], answer["message"]),
+                         ("code_sent", "code", True, signin.GENERIC))
+        self.assertEqual([(s[0], s[1]) for s in self.sent], [("+639175550123", "signin")])  # the member's own mobile
+        self.assertEqual(mail.outbox, [])
+        verified = self.post("signin/verify/", code=self.sent[0][2])
+        self.assertEqual(verified.status_code, 200, verified.content)
+        self.assertEqual(verified.json()["member"]["id"], member.public_id)
+
+    def test_a_claimed_ph_invite_mobile_with_no_email_on_file_gets_no_email_offer(self):
+        member = Member.objects.create(site=self.site, full_name="Dina", mobile="+639175550123", email="",
+                                       mobile_state="verified", email_state="unverified", source="distributor_claim")
+        self.claimed_by(member)
+        answer = self.request_ok(PH_TYPED)
+        self.assertEqual((answer["next"], answer["offer_email"]), ("code_sent", False))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_claimed_overseas_invite_mobile_emails_the_claiming_member(self):
+        member = Member.objects.create(site=self.site, full_name="Dina", mobile="+447700900222", email="dina.real@buyer.test",
+                                       mobile_state="verified", email_state="verified", source="distributor_claim")
+        self.claimed_by(member, mobile=OVERSEAS)
+        answer = self.request_ok(OVERSEAS)
+        self.assertEqual((answer["next"], answer["message"]), ("code_sent", signin.GENERIC))
+        self.assertEqual((self.sent, len(mail.outbox), mail.outbox[0].to), ([], 1, ["dina.real@buyer.test"]))
+        verified = self.post("signin/verify/", code=self.mail_code())
+        self.assertEqual((verified.status_code, verified.json()["member"]["id"]), (200, member.public_id))
+
+    def test_a_claimed_overseas_invite_mobile_with_no_verified_email_gets_no_email_and_nothing_is_sent(self):
+        member = Member.objects.create(site=self.site, full_name="Dina", mobile="+447700900222", email="dina.real@buyer.test",
+                                       mobile_state="verified", email_state="pending", source="distributor_claim")
+        self.claimed_by(member, mobile=OVERSEAS)
+        answer = self.request_ok(OVERSEAS)
+        self.assertEqual((answer["next"], answer["message"]), ("no_email", messaging.CLAIM_NO_EMAIL))
+        self.assertEqual((self.sent, mail.outbox), ([], []))
+
+    def test_a_claimed_overseas_invite_whose_member_has_a_ph_mobile_is_texted_at_that_mobile(self):
+        member = Member.objects.create(site=self.site, full_name="Dina", mobile="+639175550123", email="",
+                                       mobile_state="verified", email_state="unverified", source="distributor_claim")
+        self.claimed_by(member, mobile=OVERSEAS)
+        answer = self.request_ok(OVERSEAS)
+        self.assertEqual(answer["next"], "code_sent")
+        self.assertEqual(([(s[0], s[1]) for s in self.sent], mail.outbox), ([("+639175550123", "signin")], []))
+
+    def test_a_claimed_invite_with_no_member_link_is_not_found(self):
         self.invite(claimed_at=timezone.now())
         answer = self.request_ok(PH_TYPED)
-        self.assertEqual((answer["next"], answer["step"], answer["message"]), ("claimed", "contact", messaging.CLAIM_CLAIMED))
+        self.assertEqual((answer["next"], answer["message"]), ("not_found", messaging.NOT_FOUND_MOBILE))
+        self.assertEqual((self.sent, mail.outbox), ([], []))
+
+    def test_a_member_on_the_mobile_itself_always_gets_the_normal_sign_in_claimed_or_registered(self):
+        Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
+        self.claimed_by(self.member, mobile="+639171234567")  # claimed, and the account still holds that mobile
+        self.assertEqual(self.request_ok("09171234567")["next"], "code_sent")
+        self.assertEqual([s[1] for s in self.sent], ["signin"])
 
     def test_a_claimed_invite_on_another_mobile_does_not_hide_an_unclaimed_one(self):
-        self.invite(username="old", mobile="+639170000002", claimed_at=timezone.now())
+        member = Member.objects.create(site=self.site, full_name="Dina", mobile="+639175550123", email="",
+                                       mobile_state="verified", email_state="unverified", source="distributor_claim")
+        self.claimed_by(member, username="old", mobile="+639170000002")
         self.invite()
         self.assertEqual(self.request_ok(PH_TYPED)["next"], "username")
-        self.assertEqual(self.request_ok("09170000002", binding=OTHER_BINDING)["next"], "claimed")
+        self.assertEqual(self.request_ok("09170000002", binding=OTHER_BINDING)["next"], "code_sent")
 
     def test_another_sites_invite_is_not_found(self):
         self.invite(site=self.other_site)
@@ -221,13 +291,13 @@ class UsernameStepTests(SigninClaimCase):
         self.request_ok("09175550999", binding=OTHER_BINDING)
         self.assertEqual(self.username("guess", binding=OTHER_BINDING).status_code, 200)
 
-    def test_an_invite_claimed_after_the_request_answers_claimed(self):
+    def test_an_invite_claimed_after_the_request_answers_mismatch_and_sends_nothing(self):
         self.invite()
         self.request_ok(PH_TYPED)
         DistributorInvite.objects.update(claimed_at=timezone.now())
         response = self.username()
         self.assertEqual((response.status_code, response.json()["next"], response.json()["message"]),
-                         (200, "claimed", messaging.CLAIM_CLAIMED))
+                         (200, "username_mismatch", messaging.CLAIM_MISMATCH))
         self.assertEqual(self.sent, [])
 
     def test_another_sites_invite_is_never_used(self):
@@ -317,23 +387,6 @@ class ClaimContinuationTests(SigninClaimCase):
         response = self.claim("email/send/", ticket=verified["ticket"], email="other@example.test")
         self.assertEqual(response.status_code, 200)
 
-    def test_the_old_claim_request_still_works_for_one_release(self):
-        self.invite()
-        response = self.claim("request/", username="twc_dist1", mobile=PH_TYPED)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual([(s[0], s[1]) for s in self.sent], [(PH, "claim")])
-        ch = MemberOtpChallenge.objects.get(purpose="claim")
-        self.assertEqual((ch.target, ch.requested_contact), (PH, f"claim:{PH}"))
-        verified = self.claim("verify/", code=self.sent[0][2]).json()
-        done = self.claim("finish/", ticket=verified["ticket"], full_name="Dina D", email="new@example.test", username="TWC_Dist1")
-        self.assertEqual(done.status_code, 200, done.content)
-        self.assertEqual(Member.objects.get(site=self.site, mobile=PH).mobile_state, "verified")
-
-    def test_the_old_claim_request_for_an_overseas_invite_goes_by_email(self):
-        self.invite(mobile=OVERSEAS)
-        self.assertEqual(self.claim("request/", username="twc_dist1", mobile=OVERSEAS).status_code, 200)
-        self.assertEqual((self.sent, len(mail.outbox)), ([], 1))
-
     def test_an_existing_member_claiming_by_email_proof_keeps_an_unverified_mobile(self):
         existing = Member.objects.create(site=self.site, full_name="Ex", mobile=OVERSEAS, email=INVITE_EMAIL,
                                          mobile_state="pending", email_state="pending", source="onboarding")
@@ -342,7 +395,7 @@ class ClaimContinuationTests(SigninClaimCase):
         self.client.cookies.clear()
         cache.clear()
         # The claim itself (the member reaches it by the old route): an email code proves the email, not the number.
-        self.claim("request/", username="twc_dist1", mobile=OVERSEAS)
+        self.claim_request("twc_dist1", OVERSEAS)
         verified = self.claim("verify/", code=self.mail_code()).json()
         done = self.claim("finish/", ticket=verified["ticket"], full_name="Ex", email=INVITE_EMAIL, username="TWC_Dist1")
         self.assertEqual(done.status_code, 200, done.content)

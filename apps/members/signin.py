@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.common.phones import is_ph_mobile
 from apps.common.errors import ApiError
-from apps.members import contacts, hooks, messaging, otp, owner_link, sessions
+from apps.members import contacts, hooks, messaging, otp, sessions
 from apps.members.models import DistributorInvite, Member, MemberContactAudit
 
 GENERIC = "If this matches a member of this store, we sent a code."
@@ -31,7 +31,7 @@ class Answer:
     step: str
     message: str
     offer_email: bool = False
-    next: str = "code_sent"  # "username" | "claimed" | "not_found" when no member holds the contact (legacy claim)
+    next: str = "code_sent"  # "username" | "not_found" when no member holds the contact (legacy claim)
 
 
 def clock():
@@ -59,12 +59,24 @@ def _sms_refused(site):
     return bool(check and check(site))
 
 
+def _member_by_mobile(site, value):
+    """The member this typed mobile signs in: the Member holding it, else (a distributor whose invite was claimed and
+    whose account mobile has since changed) the member who claimed the invite with that mobile. The code then goes
+    to that member's own account contact, never to the invite's."""
+    m = Member.objects.filter(site=site, mobile=value).first()
+    if m is not None:
+        return m
+    invite = (DistributorInvite.objects.filter(site=site, mobile=value, claimed_member__isnull=False)
+              .select_related("claimed_member").first())
+    return invite.claimed_member if invite and invite.claimed_member.site_id == site.pk else None
+
+
 def _match(site, kind, value):
     """(member, channel, target, sms_category) or None. An unverified email is no channel."""
     if kind == "email":
         m = Member.objects.filter(site=site, email=value, email_state__in=("verified", "pending")).first()
         return (m, "email", m.email, None) if m else None
-    m = Member.objects.filter(site=site, mobile=value).first()
+    m = _member_by_mobile(site, value)
     if m is None:
         return None
     if not is_ph_mobile(m.mobile) and m.email_state == "verified":
@@ -150,15 +162,7 @@ def _legacy_answer(site, kind, value, binding_raw):
     invites = DistributorInvite.objects.filter(site=site, mobile=value)  # by mobile only (SIGNIN-MOBILE-ONLY-EMAIL-FALLBACK)
     if settings.DISTRIBUTOR_CLAIM_ENABLED and invites.filter(claimed_at__isnull=True).exists():
         return Answer("username", messaging.CLAIM_USERNAME_PROMPT, next="username")
-    if invites.filter(claimed_at__isnull=False).exists():
-        return Answer("contact", messaging.CLAIM_CLAIMED, next="claimed")
     return Answer("contact", messaging.NOT_FOUND_MOBILE, next="not_found")
-
-
-def _owner_email(site, value):
-    """The store owner (the Member linked as this site's owner) may still sign in by email: only this site's owner."""
-    member = Member.objects.filter(site=site, email=value).first()
-    return member is not None and owner_link.is_owner(site, member)
 
 
 def _no_email_answer(site, value, binding_raw):
@@ -169,17 +173,29 @@ def _no_email_answer(site, value, binding_raw):
     return Answer("contact", messaging.CLAIM_NO_EMAIL, next="no_email")
 
 
+def email_refused(kind):
+    """The member sign-in takes a mobile number only, for everyone including the store owner (a Member with their own
+    mobile). Tests of other flows replace this one seam (apps/members/tests/base.py)."""
+    return kind == "email"
+
+
 def request_code(site, raw, *, binding_raw, ip=None, defer=None, member_flow=False):
     """member_flow is the Santé member sign-in (mobile only, the legacy claim check, no_email, the email choice
     only when an email is on file). The pack buyer portal shares this function and keeps the old behaviour."""
     kind, value = contacts.parse_identifier(raw)
     otp.throttle_signed_out(site, ip)
-    if member_flow and kind == "email" and not _owner_email(site, value):
+    if member_flow and email_refused(kind):
         raise ApiError("invalid_request", "Some values are missing or invalid.",
                        fields={"contact": [MOBILE_ONLY]})
     otp.check_send_allowed(site, purpose="signin", requested=value, binding_raw=binding_raw)
     refused = False
-    if kind == "mobile" and not (member_flow and not is_ph_mobile(value)):
+    # The channel rules (PH texted, overseas emailed) follow the account's own mobile: for a mobile that only a claimed
+    # invite holds, that is the claiming member's mobile, not the typed one.
+    account_mobile = value
+    if kind == "mobile":
+        holder = _member_by_mobile(site, value)
+        account_mobile = holder.mobile if holder is not None else value
+    if kind == "mobile" and not (member_flow and not is_ph_mobile(account_mobile)):
         # An overseas number on the member sign-in is never texted (its code goes by email, or nothing is sent), so
         # an SMS outage must not block it.
         _mobile_prechecks(site, value)
@@ -187,7 +203,7 @@ def request_code(site, raw, *, binding_raw, ip=None, defer=None, member_flow=Fal
     match = _match(site, kind, value)
     if member_flow and match is None and not _member_holds(site, kind, value):
         return _legacy_answer(site, kind, value, binding_raw)
-    if member_flow and kind == "mobile" and not is_ph_mobile(value) and (match is None or match[1] != "email"):
+    if member_flow and kind == "mobile" and not is_ph_mobile(account_mobile) and (match is None or match[1] != "email"):
         return _no_email_answer(site, value, binding_raw)  # an overseas member with no verified email
     if refused:
         return _offer_without_sending(site, value, match, binding_raw, member_flow)

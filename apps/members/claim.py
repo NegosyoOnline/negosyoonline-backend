@@ -3,7 +3,8 @@ mobile number on their invite; only when both match an unclaimed invite of this 
 that mobile. Every other input gets the same neutral answer, a decoy challenge and the same limits and padded
 timing (the API pads), so nothing says whether a username or a number is on the list.
 
-Steps: `request` and `resend` (the OTP engine, purpose `claim`, SMS only), `verify` (a correct code returns a
+Steps: the code is sent by `request_from_signin` (the sign-in username step; the old claim/request/ route is gone) and
+`resend`, then `verify` (a correct code returns a
 short-lived ticket tied to the browser binding; nobody is signed in yet) and `finish` (the ticket, a confirmed
 name and an email: the member is created, or an existing member of this site with that mobile is switched to
 distributor, the invite is marked claimed, and a session opens, all in one transaction under the Site lock).
@@ -32,14 +33,6 @@ REFUSED = "We could not finish this. Please check your details and try again, or
 TICKET_SALT = "members.claim.ticket"
 TICKET_TTL = timedelta(minutes=15)
 USERNAME_MAX = 80
-
-
-def _clean(username, mobile):
-    username = (username or "").strip()
-    if not 1 <= len(username) <= USERNAME_MAX:
-        raise ApiError("invalid_request", "Some values are missing or invalid.",
-                       fields={"username": ["Enter your username."]})
-    return username, contacts.clean_mobile(mobile, international=True)
 
 
 def _requested(mobile):
@@ -90,18 +83,6 @@ def _send_invite(site, invite, *, binding_raw, defer=None):
     else:
         signin._send_email_later(ch, code, defer)
     return channel
-
-
-def request_code(site, username, mobile, *, binding_raw, ip=None):
-    username, mobile = _clean(username, mobile)
-    otp.throttle_signed_out(site, ip)
-    otp.check_send_allowed(site, purpose="claim", requested=_requested(mobile), binding_raw=binding_raw)
-    invite = _invite(site, mobile, username)
-    if invite is None:
-        _send_decoy(site, mobile, "sms", binding_raw=binding_raw)
-    elif _send_invite(site, invite, binding_raw=binding_raw) == "":
-        _send_decoy(site, mobile, "sms", binding_raw=binding_raw)
-    return GENERIC
 
 
 def resend(site, *, binding_raw, ip=None):
@@ -323,8 +304,6 @@ def request_from_signin(site, username, *, binding_raw, ip=None, defer=None):
     rows = _contact_invites(site, contact)
     invite = rows.filter(claimed_at__isnull=True, username__iexact=username).first()
     if invite is None:
-        if not rows.filter(claimed_at__isnull=True).exists() and rows.filter(claimed_at__isnull=False).exists():
-            return UsernameAnswer("claimed", messaging.CLAIM_CLAIMED)
         return UsernameAnswer("username_mismatch", messaging.CLAIM_MISMATCH)
     if not is_ph_mobile(invite.mobile) and not invite.email:
         return UsernameAnswer("no_email", messaging.CLAIM_NO_EMAIL)

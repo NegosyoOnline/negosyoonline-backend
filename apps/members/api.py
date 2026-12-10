@@ -4,7 +4,7 @@
     POST /storefront/v1/member/signin/resend/   {host, visitor_ip, binding}
     POST /storefront/v1/member/signin/accept-email/ {host, visitor_ip, binding}
     POST /storefront/v1/member/signin/verify/   {host, visitor_ip, binding, code}  -> {token, member}
-    POST /storefront/v1/member/claim/request|resend|verify|finish/   (distributor claim: see claim.py, docs/runbooks/members.md)
+    POST /storefront/v1/member/claim/resend|verify|finish/   (distributor claim: see claim.py, docs/runbooks/members.md)
     POST /storefront/v1/member/me/              {host, token}                    -> {member}
     POST /storefront/v1/member/signout/         {host, token}
     POST /storefront/v1/member/address/         {host, visitor_ip, member_token, line, barangay, city, province,
@@ -107,7 +107,7 @@ class AnswerOut(Schema):
     step: str
     message: str
     offer_email: bool
-    next: str = "code_sent"  # "username" | "claimed" | "not_found" for a contact no member holds (legacy claim)
+    next: str = "code_sent"  # "username" | "not_found" for a contact no member holds (legacy claim)
 
 
 def _answer(answer):
@@ -200,14 +200,6 @@ def _claim_site(host):
     return _site(host)
 
 
-class ClaimRequestIn(Schema):
-    host: str = ""
-    visitor_ip: str = ""
-    binding: str = ""
-    username: str = ""
-    mobile: str = ""
-
-
 class ClaimOut(Schema):
     step: str
     message: str
@@ -264,12 +256,6 @@ def claim_status(request, body: ClaimStatusIn):
     """Is the claim open for this host. Sends nothing and counts toward no limit; 404 while the switch is off."""
     _claim_site(body.host)
     return {"enabled": True}
-
-
-@router.post("/claim/request/", response=ClaimOut)
-def claim_request(request, body: ClaimRequestIn):
-    site, binding, ip = _claim_site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    return _claim_paced(lambda: claim.request_code(site, body.username, body.mobile, binding_raw=binding, ip=ip))
 
 
 @router.post("/claim/resend/", response=ClaimOut)
