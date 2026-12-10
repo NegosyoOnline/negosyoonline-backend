@@ -12,6 +12,7 @@ run twice. Log lines hold counts and public ids only, never a number.
 import logging
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.phones import normalise_mobile
@@ -68,8 +69,6 @@ def plan(site, groups, members):
     seen = set()
     rows = Through.objects.filter(contactgroup_id__in=group_ids, contact__site=site, contact__owner_kind="site")
     if len(members) <= 50:  # a trigger: only the candidates that end the same way are read
-        from django.db.models import Q
-
         query = Q()
         for tail in tails:
             query |= Q(contact__mobile__endswith=tail)
@@ -148,19 +147,34 @@ def member_created(member):
         log.warning("legacy_invite_groups member_created failed error=%s", type(error).__name__)
 
 
-def undo(site, since=None, apply=True):
-    """Put back the logged removals of `site` (since a time when given) that are not undone. Returns how many.
-    Writes nothing when apply is False."""
-    rows = LegacyInviteRemoval.objects.filter(group__site=site, undone_at__isnull=True)
-    if since is not None:
-        rows = rows.filter(removed_at__gte=since)
-    rows = list(rows.select_related("group"))
-    if not apply:
-        return len(rows)
+def undo_groups(site, picked=None):
+    """The groups an undo covers: `picked`, or every group of `site` with removals not yet undone plus every flagged one."""
+    if picked:
+        return list(picked)
+    with_rows = LegacyInviteRemoval.objects.filter(group__site=site, undone_at__isnull=True).values_list("group_id", flat=True)
+    return list(ContactGroup.objects.filter(owner_kind="site", site=site).filter(
+        Q(pk__in=list(with_rows)) | Q(drop_members=True)).order_by("pk"))
+
+
+def undo(site, since=None, apply=True, groups=None):
+    """Put back the logged removals (since a time when given) of `groups` (see undo_groups) and clear their flag, so the
+    next trigger or nightly pass does not remove them again; one transaction per group. Returns
+    [(group, to restore, was flagged)]. Writes nothing when apply is False."""
+    result = []
     now = timezone.now()
-    for row in rows:
+    for group in undo_groups(site, groups):
+        rows = LegacyInviteRemoval.objects.filter(group=group, undone_at__isnull=True)
+        if since is not None:
+            rows = rows.filter(removed_at__gte=since)
+        rows = list(rows)
+        result.append((group, len(rows), group.drop_members))
+        if not apply:
+            continue
         with transaction.atomic():
-            Through.objects.get_or_create(contact_id=row.contact_id, contactgroup_id=row.group_id)
-            row.undone_at = now
-            row.save(update_fields=["undone_at"])
-    return len(rows)
+            for row in rows:
+                Through.objects.get_or_create(contact_id=row.contact_id, contactgroup_id=group.pk)
+                row.undone_at = now
+                row.save(update_fields=["undone_at"])
+            if group.drop_members:
+                ContactGroup.objects.filter(pk=group.pk).update(drop_members=False, updated_at=now)
+    return result

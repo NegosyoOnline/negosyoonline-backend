@@ -4,12 +4,12 @@
     manage.py inbox_legacy_invite_groups --site S --group GRP_ID [--group ...]  dry run: also counts for those groups
     manage.py inbox_legacy_invite_groups --site S --group GRP_ID --apply        flag the groups and run the one-time sweep
     manage.py inbox_legacy_invite_groups --site S --apply                       sweep the already flagged groups
-    manage.py inbox_legacy_invite_groups --site S --undo [--since ISO]          dry run: how many removals would be put back
-    manage.py inbox_legacy_invite_groups --site S --undo --apply [--since ISO]  put them back
+    manage.py inbox_legacy_invite_groups --site S --undo [--group G ...] [--since ISO]          dry run: per group, what would be put back
+    manage.py inbox_legacy_invite_groups --site S --undo --apply [--group G ...] [--since ISO]  put them back and unflag those groups
 
 A dry run changes nothing. A contact leaves a flagged group when its mobile matches a Member of the same site; the contact and
 its other groups stay. Every removal is logged for undo. Prints group ids, names and counts, never a number.
-Note: undo puts the contacts back but leaves the flag, so the next trigger or nightly pass takes matching contacts out again.
+Undo also clears the flag of each group it covers, so the contacts stay back.
 """
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -36,18 +36,11 @@ class Command(BaseCommand):
         if site is None:
             raise CommandError("No such site.")
         apply = options["apply"]
+        picked = self.picked_groups(site, options["group"])
         if options["undo"]:
-            return self.undo(site, options["since"], apply)
+            return self.undo(site, options["since"], apply, picked)
         if options["since"]:
             raise CommandError("--since goes with --undo.")
-        picked = []
-        for public_id in dict.fromkeys(options["group"]):
-            group = ContactGroup.objects.filter(public_id=public_id).first()
-            if group is None:
-                raise CommandError(f"No such group: {public_id}")
-            if group.owner_kind != "site" or group.site_id != site.pk:
-                raise CommandError(f"{public_id} is not a group of this site's own store contacts.")
-            picked.append(group)
         flagged = list(lig.flagged_groups(site).order_by("pk"))
         targets = flagged + [g for g in picked if g.pk not in {f.pk for f in flagged}]
         if not targets:
@@ -69,7 +62,18 @@ class Command(BaseCommand):
         for group, before, _, _ in lig.counts(site, targets):
             self.stdout.write(f"{group.public_id} {group.name!r}: now {before}")
 
-    def undo(self, site, since_text, apply):
+    def picked_groups(self, site, public_ids):
+        picked = []
+        for public_id in dict.fromkeys(public_ids):
+            group = ContactGroup.objects.filter(public_id=public_id).first()
+            if group is None:
+                raise CommandError(f"No such group: {public_id}")
+            if group.owner_kind != "site" or group.site_id != site.pk:
+                raise CommandError(f"{public_id} is not a group of this site's own store contacts.")
+            picked.append(group)
+        return picked
+
+    def undo(self, site, since_text, apply, picked):
         since = None
         if since_text:
             since = parse_datetime(since_text)
@@ -77,8 +81,14 @@ class Command(BaseCommand):
                 raise CommandError("--since must be an ISO date and time, like 2026-12-11T00:00:00+08:00.")
             if timezone.is_naive(since):
                 since = timezone.make_aware(since)
-        count = lig.undo(site, since, apply=apply)
+        self.stdout.write(f"{'APPLY' if apply else 'DRY RUN'} undo site={site.public_id}")
+        result = lig.undo(site, since, apply=apply, groups=picked)
+        total = 0
+        for group, count, flagged in result:
+            total += count
+            self.stdout.write(
+                f"{group.public_id} {group.name!r}: to restore {count}, {'will be unflagged' if flagged else 'not flagged'}")
         if apply:
-            self.stdout.write(f"Put back {count} removal(s).")
+            self.stdout.write(f"Put back {total} removal(s) and unflagged the groups listed as flagged.")
         else:
-            self.stdout.write(f"DRY RUN: {count} removal(s) would be put back. Add --apply to do it.")
+            self.stdout.write(f"Nothing changed. {total} removal(s) would be put back. Add --apply to do it.")
