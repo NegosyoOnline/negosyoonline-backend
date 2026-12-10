@@ -23,7 +23,7 @@ from pathlib import Path
 import xlrd
 from xlutils.copy import copy as copy_workbook
 
-from apps.pack import constants as P, order_state
+from apps.pack import constants as P, jnt_areas, order_state
 from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible as pack_visible
 from apps.shop import constants as S
@@ -76,42 +76,73 @@ def _remarks(order_number, text):
     return f"{order_number} - {_text(text)}"[:REMARKS_MAX]
 
 
+def _area(address):
+    """((province, city, barangay) as J&T spells them, reasons): the picker's names mapped through the template's own
+    Addressing guide (apps/pack/jnt_areas.py). A field J&T cannot match is written as the owner has it."""
+    return jnt_areas.resolve(_text(address.get("province")), _text(address.get("city")), _text(address.get("barangay")))
+
+
 def _row(receiver, mobile, address, remarks):
+    (province, city, barangay), _reasons = _area(address)
     return [
-        _text(receiver), format_phone(mobile), _address_line(address), _text(address.get("province")),
-        _text(address.get("city")), _text(address.get("barangay")), EXPRESS_TYPE, PARCEL_NAME,
-        "", TOTAL_PARCELS, PARCEL_VALUE, COD_PHP, remarks,
+        _text(receiver), format_phone(mobile), _address_line(address), province, city, barangay,
+        EXPRESS_TYPE, PARCEL_NAME, "", TOTAL_PARCELS, PARCEL_VALUE, COD_PHP, remarks,
     ]
 
 
-def pack_rows(site):
-    orders = (
+def _pack_orders(site):
+    return (
         pack_visible(PackOrder.objects.select_related("member"))
         .filter(order_state.ready_to_ship_q(), site=site).order_by("created_at", "pk")
     )
+
+
+def _shop_orders(site):
+    return list(
+        shop_visible(ShopOrder.objects.prefetch_related("lines"))
+        .filter(site=site, payment_status=S.VERIFIED, shipped_on__isnull=True).order_by("created_at", "pk")
+    )
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def pack_rows(site):
     rows = []
-    for o in orders:
-        a = o.delivery_address if isinstance(o.delivery_address, dict) else {}
+    for o in _pack_orders(site):
+        a = _dict(o.delivery_address)
         remarks = _remarks(o.order_number, SMP_REMARKS.get(o.package, SMP_REMARKS[P.REGULAR]))
         rows.append(_row(a.get("receiver_name") or o.buyer_name, a.get("receiver_mobile") or o.contact_mobile, a, remarks))
     return rows
 
 
 def shop_rows(site):
-    orders = list(
-        shop_visible(ShopOrder.objects.prefetch_related("lines"))
-        .filter(site=site, payment_status=S.VERIFIED, shipped_on__isnull=True).order_by("created_at", "pk")
-    )
     rows = []
-    for o in orders:
+    for o in _shop_orders(site):
         names = ", ".join(l.name if l.quantity == 1 else f"{l.name} x{l.quantity}" for l in o.lines.all())
-        a = o.delivery_address if isinstance(o.delivery_address, dict) else {}
-        rows.append(_row(o.receiver_name, o.receiver_mobile, a, _remarks(o.order_number, names)))
+        rows.append(_row(o.receiver_name, o.receiver_mobile, _dict(o.delivery_address), _remarks(o.order_number, names)))
     return rows
 
 
 def rows_for(site):
     return pack_rows(site) + shop_rows(site)
+
+
+def check(site):
+    """{count, unmatched}: how many orders the file would hold, and each one whose province, city or barangay J&T will
+    not recognise. Same selection as `build_file`; the order number and the address names only, no receiver data."""
+    orders = list(_pack_orders(site)) + _shop_orders(site)
+    unmatched = []
+    for o in orders:
+        a = _dict(o.delivery_address)
+        _names, reasons = _area(a)
+        if reasons:
+            unmatched.append({
+                "order_number": o.order_number, "province": _text(a.get("province")), "city": _text(a.get("city")),
+                "barangay": _text(a.get("barangay")), "reason": reasons[0],
+            })
+    return {"count": len(orders), "unmatched": unmatched}
 
 
 def build_file(site):
