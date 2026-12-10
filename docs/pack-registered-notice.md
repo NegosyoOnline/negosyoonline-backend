@@ -18,7 +18,12 @@ Data minimisation: date of birth, both usernames, the delivery address and the m
 
 One `PackRegisteredNotice` per registration (a one-to-one key). Mark registered writes it in the same transaction as the move to `registered`; a repeat can neither pass the status check nor create a second row, and `send` does nothing for a row that is `sent` or `gave_up`. The email goes **after commit** (`transaction.on_commit`), so nothing is sent for a change that did not commit.
 
-It is sent with the store's own sender helper (`send_store_email`) to the member's **verified** email only. It says the Santé account is created, that product orders are placed through the Santé Mobile App, and links the instruction video. It carries no password, sign-in code, token, Santé ID or other personal data (the member's first name and the store name only). The video is the setting `PACK_ORDERING_VIDEO_URL` (an http(s) link; empty by default): empty, the email says the video guide is coming soon and links nothing.
+It is sent with the store's own sender helper (`send_store_email`) to the member's **verified** email only. It says the Santé account is created and then (ClickUp z8uq9mrmcj):
+
+- **The Santé username** the Subscriber used at Mark registered: "Your Santé username is: <name>". It is read from the T11+ event's reason code (`assigned_desired` or `assigned_alternate`, via `referral._assigned_name`), so a retry sends the same name. No recorded username: the line is left out.
+- **The temporary password**: "Your temporary password is your mobile number: <mobile>. Please change it after you log in." The mobile is `Member.mobile` (E.164), shown by `registered_notice.format_mobile`. A +63 number is shown as 09XXXXXXXXX (Coach Ed's choice, 2026-12-10; +639171234567 shows as 09171234567); the constant `MOBILE_FORMAT` switches it to `639XXXXXXXXX` or `+639XXXXXXXXX` in one line. Any other (overseas) number is shown as stored. No mobile: both password lines are left out.
+
+It then says product orders are placed through the Santé Mobile App and links the instruction video. It carries no sign-in code, token, Santé ID, address or email address (the member's first name, the store name, the username and the mobile only). The video is the setting `PACK_ORDERING_VIDEO_URL` (an http(s) link; empty by default): empty, the email says the video guide is coming soon and links nothing.
 
 The row holds delivery evidence only: `status` (`pending`, `sent`, `failed`, `gave_up`), `attempts`, `last_attempt_at`, `last_error_code` (`no_verified_email`, `email_not_sent`, `bad_sender`, `site_closed`, `error`), `sent_at`, `gave_up_at`. No address, no text, no secret.
 

@@ -111,7 +111,7 @@ class MarkRegisteredTests(RegistrationBase):
         self.assertIn("Santé account has been created", message.body)
         self.assertIn("Santé Mobile App", message.body)
         self.assertIn(VIDEO, message.body)
-        for forbidden in ("password", "code", "token", "SA-1234567", "1990", "mariasantos90", "Rizal"):
+        for forbidden in ("code", "token", "SA-1234567", "1990", "Rizal", "msantos1990", reg.member.email):
             self.assertNotIn(forbidden, text.lower() if forbidden.islower() else text)
 
     @override_settings(PACK_ORDERING_VIDEO_URL="")
@@ -409,3 +409,97 @@ class AssignedUsernameTests(RegistrationBase):
         reg = self.in_registration()
         self.mark(reg)
         self.assertEqual(self.handle(reg), "mariasantos90")
+
+
+class AccountLinesTests(RegistrationBase):
+    """ClickUp z8uq9mrmcj: the Santé username, the temporary password (the mobile), the change line."""
+
+    def body(self):
+        return mail.outbox[0].body
+
+    def test_body_has_the_username_the_mobile_and_the_change_line(self):
+        reg = self.in_registration()
+        self.mark(reg)
+        mobile = reg.member.mobile
+        self.assertTrue(mobile.startswith("+63"))
+        body = self.body()
+        self.assertIn("Your Santé username is: mariasantos90", body)
+        self.assertIn(f"Your temporary password is your mobile number: 0{mobile[3:]}.", body)
+        self.assertNotIn(mobile, body)
+        self.assertIn("Please change it after you log in.", body)
+        self.assertIn("Santé account has been created", body)  # existing text kept
+        self.assertIn("Santé Mobile App", body)
+        self.assertIn(VIDEO, body)
+
+    def test_desired_vs_alternate_username(self):
+        for choice, name in (("desired", "mariasantos90"), ("alternate", "msantos1990")):
+            mail.outbox.clear()
+            reg = self.in_registration()
+            self.mark(reg, assigned_username=choice)
+            self.assertIn(f"Your Santé username is: {name}", self.body())
+            other = "msantos1990" if choice == "desired" else "mariasantos90"
+            self.assertNotIn(other, self.body())
+
+    def test_a_retry_sends_the_same_text(self):
+        reg = self.in_registration()
+        with mock.patch("apps.pack.registered_notice.send_store_email", side_effect=EmailNotSent()):
+            self.mark(reg, assigned_username="alternate")
+        # the form values change later; the recorded choice is what is sent
+        SanteRegistration.objects.filter(pk=reg.pk).update(desired_username="changed")
+        registered_notice.run(timezone.now() + timedelta(hours=7))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Your Santé username is: msantos1990", self.body())
+        self.assertIn(f"mobile number: 0{reg.member.mobile[3:]}.", self.body())
+
+    def test_no_recorded_username_leaves_that_line_out(self):
+        reg = self.in_registration()
+        SanteRegistration.objects.filter(pk=reg.pk).update(desired_username="")
+        self.mark(reg)
+        self.assertNotIn("username", self.body())
+        self.assertIn("temporary password", self.body())
+
+    def test_no_mobile_leaves_both_password_lines_out(self):
+        # Member.mobile cannot be blank in the database; texts() still copes with a missing one.
+        reg = self.in_registration()
+        member = mock.Mock(full_name=reg.member.full_name, mobile="")
+        _, body, _ = registered_notice.texts(member, self.site, "mariasantos90")
+        self.assertNotIn("password", body)
+        self.assertNotIn("change it", body)
+        self.assertIn("Your Santé username is: mariasantos90", body)
+
+    def test_no_other_personal_data(self):
+        reg = self.in_registration()
+        self.mark(reg)
+        for personal in ("1990-05-17", "msantos1990", "Rizal", "Poblacion", "SA-1234567", reg.member.email):
+            self.assertNotIn(personal, self.body())
+
+    def test_logs_carry_no_address_text_username_or_mobile(self):
+        reg = self.in_registration()
+        with self.assertLogs("apps.pack.registered_notice", level="WARNING") as logs:
+            with mock.patch("apps.pack.registered_notice.send_store_email", side_effect=EmailNotSent()):
+                self.mark(reg)
+            registered_notice.logger.warning("sentinel")
+            for i in range(1, registered_notice.MAX_RETRIES + 3):
+                with mock.patch("apps.pack.registered_notice.send_store_email", side_effect=EmailNotSent()):
+                    registered_notice.run(timezone.now() + timedelta(hours=7 * i))
+        text = "\n".join(logs.output)
+        for secret in (reg.member.email, "mariasantos90", reg.member.mobile, reg.member.mobile[3:], "temporary password"):
+            self.assertNotIn(secret, text)
+
+
+class FormatMobileTests(OwnerTestCase):
+    def test_default_09_format_for_a_ph_number(self):
+        self.assertEqual(registered_notice.format_mobile("+639171234567"), "09171234567")
+
+    def test_each_format_is_a_one_constant_switch(self):
+        for fmt, expected in (
+            ("09XXXXXXXXX", "09171234567"), ("639XXXXXXXXX", "639171234567"), ("+639XXXXXXXXX", "+639171234567"),
+        ):
+            with mock.patch.object(registered_notice, "MOBILE_FORMAT", fmt):
+                self.assertEqual(registered_notice.format_mobile("+639171234567"), expected)
+
+    def test_an_overseas_number_is_shown_as_stored_in_every_format(self):
+        for fmt in ("09XXXXXXXXX", "639XXXXXXXXX", "+639XXXXXXXXX"):
+            with mock.patch.object(registered_notice, "MOBILE_FORMAT", fmt):
+                self.assertEqual(registered_notice.format_mobile("+14155550123"), "+14155550123")
+                self.assertEqual(registered_notice.format_mobile(""), "")
