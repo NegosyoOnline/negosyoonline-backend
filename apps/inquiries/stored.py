@@ -164,9 +164,11 @@ def by_channel(rows, channel):
 
 def unread_count(site, channel=None):
     """How many of the site's visible stored conversations are unread (one count on the site's rows);
-    `channel` as in by_channel."""
+    `channel` as in by_channel.
+    Closed conversations are not counted (the list opens on Open)."""
     return by_channel(InquiryConversation.objects.filter(
         site=site, provider__in=providers(), stores_history=True, unread=True, member__isnull=True,
+        status=InquiryConversation.OPEN,
     ), channel).count()
 
 
