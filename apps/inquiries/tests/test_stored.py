@@ -3,6 +3,8 @@ settings), their site isolation, and their retention, disposal and erasure."""
 from datetime import timedelta
 from unittest import mock
 
+from types import SimpleNamespace
+
 from django.core.checks import run_checks
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -181,6 +183,98 @@ class StatusAndReadTests(StoredOwnerTestCase):
         self.error(self.send("post", self.base + "conversations/1000000000001_7000000000001/close/"), 404, "not_found")
         self.error(self.get(self.base + "conversations/1000000000001_7000000000001/"), 404, "not_found")
         self.error(self.reply(ref="1000000000001_7000000000001"), 404, "not_found")
+
+
+class BulkCloseTests(StoredOwnerTestCase):
+    """POST .../inquiries/bulk-close/ (SMS-BULK-CLOSE, z8uq9mrkhp): {refs} -> {closed, skipped}."""
+
+    def refs(self, n):
+        out = []
+        for i in range(n):
+            ref = f"wc_{i:024d}"
+            make_stored(self.site, ref=ref, name=f"Visitor {i}")
+            out.append(ref)
+        return out
+
+    def bulk(self, refs, base=None, client=None):
+        return self.send("post", (base or self.base) + "bulk-close/", {"refs": refs}, client=client)
+
+    def status_of(self, ref):
+        return InquiryConversation.objects.get(external_id=ref).status
+
+    def test_the_owner_closes_many_and_a_live_status_event_goes_out_for_each(self):
+        refs = self.refs(3)
+        with mock.patch("apps.inquiries.stored.live.publish") as publish:
+            response = self.bulk(refs + [WC_REF])
+        self.assertEqual((response.status_code, response.json()), (200, {"closed": 4, "skipped": 0}))
+        self.assertEqual({self.status_of(r) for r in refs + [WC_REF]}, {"closed"})
+        self.assertEqual(publish.call_count, 4)
+        self.assertEqual({c.args[1] for c in publish.call_args_list}, set(refs + [WC_REF]))
+
+    def test_another_stores_refs_are_skipped_and_left_untouched(self):
+        response = self.bulk([BEN_WC_REF, WC_REF])
+        self.assertEqual(response.json(), {"closed": 1, "skipped": 1})
+        self.ben_conv.refresh_from_db()
+        self.assertEqual(self.ben_conv.status, "open")
+        # and Ben cannot close ours through his own site
+        self.assertEqual(self.bulk([WC_REF], base=self.ben_base, client=self.ben).json(), {"closed": 0, "skipped": 1})
+
+    def test_already_closed_duplicate_and_invalid_refs_are_skipped(self):
+        closed_ref = self.refs(1)[0]
+        InquiryConversation.objects.filter(external_id=closed_ref).update(status="closed")
+        with mock.patch("apps.inquiries.stored.live.publish") as publish:
+            response = self.bulk([WC_REF, WC_REF, closed_ref, "x", "bad ref!", "1000000000001_7000000000001",
+                                  "wc_" + "9" * 24, ""])
+        self.assertEqual(response.json(), {"closed": 1, "skipped": 6})  # the duplicate counts once
+        self.assertEqual(publish.call_count, 1)
+        self.assertEqual(self.status_of(WC_REF), "closed")
+
+    def test_the_list_must_hold_1_to_100_strings(self):
+        self.error(self.bulk([]), 422, "invalid")
+        refs = self.refs(101)
+        self.error(self.bulk(refs), 422, "invalid")
+        self.assertEqual({self.status_of(r) for r in refs}, {"open"})
+        self.assertEqual(self.bulk(refs[:100]).json(), {"closed": 100, "skipped": 0})
+        self.error(self.send("post", self.base + "bulk-close/", {}), 422, "invalid")  # a missing list is an empty one
+        # a non-string item is the schema's 400, as everywhere in this API
+        self.error(self.send("post", self.base + "bulk-close/", {"refs": [1, 2]}), 400, "invalid_request")
+
+    def test_a_distributors_conversation_is_skipped(self):
+        from apps.inquiries.tests.test_sms_inbox import make_member
+        from apps.members.models import Member
+        member = make_member(self.site, mobile="+639170000999", name="Dina Dist")
+        Member.objects.filter(pk=member.pk).update(membership_type="distributor")
+        dist = InquiryConversation.objects.create(
+            site=self.site, member=member, provider=InquiryConversation.SMS, external_id="sms_" + "ab" * 12,
+            stores_history=True, display_name="Dist customer", unread=True, last_message_at=timezone.now(),
+        )
+        self.assertEqual(self.bulk([dist.external_id]).json(), {"closed": 0, "skipped": 1})
+        dist.refresh_from_db()
+        self.assertEqual(dist.status, "open")
+
+    def test_signed_out_answers_as_the_single_close(self):
+        self.client.logout()
+        single = self.send("post", self.base + f"conversations/{WC_REF}/close/")
+        signed_out = self.send("post", self.base + "bulk-close/", {"refs": [WC_REF]})
+        self.assertEqual(signed_out.status_code, single.status_code)
+        self.assertEqual(self.status_of(WC_REF), "open")
+
+    def test_a_foreign_site_is_404_as_the_single_close(self):
+        self.error(self.send("post", self.base + "bulk-close/", {"refs": [WC_REF]}, client=self.ben), 404, "not_found")
+        self.assertEqual(self.status_of(WC_REF), "open")
+
+    def test_switch_off_is_404_and_changes_nothing(self):
+        with override_settings(INQUIRIES_ENABLED=False):
+            self.error(self.bulk([WC_REF]), 404, "not_found")
+        with mock.patch("apps.inquiries.api_owner.stored_tables_exist", return_value=False):
+            self.error(self.bulk([WC_REF]), 404, "not_found")
+        self.assertEqual(self.status_of(WC_REF), "open")
+
+    def test_a_billing_only_store_is_403(self):
+        with mock.patch("apps.billing.services.position", return_value=SimpleNamespace(billing_only=True, storefront_served=False)):
+            response = self.bulk([WC_REF])
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "billing_only"))
+        self.assertEqual(self.status_of(WC_REF), "open")
 
 
 class ChannelsTests(StoredOwnerTestCase):
