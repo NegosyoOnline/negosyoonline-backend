@@ -599,7 +599,7 @@ class StatusFilterTests(InboxUiCase):
 
     def test_unread_total_is_not_filtered(self):
         _, body = self.refs(status="closed")
-        self.assertEqual(body["unread_total"], 3)
+        self.assertEqual(body["unread_total"], 2)  # the status filter does not change it; closed ones are never counted
 
     def test_another_sites_conversations_never_appear(self):
         other = self.other_site()
