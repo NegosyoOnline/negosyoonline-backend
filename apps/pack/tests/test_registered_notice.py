@@ -246,6 +246,35 @@ class OwnerReadTests(RegistrationBase):
             self.assertEqual(row["details"]["delivery_address"]["barangay"], "Poblacion")
             self.assertIsNone(row["email"])
 
+    def test_temp_password_is_on_encoding_rows_in_the_09_format(self):
+        ready = make_registration(self.site)
+        busy = make_registration(self.site, "in_registration")
+        rows = {r["id"]: r for r in self.get(self.url()).json()["registrations"]}
+        for reg in (ready, busy):
+            mobile = reg.member.mobile
+            self.assertEqual(rows[reg.member.public_id]["details"]["temp_password"], "0" + mobile[3:])
+            self.assertEqual(rows[reg.member.public_id]["details"]["mobile"], mobile)
+
+    def test_temp_password_is_not_on_a_registered_row(self):
+        reg = self.in_registration()
+        self.mark(reg)
+        body = self.get(self.url("?filter=all")).json()
+        self.assertNotIn("temp_password", json.dumps(body))
+        self.assertNotIn("0" + reg.member.mobile[3:], json.dumps(body))
+
+    def test_temp_password_adds_no_queries_per_row(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def count(n):
+            for _ in range(n):
+                make_registration(self.site)
+            with CaptureQueriesContext(connection) as ctx:
+                self.listed()
+            return len(ctx)
+        base = count(1)
+        self.assertEqual(count(4), base)
+
     def test_a_registered_row_returns_only_name_id_date_and_email_status(self):
         reg = self.in_registration()
         self.mark(reg)

@@ -28,7 +28,7 @@ and the Subscriber's Santé registration work (ClickUp z8uq9meyqj), keyed by the
     POST .../pack/registrations/{member_id}/registered/  {state_version, sante_member_id}
                                                          (T11+, in_registration -> registered; one email to the member)
 
-The encoding details (date of birth, usernames, delivery address, mobile) are in a row only while
+The encoding details (date of birth, usernames, delivery address, mobile, temp_password) are in a row only while
 it is ready_to_register or in_registration. A registered row has the name, Santé member ID,
 registered date and email status. No export of these fields exists.
 
@@ -52,7 +52,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.pack import constants as C, fulfillment, onboarding_resume, order_state, registration, resolution, review, shipping_details
+from apps.pack import constants as C, fulfillment, onboarding_resume, order_state, registered_notice, registration, resolution, review, shipping_details
 from apps.pack.models import PackOrder, SanteRegistration
 from apps.pack.owner_visible import owner_visible
 from apps.sites import templates
@@ -567,13 +567,15 @@ def email_status(reg):
 
 
 def _encoding_details(reg):
-    """Date of birth, usernames, delivery address and mobile, as they are now. What the retention
+    """Date of birth, usernames, delivery address, mobile and the temporary password (the mobile in the
+    email's format, registered_notice.format_mobile: ClickUp z8uq9mrmcz), as they are now. What the retention
     job erased stays empty: nothing is read back from anywhere else."""
     _, address = registration._held_address(reg.pack_order, reg.member)
     return {
         "date_of_birth": reg.date_of_birth.isoformat() if reg.date_of_birth else None,
         "desired_username": reg.desired_username, "alternate_username": reg.alternate_username,
-        "mobile": reg.member.mobile, "delivery_address": address,
+        "mobile": reg.member.mobile, "temp_password": registered_notice.format_mobile(reg.member.mobile),
+        "delivery_address": address,
         "details_erased": reg.details_purged_at is not None,
     }
 
