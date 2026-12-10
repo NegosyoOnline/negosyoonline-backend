@@ -17,7 +17,7 @@ POST .../members/distributors/  body {username, mobile, first_name, last_name, t
 `counts` always cover the whole site, whatever the filter or search. A row is {invite_id, username, name,
 mobile_masked, membership_type, claimed_at, member_id, rank, rank_label} (membership_type is "member" or "distributor": the claimed Member's, "distributor" while unclaimed; member_id is the claimed Member's public id, null while
 unclaimed). Rows are in username order (case-insensitive), 20 a page. `q` matches the username or the
-name, case-insensitively. Same gates as the other owner members routes (member_site): the site is
+name, case-insensitively, and a q that is a whole mobile (09.., 63.., +63.., spaces or dashes) also the invite's or the claimed member's mobile. Same gates as the other owner members routes (member_site): the site is
 found first (404 for a missing, foreign or non-Santé site), then the Billing-only rule (403); 404
 while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ranks`, ladder order) or null, `rank_label` its label or null; rank has no commission or payout meaning. The owner changes it with
     POST .../members/distributors/{invite_id}/rank/ body {rank: a code of `ranks`, or "" (or null) to clear}
@@ -46,7 +46,7 @@ from ninja import Router, Schema
 from apps.common.masking import mask_mobile
 
 from .api_owner import member_site
-from . import legacy_access, services
+from . import distributor_import as import_rules, legacy_access, services
 from .models import DistributorInvite
 from .types import AFFILIATE
 
@@ -143,7 +143,14 @@ def distributors_page(site, state="all", q="", page=1, full_mobile=False):
         found = found.filter(claimed_at__isnull=True)
     q = (q or "").strip()
     if q:
-        found = found.filter(Q(username__icontains=q) | Q(full_name__icontains=q))
+        match = Q(username__icontains=q) | Q(full_name__icontains=q)
+        try:  # LEGACY-LIST-MOBILE-SEARCH: a q that is a whole mobile also finds the invite or its claimed member by number
+            mobile = import_rules.row_mobile(q)
+        except ValueError:
+            mobile = ""
+        if mobile:
+            match |= Q(mobile=mobile) | Q(claimed_member__mobile=mobile)
+        found = found.filter(match)
     page = max(page, 1)
     window = list(found.order_by(Lower("username"), "pk")[(page - 1) * PAGE_SIZE:page * PAGE_SIZE + 1])
     names = _names(site, window)

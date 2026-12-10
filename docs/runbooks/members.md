@@ -173,7 +173,7 @@ Migration `members.0006` (adds `Member.membership_type`, widens `Member.source`,
  "page": 1, "has_more": false}
 ```
 
-`counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively; an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `membership_type` is `"member"` or `"distributor"` (the claimed Member's; `"distributor"` while unclaimed); `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.
+`counts` are always for the whole site, not the filter or search. Rows are in username order (case-insensitive), 20 a page; `q` matches the username or the name, case-insensitively, and a `q` that is a whole mobile (`09...`, `63...`, `+63...`, spaces or dashes, normalised like the import) also matches the invite's mobile or the claimed Member's mobile exactly (no partial digits; LEGACY-LIST-MOBILE-SEARCH); an unknown `state` means `all`. `mobile_masked` is `+63917***4567`, never the full number; `membership_type` is `"member"` or `"distributor"` (the claimed Member's; `"distributor"` while unclaimed); `member_id` is the claimed Member's public id, `null` while unclaimed. No export, no edit, no new data, no migration. Nothing is logged.
 
 ## Auto-fill Contacts groups (ClickUp z8uq9mn888, AUTO-GROUPS BE)
 
