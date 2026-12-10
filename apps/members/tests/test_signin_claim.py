@@ -426,3 +426,23 @@ class MemberFallbackTests(SigninClaimCase):
             self.assertIn("next", self.request_ok(contact, binding=binding))
         self.age_challenges()
         self.assertIn("next", self.post("signin/resend/").json())
+
+    def test_an_sms_outage_never_blocks_an_overseas_member_with_an_email(self):
+        self.member_with(email_state="verified", mobile=OVERSEAS)
+        self.member_with(email_state="unverified", mobile="+447700900222", email="lee@buyer.test")
+        hooks._sms_transport.clear()  # no SMS transport at all: every text is refused with a 503
+        self.assertEqual(self.request_code("09175550123").status_code, 503)  # a PH number needs SMS
+        answer = self.request_ok(OVERSEAS)
+        self.assertEqual((answer["next"], len(mail.outbox)), ("code_sent", 1))
+        self.age_challenges()
+        self.assertEqual(self.post("signin/resend/").json()["next"], "code_sent")
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(self.request_ok("+447700900222", binding=OTHER_BINDING)["next"], "no_email")
+        self.assertEqual(self.request_ok("+442071234567", binding="third-browser-binding-0123456789")["next"], "not_found")
+
+    def test_an_sms_outage_never_blocks_an_overseas_invite_at_the_username_step(self):
+        self.invite(mobile=OVERSEAS)
+        self.request_ok(OVERSEAS)
+        hooks._sms_transport.clear()
+        response = self.username()
+        self.assertEqual((response.status_code, response.json()["next"], len(mail.outbox)), (200, "code_sent", 1))

@@ -179,7 +179,9 @@ def request_code(site, raw, *, binding_raw, ip=None, defer=None, member_flow=Fal
                        fields={"contact": [MOBILE_ONLY]})
     otp.check_send_allowed(site, purpose="signin", requested=value, binding_raw=binding_raw)
     refused = False
-    if kind == "mobile":
+    if kind == "mobile" and not (member_flow and not is_ph_mobile(value)):
+        # An overseas number on the member sign-in is never texted (its code goes by email, or nothing is sent), so
+        # an SMS outage must not block it.
         _mobile_prechecks(site, value)
         refused = _sms_refused(site)
     match = _match(site, kind, value)
