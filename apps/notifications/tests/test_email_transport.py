@@ -37,15 +37,9 @@ class FakeTests(SimpleTestCase):
     def test_unknown_transport_sends_nothing_real(self):
         self.assertIsInstance(et.backend(), et.FakeBackend)
 
-    @override_settings(EMAIL_REPLY_DOMAIN="reply.test")
-    def test_reply_to(self):
-        self.assertEqual(et.reply_to_for("abc"), "r+abc@reply.test")
-        self.assertEqual(et.reply_to_for(""), "")
-
-    @override_settings(EMAIL_PROMO_FROM_ADDRESS="p@m.test", EMAIL_PROMO_FROM_NAME="N", EMAIL_REPLY_FROM_ADDRESS="r@x.test")
-    def test_identities_differ(self):
+    @override_settings(EMAIL_PROMO_FROM_ADDRESS="p@m.test", EMAIL_PROMO_FROM_NAME="N")
+    def test_promo_identity_is_the_fallback(self):
         self.assertEqual(et.promo_identity(), ("p@m.test", "N"))
-        self.assertNotEqual(et.promo_identity()[0], et.reply_identity()[0])
 
 
 class ResendTests(SimpleTestCase):
@@ -62,14 +56,14 @@ class ResendTests(SimpleTestCase):
 
     def test_send_posts_with_headers(self):
         b = self.backend()
-        r = b.send(msg(reply_to="r+t@x.test", headers={"List-Unsubscribe": "<https://u>"}, tags={"batch": "1"}))
+        r = b.send(msg(reply_to="r+t@x.test", bcc="b@x.test", headers={"List-Unsubscribe": "<https://u>"}, tags={"batch": "1"}))
         self.assertEqual((r.ok, r.provider_id), (True, "re_1"))
         method, url, headers, body = self.calls[0]
         self.assertEqual((method, url), ("POST", "https://api.resend.com/emails"))
         self.assertEqual(headers["Authorization"], "Bearer k")
         self.assertEqual(body["to"], ["a@b.test"])
         self.assertEqual(body["from"], '"Shop" <promo@mail.example.test>')
-        self.assertEqual(body["reply_to"], "r+t@x.test")
+        self.assertEqual((body["reply_to"], body["bcc"]), ("r+t@x.test", ["b@x.test"]))
         self.assertEqual(body["headers"], {"List-Unsubscribe": "<https://u>"})
         self.assertEqual(body["tags"], [{"name": "batch", "value": "1"}])
 

@@ -882,16 +882,14 @@ if RESEND_REGION not in ("us-east-1", "eu-west-1", "sa-east-1", "ap-northeast-1"
 DOMAINS_MAX_EMAIL_DOMAINS = _int_setting("DOMAINS_MAX_EMAIL_DOMAINS")
 # Email Marketing (z8uq9mrxeg) transport/inbound. Off by default; every route answers 404 while
 # EMAIL_MARKETING_ENABLED is off. The transport is `fake` (an in-memory outbox) unless set to `resend`.
-# The promo identity (bulk, scheduled) is a separate sending subdomain from sign-in/notify mail; the
-# reply identity (inbox replies) carries `r+<thread_token>@EMAIL_REPLY_DOMAIN` in Reply-To. No prod values here.
+# Each store sends from its own address (inquiries.StoreEmailSettings); EMAIL_PROMO_FROM_* is only the fallback for a
+# store with none. Inbound mail is resolved by the recipient's domain == the store's inbound_domain. No prod values here.
 EMAIL_MARKETING_ENABLED = os.environ.get("EMAIL_MARKETING_ENABLED", "").strip() == "1"
 EMAIL_MARKETING_TRANSPORT = os.environ.get("EMAIL_MARKETING_TRANSPORT", "").strip().lower() or "fake"
 EMAIL_MARKETING_RESEND_API_KEY = os.environ.get("EMAIL_MARKETING_RESEND_API_KEY", "").strip()
 EMAIL_MARKETING_WEBHOOK_SECRET = os.environ.get("EMAIL_MARKETING_WEBHOOK_SECRET", "").strip()
 EMAIL_PROMO_FROM_ADDRESS = os.environ.get("EMAIL_PROMO_FROM_ADDRESS", "").strip()
 EMAIL_PROMO_FROM_NAME = os.environ.get("EMAIL_PROMO_FROM_NAME", "").strip()
-EMAIL_REPLY_FROM_ADDRESS = os.environ.get("EMAIL_REPLY_FROM_ADDRESS", "").strip()
-EMAIL_REPLY_DOMAIN = os.environ.get("EMAIL_REPLY_DOMAIN", "").strip().lower()
 
 # The Public Suffix List data file, vendored in the repo (source https://publicsuffix.org/list/public_suffix_list.dat,
 # licence MPL-2.0, downloaded 2026-11-22; refresh steps in docs/runbooks/custom-domains.md). This code never

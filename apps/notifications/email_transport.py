@@ -30,6 +30,7 @@ class OutEmail:
     reply_to: str = ""
     headers: dict = field(default_factory=dict)
     tags: dict = field(default_factory=dict)
+    bcc: str = ""
 
 
 @dataclass
@@ -48,20 +49,39 @@ def _formatted(address, name):
 
 
 def promo_identity():
-    """(address, name) for bulk and scheduled mail; ("", "") when unset."""
+    """(address, name) from settings: the fallback sender for a store with no StoreEmailSettings; ("", "") when unset."""
     return settings.EMAIL_PROMO_FROM_ADDRESS, settings.EMAIL_PROMO_FROM_NAME
 
 
-def reply_identity():
-    """(address, name) for inbox replies and composed mail; ("", "") when unset."""
-    return settings.EMAIL_REPLY_FROM_ADDRESS, ""
+def _store_row(site):
+    from apps.inquiries.models import StoreEmailSettings
+    from apps.inquiries.switch import stored_tables_exist
+    if not stored_tables_exist() or not _email_settings_table():
+        return None
+    return StoreEmailSettings.objects.filter(site=site).first()
 
 
-def reply_to_for(thread_token):
-    """The Reply-To address that carries a conversation's thread token, or "" with no reply domain."""
-    if not thread_token or not settings.EMAIL_REPLY_DOMAIN:
-        return ""
-    return f"r+{thread_token}@{settings.EMAIL_REPLY_DOMAIN}"
+def _email_settings_table():
+    from django.db import connection
+    return "inquiries_storeemailsettings" in connection.introspection.table_names()
+
+
+def store_identity(site):
+    """(from_address, from_name) a store's mail goes out from: its own StoreEmailSettings sender, else the
+    promo fallback from settings. ("", "") means no sender is ready."""
+    row = _store_row(site)
+    if row is not None and row.from_address:
+        from apps.members import messaging
+        from apps.notifications.store_email import safe_from_name
+        name = row.from_name or " ".join(messaging.store_name(site).split())
+        return row.from_address, safe_from_name(name)
+    return promo_identity()
+
+
+def store_reply_to(site):
+    """The Reply-To of a store's mail: its own from_address ("" with no store sender)."""
+    row = _store_row(site)
+    return row.from_address if row is not None else ""
 
 
 # --- fake ---------------------------------------------------------------------------------------
@@ -103,6 +123,8 @@ def _payload(msg):
     }
     if msg.reply_to:
         body["reply_to"] = msg.reply_to
+    if msg.bcc:
+        body["bcc"] = [msg.bcc]
     if msg.headers:
         body["headers"] = dict(msg.headers)
     if msg.tags:
@@ -171,8 +193,10 @@ def backend():
 
 def _valid(msg):
     return all(isinstance(getattr(msg, f), str) for f in ("from_addr", "to", "subject", "text")) and not any(
-        c in value for value in (msg.from_addr, msg.from_name, msg.to, msg.subject, msg.reply_to) for c in "\r\n"
-    ) and bool(msg.to) and bool(msg.from_addr)
+        c in value for value in (msg.from_addr, msg.from_name, msg.to, msg.subject, msg.reply_to, msg.bcc) for c in "\r\n"
+    ) and bool(msg.to) and bool(msg.from_addr) and not any(
+        c in f"{k}{v}" for k, v in msg.headers.items() for c in "\r\n"
+    )
 
 
 def send(msg):

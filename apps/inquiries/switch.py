@@ -154,3 +154,14 @@ def distributor_sms_on():
     """DISTRIBUTOR_SMS_ENABLED (z8uq9mn1r8): a distributor member's own SMS Marketing. Off, every member SMS
     route answers 404 before a member is read. The routes also need `store_bulk_ready()` where they send."""
     return bool(settings.DISTRIBUTOR_SMS_ENABLED)
+
+
+def email_marketing_on():
+    """EMAIL_MARKETING_ENABLED (z8uq9mrxeg): the store owner's Email Marketing inbox (inbound mail, email
+    status and compose, replies through the email transport). Only while INQUIRIES_ENABLED is on too."""
+    return bool(settings.EMAIL_MARKETING_ENABLED and settings.INQUIRIES_ENABLED)
+
+
+def email_marketing_ready():
+    """The switches are on and the stored tables are there: the only state in which an email route works."""
+    return email_marketing_on() and stored_tables_exist()
