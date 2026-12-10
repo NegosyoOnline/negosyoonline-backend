@@ -25,6 +25,7 @@ from apps.members.api_owner import router as member_recovery_router
 from apps.members.api_owner_link import router as member_owner_link_router
 from apps.pack.api_journey import router as pack_journey_router
 from apps.pack.api_owner import router as pack_owner_router
+from apps.notifications.api_email_bulk import public as email_unsubscribe_router, router as email_bulk_router
 from apps.notifications.api_owner import router as sms_line_router
 from apps.payments.api import router as payments_router
 from apps.shop.api_dash import router as shop_settings_router
@@ -71,6 +72,8 @@ api.add_router("", media_library_owner_router)
 api.add_router("", sante_shared_router)
 api.add_router("", meta_router)
 api.add_router("", sms_line_router)
+api.add_router("", email_bulk_router)
+api.add_router("", email_unsubscribe_router)
 api.add_router("", inquiries_router)
 api.add_router("", store_contacts_router)
 api.add_router("", comments_router)

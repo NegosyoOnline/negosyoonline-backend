@@ -264,6 +264,15 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"): 404,
     ("PATCH", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"): 404,
     ("POST", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/cancel/"): 404,
+    # a store's bulk and scheduled email (EMAIL-MARKETING BE-B): the switch is off here, so every one answers 404
+    # (the isolation of its batches is tested in apps/notifications/tests/test_email_bulk.py)
+    ("GET", "/sites/{site_id}/email/bulk/"): 404,
+    ("GET", "/sites/{site_id}/email/bulk/status/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/preview/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/create/"): 404,
+    ("GET", "/sites/{site_id}/email/bulk/{batch_id}/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/{batch_id}/update/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/{batch_id}/cancel/"): 404,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/read/"): 200,
     ("POST", "/sites/{site_id}/inquiries/bulk-close/"): 200,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/close/"): 200,
@@ -316,6 +325,7 @@ APP_PREFIXES = [
     ("/sites/{site_id}/pack/", "pack_owner"), ("/sites/{site_id}/meta/", "meta_ads"),
     ("/sites/{site_id}/sms-gateway/", "sms_line"),
     ("/sites/{site_id}/inquiries/", "inquiries"),
+    ("/sites/{site_id}/email/", "email_bulk"),
     ("/sites/{site_id}/member-notices/", "member_notices"),
     ("/sites/{site_id}/product-articles/", "education"),
     ("/sites/{site_id}/pim/", "pim"),
@@ -847,6 +857,14 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 return {"template": "{Hi|Hello} {name}", "kind": "public"}
             if method == "POST" or method == "PUT":
                 return {"public_text": "{Hi|Hello} {name}!"} if method == "POST" else {"enabled": False}
+            return None
+        if "/email/bulk/" in template:
+            if template.endswith("/preview/"):
+                return {"audience": "all"}
+            if template.endswith("/create/"):
+                return {"subject": "Hello", "text": "Hello", "idempotency_key": "fixture-email-000001"}
+            if template.endswith("/update/"):
+                return {"text": "Hello"}
             return None
         if "/sms/bulk/" in template:
             if template.endswith("/audience/"):

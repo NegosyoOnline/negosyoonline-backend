@@ -678,6 +678,13 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 60,
         "options": {"expires": 60},
     },
+    # Bulk and scheduled email (Email Marketing, z8uq9mrxem): starts due scheduled batches and drains active ones.
+    # Does nothing while EMAIL_MARKETING_ENABLED is off.
+    "notifications-email-bulk-tick": {
+        "task": "notifications.email_bulk_tick",
+        "schedule": 60,
+        "options": {"expires": 60},
+    },
     # Custom domains: the state-machine sweep each minute, the hourly live check, the daily sweep
     # and registration read. Each does nothing while DOMAINS_ENABLED is off.
     "domains-sweep": {
@@ -892,6 +899,15 @@ EMAIL_PROMO_FROM_ADDRESS = os.environ.get("EMAIL_PROMO_FROM_ADDRESS", "").strip(
 EMAIL_PROMO_FROM_NAME = os.environ.get("EMAIL_PROMO_FROM_NAME", "").strip()
 EMAIL_REPLY_FROM_ADDRESS = os.environ.get("EMAIL_REPLY_FROM_ADDRESS", "").strip()
 EMAIL_REPLY_DOMAIN = os.environ.get("EMAIL_REPLY_DOMAIN", "").strip().lower()
+
+# Email Marketing (z8uq9mrxeg) bulk/unsubscribe. EMAIL_BULK_DAILY_LIMIT is the store's bulk emails a Manila day
+# (default 2000, as SMS). EMAIL_UNSUBSCRIBE_BASE_URL is the public origin of this API that the unsubscribe link in
+# every bulk email points at (no trailing slash); empty means no bulk email can start (local DEBUG falls back to
+# the local server). No prod value here.
+EMAIL_BULK_DAILY_LIMIT = int(os.environ.get("EMAIL_BULK_DAILY_LIMIT", "").strip() or "2000")
+EMAIL_UNSUBSCRIBE_BASE_URL = os.environ.get("EMAIL_UNSUBSCRIBE_BASE_URL", "").strip().rstrip("/") or (
+    "http://127.0.0.1:8000" if DEBUG else ""
+)
 
 # The Public Suffix List data file, vendored in the repo (source https://publicsuffix.org/list/public_suffix_list.dat,
 # licence MPL-2.0, downloaded 2026-11-22; refresh steps in docs/runbooks/custom-domains.md). This code never
