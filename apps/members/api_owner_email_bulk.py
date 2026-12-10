@@ -6,13 +6,13 @@ session token travels in the body: the dash query parameters and JSON fields are
 
     email/bulk/status/   {}                                  -> {available, sender_ready, daily_limit, used_today, left_today, active}
     email/bulk/          {cursor?, limit?}                   -> {items, next_cursor}
-    email/bulk/preview/  {audience}                          -> {size, left_out, sender_ready}
-    email/bulk/create/   {subject, text, audience, scheduled_at?, idempotency_key}   -> 201 batch (200 for a repeat)
+    email/bulk/preview/  {audience, groups?, contacts?}      -> {audience, size, left_out, sender_ready}
+    email/bulk/create/   {subject, text, audience, groups?, contacts?, scheduled_at?, idempotency_key}   -> 201 batch (200 for a repeat)
     email/bulk/{id}/     {}                                  -> batch
-    email/bulk/{id}/update/  {subject?, text?, scheduled_at?}  (scheduled only)
+    email/bulk/{id}/update/  {subject?, text?, audience?, groups?, contacts?, scheduled_at?}  (scheduled only)
     email/bulk/{id}/cancel/  {}                              -> batch (a scheduled one is cancelled, a sending one stopped)
 
-Batch: id, state, subject, text, audience, size, sent, failed, not_sent, waiting, left_out, end_reason, end_message,
+Batch: id, state, subject, text, audience, groups, contacts, size, sent, failed, not_sent, waiting, left_out, end_reason, end_message,
 scheduled_at, created_at, stopped_at, finished_at. No address is ever in an answer.
 
 The gate is the S0 owner check (404 for anything else), then EMAIL_MARKETING_ENABLED (404 while off) and the dash's
@@ -59,12 +59,16 @@ class PageIn(OwnerIn):
 
 class PreviewIn(OwnerIn):
     audience: str = "all"
+    groups: list[str] | None = None
+    contacts: list[str] | None = None
 
 
 class CreateIn(OwnerIn):
     subject: str | None = None
     text: str | None = None
     audience: str = "all"
+    groups: list[str] | None = None
+    contacts: list[str] | None = None
     scheduled_at: str | None = None
     idempotency_key: str | None = None
 
@@ -72,6 +76,9 @@ class CreateIn(OwnerIn):
 class UpdateIn(OwnerIn):
     subject: str | None = None
     text: str | None = None
+    audience: str | None = None
+    groups: list[str] | None = None
+    contacts: list[str] | None = None
     scheduled_at: str | None = None
 
 
@@ -87,7 +94,8 @@ def bulk_list(request, body: PageIn):
 
 @router.post("/email/bulk/preview/")
 def bulk_preview(request, body: PreviewIn):
-    return dash.preview_out(_read(body).site, body.audience)
+    g = _read(body)
+    return dash.preview_out(g.site, g.account, body.audience, body.groups, body.contacts)
 
 
 # `preview` and `create` are static segments: they are declared before {batch_id} so they never read as an id.

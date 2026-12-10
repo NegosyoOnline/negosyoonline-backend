@@ -500,8 +500,8 @@ class EmailBulkBatch(models.Model):
         (SCHEDULED, "Scheduled"), (CANCELLED, "Cancelled"),
     ]
     ACTIVE = (WAITING, SENDING)
-    ALL = "all"
-    AUDIENCES = [(ALL, "All members")]
+    ALL, PICK = "all", "pick"
+    AUDIENCES = [(ALL, "All members"), (PICK, "Groups and contacts I picked")]
 
     public_id = models.CharField(max_length=40, unique=True, default=new_email_bulk_id, editable=False)
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="email_bulk_batches")
@@ -510,6 +510,8 @@ class EmailBulkBatch(models.Model):
     subject = models.CharField(max_length=150)
     text = models.TextField()  # exactly as the owner typed it (the unsubscribe footer is added per email)
     audience = models.CharField(max_length=5, choices=AUDIENCES, default=ALL)
+    # For audience "pick": {"groups": [group public ids], "contacts": [contact public ids]}; ids only.
+    picked = models.JSONField(default=dict, blank=True)
     state = models.CharField(max_length=10, choices=STATES, default=WAITING)
     end_reason = models.CharField(max_length=30, blank=True)
     size = models.PositiveIntegerField(default=0)

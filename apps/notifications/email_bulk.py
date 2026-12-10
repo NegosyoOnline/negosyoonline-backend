@@ -8,7 +8,10 @@ The flow mirrors the store's bulk text (apps/inquiries/store_bulk.py and store_b
   `email_transport.send_batch`, at most 100 a call, about 8 calls a second, retrying a 429;
 * `start_due` turns a due scheduled batch into a `waiting` one, idempotently, under the batch's row lock.
 
-Audience "all" is the store's Members with a valid email, each address once. Unverified addresses are included
+Audience "all" is the store's Members with a valid email, each address once. Audience "pick" mirrors the bulk
+text's picker: `groups` and `contacts` (public ids) of the store's own contact list. A Contact has no email, so each
+picked contact is matched to this store's Member with the same mobile and that Member's email is used; a contact
+with no such Member, or whose Member has no valid email, is left out under `no_email`. Unverified addresses are included
 (NEVER-RESTRICT-SUBSCRIBER-AUDIENCE). Left out, with a count each: addresses that unsubscribed, bounced or
 complained (`EmailUnsubscribe`), invalid addresses and repeats. A Contact has no email field.
 
@@ -141,12 +144,16 @@ def _valid_email(value):
     return not any(c in value for c in "\r\n ,;<>")
 
 
-def audience(site):
+def _blocked(site):
+    return dict(EmailUnsubscribe.objects.filter(site=site).values_list("email", "reason"))
+
+
+def _audience_all(site):
     """(chosen, left_out) for audience "all": chosen is [(member pk, name, address)] in member order; left_out is
     {reason: count} for the reasons that are not zero. Each address once."""
     from apps.members.models import Member
 
-    blocked = dict(EmailUnsubscribe.objects.filter(site=site).values_list("email", "reason"))
+    blocked = _blocked(site)
     chosen, left, seen = [], {}, set()
     rows = Member.objects.filter(site=site).exclude(email="").order_by("pk").values_list("pk", "full_name", "email")
     for pk, name, address in rows.iterator(chunk_size=2000):
@@ -165,9 +172,96 @@ def audience(site):
     return chosen, left
 
 
-def preview(site):
-    chosen, left = audience(site)
-    return {"audience": EmailBulkBatch.ALL, "size": len(chosen), "left_out": left, "sender_ready": sender_ready(site)}
+def _invalid_audience(message="Choose All members, or pick groups or contacts."):
+    return ApiError("invalid_audience", message, status=400, fields={"audience": [message]})
+
+
+def _kind(value):
+    if value not in (EmailBulkBatch.ALL, EmailBulkBatch.PICK):
+        raise _invalid_audience()
+    return value
+
+
+def _ids(value, what):
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(i, str) for i in value):
+        raise _invalid_audience(f"Choose {what} from your list.")
+    return list(dict.fromkeys(value))
+
+
+def _picked(kind, groups, contacts):
+    """What a "pick" batch stores: the ids only ({} for "all")."""
+    return {"groups": _ids(groups, "groups"), "contacts": _ids(contacts, "contacts")} if kind == EmailBulkBatch.PICK else {}
+
+
+def _audience_pick(site, account, picked):
+    """(chosen, left_out) for audience "pick": the contacts of the picked groups plus the picked contacts (this
+    store's own, as `store_bulk._select_pick` reads them), each matched to this store's Member by mobile."""
+    from apps.inbox import contacts as inbox_contacts  # not at import: inbox is a later layer
+    from apps.inquiries.store_bulk import CHUNK
+    from apps.members.models import Member
+
+    groups, contacts = _ids((picked or {}).get("groups"), "groups"), _ids((picked or {}).get("contacts"), "contacts")
+    if not groups and not contacts:
+        raise _invalid_audience("Pick at least one group or contact.")
+    scope = inbox_contacts.site_scope(account, site)
+    if scope is None:  # the store-contacts switch is off or the tables are not there
+        raise _invalid_audience()
+    found_groups = set()
+    for i in range(0, len(groups), CHUNK):
+        found_groups.update(scope.groups.filter(public_id__in=groups[i:i + CHUNK]).values_list("pk", flat=True))
+    if len(found_groups) != len(groups):
+        raise _invalid_audience("Choose groups from your list.")
+    fields = ("pk", "first_name", "last_name", "mobile")
+    people, group_pks = {}, list(found_groups)  # contact pk -> row, so a contact in two groups is read once
+    for i in range(0, len(group_pks), CHUNK):
+        for row in scope.contacts.filter(groups__in=group_pks[i:i + CHUNK]).values_list(*fields):
+            people[row[0]] = row
+    found_contacts = 0
+    for i in range(0, len(contacts), CHUNK):
+        got = list(scope.contacts.filter(public_id__in=contacts[i:i + CHUNK]).values_list(*fields))
+        found_contacts += len(got)
+        people.update((row[0], row) for row in got)
+    if found_contacts != len(contacts):
+        raise _invalid_audience("Choose contacts from your list.")
+    rows = sorted(people.values())
+    # mobile -> (pk, name, address) of this store's Member with an email; the lowest pk wins (written last)
+    members = {}
+    mobiles = list({row[3] for row in rows})
+    for i in range(0, len(mobiles), CHUNK):
+        found = Member.objects.filter(site=site, mobile__in=mobiles[i:i + CHUNK]).exclude(email="").order_by("-pk")
+        for pk, name, address, mobile in found.values_list("pk", "full_name", "email", "mobile"):
+            members[mobile] = (pk, name, (address or "").strip().lower())
+    blocked = _blocked(site)
+    chosen, left, seen = [], {}, set()
+    for _, first, last, mobile in rows:
+        member = members.get(mobile)
+        if member is None or not _valid_email(member[2]):
+            reason = "no_email"
+        elif member[2] in blocked:
+            reason = blocked[member[2]]
+        elif member[2] in seen:
+            reason = "repeat"
+        else:
+            seen.add(member[2])
+            chosen.append(member)
+            continue
+        left[reason] = left.get(reason, 0) + 1
+    return chosen, left
+
+
+def audience(site, kind=EmailBulkBatch.ALL, account=None, picked=None):
+    """(chosen, left_out): [(member pk, name, address)] and {reason: count} (reasons that are zero are absent)."""
+    if _kind(kind) == EmailBulkBatch.PICK:
+        return _audience_pick(site, account, picked)
+    return _audience_all(site)
+
+
+def preview(site, account=None, kind=EmailBulkBatch.ALL, groups=None, contacts=None):
+    kind = _kind(kind)
+    chosen, left = audience(site, kind, account, _picked(kind, groups, contacts))
+    return {"audience": kind, "size": len(chosen), "left_out": left, "sender_ready": sender_ready(site)}
 
 
 # -- the daily cap -----------------------------------------------------------------------------
@@ -188,7 +282,17 @@ def left_today(site, now=None):
 
 # -- reads -------------------------------------------------------------------------------------
 
-def batch_out(batch):
+def names_of(batches):
+    """{batch pk: (groups, contacts)}: the picked group names and masked contacts of "pick" batches (the bulk
+    text's `picked_names`); ([], []) for "all"."""
+    from apps.inquiries.store_bulk_schedule import picked_names
+
+    batches = list(batches)
+    return picked_names(batches[0].site, batches) if batches else {}
+
+
+def batch_out(batch, names=None):
+    groups, contacts = names or names_of([batch])[batch.pk]
     waiting = batch.recipients.filter(state__in=(WAITING, SENDING)).count() if batch.state in EmailBulkBatch.ACTIVE else 0
     return {
         "id": batch.public_id,
@@ -196,6 +300,8 @@ def batch_out(batch):
         "subject": batch.subject,
         "text": batch.text,
         "audience": batch.audience,
+        "groups": groups,
+        "contacts": contacts,
         "size": batch.size,
         "sent": batch.sent,
         "failed": batch.failed,
@@ -240,7 +346,8 @@ def list_batches(site, *, cursor="", limit=None):
     items = list(rows[: size + 1])
     more = len(items) > size
     items = items[:size]
-    return [batch_out(b) for b in items], (items[-1].public_id if more else None)
+    names = names_of(items)
+    return [batch_out(b, names[b.pk]) for b in items], (items[-1].public_id if more else None)
 
 
 def status(site):
@@ -269,8 +376,6 @@ def _clean(data):
         raise _invalid("text", "Write the message.")
     if len(text) > TEXT_MAX:
         raise _invalid("text", f"The message can be at most {TEXT_MAX} characters.")
-    if data.get("audience", EmailBulkBatch.ALL) != EmailBulkBatch.ALL:
-        raise ApiError("invalid_audience", "Choose All members.", status=400, fields={"audience": ["Choose All members."]})
     return subject.strip(), text.strip()
 
 
@@ -340,14 +445,16 @@ def create(site, account, data, now=None, via=""):
     if existing:
         return batch_out(existing), False
     subject, text = _clean(data)
+    kind = _kind(data.get("audience", EmailBulkBatch.ALL))
+    picked = _picked(kind, data.get("groups"), data.get("contacts"))
     scheduled = data.get("scheduled_at")
     if scheduled is not None:
-        return _schedule(site, account, key, subject, text, parse_time(scheduled), now, via)
+        return _schedule(site, account, key, subject, text, parse_time(scheduled), now, via, kind, picked)
     _require_sender(site)
     start_due(site=site)
     if EmailBulkBatch.objects.filter(site=site, state__in=EmailBulkBatch.ACTIVE).exists():
         raise ApiError("batch_running", "An email is still sending. Wait for it to finish or stop it first.", status=409)
-    chosen, left = audience(site)
+    chosen, left = audience(site, kind, account, picked)
     if not chosen:
         raise ApiError("empty_audience", "There is nobody to send to.", status=409)
     room = left_today(site, now)
@@ -359,9 +466,9 @@ def create(site, account, data, now=None, via=""):
         with transaction.atomic():
             batch = EmailBulkBatch.objects.create(
                 site=site, created_by=account, request_id=key, subject=subject, text=text,
-                size=len(chosen), left_out=left, state=EmailBulkBatch.WAITING)
+                audience=kind, picked=picked, size=len(chosen), left_out=left, state=EmailBulkBatch.WAITING)
             _make_recipients(batch, chosen)
-            _event(batch, "email_bulk_confirmed", via=via, size=batch.size, left_out=left)
+            _event(batch, "email_bulk_confirmed", via=via, audience=kind, size=batch.size, left_out=left)
             _nudge(batch.pk)
     except IntegrityError:
         again = EmailBulkBatch.objects.filter(site=site, request_id=key).first()
@@ -371,20 +478,21 @@ def create(site, account, data, now=None, via=""):
     return batch_out(batch), True
 
 
-def _schedule(site, account, key, subject, text, when, now, via):
+def _schedule(site, account, key, subject, text, when, now, via, kind=EmailBulkBatch.ALL, picked=None):
     _check_time(when, now)
     _require_sender(site)
     if EmailBulkBatch.objects.filter(site=site, state=EmailBulkBatch.SCHEDULED).count() >= MAX_SCHEDULED:
         raise ApiError("schedule_limit", "You can have at most 20 scheduled emails. Cancel one first.", status=409)
-    chosen, left = audience(site)
+    chosen, left = audience(site, kind, account, picked)
     if not chosen:
         raise ApiError("empty_audience", "There is nobody to send to.", status=409)
     try:
         with transaction.atomic():
             batch = EmailBulkBatch.objects.create(
                 site=site, created_by=account, request_id=key, subject=subject, text=text,
-                size=len(chosen), left_out=left, state=EmailBulkBatch.SCHEDULED, scheduled_at=when)
-            _event(batch, "email_bulk_scheduled", via=via, size=batch.size, left_out=left)
+                audience=kind, picked=picked or {}, size=len(chosen), left_out=left,
+                state=EmailBulkBatch.SCHEDULED, scheduled_at=when)
+            _event(batch, "email_bulk_scheduled", via=via, audience=kind, size=batch.size, left_out=left)
     except IntegrityError:
         again = EmailBulkBatch.objects.filter(site=site, request_id=key).first()
         if again:
@@ -417,13 +525,19 @@ def edit(site, account, public_id, data, now=None, via=""):
             when = parse_time(data["scheduled_at"])
             _check_time(when, now)
             batch.scheduled_at = when
+        if any(k in data for k in ("audience", "groups", "contacts")):
+            kind = _kind(data.get("audience", batch.audience))
+            old = batch.picked or {}
+            batch.audience = kind
+            batch.picked = _picked(kind, data.get("groups", old.get("groups")), data.get("contacts", old.get("contacts")))
         _require_sender(site)
-        chosen, left = audience(site)
+        chosen, left = audience(site, batch.audience, account, batch.picked)
         if not chosen:
             raise ApiError("empty_audience", "There is nobody to send to.", status=409)
         batch.size, batch.left_out = len(chosen), left
-        batch.save(update_fields=["subject", "text", "scheduled_at", "size", "left_out"])
-        _event(batch, "email_bulk_schedule_edited", actor=account, via=via, size=batch.size, left_out=left)
+        batch.save(update_fields=["subject", "text", "scheduled_at", "audience", "picked", "size", "left_out"])
+        _event(batch, "email_bulk_schedule_edited", actor=account, via=via, audience=batch.audience,
+               size=batch.size, left_out=left)
     return batch_out(batch)
 
 
@@ -507,7 +621,10 @@ def _start_one(pk, now):
     if not settings.EMAIL_UNSUBSCRIBE_BASE_URL:
         _end_scheduled(batch, "unsubscribe_link", now)
         return
-    chosen, left = audience(site)
+    try:
+        chosen, left = audience(site, batch.audience, batch.created_by, batch.picked)
+    except ApiError:  # a picked group or contact is gone, or the contact list is off
+        chosen, left = [], batch.left_out
     if not chosen:
         _end_scheduled(batch, "empty_audience", now)
         return
@@ -519,7 +636,7 @@ def _start_one(pk, now):
             batch.size, batch.left_out, batch.state = len(chosen), left, EmailBulkBatch.WAITING
             batch.save(update_fields=["size", "left_out", "state"])
             _make_recipients(batch, chosen)
-            _event(batch, "email_bulk_schedule_started", size=batch.size, left_out=left)
+            _event(batch, "email_bulk_schedule_started", audience=batch.audience, size=batch.size, left_out=left)
             _nudge(batch.pk)
     except IntegrityError:  # an ordinary batch took the place a moment ago: wait for the next run
         pass

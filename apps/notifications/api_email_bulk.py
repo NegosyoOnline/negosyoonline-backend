@@ -3,10 +3,10 @@ and the public unsubscribe page, /v1/email/unsubscribe/{token}/.
 
     GET  .../email/bulk/                  ?cursor&limit -> {items, next_cursor}
     GET  .../email/bulk/status/           -> {available, sender_ready, daily_limit, used_today, left_today, active}
-    POST .../email/bulk/preview/          {audience} -> {size, left_out, sender_ready}
-    POST .../email/bulk/create/           {subject, text, audience, scheduled_at?, idempotency_key} -> 201 batch (200 for a repeat)
+    POST .../email/bulk/preview/          {audience, groups?, contacts?} -> {audience, size, left_out, sender_ready}
+    POST .../email/bulk/create/           {subject, text, audience, groups?, contacts?, scheduled_at?, idempotency_key} -> 201 batch (200 for a repeat)
     GET  .../email/bulk/{id}/             -> batch
-    POST .../email/bulk/{id}/update/      {subject?, text?, scheduled_at?} (scheduled only)
+    POST .../email/bulk/{id}/update/      {subject?, text?, audience?, groups?, contacts?, scheduled_at?} (scheduled only)
     POST .../email/bulk/{id}/cancel/      -> batch (a scheduled one is cancelled, a sending one is stopped)
 
 Every dash route answers 404 while EMAIL_MARKETING_ENABLED is off, and for a site that is not the account's own
@@ -52,6 +52,8 @@ public = Router(tags=["email-unsubscribe"])
 class PreviewIn(Schema):
     model_config = ConfigDict(extra="forbid")
     audience: str = "all"
+    groups: list[str] | None = None
+    contacts: list[str] | None = None
 
 
 class CreateIn(Schema):
@@ -59,6 +61,8 @@ class CreateIn(Schema):
     subject: str | None = None
     text: str | None = None
     audience: str = "all"
+    groups: list[str] | None = None
+    contacts: list[str] | None = None
     scheduled_at: str | None = None
     idempotency_key: str | None = None
 
@@ -67,6 +71,9 @@ class UpdateIn(Schema):
     model_config = ConfigDict(extra="forbid")
     subject: str | None = None
     text: str | None = None
+    audience: str | None = None
+    groups: list[str] | None = None
+    contacts: list[str] | None = None
     scheduled_at: str | None = None
 
 
@@ -87,10 +94,8 @@ def list_out(site, cursor, limit):
     return {"items": items, "next_cursor": nxt}
 
 
-def preview_out(site, audience):
-    if audience != "all":
-        raise ApiError("invalid_audience", "Choose All members.", status=400, fields={"audience": ["Choose All members."]})
-    return email_bulk.preview(site)
+def preview_out(site, account, audience, groups=None, contacts=None):
+    return email_bulk.preview(site, account, audience, groups, contacts)
 
 
 def create_out(site, account, data, via=""):
@@ -110,7 +115,8 @@ def bulk_status(request, site_id: str):
 
 @router.post("/sites/{site_id}/email/bulk/preview/")
 def bulk_preview(request, site_id: str, payload: PreviewIn):
-    return preview_out(_read(request), payload.audience)
+    site = _read(request)
+    return preview_out(site, request.account, payload.audience, payload.groups, payload.contacts)
 
 
 @router.post("/sites/{site_id}/email/bulk/create/", response={200: dict, 201: dict})
