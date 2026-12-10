@@ -265,6 +265,7 @@ OWNER_ROUTES = {
     ("PATCH", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"): 404,
     ("POST", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/cancel/"): 404,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/read/"): 200,
+    ("POST", "/sites/{site_id}/inquiries/bulk-close/"): 200,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/close/"): 200,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reopen/"): 200,
     # the direct Messenger inbox (needs INQUIRY_MESSENGER_ENABLED and the Meta app values)
@@ -745,6 +746,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             if method == "PATCH":
                 return {"first_name": "Changed"}
             return {"first_name": "Fixture", "mobile": number} if method == "POST" else None
+        if template.endswith("/inquiries/bulk-close/"):
+            return {"refs": [inquiries_base.WC_REF]}
         if template.endswith("/owner-link/send/"):
             return {"email": "nobody@buyer.test"}
         if template.endswith("/owner-link/verify/"):

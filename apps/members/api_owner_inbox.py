@@ -11,6 +11,8 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/conversations/{ref}/            the thread
     inquiries/conversations/{ref}/reply/      {text, idempotency_key}
     inquiries/conversations/{ref}/close|reopen|read/
+    inquiries/bulk-close/                     {refs}  -> {closed, skipped}  the dash's bulk close (not under conversations/,
+                                              where a second path segment is a ref)
     inquiries/channels/                       the dash's GET: the channel switches, SMS included (sms_available, sms_enabled)
     inquiries/channels/update/                {webchat_enabled?, email_enabled?, sms_enabled?, paused_until?}  the dash's PUT
     inquiries/sms/status/ | inquiries/sms/compose/
@@ -117,6 +119,17 @@ def conversation_close(request, ref: str, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-status", inbox.REPLY_LIMIT)
     return inbox.status_out(g.site, ref, "closed")
+
+
+class BulkCloseIn(OwnerIn):
+    refs: list[str] | None = None  # optional in the schema so the gate answers 404 first; bulk_close_out gives 422
+
+
+@router.post("/inquiries/bulk-close/")
+def conversations_bulk_close(request, body: BulkCloseIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return inbox.bulk_close_out(g.site, body.refs)
 
 
 @router.post("/inquiries/conversations/{ref}/reopen/")

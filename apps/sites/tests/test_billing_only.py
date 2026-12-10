@@ -155,6 +155,7 @@ TURNED_OFF = [
     ("GET", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"),
     ("PATCH", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"),
     ("POST", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/cancel/"),
+    ("POST", "/sites/{site_id}/inquiries/bulk-close/"),
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/close/"),
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/read/"),
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reopen/"),

@@ -21,6 +21,10 @@
     POST   .../conversations/{ref}/close/       -> {ref, status, unread}
     POST   .../conversations/{ref}/reopen/      -> {ref, status, unread}
     POST   .../conversations/{ref}/read/        -> {ref, status, unread}
+    POST   .../bulk-close/                      {refs: 1 to 100 strings} -> {closed, skipped}
+                                                 (closes this site's open conversations; a ref that is malformed, missing,
+                                                 another site's, a distributor's or already closed is skipped, never an
+                                                 error; duplicates count once; an empty or longer list is 422 `invalid`)
 
 The store bulk text routes are under .../sms/bulk/; Schedule SMS adds .../sms/bulk/scheduled/ (create, list,
 get, PATCH, cancel; apps/inquiries/store_bulk_schedule.py).
@@ -151,6 +155,13 @@ class ChannelsIn(Schema):
     email_enabled: bool | None = None
     sms_enabled: bool | None = None
     paused_until: datetime | None = None
+
+
+BULK_CLOSE_MAX = 100
+
+
+class BulkCloseIn(Schema):
+    refs: list[str] | None = None  # a missing list is 422 `invalid` from bulk_close_out, as an empty one
 
 
 def _invalid(field, message):
@@ -585,6 +596,12 @@ def conversation_close(request, site_id: str, ref: str):
     return status_out(request.inquiry_site, ref, "closed")
 
 
+@router.post("/sites/{site_id}/inquiries/bulk-close/")
+def conversations_bulk_close(request, site_id: str, payload: BulkCloseIn):
+    hit("inq-status", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    return bulk_close_out(request.inquiry_site, payload.refs)
+
+
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/reopen/")
 def conversation_reopen(request, site_id: str, ref: str):
     hit("inq-status", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
@@ -595,6 +612,28 @@ def conversation_reopen(request, site_id: str, ref: str):
 def conversation_read(request, site_id: str, ref: str):
     hit("inq-mark", request.account.pk, limit=READ_LIMIT, window=WINDOW)
     return read_out(request.inquiry_site, ref)
+
+
+def bulk_close_out(site, refs):
+    """Close many conversations in one call, for the dash route and the owner's Santé Dashboard route.
+    Each close is stored.set_status, so the live status event is the single close's. A ref that cannot be
+    closed here (malformed, not a stored ref, not this site's, a distributor's, already closed, or any
+    refusal) is skipped, never a 404."""
+    if not refs or len(refs) > BULK_CLOSE_MAX:
+        raise _invalid("refs", f"Pick 1 to {BULK_CLOSE_MAX} conversations.")
+    _need_stored()
+    closed = skipped = 0
+    for ref in dict.fromkeys(refs):
+        conversation = stored.find(site, ref) if REF_RE.match(ref) else None
+        if conversation is None or conversation.status == "closed":
+            skipped += 1
+            continue
+        code, _ = stored.set_status(site, ref, "closed")
+        if code == outcomes.OK:
+            closed += 1
+        else:
+            skipped += 1
+    return {"closed": closed, "skipped": skipped}
 
 
 def status_out(site, ref, to):

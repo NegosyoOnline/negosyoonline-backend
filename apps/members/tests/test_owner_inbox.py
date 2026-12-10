@@ -100,7 +100,7 @@ class GateTests(OwnerInboxCase):
             ("inquiries/conversations/", {}), ("inquiries/unread/", {}), (f"inquiries/conversations/{ref}/", {}),
             (f"inquiries/conversations/{ref}/reply/", k), (f"inquiries/conversations/{ref}/close/", {}),
             (f"inquiries/conversations/{ref}/reopen/", {}), (f"inquiries/conversations/{ref}/read/", {}),
-            ("inquiries/channels/", {}), ("inquiries/channels/update/", {"sms_enabled": True}),
+            ("inquiries/bulk-close/", {"refs": [ref]}), ("inquiries/channels/", {}), ("inquiries/channels/update/", {"sms_enabled": True}),
             ("inquiries/sms/status/", {}),
             ("inquiries/sms/compose/", {"member_id": "mem_x", **k}),
             ("inquiries/comments/status/", {}), ("inquiries/comments/", {}), (f"inquiries/comments/{cref}/", {}),
@@ -268,6 +268,33 @@ class WriteTests(OwnerInboxCase):
         self.assertEqual((reopened.status_code, reopened.json()["status"]), (200, "open"))
         self.assertEqual(self.o("inquiries/conversations/wc_" + "ee" * 12 + "/close/").status_code, 404)
 
+    def test_bulk_close_closes_many_as_the_dash_does(self):
+        second, third = "wc_" + "11" * 12, "wc_" + "22" * 12
+        for ref in (second, third):
+            make_stored(self.site, ref=ref, name=ref)
+        InquiryConversation.objects.filter(external_id=third).update(status="closed")
+        ben_site, ben_token = self.ben()
+        refs = [WC_REF, WC_REF, second, third, BEN_REF, "bad ref", "wc_" + "ee" * 12]
+        with mock.patch("apps.inquiries.stored.live.publish") as publish:
+            response = self.o("inquiries/bulk-close/", refs=refs)
+        self.assertEqual((response.status_code, response.json()), (200, {"closed": 2, "skipped": 4}))
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(publish.call_count, 2)
+        self.assertEqual(InquiryConversation.objects.get(external_id=BEN_REF).status, "open")
+        self.assertEqual(self.dash_get(f"inquiries/conversations/{WC_REF}/").json()["status"], "closed")
+        for bad in ([], ["wc_" + "%024d" % i for i in range(101)]):
+            with self.subTest(refs=len(bad)):
+                self.assertEqual(self.o("inquiries/bulk-close/", refs=bad).status_code, 422)
+        self.assertEqual(self.o("inquiries/bulk-close/", refs="wc_x").status_code, 400)  # not a list: the schema's 400
+
+    def test_bulk_close_switch_off_and_billing_only(self):
+        with override_settings(INQUIRIES_ENABLED=False):
+            self.assertEqual(self.o("inquiries/bulk-close/", refs=[WC_REF]).status_code, 404)
+        with mock.patch("apps.members.api_owner_orders.billing.position", return_value=mock.Mock(billing_only=True)):
+            response = self.o("inquiries/bulk-close/", refs=[WC_REF])
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "billing_only"))
+        self.assertEqual(InquiryConversation.objects.get(external_id=WC_REF).status, "open")
+
     def test_a_text_compose_and_reply_work_as_the_dash(self):
         member = make_member(self.site)
         body = {"member_id": member.public_id, "text": "Your order is ready.", "idempotency_key": "key-compose-1"}
@@ -367,6 +394,13 @@ class IsolationTests(OwnerInboxCase):
         dist.refresh_from_db()
         self.assertEqual((dist.unread, dist.status), (True, "open"))
         self.assertFalse(InquiryReply.objects.filter(conversation=dist).exists())
+
+    def test_bulk_close_skips_a_distributors_conversation(self):
+        dist = self.distributor_conversation()
+        response = self.o("inquiries/bulk-close/", refs=[dist.external_id, WC_REF])
+        self.assertEqual(response.json(), {"closed": 1, "skipped": 1})
+        dist.refresh_from_db()
+        self.assertEqual((dist.status, dist.unread), ("open", True))
 
     def test_two_sites_never_see_each_other(self):
         ben_site, ben_token = self.ben()
