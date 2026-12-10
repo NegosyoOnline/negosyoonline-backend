@@ -139,6 +139,15 @@ def drop_for_member(member):
         return 0
 
 
+def member_created(member):
+    """A new Member row: take the contact out of the flagged groups after the commit. Never raises; the nightly pass heals a miss."""
+    try:
+        if has_flagged(member.site):
+            transaction.on_commit(lambda: drop_for_member(member))
+    except Exception as error:
+        log.warning("legacy_invite_groups member_created failed error=%s", type(error).__name__)
+
+
 def undo(site, since=None, apply=True):
     """Put back the logged removals of `site` (since a time when given) that are not undone. Returns how many.
     Writes nothing when apply is False."""
