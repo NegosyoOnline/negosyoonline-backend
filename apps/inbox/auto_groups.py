@@ -20,6 +20,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from apps.common.phones import normalise_ph_mobile
+from apps.inbox import legacy_invite_groups
 from apps.inbox.models import Contact, ContactGroup
 from apps.members import auto_groups as status_map
 from apps.members.models import Member
@@ -341,6 +342,8 @@ def desired_for_site(site):
 
 def reconcile_site(site, *, apply=True):
     """Check and fix every linked group of one store against its members. Counts, or None while off."""
+    if site is not None and site.deleted_at is None and apply:
+        legacy_invite_groups.drop_for_site(site, "nightly")  # flagged legacy-invite groups; independent of the switch
     if not enabled() or site is None or site.deleted_at is not None:
         return None
     ensure_builtin(site)
@@ -352,9 +355,12 @@ def reconcile_site(site, *, apply=True):
 def reconcile_all():
     """The nightly pass: every store that has a linked group. Returns the summed counts, or None while off."""
     if not enabled():
+        for site in Site.objects.filter(deleted_at__isnull=True, pk__in=list(
+                ContactGroup.objects.filter(owner_kind="site", drop_members=True).values_list("site_id", flat=True))):
+            legacy_invite_groups.drop_for_site(site, "nightly")
         return None
     total = _empty_counts()
-    ids = ContactGroup.objects.filter(owner_kind="site").exclude(auto_fill="").values_list("site_id", flat=True).distinct()
+    ids = ContactGroup.objects.filter(owner_kind="site").filter(~Q(auto_fill="") | Q(drop_members=True)).values_list("site_id", flat=True).distinct()
     sites = Site.objects.filter(deleted_at__isnull=True).filter(Q(pk__in=list(ids)) | Q(template=templates.SANTE))
     sites_done = 0
     for site in sites.select_related("account"):
@@ -372,10 +378,11 @@ def reconcile_all():
 
 def sync_member(member_id, old_contact_id=None):
     """Put one member's contact in the right linked group (the task body). Safe to run twice."""
-    if not enabled():
-        return None
     member = Member.objects.select_related("site__account").filter(pk=member_id).first()
     if member is None or member.site.deleted_at is not None:
+        return None
+    legacy_invite_groups.drop_for_member(member)  # flagged legacy-invite groups; independent of the switch, never raises
+    if not enabled():
         return None
     site = member.site
     ensure_builtin(site)
@@ -405,10 +412,12 @@ def member_changed(member, old_mobile=None):
     """Call after anything that can change a member's status or mobile. Runs after the commit through Celery.
     Never raises. `old_mobile`: the number the member had, when it changed."""
     try:
-        if not enabled() or member is None or getattr(member, "pk", None) is None:
+        if member is None or getattr(member, "pk", None) is None:
+            return
+        if not enabled() and not legacy_invite_groups.has_flagged(member.site):
             return
         old_contact_id = None
-        if old_mobile and old_mobile != member.mobile:
+        if enabled() and old_mobile and old_mobile != member.mobile:
             old_contact_id = Contact.objects.filter(
                 owner_kind="site", site_id=member.site_id, mobile=old_mobile,
             ).values_list("pk", flat=True).first()
