@@ -159,6 +159,7 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
             raise in_use_error(exc) or exc
         if proof is not None:
             MemberOtpChallenge.objects.filter(pk=proof.pk).update(member=member)
+        _auto_groups(member)  # LEGACY-INVITE-GROUPS: a new account leaves the flagged invite groups (after the commit)
     return member
 
 

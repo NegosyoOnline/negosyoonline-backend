@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from apps.common.ids import new_public_id
 from apps.inbox.switch import SMS
@@ -160,12 +161,18 @@ class ContactGroup(models.Model):
     member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     name = models.CharField(max_length=60)
     auto_fill = models.CharField(max_length=20, blank=True, default="", choices=AUTO_FILL_CHOICES)
+    # LEGACY-INVITE-GROUPS (z8uq9mry2j): a flagged store group loses every contact whose mobile matches a Member of the
+    # same site (apps/inbox/legacy_invite_groups.py). Set only by the inbox_legacy_invite_groups command; no screen.
+    drop_members = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(name="inbox_group_owner", condition=_CONTACT_OWNER),
+            models.CheckConstraint(
+                name="inbox_group_drop_members_site_only", condition=Q(drop_members=False) | Q(owner_kind="site"),
+            ),
             models.CheckConstraint(
                 name="inbox_group_auto_fill_site_only", condition=Q(auto_fill="") | Q(owner_kind="site"),
             ),
@@ -331,3 +338,21 @@ class DoNotText(models.Model):
             models.CheckConstraint(name="inbox_dnt_platform", condition=Q(platform=SMS)),
             models.UniqueConstraint(name="inbox_dnt_one_number", fields=["platform", "mobile"]),
         ]
+
+
+class LegacyInviteRemoval(models.Model):
+    """One contact taken out of one flagged group because a Member of the site holds its number (z8uq9mry2j).
+    Kept so the removal can be undone. Holds no mobile number; the contact row holds it while it exists."""
+
+    SOURCES = [("trigger", "Trigger"), ("nightly", "Nightly"), ("sweep", "Sweep")]
+
+    group = models.ForeignKey(ContactGroup, on_delete=models.CASCADE, related_name="+")
+    contact = models.ForeignKey(Contact, on_delete=models.CASCADE, related_name="+")
+    member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    source = models.CharField(max_length=8, choices=SOURCES)
+    removed_at = models.DateTimeField(default=timezone.now)
+    undone_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["removed_at", "pk"]
+        indexes = [models.Index(fields=["group", "undone_at"], name="inbox_lirem_group_undone")]
