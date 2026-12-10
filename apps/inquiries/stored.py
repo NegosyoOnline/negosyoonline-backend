@@ -278,6 +278,7 @@ def thread(site, ref):
         "unread": conversation.unread,
         "contact_email": conversation.contact_email,
         "contact_mobile": conversation.contact_mobile,
+        "auth_flag": conversation.auth_flag,
         "messages": [
             {
                 "id": str(m.pk), "direction": m.direction, "sender_kind": m.sender_kind, "text": m.body,

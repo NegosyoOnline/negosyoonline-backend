@@ -354,6 +354,14 @@ class ReplyComposeTests(MarketingCase):
         self.assertTrue(body["new_conversation"])
         self.assertFalse(conv.unread)
 
+    def test_thread_carries_auth_flag_unverified_for_inbound_and_empty_for_composed(self):
+        make_email(self.site, ref=EM_A, email="stranger@visitor.test")
+        inbound = self.get(f"{self.base}conversations/{EM_A}/").json()
+        self.assertEqual(inbound["auth_flag"], "unverified_sender")
+        ref = self.compose().json()["ref"]
+        composed = self.get(f"{self.base}conversations/{ref}/").json()
+        self.assertEqual(composed["auth_flag"], "")
+
     def test_compose_reuses_the_members_conversation_and_is_idempotent(self):
         first = self.compose().json()["ref"]
         self.assertEqual(self.compose().json()["ref"], first)
