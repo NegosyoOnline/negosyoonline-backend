@@ -488,6 +488,20 @@ class LegacyTabTests(OwnerContactsCase):
         entry = OperatorAuditEntry.objects.get(action="members_distributor_edited")
         self.assertNotIn("0612", str(entry.detail))  # the full mobile never reaches the audit
 
+    def test_mobile_search_works_on_the_owner_route_and_the_dash_route(self):  # LEGACY-LIST-MOBILE-SEARCH
+        DistributorInvite.objects.create(site=self.site, username="anna", mobile="+639531030043", full_name="Anna")
+        DistributorInvite.objects.create(site=self.site, username="other", mobile="+639531030044", full_name="Other")
+        for q in ("09531030043", "639531030043", "+639531030043", "0953 103 0043", "0953-103-0043"):
+            owner = self.o("members/distributors/", q=q).json()
+            self.assertEqual([r["username"] for r in owner["distributors"]], ["anna"], q)
+            self.assertEqual(owner["distributors"][0]["mobile"], "+639531030043")
+            dash = self.get(self.dash_url("?q=" + q.replace("+", "%2B").replace(" ", "%20"))).json()
+            self.assertEqual([r["username"] for r in dash["distributors"]], ["anna"], q)
+            self.assertNotIn("mobile", dash["distributors"][0])
+        self.assertEqual(self.o("members/distributors/", q="0953103").json()["distributors"], [])
+        self.assertEqual(self.o("members/distributors/", q="09531030043", state="claimed").json()["distributors"], [])
+        self.assertEqual(len(self.o("members/distributors/", q="09531030043", state="unclaimed").json()["distributors"]), 1)
+
     def test_owner_rows_carry_the_full_mobile_and_a_claimed_row_the_members_own(self):  # LEGACY-DIST-TABLE-REWORK
         member = new_member(self.site, name="Mia M", email="mia@buyer.test")
         member.mobile = "+639170000777"
