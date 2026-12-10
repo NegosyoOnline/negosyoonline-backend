@@ -6,7 +6,8 @@ them its own way: hyphenated provinces (METRO-MANILA, DAVAO-DEL-NORTE), ambiguou
 "Addressing guide" sheet of our own template (data/jnt-bulk-template.xls); it is read once and cached, no copy exists.
 
 `resolve(province, city, barangay)` takes the names as our address picker stores them and answers J&T's exact names,
-plus a reason for every field it could not match (that field is then returned unchanged, as the owner typed it).
+plus a reason for the first level it could not match. Every level that does match is written as the sheet spells it;
+the unmatched level and everything below it stay as the owner typed them (Manager decision JNT-PARTIAL-MATCH).
 """
 import re
 from functools import lru_cache
@@ -98,11 +99,16 @@ def _city_candidates(cities, pkey, city):
 def resolve(province, city, barangay):
     """-> ((province, city, barangay), [reason]).
 
-    Matched: the three names are ONE row of the Addressing guide sheet, character for character (normalising only
-    finds the row; it is never written). Not matched, for any field (province, city, or a barangay not in the matched
-    city): the owner's own three names come back unchanged with the first reason, so the owner sees and fixes the
-    address. A matched province is never mixed with an unmatched city. Where two J&T cities fit, the one holding the
-    barangay wins."""
+    Every level that matches is written exactly as the Addressing guide sheet spells it, character for character
+    (normalising only finds the row; it is never written). The first level that does not match, and everything
+    below it, come back as the owner typed them, with that level's reason:
+      province not found                      -> all three raw, province_not_found;
+      province found, city not found          -> (J&T province, raw city, raw barangay), city_not_found;
+      province + city found, barangay not in
+      any candidate city                      -> (J&T province, best candidate J&T city, raw barangay),
+                                                 barangay_not_found (best = the first `_city_candidates` entry);
+      all found                               -> three sheet names, no reason.
+    Where two J&T cities fit, the one holding the barangay wins."""
     original = (province, city, barangay)
     entry = province_entry(province)
     if entry is None:
@@ -110,11 +116,11 @@ def resolve(province, city, barangay):
     jprov, cities = entry
     candidates = _city_candidates(cities, fold(jprov), city)
     if not candidates:
-        return original, [CITY_NOT_FOUND]
+        return (jprov, city, barangay), [CITY_NOT_FOUND]
     bkey = fold(barangay)
     chosen = next((c for c in candidates if bkey in cities[c][1]), None)
     if chosen is None:
-        return original, [BARANGAY_NOT_FOUND]
+        return (jprov, candidates[0], barangay), [BARANGAY_NOT_FOUND]
     return (jprov, chosen, cities[chosen][1][bkey]), []
 
 

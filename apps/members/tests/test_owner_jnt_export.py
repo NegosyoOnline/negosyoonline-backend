@@ -188,7 +188,24 @@ class AreaNameTests(OwnerOrdersCase):
             self.assertEqual(tuple(row[3:6]), expected)
         self.assertEqual(self.check().json(), {"count": 4, "unmatched": []})
 
-    def test_unmatched_province_city_barangay_are_reported_and_written_unchanged(self):
+    def test_partial_match_writes_each_matched_level_exactly_and_leaves_the_rest_raw(self):
+        # Coach Ed's upload: the barangay missed, so the city went out as "ANTIPOLO CITY" and got a red box.
+        self.assertEqual(jnt_areas.resolve("RIZAL", "ANTIPOLO CITY", "Nowhere Barangay"),
+                         (("RIZAL", "ANTIPOLO-CITY", "Nowhere Barangay"), ["barangay_not_found"]))
+        self.assertEqual(jnt_areas.resolve("Rizal", "Atlantis", "Nowhere Barangay"),
+                         (("RIZAL", "Atlantis", "Nowhere Barangay"), ["city_not_found"]))
+        self.assertEqual(jnt_areas.resolve("Narnia", "Antipolo City", "Nowhere Barangay"),
+                         (("Narnia", "Antipolo City", "Nowhere Barangay"), ["province_not_found"]))
+        # a J&T province spelled with hyphens, found from the picker's spaced form
+        self.assertEqual(jnt_areas.resolve("DAVAO DEL NORTE", "Atlantis", "X")[0][0], "DAVAO-DEL-NORTE")
+        # the written names are only ever sheet strings
+        sheet_provs = {t[0] for t in jnt_areas.sheet_triples()}
+        sheet_cities = {(t[0], t[1]) for t in jnt_areas.sheet_triples()}
+        (prov, city, _b), _r = jnt_areas.resolve("Rizal", "Antipolo City", "Nowhere Barangay")
+        self.assertIn(prov, sheet_provs)
+        self.assertIn((prov, city), sheet_cities)
+
+    def test_unmatched_province_city_barangay_are_reported_and_partly_matched_in_the_file(self):
         p = self.pack_at("Narnia", "Cair Paravel", "Lantern Waste")
         c = self.pack_at("Rizal", "Atlantis", "DELA PAZ (POB.)")
         b = self.pack_at("Rizal", "Antipolo City", "Nowhere Barangay")
@@ -198,11 +215,14 @@ class AreaNameTests(OwnerOrdersCase):
             {u["order_number"]: u["reason"] for u in data["unmatched"]},
             {p.order_number: "province_not_found", c.order_number: "city_not_found", b.order_number: "barangay_not_found"})
         self.assertEqual(set(data["unmatched"][0]), {"order_number", "province", "city", "barangay", "reason"})
-        _, _, rows = rows_of(self.o("jnt-export/"))
-        # the owner's own text, all three fields: never a matched province next to a raw city
-        self.assertEqual([tuple(r[3:6]) for r in rows], [
+        # the check lists the owner's own raw names
+        self.assertEqual([(u["province"], u["city"], u["barangay"]) for u in data["unmatched"]], [
             ("Narnia", "Cair Paravel", "Lantern Waste"), ("Rizal", "Atlantis", "DELA PAZ (POB.)"),
             ("Rizal", "Antipolo City", "Nowhere Barangay")])
+        _, _, rows = rows_of(self.o("jnt-export/"))
+        self.assertEqual([tuple(r[3:6]) for r in rows], [
+            ("Narnia", "Cair Paravel", "Lantern Waste"), ("RIZAL", "Atlantis", "DELA PAZ (POB.)"),
+            ("RIZAL", "ANTIPOLO-CITY", "Nowhere Barangay")])
 
     def test_ambiguous_city_is_decided_by_the_barangay(self):
         # Where two J&T cities fit one picker name, the one holding the barangay wins (real sheet, first such pair).
@@ -242,6 +262,50 @@ class AreaNameTests(OwnerOrdersCase):
         with override_settings(DEBUG=False):
             with self.assertRaises(CommandError):
                 call_command("pack_seed_jnt_area_check", site=self.site.public_id, stdout=io.StringIO())
+
+    def test_broad_seed_builds_every_province_and_the_tricky_spellings(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from django.core.management import call_command
+        from django.test import override_settings
+        from apps.pack.management.commands import pack_seed_jnt_area_check as seed
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "provinces.json").write_text(json.dumps([
+                {"name": "RIZAL", "prov_code": "P1"}, {"name": "METRO MANILA", "prov_code": "P2"}]))
+            (d / "city-mun.json").write_text(json.dumps([
+                {"name": "ANTIPOLO CITY", "prov_code": "P1", "mun_code": "P1:A"},
+                {"name": "CALOOCAN CITY", "prov_code": "P2", "mun_code": "P2:C"}]))
+            (d / "barangays.json").write_text(json.dumps([
+                {"name": "SAN JOSE", "mun_code": "P1:A"}, {"name": "DELA PAZ (POB.)", "mun_code": "P1:A"},
+                {"name": "BARANGAY 1", "mun_code": "P2:C"}, {"name": "BARANGAY 287", "mun_code": "P2:C"},
+                {"name": "STO. NIÑO", "mun_code": "P2:C"}]))
+            cases = seed.broad_cases(d)
+            labels = [c[0] for c in cases]
+            self.assertEqual(labels.count("province"), 2)
+            for wanted in ("dashed city", "numbered barangay", "Ñ barangay"):
+                self.assertIn(wanted, labels)
+            triples = {c[1:] for c in cases}  # a row hit by several categories is made once, under the first
+            self.assertIn(("RIZAL", "ANTIPOLO CITY", "DELA PAZ (POB.)"), triples)
+            self.assertIn(("METRO MANILA", "CALOOCAN CITY", "STO. NIÑO"), triples)
+            self.assertIn(("numbered barangay", "METRO MANILA", "CALOOCAN CITY", "BARANGAY 287"), cases)
+            self.assertEqual(len(cases), len({c[1:] for c in cases}))
+            with override_settings(DEBUG=True, APP_ENVIRONMENT=""):
+                out = io.StringIO()
+                call_command("pack_seed_jnt_area_check", site=self.site.public_id, broad=True, picker_data=str(d), stdout=out)
+                call_command("pack_seed_jnt_area_check", site=self.site.public_id, broad=True, picker_data=str(d),
+                             stdout=io.StringIO())  # run twice: more orders, no crash
+        total = len(cases) + len(seed.CASES)
+        every = [c[1:] for c in list(seed.CASES) + cases]
+        matched = sum(not jnt_areas.resolve(*t)[1] for t in every)
+        self.assertIn(f"Orders created: {total}; fully matched by the resolver: {matched}; unmatched: {total - matched} (",
+                      out.getvalue())
+        self.assertIn("By category: known row 1, FAKE province 1, FAKE city 1, FAKE barangay 1, province 2", out.getvalue())
+        self.assertEqual(self.check().json()["count"], 2 * total)
+        mobiles = [a["receiver_mobile"] for a in PackOrder.objects.filter(site=self.site).values_list("delivery_address", flat=True)]
+        self.assertEqual(len(mobiles), len(set(mobiles)))
+        self.assertTrue(all(len(m) == 11 and m.startswith("0917000") for m in mobiles))
 
     def test_check_has_no_receiver_data(self):
         self.pack_at("Narnia", "X", "Y")

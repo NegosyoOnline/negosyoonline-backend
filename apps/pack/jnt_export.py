@@ -78,7 +78,7 @@ def _remarks(order_number, text):
 
 def _area(address):
     """((province, city, barangay) as J&T spells them, reasons): the picker's names mapped through the template's own
-    Addressing guide (apps/pack/jnt_areas.py). A field J&T cannot match is written as the owner has it."""
+    Addressing guide (apps/pack/jnt_areas.py). Each level that matches is written as J&T spells it; the first unmatched level and those below stay as the owner has them."""
     return jnt_areas.resolve(_text(address.get("province")), _text(address.get("city")), _text(address.get("barangay")))
 
 
