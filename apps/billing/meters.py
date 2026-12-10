@@ -16,6 +16,7 @@ from apps.pack import constants as pack_constants
 from apps.pack.models import PackOrder
 from apps.shop import constants as shop_constants
 from apps.shop.models import ShopOrder
+from apps.shop.owner_visible import owner_visible as shop_owner_visible
 
 BILLING_MONTH, TRIAL, CALENDAR_MONTH = "billing_month", "trial", "calendar_month"
 # Not orders (METER-EXCLUDE-UNPAID-XENDIT, from Coach Ed's ORDERS-ONLY-PAID): a rejected bank order and every unpaid
@@ -57,10 +58,10 @@ def orders_in(site, start, end):
     """Shop orders (cancelled ones left out) plus Membership Pack orders placed in [start, end).
     A pack order has no cancelled status; one that is not paid is left out: a rejected bank order and any
     unpaid Xendit order (awaiting_xendit, xendit_expired, xendit_mismatch, xendit_closed), the same orders
-    the owner never sees (ORDERS-ONLY-PAID). A bank order pending review and any verified order count; a
+    the owner never sees (ORDERS-ONLY-PAID, shop and pack alike). A bank order pending review and any verified order count; a
     Xendit order counts once it is verified (by its created_at period, like every order)."""
     shop = (
-        ShopOrder.objects.filter(site=site, created_at__gte=start, created_at__lt=end)
+        shop_owner_visible(ShopOrder.objects.filter(site=site, created_at__gte=start, created_at__lt=end))
         .exclude(payment_status=shop_constants.CANCELLED)
         .count()
     )
