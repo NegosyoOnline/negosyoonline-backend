@@ -159,6 +159,7 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
             raise in_use_error(exc) or exc
         if proof is not None:
             MemberOtpChallenge.objects.filter(pk=proof.pk).update(member=member)
+        _legacy_invite_groups(member)  # LEGACY-INVITE-GROUPS: the new account leaves flagged invite groups
     return member
 
 
@@ -186,6 +187,12 @@ def confirm_pending_mobile(site, member, challenge, *, ip=None):
             ip_advisory=(ip or "")[:45],
         )
     return m
+
+
+def _legacy_invite_groups(member):
+    from apps.inbox import legacy_invite_groups
+
+    legacy_invite_groups.member_created(member)
 
 
 def _auto_groups(member, old_mobile=None):
