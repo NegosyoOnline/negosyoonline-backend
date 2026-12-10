@@ -5,11 +5,15 @@ one PackRegisteredNotice per registration in the same transaction. This module s
 commit and, for a failed send, again from the hourly sweep (`pack.registered_notice`).
 
 The email goes from the store's own sender, to the member's VERIFIED email only. It says the
-Santé account is created, that product orders are placed through the Santé Mobile App, and links
-the instruction video (PACK_ORDERING_VIDEO_URL; empty: "coming soon" and no link). It carries no
-password, sign-in code, token or Santé ID. Failed tries are kept on the row (count, last error
+Santé account is created, gives the Santé username the Subscriber used at Mark registered (read
+from the T11+ event, so a retry sends the same name), tells the member the temporary password is
+their mobile number (Member.mobile, shown by `format_mobile`) and to change it after logging in
+(ClickUp z8uq9mrmcj), says that product orders are placed through the Santé Mobile App, and links
+the instruction video (PACK_ORDERING_VIDEO_URL; empty: "coming soon" and no link). No username:
+that line is left out. No mobile: both password lines are left out. It carries no sign-in code,
+token, Santé ID, address or email address. Failed tries are kept on the row (count, last error
 code); a failed send is tried again every 6 hours, at most 6 retries, then given up and logged
-once. Log lines carry row numbers only. Never the address or the text."""
+once. Log lines carry row numbers only. Never the address, the text, the username or the mobile."""
 import logging
 from datetime import timedelta
 
@@ -18,7 +22,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.members import messaging
+from apps.members import messaging, referral
 from apps.notifications.services import EmailNotSent
 from apps.notifications.store_email import send_store_email
 from apps.pack import constants as C
@@ -31,9 +35,12 @@ MAX_RETRIES = 6
 CATEGORY = "pack_registered"
 SUBJECT = "Your Santé account is ready"
 BODY = (
-    "Hi {first},\n\nYour Santé account has been created by {store}.\n\n"
+    "Hi {first},\n\nYour Santé account has been created by {store}.\n\n{account}"
     "Product orders are placed through the Santé Mobile App.\n\n{video}"
 )
+USERNAME_LINE = "Your Santé username is: {username}"
+PASSWORD_LINE = "Your temporary password is your mobile number: {mobile}."
+CHANGE_LINE = "Please change it after you log in."
 VIDEO_WITH_LINK = "Watch this short video to learn how to order in the app:\n{url}"
 VIDEO_SOON = "A video guide on how to order in the app is coming soon."
 VIDEO_LABEL = "Watch the video guide"
@@ -48,13 +55,42 @@ def video_url():
     return url if url.startswith(("https://", "http://")) and not any(c in url for c in " \r\n<>\"'") else ""
 
 
-def texts(member, site):
-    """(subject, body, cta): the member's first name and the store's name, nothing else about
-    them."""
+# How a Philippine (+63) mobile number is shown as the temporary password. Change ONE line:
+#   "09XXXXXXXXX" (default), "639XXXXXXXXX" or "+639XXXXXXXXX".
+MOBILE_FORMAT = "09XXXXXXXXX"
+
+
+def format_mobile(e164):
+    """The stored E.164 mobile as shown in the email. A +63 number follows MOBILE_FORMAT; any other
+    (overseas) number is shown as stored."""
+    mobile = (e164 or "").strip()
+    if not mobile.startswith("+63"):
+        return mobile
+    national = mobile[3:]
+    return {"09XXXXXXXXX": "0" + national, "639XXXXXXXXX": "63" + national}.get(MOBILE_FORMAT, mobile)
+
+
+def account_block(username, mobile):
+    """The account lines ("" when there is nothing to say): the username, then the temporary
+    password and the change line. Each is left out when its data is missing."""
+    lines = []
+    if username:
+        lines.append(USERNAME_LINE.format(username=username))
+    if mobile:
+        lines.append(PASSWORD_LINE.format(mobile=format_mobile(mobile)) + " " + CHANGE_LINE)
+    return "\n\n".join(lines) + "\n\n" if lines else ""
+
+
+def texts(member, site, username=""):
+    """(subject, body, cta): the member's first name, the store's name, the Santé username given
+    and the member's mobile (the temporary password), nothing else about them."""
     parts = (member.full_name or "").split()
     store, url = messaging.store_name(site), video_url()
     video = VIDEO_WITH_LINK.format(url=url) if url else VIDEO_SOON
-    body = (BODY + SIGN).format(first=parts[0] if parts else "", store=store, video=video)
+    body = (BODY + SIGN).format(
+        first=parts[0] if parts else "", store=store, video=video,
+        account=account_block((username or "").strip(), getattr(member, "mobile", "")),
+    )
     return SUBJECT, body, ((VIDEO_LABEL, url) if url else None)
 
 
@@ -75,7 +111,7 @@ def _try(row, now):
         return "site_closed"
     if not (member.email and member.email_state == "verified"):
         return NO_EMAIL
-    subject, body, cta = texts(member, row.site)
+    subject, body, cta = texts(member, row.site, referral._assigned_name(member, row.registration) or "")
     try:
         send_store_email(row.site, to=member.email, category=CATEGORY, subject=subject, body=body, cta=cta)
     except EmailNotSent:

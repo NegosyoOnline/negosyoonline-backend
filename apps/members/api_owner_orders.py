@@ -16,6 +16,8 @@ code or a JSON shape never differs from the dash route.
     pack/registrations/                                {filter?}            -> {registrations}
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
     shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|shipment/correct|deliver|return/
+    jnt-export/                                        {}                   -> the J&T bulk .xls of every Ready-to-ship order (apps/pack/jnt_export.py)
+    jnt-tracking/                                      multipart {host, token, visitor_ip, file} -> {updated, skipped} (apps/pack/jnt_import.py)
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own
 switches (PACK_ENABLED, SHOP_ENABLED, MEMBERS_ENABLED answer 404 while off) and its Billing-only rule
@@ -24,11 +26,13 @@ Unknown body keys answer 422. Every answer is Cache-Control: no-store (the surfa
 proof file included).
 """
 from django.conf import settings
-from ninja import Router, Schema
+from django.http import HttpResponse
+from ninja import File, Form, Router, Schema
+from ninja.files import UploadedFile
 
 from apps.billing import services as billing
 from apps.common.errors import ApiError
-from apps.pack import api_owner as pack
+from apps.pack import api_owner as pack, jnt_export, jnt_import
 from apps.shop import api_owner as shop
 
 from . import owner_link
@@ -350,3 +354,36 @@ def shop_order_deliver(request, order_id: str, body: ShopDeliverIn):
     g = Gate(body, _shop_on)
     need(state_version=body.state_version)
     return shop.deliver_order(g.account, g.site, order_id, body.state_version, body.delivered_on, g.label)
+
+
+# --- J&T bulk file (ClickUp z8uq9mrmka) ---------------------------------------------------------
+
+JNT_FILE_NAME = "jnt-bulk-orders.xls"
+
+
+@router.post("/jnt-export/")
+def jnt_export_file(request, body: OwnerIn):
+    """Every Ready-to-ship order of the site as one .xls (read-only). Nothing to ship answers 422."""
+    g = Gate(body, lambda: _pack_on() or _shop_on())
+    pack._limit(g.account, pack.LINK_LIMIT)
+    data, count = jnt_export.build_file(g.site)
+    if data is None:
+        raise ApiError("no_ready_orders", "There are no Ready-to-ship orders to export.", status=422)
+    response = HttpResponse(data, content_type="application/vnd.ms-excel")
+    response["Content-Disposition"] = f'attachment; filename="{JNT_FILE_NAME}"'
+    response["X-Content-Type-Options"] = "nosniff"
+    response["X-Order-Count"] = str(count)
+    return response
+
+
+@router.post("/jnt-tracking/")
+def jnt_tracking_upload(request, body: Form[OwnerIn], file: File[UploadedFile] = None):
+    """The J&T file with a tracking column added (multipart, `file`): each Ready-to-ship order in it is marked
+    Shipped through the single flow's services. A bad file answers 422; a bad row is listed, never fatal."""
+    g = Gate(body, lambda: _pack_on() or _shop_on())
+    pack._limit(g.account, pack.LINK_LIMIT)
+    if file is None:
+        raise ApiError("invalid_file", "Choose the J&T file with your tracking numbers.", status=422)
+    if file.size > jnt_import.FILE_MAX_BYTES:
+        raise ApiError("invalid_file", "That file is too large.", status=422)
+    return jnt_import.import_tracking(g.site, g.account, g.label, file.read(), pack_on=_pack_on(), shop_on=_shop_on())

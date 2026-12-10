@@ -42,7 +42,8 @@ def _notice(**kwargs):
 def _registered():
     from apps.pack import registered_notice
 
-    subject, body, cta = registered_notice.texts(SimpleNamespace(full_name="Maria Santos"), SAMPLE_SITE)
+    subject, body, cta = registered_notice.texts(
+        SimpleNamespace(full_name="Maria Santos", mobile="+639171234567"), SAMPLE_SITE, "mariasantos")
     return subject, body, "", cta
 
 
