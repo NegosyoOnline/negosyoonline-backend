@@ -10,15 +10,19 @@ texted: the verified email gets the code if there is one, else none. The SMS bra
 import time
 from dataclasses import dataclass
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.common.masking import mask_email
 from apps.common.phones import is_ph_mobile
+from apps.common.errors import ApiError
 from apps.members import contacts, hooks, messaging, otp, sessions
-from apps.members.models import Member, MemberContactAudit
+from apps.members.models import DistributorInvite, Member, MemberContactAudit
 
 GENERIC = "If this matches a member of this store, we sent a code."
 OFFER_EMAIL = "We can email your code instead."
+MOBILE_ONLY = "Enter your mobile number."
 MIN_SECONDS = 1.5
 _clock, _sleep = time.monotonic, time.sleep
 
@@ -28,6 +32,8 @@ class Answer:
     step: str
     message: str
     offer_email: bool = False
+    next: str = "code_sent"  # "username" | "not_found" when no member holds the contact (legacy claim)
+    sent_to: str = ""  # the masked email this answer's code went to (member sign-in); "" for SMS and every no-send answer
 
 
 def clock():
@@ -55,12 +61,24 @@ def _sms_refused(site):
     return bool(check and check(site))
 
 
+def _member_by_mobile(site, value):
+    """The member this typed mobile signs in: the Member holding it, else (a distributor whose invite was claimed and
+    whose account mobile has since changed) the member who claimed the invite with that mobile. The code then goes
+    to that member's own account contact, never to the invite's."""
+    m = Member.objects.filter(site=site, mobile=value).first()
+    if m is not None:
+        return m
+    invite = (DistributorInvite.objects.filter(site=site, mobile=value, claimed_member__isnull=False)
+              .select_related("claimed_member").first())
+    return invite.claimed_member if invite and invite.claimed_member.site_id == site.pk else None
+
+
 def _match(site, kind, value):
     """(member, channel, target, sms_category) or None. An unverified email is no channel."""
     if kind == "email":
         m = Member.objects.filter(site=site, email=value, email_state__in=("verified", "pending")).first()
         return (m, "email", m.email, None) if m else None
-    m = Member.objects.filter(site=site, mobile=value).first()
+    m = _member_by_mobile(site, value)
     if m is None:
         return None
     if not is_ph_mobile(m.mobile) and m.email_state == "verified":
@@ -102,7 +120,21 @@ def _deliver_signed_out(ch, code, *, category, defer):
     return messaging.deliver_code(ch, code, sms_category=category)
 
 
-def _offer_without_sending(site, requested, match, binding_raw):
+def _email_on_file(match, *, sent=False):
+    """The member behind this match has a verified email to fall back on (SMS first, then the email choice).
+    sent=True: a code is on its way, so the choice is only for a code that went by SMS."""
+    _, channel, _, category = match
+    return category == "otp_email_fallback" or (channel == "email" and not sent)
+
+
+def _sent_answer(match, member_flow):
+    """The answer once the code is on its way: when the member has a verified email, the page may offer 'send to my
+    email' after the resend countdown (offer_email), never otherwise. The message is the same neutral line."""
+    sent_to = mask_email(match[2]) if member_flow and match[1] == "email" else ""
+    return Answer("code", GENERIC, offer_email=member_flow and _email_on_file(match, sent=True), sent_to=sent_to)
+
+
+def _offer_without_sending(site, requested, match, binding_raw, member_flow=False):
     """The text for this mobile request would be refused: answer the email offer for every input (a member
     with or without a verified email, an unknown number, a decoy). Nothing is sent; a real member's code row
     is written and held so it can never verify, and the email goes only if the offer is accepted."""
@@ -115,20 +147,69 @@ def _offer_without_sending(site, requested, match, binding_raw):
                                       binding_raw=binding_raw, member=member, reuse_code=True)
         if code is not None:
             otp.mark_held(ch.pk)
+    if member_flow:  # nothing was sent: next says so, and the email is offered only when one is on file
+        return Answer("code", OFFER_EMAIL, offer_email=match is not None and _email_on_file(match), next="sms_down")
     return Answer("code", OFFER_EMAIL, offer_email=True)
 
 
-def request_code(site, raw, *, binding_raw, ip=None, defer=None):
+def _member_holds(site, kind, value):
+    return Member.objects.filter(site=site, **{kind: value}).exists()
+
+
+def _legacy_answer(site, kind, value, binding_raw):
+    """No member of this site holds the contact (Coach Ed's order: check the registered mobile, then legacy). A
+    decoy challenge is written for every answer so the send limits still count and the username step has the
+    typed contact (stored server side, never taken from the browser again)."""
+    otp.open_challenge(site, purpose="signin", channel="email" if kind == "email" else "sms", target=value,
+                       requested=value, binding_raw=binding_raw, decoy=True)
+    invites = DistributorInvite.objects.filter(site=site, mobile=value)  # by mobile only (SIGNIN-MOBILE-ONLY-EMAIL-FALLBACK)
+    if settings.DISTRIBUTOR_CLAIM_ENABLED and invites.filter(claimed_at__isnull=True).exists():
+        return Answer("username", messaging.CLAIM_USERNAME_PROMPT, next="username")
+    return Answer("contact", messaging.NOT_FOUND_MOBILE, next="not_found")
+
+
+def _no_email_answer(site, value, binding_raw):
+    """An overseas member whose account has no verified email has no way to get a code: nothing is sent, a decoy
+    challenge keeps the limits counting, and the answer is the visible no_email message."""
+    otp.open_challenge(site, purpose="signin", channel="sms", target=value, requested=value, binding_raw=binding_raw,
+                       decoy=True)
+    return Answer("contact", messaging.CLAIM_NO_EMAIL, next="no_email")
+
+
+def email_refused(kind):
+    """The member sign-in takes a mobile number only, for everyone including the store owner (a Member with their own
+    mobile). Tests of other flows replace this one seam (apps/members/tests/base.py)."""
+    return kind == "email"
+
+
+def request_code(site, raw, *, binding_raw, ip=None, defer=None, member_flow=False):
+    """member_flow is the Santé member sign-in (mobile only, the legacy claim check, no_email, the email choice
+    only when an email is on file). The pack buyer portal shares this function and keeps the old behaviour."""
     kind, value = contacts.parse_identifier(raw)
     otp.throttle_signed_out(site, ip)
+    if member_flow and email_refused(kind):
+        raise ApiError("invalid_request", "Some values are missing or invalid.",
+                       fields={"contact": [MOBILE_ONLY]})
     otp.check_send_allowed(site, purpose="signin", requested=value, binding_raw=binding_raw)
     refused = False
+    # The channel rules (PH texted, overseas emailed) follow the account's own mobile: for a mobile that only a claimed
+    # invite holds, that is the claiming member's mobile, not the typed one.
+    account_mobile = value
     if kind == "mobile":
+        holder = _member_by_mobile(site, value)
+        account_mobile = holder.mobile if holder is not None else value
+    if kind == "mobile" and not (member_flow and not is_ph_mobile(account_mobile)):
+        # An overseas number on the member sign-in is never texted (its code goes by email, or nothing is sent), so
+        # an SMS outage must not block it.
         _mobile_prechecks(site, value)
         refused = _sms_refused(site)
     match = _match(site, kind, value)
+    if member_flow and match is None and not _member_holds(site, kind, value):
+        return _legacy_answer(site, kind, value, binding_raw)
+    if member_flow and kind == "mobile" and not is_ph_mobile(account_mobile) and (match is None or match[1] != "email"):
+        return _no_email_answer(site, value, binding_raw)  # an overseas member with no verified email
     if refused:
-        return _offer_without_sending(site, value, match, binding_raw)
+        return _offer_without_sending(site, value, match, binding_raw, member_flow)
     if match is None:
         otp.open_challenge(site, purpose="signin", channel="email" if kind == "email" else "sms", target=value,
                            requested=value, binding_raw=binding_raw, decoy=True)
@@ -137,20 +218,20 @@ def request_code(site, raw, *, binding_raw, ip=None, defer=None):
     ch, code = otp.open_challenge(site, purpose="signin", channel=channel, target=target, requested=value,
                                   binding_raw=binding_raw, member=member, reuse_code=True)
     if code is None:  # silent target bucket full: a decoy was written, same answer
-        return Answer("code", GENERIC)
+        return _sent_answer(match, member_flow)
     outcome = _deliver_signed_out(ch, code, category=category or "otp_no_fallback", defer=defer)
     if outcome in ("paused", "refused_not_test_number"):  # a race past the pre-checks
         raise messaging.outcome_error(outcome)
     if outcome == "offer_email":  # the SMS could not be sent and the member has a verified email: their choice
-        return Answer("code", OFFER_EMAIL, offer_email=True)
-    return Answer("code", GENERIC)  # a mail failure on this signed-out step answers the same
+        return Answer("code", OFFER_EMAIL, offer_email=True, next="sms_down" if member_flow else "code_sent")
+    return _sent_answer(match, member_flow)  # a mail failure on this signed-out step answers the same
 
 
-def resend(site, *, binding_raw, ip=None, defer=None):
+def resend(site, *, binding_raw, ip=None, defer=None, member_flow=False):
     ch = otp.latest_recent(site, purpose="signin", binding_raw=binding_raw)
     if ch is None:
         raise otp.error("expired")
-    return request_code(site, ch.requested_contact, binding_raw=binding_raw, ip=ip, defer=defer)
+    return request_code(site, ch.requested_contact, binding_raw=binding_raw, ip=ip, defer=defer, member_flow=member_flow)
 
 
 def text_instead(site, *, binding_raw, ip=None):
@@ -167,7 +248,7 @@ def text_instead(site, *, binding_raw, ip=None):
         precheck(site, ch.target)
     refused = _sms_refused(site)  # before any member lookup, the same for every input
     member = _member_for(site, ch.requested_contact)  # never ch.member
-    answer = Answer("code", OFFER_EMAIL, offer_email=True) if refused else Answer("code", GENERIC)
+    answer = Answer("code", OFFER_EMAIL, offer_email=True, next="sms_down") if refused else Answer("code", GENERIC)
     if member is not None and not is_ph_mobile(member.mobile) and member.email_state == "verified":
         # An overseas mobile is never texted: the code goes to the verified email, and the answer is the
         # one every other input gets here (the throttle above was counted once).
@@ -212,6 +293,7 @@ def accept_email(site, *, binding_raw, ip=None, defer=None):
                                        resend_wait=False, channel_wait=hooks.sign_in_sms_first(site), reuse_code=True)
         if code is not None:
             _send_email_later(new, code, defer)  # a mail failure answers the neutral line
+        return Answer("code", GENERIC, sent_to=mask_email(member.email))
     else:
         otp.open_challenge(site, purpose="signin", channel="email", target=ch.target, requested=ch.requested_contact,
                            binding_raw=binding_raw, decoy=True, resend_wait=False,

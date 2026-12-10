@@ -8,6 +8,7 @@ from apps.members import hooks, signin
 from apps.members.models import DistributorInvite, Member, MemberOtpChallenge
 from apps.operators.models import OperatorAuditEntry
 from apps.members.tests.base import BINDING, NOT_FOUND, OTHER_BINDING, OTHER_HOST, MembersTestCase
+from apps.storefront.tests.base import SECRET
 
 MOBILE = "+639170000001"
 TYPED = "09170000001"
@@ -35,7 +36,7 @@ class ClaimCase(MembersTestCase):
         return self.post("claim/" + path, **fields)
 
     def ask(self, username="twc_dist1", mobile=TYPED, **extra):
-        return self.claim("request/", username=username, mobile=mobile, **extra)
+        return self.claim_request(username, mobile, **extra)
 
     def to_ticket(self):
         self.assertEqual(self.ask().status_code, 200)
@@ -299,11 +300,6 @@ class FlowTests(ClaimCase):
             self.assertEqual((r.status_code, r.json()["error"]["code"]), (503, "sms_paused"))
         self.assertEqual(MemberOtpChallenge.objects.filter(purpose="claim").count(), 0)
 
-    def test_the_answer_is_padded_like_sign_in(self):
-        with mock.patch.object(signin, "pad") as pad:
-            self.ask()
-        pad.assert_called_once()
-
 
 class IsolationAndSwitchTests(ClaimCase):
     def test_a_row_on_site_a_cannot_be_claimed_on_site_b(self):
@@ -319,7 +315,7 @@ class IsolationAndSwitchTests(ClaimCase):
 
     def test_switch_off_answers_404_on_every_route(self):
         with override_settings(DISTRIBUTOR_CLAIM_ENABLED=False):
-            for path, fields in (("request/", {"username": "a", "mobile": TYPED}), ("resend/", {}),
+            for path, fields in (("resend/", {}),
                                  ("verify/", {"code": "123456"}), ("finish/", {"ticket": "x"})):
                 response = self.claim(path, **fields)
                 self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND), path)
@@ -334,13 +330,18 @@ class IsolationAndSwitchTests(ClaimCase):
         with override_settings(DISTRIBUTOR_CLAIM_ENABLED=False):
             self.assertEqual(self.claim("status/").json(), NOT_FOUND)
 
+    def test_the_old_claim_request_route_is_gone(self):
+        for secret, allowed in ((SECRET, (404, 405)), (None, (401, 404, 405))):
+            response = self.post("claim/request/", secret=secret, username="twc_dist1", mobile=TYPED, binding=BINDING)
+            self.assertIn(response.status_code, allowed, secret)
+        self.assertEqual((self.sent, MemberOtpChallenge.objects.count()), ([], 0))
+
     def test_members_off_also_404s(self):
         with override_settings(MEMBERS_ENABLED=False):
-            self.assertEqual(self.ask().status_code, 404)
+            self.assertEqual(self.claim("resend/").status_code, 404)
 
     def test_unauthenticated_call_is_refused(self):
-        self.assertEqual(self.post("claim/request/", secret=None, username="a", mobile=TYPED,
-                                   binding=BINDING).status_code, 401)
+        self.assertEqual(self.post("claim/resend/", secret=None, binding=BINDING).status_code, 401)
 
 
 class CapabilityTests(ClaimCase):

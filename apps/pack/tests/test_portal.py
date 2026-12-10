@@ -442,7 +442,7 @@ class SignInTests(PortalBase):
         mail.outbox.clear()
         asked = self.portal("signin/request/", binding=self.BINDING, contact=self.member.email)
         self.assertEqual(asked.status_code, 200, asked.content)
-        self.assertEqual(set(asked.json()), {"step", "message", "offer_email"})
+        self.assertEqual(set(asked.json()), {"step", "message", "offer_email", "next"})
         code = re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1)
 
         verified = self.portal("signin/verify/", binding=self.BINDING, code=code)

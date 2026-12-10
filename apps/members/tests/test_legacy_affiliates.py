@@ -601,9 +601,13 @@ class OverseasClaimTests(ClaimCase):
         self.mail = mail
 
     def ticket(self):
-        self.assertEqual(self.ask(mobile="+971 50 123 4567").status_code, 200)
-        self.assertEqual(self.sent[-1][0], OVERSEAS)  # the one-time SMS goes to the overseas number
-        verified = self.claim("verify/", code=self.sent[-1][1])
+        # A claim code the old way (an SMS row for the overseas number): new claims email an overseas invite, but a
+        # row already written by an SMS must still verify, and then still needs the email proof.
+        from apps.members import otp
+
+        _, code = otp.open_challenge(self.site, purpose="claim", channel="sms", target=OVERSEAS,
+                                     requested=f"claim:{OVERSEAS}", binding_raw=BINDING, reuse_code=True)
+        verified = self.claim("verify/", code=code)
         self.assertEqual(verified.status_code, 200, verified.content)
         self.assertIs(verified.json()["email_proof_required"], True)
         return verified.json()["ticket"]
@@ -672,7 +676,7 @@ class OverseasSigninTests(MembersTestCase):
         self.assertEqual(mail.outbox[-1].to, [self.member.email])
         verified = self.post("signin/verify/", binding=BINDING, code=self.last_code())
         self.assertEqual(verified.status_code, 200, verified.content)
-        self.assertEqual(response.json(), self.request_code("+971509999999").json())  # neutral: same answer for an unknown number
+        self.assertEqual(self.request_code("+971509999999").json()["next"], "not_found")  # an unregistered number is told so
 
     def test_a_philippine_mobile_is_still_texted(self):
         from django.core import mail
@@ -682,10 +686,11 @@ class OverseasSigninTests(MembersTestCase):
         self.assertEqual(self.request_code("09171234567").status_code, 200)
         self.assertEqual((len(self.sms), len(mail.outbox)), (1, before))
 
-    def test_an_overseas_mobile_with_no_verified_email_is_texted(self):
+    def test_an_overseas_mobile_with_no_verified_email_gets_the_no_email_answer(self):
         Member.objects.filter(pk=self.member.pk).update(email_state="pending")
-        self.assertEqual(self.request_code(OVERSEAS).status_code, 200)
-        self.assertEqual(len(self.sms), 1)
+        answer = self.request_code(OVERSEAS)
+        self.assertEqual((answer.status_code, answer.json()["next"]), (200, "no_email"))
+        self.assertEqual(self.sms, [])
 
     def _text_instead_answer(self, contact, binding, refused):
         from unittest import mock
