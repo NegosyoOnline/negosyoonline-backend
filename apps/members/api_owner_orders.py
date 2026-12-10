@@ -17,6 +17,7 @@ code or a JSON shape never differs from the dash route.
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
     shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|shipment/correct|deliver|return/
     jnt-export/                                        {}                   -> the J&T bulk .xls of every Ready-to-ship order (apps/pack/jnt_export.py)
+    jnt-tracking/                                      multipart {host, token, visitor_ip, file} -> {updated, skipped} (apps/pack/jnt_import.py)
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own
 switches (PACK_ENABLED, SHOP_ENABLED, MEMBERS_ENABLED answer 404 while off) and its Billing-only rule
@@ -26,11 +27,12 @@ proof file included).
 """
 from django.conf import settings
 from django.http import HttpResponse
-from ninja import Router, Schema
+from ninja import File, Form, Router, Schema
+from ninja.files import UploadedFile
 
 from apps.billing import services as billing
 from apps.common.errors import ApiError
-from apps.pack import api_owner as pack, jnt_export
+from apps.pack import api_owner as pack, jnt_export, jnt_import
 from apps.shop import api_owner as shop
 
 from . import owner_link
@@ -372,3 +374,16 @@ def jnt_export_file(request, body: OwnerIn):
     response["X-Content-Type-Options"] = "nosniff"
     response["X-Order-Count"] = str(count)
     return response
+
+
+@router.post("/jnt-tracking/")
+def jnt_tracking_upload(request, body: Form[OwnerIn], file: File[UploadedFile] = None):
+    """The J&T file with a tracking column added (multipart, `file`): each Ready-to-ship order in it is marked
+    Shipped through the single flow's services. A bad file answers 422; a bad row is listed, never fatal."""
+    g = Gate(body, lambda: _pack_on() or _shop_on())
+    pack._limit(g.account, pack.LINK_LIMIT)
+    if file is None:
+        raise ApiError("invalid_file", "Choose the J&T file with your tracking numbers.", status=422)
+    if file.size > jnt_import.FILE_MAX_BYTES:
+        raise ApiError("invalid_file", "That file is too large.", status=422)
+    return jnt_import.import_tracking(g.site, g.account, g.label, file.read())

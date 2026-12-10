@@ -1,11 +1,9 @@
 """ClickUp z8uq9mrmka: the J&T bulk .xls of every Ready-to-ship order (apps/pack/jnt_export.py), served by
 /storefront/v1/member/owner/jnt-export/ behind the S0 owner gate."""
-from decimal import Decimal
 
 import xlrd
 from django.utils import timezone
 
-from apps.catalog.models import CatalogProductRevision
 from apps.catalog.tests.base import make_product
 from apps.members import sessions
 from apps.members.models import Member
@@ -85,7 +83,7 @@ class ExportTests(OwnerOrdersCase):
         book, sheet, rows = rows_of(r)
         self.assertEqual(rows[0], [
             "Maria Santos", "09171234567", "12 Rizal St, Barangay hall", "Camarines Sur", "Naga City", "Poblacion",
-            "EZ", "TWC-Sante Order", float(jnt_export.SMP_WEIGHT_KG), 1.0, 500.0, 0.0, "Sante Membership Package B"])
+            "EZ", "TWC-Sante Order", "", 1.0, 500.0, 0.0, f"{order.order_number} - Sante Membership Package Offer B"])
         # Ed's header block and column titles survive.
         self.assertIn("PH GLOBAL JET EXPRESS INC.", [c for row in range(8) for c in sheet.row_values(row)])
         self.assertEqual(sheet.cell_value(7, 5), "Receiver Region (*)")
@@ -102,9 +100,20 @@ class ExportTests(OwnerOrdersCase):
         rows = jnt_export.pack_rows(self.site)
         self.assertEqual(rows, [])
 
-    def test_shop_weight_and_remarks(self):
+    def test_remarks_lead_with_the_order_number_for_each_package(self):
+        for package, label in ((PC.REGULAR, "Regular"), (PC.SALE_A, "Offer A"), (PC.SALE_B, "Offer B")):
+            order = self.ready_pack(package=package, price_centavos=PC.price_of(package))
+            _, _, rows = rows_of(self.export())
+            mine = [r for r in rows if r[12].startswith(order.order_number)]
+            self.assertEqual(mine[0][12], f"{order.order_number} - Sante Membership Package {label}")
+            self.assertEqual(mine[0][8], "")  # weight stays blank
+
+    def test_remarks_cut_keeps_the_order_number(self):
+        self.assertEqual(jnt_export._remarks("SO00012", "x" * 500)[:10], "SO00012 - ")
+        self.assertEqual(len(jnt_export._remarks("SO00012", "x" * 500)), jnt_export.REMARKS_MAX)
+
+    def test_shop_remarks_weight_blank(self):
         product = make_product(code="WT-1", name="Heavy Thing")
-        CatalogProductRevision.objects.filter(product=product, revision=1).update(weight_kg=Decimal("0.75"))
         order, _ = shop_order(self.site, status=SC.VERIFIED)
         ShopOrderLine.objects.create(
             order=order, position=2, product_id=product.public_id, code="WT-1", name="Heavy Thing", revision=1,
@@ -115,8 +124,8 @@ class ExportTests(OwnerOrdersCase):
             delivery_address={"line": "1 St", "city": "Makati", "province": "Metro Manila", "barangay": "Bel-Air", "landmark": ""})
         r = self.export()
         _, _, rows = rows_of(r)
-        self.assertEqual(rows[0][8], 1.5)
-        self.assertEqual(rows[0][12], "Fixture A, Heavy Thing x2")
+        self.assertEqual(rows[0][8], "")
+        self.assertEqual(rows[0][12], f"{order.order_number} - Fixture A, Heavy Thing x2")
         self.assertEqual(rows[0][2], "1 St")
         self.assertEqual(rows[0][5], "Bel-Air")
         self.assertEqual(rows[0][1], "09181234567")

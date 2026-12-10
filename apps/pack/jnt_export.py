@@ -8,19 +8,21 @@ One .xls of every Ready-to-ship order of a site, filled into Coach Ed's J&T temp
 Rows: SMP pack orders (apps/pack/order_state.py ready_to_ship_q, the Ready to ship card) first, then
 Shop orders (apps/shop/api_owner.py FILTERS["to_ship"]), each oldest first.
 
-Known loss (xlutils copy, reported on the task): the template's cell data-validation rules (length,
+Weight (kg) is left blank on every row (Coach Ed, 2026-12-10: he fills it in himself). Remarks start with
+our order number ("SMP00001 - Sante Membership Package Offer A", "SO00012 - <products>"); the tracking import
+(apps/pack/jnt_import.py) reads that number back.
+
+Known limit, accepted by Coach Ed (xlutils copy, reported on the task): the template's cell data-validation rules (length,
 number ranges, "+63" hint) and its one drawing object are not carried into the output. Cell values,
 styles, column widths, row heights, merges and all three sheets are kept.
 """
 import io
 import re
-from decimal import Decimal
 from pathlib import Path
 
 import xlrd
 from xlutils.copy import copy as copy_workbook
 
-from apps.catalog.models import CatalogProductRevision
 from apps.pack import constants as P, order_state
 from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible as pack_visible
@@ -39,17 +41,12 @@ TOTAL_PARCELS = 1
 PARCEL_VALUE = 500
 COD_PHP = 0
 
-# PLACEHOLDER (open question 1, asked of Coach Ed): weight of one Membership Pack parcel, kg. There is
-# no SMP weight data yet. Also used for a Shop order whose catalog weights add up to 0.
-SMP_WEIGHT_KG = Decimal("1.00")
-# PLACEHOLDER (open question 2): the Remarks label of each package. The Regular label is pending.
+# The Remarks label of each package (Coach Ed, JNT-BULK-ANSWERS, 2026-12-10); the order number goes in front.
 SMP_REMARKS = {
-    P.SALE_A: "Sante Membership Package A",
-    P.SALE_B: "Sante Membership Package B",
-    P.REGULAR: "Sante Membership Package",
+    P.SALE_A: "Sante Membership Package Offer A",
+    P.SALE_B: "Sante Membership Package Offer B",
+    P.REGULAR: "Sante Membership Package Regular",
 }
-# PLACEHOLDER (open question 3): Remarks does not carry our order number (SMP00001 / SO00001).
-REMARKS_HAS_ORDER_NUMBER = False
 REMARKS_MAX = 200  # the template's own length rule for the text columns
 
 
@@ -74,11 +71,16 @@ def _address_line(address):
     return (f"{line}, {landmark}" if line and landmark else line or landmark)[:REMARKS_MAX]
 
 
-def _row(receiver, mobile, address, weight, remarks):
+def _remarks(order_number, text):
+    """'<order#> - <text>', cut at 200 characters; the order number always survives."""
+    return f"{order_number} - {_text(text)}"[:REMARKS_MAX]
+
+
+def _row(receiver, mobile, address, remarks):
     return [
         _text(receiver), format_phone(mobile), _address_line(address), _text(address.get("province")),
         _text(address.get("city")), _text(address.get("barangay")), EXPRESS_TYPE, PARCEL_NAME,
-        float(weight), TOTAL_PARCELS, PARCEL_VALUE, COD_PHP, _text(remarks)[:REMARKS_MAX],
+        "", TOTAL_PARCELS, PARCEL_VALUE, COD_PHP, remarks,
     ]
 
 
@@ -90,24 +92,9 @@ def pack_rows(site):
     rows = []
     for o in orders:
         a = o.delivery_address if isinstance(o.delivery_address, dict) else {}
-        remarks = SMP_REMARKS.get(o.package, SMP_REMARKS[P.REGULAR])
-        if REMARKS_HAS_ORDER_NUMBER:
-            remarks = f"{remarks} {o.order_number}"
-        rows.append(_row(
-            a.get("receiver_name") or o.buyer_name, a.get("receiver_mobile") or o.contact_mobile, a,
-            SMP_WEIGHT_KG, remarks,
-        ))
+        remarks = _remarks(o.order_number, SMP_REMARKS.get(o.package, SMP_REMARKS[P.REGULAR]))
+        rows.append(_row(a.get("receiver_name") or o.buyer_name, a.get("receiver_mobile") or o.contact_mobile, a, remarks))
     return rows
-
-
-def _line_weights(lines):
-    """{(product_id, revision): kg} from the catalog revision each line was placed on."""
-    wanted = {(l.product_id, l.revision) for l in lines}
-    found = {}
-    for rev in CatalogProductRevision.objects.filter(product__public_id__in={p for p, _ in wanted}):
-        if (rev.product.public_id, rev.revision) in wanted:
-            found[(rev.product.public_id, rev.revision)] = rev.weight_kg
-    return found
 
 
 def shop_rows(site):
@@ -115,16 +102,11 @@ def shop_rows(site):
         shop_visible(ShopOrder.objects.prefetch_related("lines"))
         .filter(site=site, payment_status=S.VERIFIED, shipped_on__isnull=True).order_by("created_at", "pk")
     )
-    weights = _line_weights([l for o in orders for l in o.lines.all()])
     rows = []
     for o in orders:
-        lines = list(o.lines.all())
-        kg = sum((weights.get((l.product_id, l.revision), Decimal("0")) * l.quantity for l in lines), Decimal("0"))
-        remarks = ", ".join(l.name if l.quantity == 1 else f"{l.name} x{l.quantity}" for l in lines)
-        if REMARKS_HAS_ORDER_NUMBER:
-            remarks = f"{remarks} {o.order_number}"
+        names = ", ".join(l.name if l.quantity == 1 else f"{l.name} x{l.quantity}" for l in o.lines.all())
         a = o.delivery_address if isinstance(o.delivery_address, dict) else {}
-        rows.append(_row(o.receiver_name, o.receiver_mobile, a, kg or SMP_WEIGHT_KG, remarks))
+        rows.append(_row(o.receiver_name, o.receiver_mobile, a, _remarks(o.order_number, names)))
     return rows
 
 
