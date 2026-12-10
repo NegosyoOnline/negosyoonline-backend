@@ -39,7 +39,7 @@ class ClaimSmsTests(MemberSmsTestCase):
         return self.post("claim/" + path, **fields)
 
     def ask(self, username="twc_dist1", mobile=TYPED):
-        return self.claim("request/", username=username, mobile=mobile)
+        return self.claim_request(username, mobile)
 
     def code_in(self, text):
         return re.search(r"code is (\d{6})", text).group(1)

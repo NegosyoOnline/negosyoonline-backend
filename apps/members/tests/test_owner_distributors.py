@@ -127,6 +127,37 @@ class ListTests(DistributorListCase):
         self.invite("shared", site=self.ben_site)
         self.assertEqual(self.data("?q=shared")["distributors"], [])
 
+    def test_mobile_search_every_input_form_finds_the_row(self):  # LEGACY-LIST-MOBILE-SEARCH
+        DistributorInvite.objects.create(site=self.site, username="anna", mobile="+639531030043", full_name="Anna")
+        DistributorInvite.objects.create(site=self.site, username="other", mobile="+639531030044", full_name="Other")
+        for q in ("09531030043", "639531030043", "%2B639531030043", "0953%201030043", "0953-103-0043", "9531030043"):
+            self.assertEqual([r["username"] for r in self.data(f"?q={q}")["distributors"]], ["anna"], q)
+        for q in ("0953103", "953103", "09531030099", "+1"):
+            self.assertEqual(self.data(f"?q={q}")["distributors"], [], q)
+
+    def test_mobile_search_finds_a_claimed_invite_by_the_members_mobile(self):
+        invite = self.invite("claimed1", claimed=True)
+        invite.claimed_member.mobile = "+639531030043"
+        invite.claimed_member.save(update_fields=["mobile"])
+        self.assertEqual([r["username"] for r in self.data("?q=09531030043")["distributors"]], ["claimed1"])
+        self.assertEqual([r["username"] for r in self.data("?q=09531030043&state=claimed")["distributors"]], ["claimed1"])
+        self.assertEqual(self.data("?q=09531030043&state=unclaimed")["distributors"], [])
+
+    def test_mobile_search_respects_the_state_filter(self):
+        DistributorInvite.objects.create(site=self.site, username="waiting", mobile="+639531030043")
+        self.assertEqual(len(self.data("?q=09531030043&state=unclaimed")["distributors"]), 1)
+        self.assertEqual(self.data("?q=09531030043&state=claimed")["distributors"], [])
+
+    def test_mobile_search_never_matches_another_site(self):
+        DistributorInvite.objects.create(site=self.ben_site, username="bens", mobile="+639531030043")
+        self.assertEqual(self.data("?q=09531030043")["distributors"], [])
+
+    def test_a_username_that_looks_like_a_mobile_still_matches_and_non_mobiles_are_unchanged(self):
+        self.invite("09531030043")
+        self.invite("zed99", name="Juan")
+        self.assertEqual([r["username"] for r in self.data("?q=09531030043")["distributors"]], ["09531030043"])
+        self.assertEqual([r["username"] for r in self.data("?q=juan")["distributors"]], ["zed99"])
+
     def test_username_order_and_paging(self):
         for i in range(25):
             self.invite(f"user{i:02d}")

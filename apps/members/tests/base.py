@@ -31,6 +31,15 @@ class MembersTestCase(SurfaceTestCase):
         self.site = make_subscription().site
         self.other_site = make_subscription(email="ben@example.test", name="bens-store").site
         self.member = self.new_member()
+        # The member sign-in takes a mobile number only, for everyone (SIGNIN-MOBILE-ONLY-EMAIL-FALLBACK, F4). The suite
+        # signs in by email everywhere, so by default the refusal is switched off; the tests of the refusal itself
+        # call self.real_email_rule().
+        self._owner_patch = mock.patch.object(signin, "email_refused", return_value=False)
+        self._owner_patch.start()
+        self.addCleanup(self._owner_patch.stop)
+
+    def real_email_rule(self):
+        self._owner_patch.stop()
 
     def new_member(self, site=None, email=EMAIL, mobile=MOBILE, name="Maria Santos"):
         return services.create_member(
@@ -51,6 +60,28 @@ class MembersTestCase(SurfaceTestCase):
         return self.client.post(
             BASE + path, body, content_type="application/json", secure=True, **headers
         )
+
+    def claim_request(self, username, mobile, binding=BINDING, host=HOST, **_ignored):
+        """The claim code send the sign-in username step makes (the old claim/request/ route is gone): the invite's
+        claim code to its own contact, or a decoy when the username or mobile match no unclaimed invite. A stand-in
+        for the response of the old route, so the tests of verify, resend and finish keep their starting point."""
+        from types import SimpleNamespace
+
+        from apps.common.errors import ApiError
+        from apps.members import claim, contacts, otp
+
+        site = self.other_site if host == OTHER_HOST else self.site
+        mobile = contacts.clean_mobile(mobile, international=True)
+        try:
+            otp.check_send_allowed(site, purpose="claim", requested=claim._requested(mobile), binding_raw=binding)
+            invite = claim._invite(site, mobile, (username or "").strip())
+            sent = invite is not None and claim._send_invite(site, invite, binding_raw=binding) != ""
+            if not sent:
+                claim._send_decoy(site, mobile, "sms", binding_raw=binding)
+        except ApiError as error:
+            code, status = error.code, error.status
+            return SimpleNamespace(status_code=status, json=lambda: {"error": {"code": code}}, content=code.encode())
+        return SimpleNamespace(status_code=200, json=lambda: {"step": "code", "message": claim.GENERIC}, content=b"")
 
     def request_code(self, contact=EMAIL, host=HOST, **extra):
         return self.post("signin/request/", host=host, contact=contact, **extra)
