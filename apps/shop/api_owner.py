@@ -15,6 +15,7 @@ from apps.common.throttle import hit
 from apps.members.contacts import mask
 from apps.shop import constants as C, review
 from apps.shop.models import ShopOrder
+from apps.shop.owner_visible import owner_visible
 
 PROOF_FILE_NAMES = {
     "image/jpeg": "proof.jpg", "image/png": "proof.png", "image/webp": "proof.webp",
@@ -53,7 +54,7 @@ def _limit(account, scope):
 
 
 def _order(site, order_id):
-    order = ShopOrder.objects.select_related("member").filter(site=site, public_id=order_id).first()
+    order = owner_visible(ShopOrder.objects.select_related("member")).filter(site=site, public_id=order_id).first()
     if order is None:
         raise ApiError("not_found", "Not found.", status=404)
     return order
@@ -163,7 +164,7 @@ def list_row(order):
 
 def list_orders(site, filter="all"):
     orders = (
-        ShopOrder.objects.select_related("member").prefetch_related("lines").filter(site=site, **FILTERS.get(filter, {}))
+        owner_visible(ShopOrder.objects.select_related("member").prefetch_related("lines")).filter(site=site, **FILTERS.get(filter, {}))
         .order_by("-created_at", "-pk")[:C.OWNER_LIST_MAX]
     )
     return {"orders": [list_row(o) for o in orders]}
