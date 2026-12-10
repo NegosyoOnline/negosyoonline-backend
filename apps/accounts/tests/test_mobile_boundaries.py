@@ -13,6 +13,9 @@ ACCOUNTS = Path(__file__).resolve().parent.parent
 # docs/plans/store-bulk-sms-plan-2026-11-23.md section 7; as Inbox SMS keeps a store's texts). The
 # send records and every other table still hold no text.
 ALLOWED_TEXT = {("StoreBulkBatch", "text")}
+# A store's bulk email batch holds the message as typed (a TextField: an email is longer than a text), with its
+# subject and recipients, for 180 days; then the whole batch is deleted (Email Marketing, ClickUp z8uq9mrxem).
+ALLOWED_LONG_TEXT = {("EmailBulkBatch", "text")}
 
 
 class BoundaryTests(SimpleTestCase):
@@ -21,6 +24,9 @@ class BoundaryTests(SimpleTestCase):
             for model in apps.get_app_config(label).get_models():
                 for field in model._meta.concrete_fields:
                     with self.subTest(model=model.__name__, field=field.name):
+                        if (model.__name__, field.name) in ALLOWED_LONG_TEXT:
+                            self.assertIsInstance(field, models.TextField)
+                            continue
                         self.assertNotIsInstance(field, models.TextField)
                         if (model.__name__, field.name) in ALLOWED_TEXT:
                             self.assertEqual((field.max_length, type(field)), (160, models.CharField))

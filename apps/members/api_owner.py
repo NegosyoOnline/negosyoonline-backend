@@ -74,6 +74,8 @@ def row(member, hold=None):
     }
     if promo.enabled():
         out["promo_sms_ok"] = member.promo_sms_ok
+    if settings.EMAIL_MARKETING_ENABLED:  # z8uq9mrxeg: the owner's own members, for the New email picker
+        out["email"] = member.email
     return out
 
 

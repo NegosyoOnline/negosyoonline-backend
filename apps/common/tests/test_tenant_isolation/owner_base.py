@@ -248,6 +248,12 @@ OWNER_ROUTES = {
     # that does not exist, which answers the same 404 for Ana's own site as for Ben's
     ("GET", "/sites/{site_id}/inquiries/sms/status/"): 200,
     ("POST", "/sites/{site_id}/inquiries/sms/compose/"): 404,
+    # Email Marketing (z8uq9mrxeg): the switch is off here, so every one answers 404 (isolation is tested in
+    # apps/inquiries/tests/test_email_marketing.py)
+    ("GET", "/sites/{site_id}/inquiries/email/status/"): 404,
+    ("GET", "/sites/{site_id}/inquiries/email/settings/"): 404,
+    ("PUT", "/sites/{site_id}/inquiries/email/settings/"): 404,
+    ("POST", "/sites/{site_id}/inquiries/email/compose/"): 404,
     # a store's bulk text (STORE-BULK): the switch is off here, so every one answers 404 (the isolation of its
     # batches is tested in apps/inquiries/tests/test_store_bulk.py)
     ("GET", "/sites/{site_id}/inquiries/sms/bulk/status/"): 404,
@@ -264,6 +270,15 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"): 404,
     ("PATCH", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/"): 404,
     ("POST", "/sites/{site_id}/inquiries/sms/bulk/scheduled/{batch_id}/cancel/"): 404,
+    # a store's bulk and scheduled email (EMAIL-MARKETING BE-B): the switch is off here, so every one answers 404
+    # (the isolation of its batches is tested in apps/notifications/tests/test_email_bulk.py)
+    ("GET", "/sites/{site_id}/email/bulk/"): 404,
+    ("GET", "/sites/{site_id}/email/bulk/status/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/preview/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/create/"): 404,
+    ("GET", "/sites/{site_id}/email/bulk/{batch_id}/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/{batch_id}/update/"): 404,
+    ("POST", "/sites/{site_id}/email/bulk/{batch_id}/cancel/"): 404,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/read/"): 200,
     ("POST", "/sites/{site_id}/inquiries/bulk-close/"): 200,
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/close/"): 200,
@@ -316,6 +331,7 @@ APP_PREFIXES = [
     ("/sites/{site_id}/pack/", "pack_owner"), ("/sites/{site_id}/meta/", "meta_ads"),
     ("/sites/{site_id}/sms-gateway/", "sms_line"),
     ("/sites/{site_id}/inquiries/", "inquiries"),
+    ("/sites/{site_id}/email/", "email_bulk"),
     ("/sites/{site_id}/member-notices/", "member_notices"),
     ("/sites/{site_id}/product-articles/", "education"),
     ("/sites/{site_id}/pim/", "pim"),
@@ -848,6 +864,14 @@ class TwoOwnersTestCase(SitesApiTestCase):
             if method == "POST" or method == "PUT":
                 return {"public_text": "{Hi|Hello} {name}!"} if method == "POST" else {"enabled": False}
             return None
+        if "/email/bulk/" in template:
+            if template.endswith("/preview/"):
+                return {"audience": "all"}
+            if template.endswith("/create/"):
+                return {"subject": "Hello", "text": "Hello", "idempotency_key": "fixture-email-000001"}
+            if template.endswith("/update/"):
+                return {"text": "Hello"}
+            return None
         if "/sms/bulk/" in template:
             if template.endswith("/audience/"):
                 return {"audience": "all"}
@@ -862,6 +886,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
             if template.endswith("/batches/") and method == "POST":
                 return {"text": "Hello", "idempotency_key": "fixture-bulk-000001", "confirm": True}
             return None
+        if template.endswith("/email/compose/"):
+            return {"email": "nobody@example.test", "subject": "Hi", "text": "Hello", "idempotency_key": "fixture-mail-000001"}
+        if template.endswith("/email/settings/") and method == "PUT":
+            return {"from_address": "support@example.test"}
         if template.endswith("/sms/compose/"):
             return {"member_id": "mb_missing", "text": "Hello", "idempotency_key": "fixture-sms-000001"}
         if template.endswith("/messenger/connect/"):

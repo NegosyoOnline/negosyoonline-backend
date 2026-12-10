@@ -199,6 +199,8 @@ class InquiryMessage(models.Model):
     delivery_state = models.CharField(max_length=12, blank=True, choices=DELIVERY_STATES)  # outgoing only
     error_code = models.CharField(max_length=24, blank=True)
     attachment_types = models.CharField(max_length=60, blank=True, db_default="")  # messenger: types only, comma-separated
+    subject = models.CharField(max_length=150, blank=True, db_default="")  # email only (z8uq9mrxeg); the mail's subject, plain text
+    attachment_names = models.TextField(max_length=900, blank=True, db_default="")  # email only: inbound filenames, one per line; never a download
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:
@@ -497,5 +499,31 @@ class InquirySmsOptOut(models.Model):
 
     def __repr__(self):
         return f"<InquirySmsOptOut site={self.site_id} pk={self.pk}>"
+
+    __str__ = __repr__
+
+
+class StoreEmailSettings(models.Model):
+    """One row per site (z8uq9mrxeg): the store's own email sender for Email Marketing. `from_address` is on one
+    of the store's own domains (the owner sets it with `from_name` and `bcc_sender`); `inbound_domain` is the domain of
+    from_address (derived, read-only to the owner): the store's sender address is also its receiving address, one
+    Resend domain for both. A table of its own so that code released before its migration still reads the others."""
+
+    site = models.OneToOneField("sites.Site", on_delete=models.PROTECT, related_name="email_settings")
+    from_address = models.EmailField(max_length=254, blank=True, db_default="")
+    from_name = models.CharField(max_length=120, blank=True, db_default="")
+    inbound_domain = models.CharField(max_length=253, blank=True, db_default="")  # lower-case; "" = none
+    bcc_sender = models.BooleanField(default=False, db_default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["inbound_domain"], condition=~Q(inbound_domain=""), name="inquiry_store_email_inbound_uniq",
+            ),
+        ]
+
+    def __repr__(self):
+        return f"<StoreEmailSettings site={self.site_id}>"
 
     __str__ = __repr__
