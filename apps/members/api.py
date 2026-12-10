@@ -107,10 +107,11 @@ class AnswerOut(Schema):
     step: str
     message: str
     offer_email: bool
+    next: str = "code_sent"  # "username" | "claimed" | "not_found" for a contact no member holds (legacy claim)
 
 
 def _answer(answer):
-    return {"step": answer.step, "message": answer.message, "offer_email": answer.offer_email}
+    return {"step": answer.step, "message": answer.message, "offer_email": answer.offer_email, "next": answer.next}
 
 
 def _binding(value):
@@ -129,10 +130,12 @@ def _paced(call):
     whether a contact is a member and the mail provider never sets the request time."""
     started = signin.clock()
     deferred = []
-    answer = call(deferred.append)
-    for send in deferred:
-        send()
-    signin.pad(started)
+    try:
+        answer = call(deferred.append)
+        for send in deferred:
+            send()
+    finally:
+        signin.pad(started)
     return _answer(answer)
 
 
@@ -146,7 +149,8 @@ class RequestIn(Schema):
 @router.post("/signin/request/", response=AnswerOut)
 def signin_request(request, body: RequestIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    return _paced(lambda defer: signin.request_code(site, body.contact, binding_raw=binding, ip=ip, defer=defer))
+    return _paced(lambda defer: signin.request_code(site, body.contact, binding_raw=binding, ip=ip, defer=defer,
+                                                        member_flow=True))
 
 
 class BindingIn(Schema):
@@ -158,7 +162,7 @@ class BindingIn(Schema):
 @router.post("/signin/resend/", response=AnswerOut)
 def signin_resend(request, body: BindingIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    return _paced(lambda defer: signin.resend(site, binding_raw=binding, ip=ip, defer=defer))
+    return _paced(lambda defer: signin.resend(site, binding_raw=binding, ip=ip, defer=defer, member_flow=True))
 
 
 @router.post("/signin/accept-email/", response=AnswerOut)
@@ -211,8 +215,10 @@ class ClaimOut(Schema):
 
 def _claim_paced(call):
     started = signin.clock()
-    message = call()
-    signin.pad(started)
+    try:
+        message = call()
+    finally:
+        signin.pad(started)
     return {"step": "code", "message": message}
 
 
@@ -222,6 +228,35 @@ class ClaimStatusIn(Schema):
 
 class ClaimStatusOut(Schema):
     enabled: bool
+
+
+class SigninUsernameIn(Schema):
+    host: str = ""
+    visitor_ip: str = ""
+    binding: str = ""
+    username: str = ""
+
+
+class SigninUsernameOut(Schema):
+    next: str  # code_sent | username_mismatch | claimed | no_email
+    message: str
+    channel: str = ""
+    sent_to: str = ""
+
+
+@router.post("/signin/username/", response=SigninUsernameOut)
+def signin_username(request, body: SigninUsernameIn):
+    """Legacy claim through sign-in: the username step. The contact is the sign-in challenge's, never the client's."""
+    site, binding, ip = _claim_site(body.host), _binding(body.binding), _ip(body.visitor_ip)
+    started = signin.clock()
+    deferred = []
+    try:
+        answer = claim.request_from_signin(site, body.username, binding_raw=binding, ip=ip, defer=deferred.append)
+        for send in deferred:
+            send()
+    finally:
+        signin.pad(started)
+    return {"next": answer.next, "message": answer.message, "channel": answer.channel, "sent_to": answer.sent_to}
 
 
 @router.post("/claim/status/", response=ClaimStatusOut)
@@ -249,6 +284,7 @@ class ClaimVerifyOut(Schema):
     email: str
     username: str = ""  # the prefill for the finish step: "" when none is usable, and always "" for an affiliate invite
     username_step: bool = True  # false for an AFFILIATE invite: show no "Your Santé User" step; finish takes no username
+    email_verified: bool = False  # the claim code went by email: that email is already proved, skip the email step
     email_proof_required: bool = False  # an overseas (not +63) mobile: verify the email by code before finish
 
 

@@ -295,8 +295,11 @@ class UniformOfferTests(MemberSmsTestCase):
     """SIGNIN-UNIFORM-OFFER: with the phone offline, request_code and text_instead answer the same offer for
     every input, so an outage never tells a member with a verified email from a stranger. Nothing is sent."""
 
-    OFFER = {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True}
-    GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False}
+    OFFER = {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True, "next": "sms_down"}
+    OFFER_NO_EMAIL = {**OFFER, "offer_email": False}
+    GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False, "next": "code_sent"}
+    NOT_FOUND = {"step": "contact", "message": "This mobile number is not registered in our system.",
+                 "offer_email": False, "next": "not_found"}
 
     def setUp(self):
         super().setUp()
@@ -328,7 +331,9 @@ class UniformOfferTests(MemberSmsTestCase):
         answers = self.answers_of(lambda contact, binding: self.request_code(contact, binding=binding))
         for label, response in answers.items():
             with self.subTest(label):
-                self.assertEqual((response.status_code, response.json()), (200, self.OFFER))
+                # A number no member holds is answered "not found" (the legacy claim check); members get the offer.
+                expected = {"unknown number": self.NOT_FOUND, "no verified email": self.OFFER_NO_EMAIL}.get(label, self.OFFER)
+                self.assertEqual((response.status_code, response.json()), (200, expected))
         self.assertEqual((SmsMessage.objects.count(), len(mail.outbox)), (0, 0))
         for row in MemberOtpChallenge.objects.filter(member__isnull=False, created_at__gte=self.started):
             self.assertIsNotNone(row.superseded_at)
@@ -384,5 +389,5 @@ class UniformOfferTests(MemberSmsTestCase):
         from apps.notifications.models import SmsDevice
 
         SmsDevice.objects.update(last_contact_at=timezone.now())
-        self.assertEqual(self.request_code(MOBILE).json(), self.GENERIC)
+        self.assertEqual(self.request_code(MOBILE).json(), {**self.GENERIC, "offer_email": True})  # a verified email is on file
         self.assertEqual(SmsMessage.objects.get().status, "queued")

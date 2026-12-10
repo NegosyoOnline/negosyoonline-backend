@@ -104,7 +104,8 @@ def consume_claim_proof(site, mobile, proof):
     """The used `claim` challenge for this number, locked and still unattached to a member."""
     row = (
         MemberOtpChallenge.objects.select_for_update()
-        .filter(pk=proof.pk, site=site, purpose="claim", target=mobile, used_at__isnull=False, member__isnull=True)
+        .filter(pk=proof.pk, site=site, purpose="claim", requested_contact=f"claim:{mobile}", used_at__isnull=False,
+                member__isnull=True)
         .first()
     )
     if row is None:
@@ -141,7 +142,7 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
         else:
             proof = _consume_onboarding_proof(locked, mobile, mobile_proof) if mobile_proof is not None else None
         states = {"email_state": email_state}
-        if proof is not None:
+        if proof is not None and proof.channel == "sms":  # an email-channel claim code proves the email, not the mobile
             states.update(mobile_state=VERIFIED, mobile_verified_at=proof.used_at)
         for field, value in (("mobile", mobile), ("email", email)):
             if contact_taken(locked, field, value):

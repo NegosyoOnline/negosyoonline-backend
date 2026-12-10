@@ -22,6 +22,17 @@ NOT_TEST_NUMBER = "This number cannot receive messages yet."
 SMS_UNAVAILABLE = "Text messages are not available yet. Please try again later."
 MAIL_FAILED = "We could not send the email. Please try again."
 
+# The legacy claim through sign-in (ClickUp z8uq9mrr6p). The storefront shows these as sent.
+NOT_FOUND_MOBILE = "This mobile number is not registered in our system."
+CLAIM_USERNAME_PROMPT = "Enter your Santé username to activate your account."
+CLAIM_MISMATCH = "This username does not match our records. Please check it and try again."
+CLAIM_NO_EMAIL = ("We can't send a code to an overseas number without an email address on file. "
+                  "Please message our page Cyra with your email address so we can add it.")
+CLAIM_CLAIMED = ("This account has already been activated. Sign in with the mobile number or email on that "
+                 "account, or contact the store.")
+CLAIM_SENT_SMS = "We sent a code by text to the mobile number on your invitation."
+CLAIM_SENT_EMAIL = "We sent a code to the email on your invitation, {masked}."
+
 
 def store_name(site):
     return "".join(ch for ch in (site.display_name or "") if ch not in "\r\n<>").strip() or site.public_id
@@ -93,6 +104,7 @@ EMAIL_TEXTS = {  # purpose -> (subject, first line, closing line)
                    _IGNORE),
     "cod_confirmation": ("Your {name} order confirmation code", "Your order confirmation code is {code}. "
                          "It expires in 10 minutes.", _IGNORE),
+    "claim": ("Your {name} activation code", "Your activation code is {code}. It expires in 10 minutes.", _IGNORE),
     "withdrawal": ("Your {name} withdrawal code", "Your withdrawal confirmation code is {code}. It expires in 10 minutes.",
                    "If you did not ask for this code, do not share it and contact the store right away. "
                    "Never share this code with anyone."),

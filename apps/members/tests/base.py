@@ -31,6 +31,15 @@ class MembersTestCase(SurfaceTestCase):
         self.site = make_subscription().site
         self.other_site = make_subscription(email="ben@example.test", name="bens-store").site
         self.member = self.new_member()
+        # The member sign-in takes a mobile number only, except this site's store owner (SIGNIN-MOBILE-ONLY-EMAIL-FALLBACK,
+        # M5). The suite signs in by email everywhere, so by default every email counts as the owner's; the tests of
+        # the refusal and of the real owner rule call self.real_email_rule().
+        self._owner_patch = mock.patch.object(signin, "_owner_email", return_value=True)
+        self._owner_patch.start()
+        self.addCleanup(self._owner_patch.stop)
+
+    def real_email_rule(self):
+        self._owner_patch.stop()
 
     def new_member(self, site=None, email=EMAIL, mobile=MOBILE, name="Maria Santos"):
         return services.create_member(

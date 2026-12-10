@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 
-from apps.members import hooks, otp, services, sessions, signin
+from apps.members import hooks, messaging, otp, services, sessions, signin
 from apps.members.models import Member, MemberContactAudit, MemberOtpChallenge, MemberSession
 from apps.members.tests.base import (
     BASE, BINDING, EMAIL, HOST, MOBILE, NOT_FOUND, NOT_SIGNED_IN, OTHER_BINDING, OTHER_HOST,
@@ -17,7 +17,9 @@ from apps.members.tests.base import (
 from apps.sites.models import Site
 from apps.storefront.tests.base import UNAUTHENTICATED
 
-GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False}
+GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False, "next": "code_sent"}
+
+NOT_FOUND_MOBILE = {"step": "contact", "message": messaging.NOT_FOUND_MOBILE, "offer_email": False, "next": "not_found"}
 
 
 def wrong_for(code):
@@ -62,17 +64,19 @@ class RequestTests(MembersTestCase):
         self.assertEqual(len(mail.outbox), 1)
 
     def test_an_unknown_address_gets_the_same_answer_a_decoy_row_and_no_email(self):
-        known, unknown = self.request_code(), self.request_code("nobody@buyer.test", binding=OTHER_BINDING)
-        self.assertEqual((known.status_code, known.json()), (unknown.status_code, unknown.json()))
+        known = self.request_code()
+        self.assertEqual((known.status_code, known.json()), (200, GENERIC))
+        self.real_email_rule()  # the member sign-in is mobile only: an address that is not the owner's is refused
+        unknown = self.request_code("nobody@buyer.test", binding=OTHER_BINDING)
+        self.assertEqual((unknown.status_code, unknown.json()["error"]["fields"]), (400, {"contact": ["Enter your mobile number."]}))
         self.assertEqual(len(mail.outbox), 1)
-        decoy = MemberOtpChallenge.objects.get(requested_contact="nobody@buyer.test")
-        self.assertIsNone(decoy.member)
-        self.assertTrue(decoy.code_hash.startswith(otp.DECOY_PREFIX))
+        self.assertFalse(MemberOtpChallenge.objects.filter(requested_contact="nobody@buyer.test").exists())
 
     def test_a_member_of_another_site_gets_the_same_answer_and_no_email(self):
         self.new_member(self.other_site, email="ben@buyer.test", mobile="09175550111")
+        self.real_email_rule()
         response = self.request_code("ben@buyer.test")
-        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        self.assertEqual((response.status_code, response.json()["error"]["fields"]), (400, {"contact": ["Enter your mobile number."]}))
         self.assertEqual(mail.outbox, [])
 
     def test_a_malformed_contact_is_a_validation_error(self):
@@ -234,7 +238,8 @@ class MobileRequestTests(MembersTestCase):
         self.register()
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
         response = self.request_code(MOBILE)
-        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        # SMS first; with a verified email the page may offer "send to my email" after the countdown
+        self.assertEqual((response.status_code, response.json()), (200, {**GENERIC, "offer_email": True}))
         self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
         self.assertEqual(self.sent[0][0], "+639171234567")
         self.assertEqual(self.sent[0][2], "otp_email_fallback")  # an SMS failure may still offer the email
@@ -280,7 +285,8 @@ class MobileRequestTests(MembersTestCase):
         Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
         known = self.request_code(MOBILE)
         unknown = self.request_code("09175550999", binding=OTHER_BINDING)
-        self.assertEqual((known.status_code, known.json()), (unknown.status_code, unknown.json()))
+        self.assertEqual((known.status_code, known.json()), (200, GENERIC))
+        self.assertEqual((unknown.status_code, unknown.json()), (200, NOT_FOUND_MOBILE))
         self.assertEqual(len(self.sent), 1)
         decoy = MemberOtpChallenge.objects.get(requested_contact="+639175550999")
         self.assertIsNone(decoy.member)
@@ -290,7 +296,7 @@ class MobileRequestTests(MembersTestCase):
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
         response = self.request_code(MOBILE)
         self.assertEqual(self.sent[0][2], "otp_email_fallback")
-        self.assertEqual(response.json(), {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True})
+        self.assertEqual(response.json(), {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True, "next": "sms_down"})
         self.assertEqual(mail.outbox, [])  # never automatic: only an offer
         self.age_challenges()
         accepted = self.post("signin/accept-email/")
