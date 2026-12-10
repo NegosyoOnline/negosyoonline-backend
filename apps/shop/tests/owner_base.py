@@ -21,7 +21,7 @@ _counter = [0]
 
 
 def make_order(site, *, status=C.PENDING_REVIEW, shipped=False, delivered=False, content=PNG,
-               content_type="image/png", total=10000, member=None):
+               content_type="image/png", total=10000, member=None, method=C.DIRECT):
     """A guest order with one line and one proof (a real file in the private store)."""
     _counter[0] += 1
     n = _counter[0]
@@ -31,6 +31,7 @@ def make_order(site, *, status=C.PENDING_REVIEW, shipped=False, delivered=False,
         site=site, order_number=f"SO9{n:04d}", buyer_kind="member" if member else "guest", member=member,
         ship_mode="guest", receiver_name=f"Maria Santos {n}", receiver_mobile=f"+6391712{n:05d}"[:13],
         contact_email=f"m{n}@buyer.test", delivery_address={"line": "1 St", "city": "Makati", "province": "Metro Manila"},
+        payment_method=method, xendit_external_id=f"sp-1-{n:024x}" if method == C.XENDIT else None,
         payment_status=status, subtotal_centavos=total, shipping_charged_centavos=0, shipping_policy="zero",
         total_centavos=total, quote_fingerprint="f" * 64, idempotency_key=f"key-{n}", view_token_hash="t" * 64,
         verified_at=timezone.now() if verified else None,
