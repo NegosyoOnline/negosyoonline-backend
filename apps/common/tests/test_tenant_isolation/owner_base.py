@@ -248,6 +248,12 @@ OWNER_ROUTES = {
     # that does not exist, which answers the same 404 for Ana's own site as for Ben's
     ("GET", "/sites/{site_id}/inquiries/sms/status/"): 200,
     ("POST", "/sites/{site_id}/inquiries/sms/compose/"): 404,
+    # Email Marketing (z8uq9mrxeg): the switch is off here, so every one answers 404 (isolation is tested in
+    # apps/inquiries/tests/test_email_marketing.py)
+    ("GET", "/sites/{site_id}/inquiries/email/status/"): 404,
+    ("GET", "/sites/{site_id}/inquiries/email/settings/"): 404,
+    ("PUT", "/sites/{site_id}/inquiries/email/settings/"): 404,
+    ("POST", "/sites/{site_id}/inquiries/email/compose/"): 404,
     # a store's bulk text (STORE-BULK): the switch is off here, so every one answers 404 (the isolation of its
     # batches is tested in apps/inquiries/tests/test_store_bulk.py)
     ("GET", "/sites/{site_id}/inquiries/sms/bulk/status/"): 404,
@@ -880,6 +886,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
             if template.endswith("/batches/") and method == "POST":
                 return {"text": "Hello", "idempotency_key": "fixture-bulk-000001", "confirm": True}
             return None
+        if template.endswith("/email/compose/"):
+            return {"email": "nobody@example.test", "subject": "Hi", "text": "Hello", "idempotency_key": "fixture-mail-000001"}
+        if template.endswith("/email/settings/") and method == "PUT":
+            return {"from_address": "support@example.test"}
         if template.endswith("/sms/compose/"):
             return {"member_id": "mb_missing", "text": "Hello", "idempotency_key": "fixture-sms-000001"}
         if template.endswith("/messenger/connect/"):

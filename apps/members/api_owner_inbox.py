@@ -16,6 +16,7 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/channels/                       the dash's GET: the channel switches, SMS included (sms_available, sms_enabled)
     inquiries/channels/update/                {webchat_enabled?, email_enabled?, sms_enabled?, paused_until?}  the dash's PUT
     inquiries/sms/status/ | inquiries/sms/compose/
+    inquiries/email/status/ | settings/ | settings/update/ {from_address, from_name?, bcc_sender?} | compose/   {email, subject, text, idempotency_key}  (EMAIL_MARKETING_ENABLED)
     inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
     members/                                  {q?}  the plain member search of the New text picker
 
@@ -190,6 +191,49 @@ def sms_compose(request, body: ComposeIn):
     _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
     need(text=body.text, idempotency_key=body.idempotency_key)
     return inbox.sms_compose_out(g.site, g.account, body)
+
+
+class EmailComposeIn(OwnerIn):
+    email: str | None = None
+    subject: str | None = None
+    text: str | None = None
+    idempotency_key: str | None = None
+
+
+@router.post("/inquiries/email/status/")
+def email_status(request, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.email_status_out(g.site)
+
+
+@router.post("/inquiries/email/settings/")
+def email_settings(request, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.email_settings_out(g.site)
+
+
+class EmailSettingsIn(OwnerIn):
+    from_address: str | None = None
+    from_name: str | None = None
+    bcc_sender: bool | None = None
+
+
+@router.post("/inquiries/email/settings/update/")
+def email_settings_update(request, body: EmailSettingsIn):
+    g = Gate(body, _inbox_on)
+    hit("inq-write", g.account.pk, limit=inbox.WRITE_LIMIT, window=inbox.WINDOW)
+    need(from_address=body.from_address)
+    return inbox.email_settings_update_out(g.site, body)
+
+
+@router.post("/inquiries/email/compose/")
+def email_compose(request, body: EmailComposeIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
+    need(email=body.email, subject=body.subject, text=body.text, idempotency_key=body.idempotency_key)
+    return inbox.email_compose_out(g.site, g.account, body)
 
 
 class MembersIn(OwnerIn):

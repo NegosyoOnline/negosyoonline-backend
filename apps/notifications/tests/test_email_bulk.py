@@ -44,7 +44,7 @@ class EmailCase(StoredOwnerTestCase):
         self.sleeps = []
         for target, value in (
             (email_bulk, mock.patch.object(email_bulk, "store_identity", side_effect=lambda site: IDENTITY if self.ready else ("", ""))),
-            (email_bulk, mock.patch.object(email_bulk, "store_reply_to", return_value=REPLY_TO)),
+            (email_bulk, mock.patch.object(email_bulk, "store_reply_to", side_effect=lambda site: REPLY_TO if self.ready else "")),
             (email_bulk.time, mock.patch.object(email_bulk.time, "sleep", side_effect=self.sleeps.append)),
             (email_bulk, mock.patch.object(email_bulk.transaction, "on_commit", side_effect=lambda fn: None)),
         ):
@@ -563,3 +563,27 @@ class OwnerRouteTests(EmailCase):
         response = self.o(f"{batch.public_id}/", token=ben_token, host="bens-store.negosyotest.com")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self.o(f"{batch.public_id}/cancel/", token=ben_token).status_code, 404)
+
+
+class RealSenderTests(EmailCase):
+    """With BE-A's real helpers: the sender is the store's StoreEmailSettings row."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("store_identity", "store_reply_to"):
+            patch = mock.patch.object(email_bulk, name, getattr(et, name))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_no_settings_row_is_not_set_up_and_a_row_with_an_address_sends_from_it(self):
+        from apps.inquiries.models import StoreEmailSettings
+
+        self.assertEqual(self.code(self.create()), (409, "email_not_set_up"))
+        self.assertFalse(self.send("post", self.root + "preview/", {"audience": "all"}).json()["sender_ready"])
+        StoreEmailSettings.objects.create(site=self.site, from_address="support@santestore.example.test", from_name="Ana's Store")
+        self.assertTrue(self.send("post", self.root + "preview/", {"audience": "all"}).json()["sender_ready"])
+        batch = self.make()
+        email_bulk.drain(batch.pk)
+        message = et.outbox[0]
+        self.assertEqual((message.from_addr, message.reply_to), ("support@santestore.example.test",) * 2)
+        self.assertIn("List-Unsubscribe", message.headers)

@@ -21,7 +21,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
 # "sites" count includes the member search and username routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
     "sites": 18, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "shop_settings": 2, "pack_owner": 22,
-    "meta_ads": 4, "inquiries": 46, "member_notices": 6,
+    "meta_ads": 4, "inquiries": 50, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
     "education": 7, "pim": 3, "email_bulk": 7,
 }
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 205)
+        self.assertEqual(len(OWNER_ROUTES), 209)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):

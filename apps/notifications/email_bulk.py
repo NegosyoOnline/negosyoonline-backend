@@ -40,6 +40,7 @@ from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
 from apps.common.masking import mask_email
 from apps.notifications import email_transport
+from apps.notifications.email_transport import store_identity, store_reply_to
 from apps.notifications.models import EmailBulkBatch, EmailBulkRecipient, EmailUnsubscribe
 
 logger = logging.getLogger(__name__)
@@ -77,21 +78,11 @@ def _now():
     return timezone.now()
 
 
-# -- the store's sender (BE-A's StoreEmailSettings helpers; tests mock these two) ---------------------
-
-def store_identity(site):
-    """(from address, from name) of the store's support address, or ("", "") when it has none."""
-    helper = getattr(email_transport, "store_identity", None)
-    return helper(site) if helper else ("", "")
-
-
-def store_reply_to(site):
-    helper = getattr(email_transport, "store_reply_to", None)
-    return helper(site) if helper else ""
-
+# -- the store's sender (apps/notifications/email_transport.py; tests mock these two names) ------------
 
 def sender_ready(site):
-    return bool(store_identity(site)[0])
+    """The store has an email sender: a StoreEmailSettings row with a from_address (store_reply_to is that address)."""
+    return bool(store_reply_to(site))
 
 
 def _invalid(field, message):
