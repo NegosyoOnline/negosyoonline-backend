@@ -17,9 +17,11 @@ from apps.members.tests.base import (
 from apps.sites.models import Site
 from apps.storefront.tests.base import UNAUTHENTICATED
 
-GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False, "next": "code_sent"}
+GENERIC = {"step": "code", "message": signin.GENERIC, "offer_email": False, "next": "code_sent", "sent_to": ""}
 
-NOT_FOUND_MOBILE = {"step": "contact", "message": messaging.NOT_FOUND_MOBILE, "offer_email": False, "next": "not_found"}
+MASKED = {**GENERIC, "sent_to": "m***@buyer.test"}
+
+NOT_FOUND_MOBILE = {"step": "contact", "message": messaging.NOT_FOUND_MOBILE, "offer_email": False, "next": "not_found", "sent_to": ""}
 
 
 def wrong_for(code):
@@ -30,7 +32,7 @@ class RequestTests(MembersTestCase):
     def test_a_member_is_emailed_a_six_digit_code_and_the_answer_is_generic(self):
         response = self.request_code()
 
-        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        self.assertEqual((response.status_code, response.json()), (200, MASKED))
         self.assertEqual(response["Cache-Control"], "no-store")
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [EMAIL])
@@ -65,7 +67,7 @@ class RequestTests(MembersTestCase):
 
     def test_an_unknown_address_gets_the_same_answer_a_decoy_row_and_no_email(self):
         known = self.request_code()
-        self.assertEqual((known.status_code, known.json()), (200, GENERIC))
+        self.assertEqual((known.status_code, known.json()), (200, MASKED))
         self.real_email_rule()  # the member sign-in is mobile only: an address that is not the owner's is refused
         unknown = self.request_code("nobody@buyer.test", binding=OTHER_BINDING)
         self.assertEqual((unknown.status_code, unknown.json()["error"]["fields"]), (400, {"contact": ["Enter your mobile number."]}))
@@ -158,7 +160,7 @@ class RequestTests(MembersTestCase):
         with mock.patch.object(messaging, "send_store_email", side_effect=EmailNotSent()):
             with self.assertLogs(messaging.logger, logging.WARNING) as logged:
                 response = self.request_code()
-        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        self.assertEqual((response.status_code, response.json()), (200, MASKED))
         self.assertNotIn(EMAIL, "".join(logged.output))
         self.assertEqual(MemberOtpChallenge.objects.get().delivery, "failed")
 
@@ -184,7 +186,7 @@ class RequestTests(MembersTestCase):
         first = self.last_code()
         self.age_challenges()
         response = self.post("signin/resend/")
-        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        self.assertEqual((response.status_code, response.json()), (200, MASKED))
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(self.last_code(), first)
 
@@ -263,7 +265,7 @@ class MobileRequestTests(MembersTestCase):
         self.register()
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="pending")
         response = self.request_code(MOBILE)
-        self.assertEqual((response.status_code, response.json()), (200, GENERIC))
+        self.assertEqual((response.status_code, response.json()), (200, MASKED))
         self.assertEqual((self.sent, len(mail.outbox)), ([], 1))
         self.assertEqual(MemberOtpChallenge.objects.get().channel, "email")
 
@@ -296,11 +298,11 @@ class MobileRequestTests(MembersTestCase):
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
         response = self.request_code(MOBILE)
         self.assertEqual(self.sent[0][2], "otp_email_fallback")
-        self.assertEqual(response.json(), {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True, "next": "sms_down"})
+        self.assertEqual(response.json(), {"step": "code", "message": signin.OFFER_EMAIL, "offer_email": True, "next": "sms_down", "sent_to": ""})
         self.assertEqual(mail.outbox, [])  # never automatic: only an offer
         self.age_challenges()
         accepted = self.post("signin/accept-email/")
-        self.assertEqual((accepted.status_code, accepted.json()), (200, GENERIC))
+        self.assertEqual((accepted.status_code, accepted.json()), (200, MASKED))
         self.assertEqual((len(mail.outbox), mail.outbox[0].to), (1, [EMAIL]))
 
     def test_an_sms_failure_with_no_verified_email_answers_the_generic_line(self):

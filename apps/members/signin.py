@@ -14,6 +14,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.common.masking import mask_email
 from apps.common.phones import is_ph_mobile
 from apps.common.errors import ApiError
 from apps.members import contacts, hooks, messaging, otp, sessions
@@ -32,6 +33,7 @@ class Answer:
     message: str
     offer_email: bool = False
     next: str = "code_sent"  # "username" | "not_found" when no member holds the contact (legacy claim)
+    sent_to: str = ""  # the masked email this answer's code went to (member sign-in); "" for SMS and every no-send answer
 
 
 def clock():
@@ -128,7 +130,8 @@ def _email_on_file(match, *, sent=False):
 def _sent_answer(match, member_flow):
     """The answer once the code is on its way: when the member has a verified email, the page may offer 'send to my
     email' after the resend countdown (offer_email), never otherwise. The message is the same neutral line."""
-    return Answer("code", GENERIC, offer_email=member_flow and _email_on_file(match, sent=True))
+    sent_to = mask_email(match[2]) if member_flow and match[1] == "email" else ""
+    return Answer("code", GENERIC, offer_email=member_flow and _email_on_file(match, sent=True), sent_to=sent_to)
 
 
 def _offer_without_sending(site, requested, match, binding_raw, member_flow=False):
@@ -290,6 +293,7 @@ def accept_email(site, *, binding_raw, ip=None, defer=None):
                                        resend_wait=False, channel_wait=hooks.sign_in_sms_first(site), reuse_code=True)
         if code is not None:
             _send_email_later(new, code, defer)  # a mail failure answers the neutral line
+        return Answer("code", GENERIC, sent_to=mask_email(member.email))
     else:
         otp.open_challenge(site, purpose="signin", channel="email", target=ch.target, requested=ch.requested_contact,
                            binding_raw=binding_raw, decoy=True, resend_wait=False,

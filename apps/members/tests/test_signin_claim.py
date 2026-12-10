@@ -80,7 +80,7 @@ class RoutingTests(SigninClaimCase):
         self.invite()
         answer = self.request_ok(PH_TYPED)
         self.assertEqual(answer, {"step": "username", "message": messaging.CLAIM_USERNAME_PROMPT,
-                                  "offer_email": False, "next": "username"})
+                                  "offer_email": False, "next": "username", "sent_to": ""})
         self.assertEqual((self.sent, mail.outbox), ([], []))
         decoy = MemberOtpChallenge.objects.get(purpose="signin", requested_contact=PH)
         self.assertTrue(decoy.code_hash.startswith("decoy:"))
@@ -472,6 +472,41 @@ class MemberFallbackTests(SigninClaimCase):
         self.assertEqual((with_email["next"], with_email["offer_email"]), ("sms_down", True))
         self.assertEqual((without["next"], without["offer_email"]), ("sms_down", False))
         self.assertEqual((self.sent, mail.outbox), ([], []))
+
+    def test_sent_to_is_the_masked_email_on_every_email_path_and_empty_for_sms(self):
+        self.member_with(email_state="verified")  # pam@buyer.test, PH
+        self.member_with(email_state="verified", mobile=OVERSEAS, email="olga@buyer.test")
+        full = ("pam@buyer.test", "olga@buyer.test")
+
+        def clean(response):
+            self.assertFalse(any(address in response.content.decode() for address in full))
+            return response.json()["sent_to"]
+
+        # 1 and 4: an overseas request and its resend email the same live code
+        self.assertEqual(clean(self.request_code(OVERSEAS)), "o***@buyer.test")
+        self.age_challenges()
+        self.assertEqual(clean(self.post("signin/resend/")), "o***@buyer.test")
+        # a PH request is texted: no address
+        self.assertEqual(clean(self.request_code("09175550123", binding=OTHER_BINDING)), "")
+        self.age_challenges()
+        # 2: the PH accept-email path
+        self.assertEqual(clean(self.post("signin/accept-email/", binding=OTHER_BINDING)), "p***@buyer.test")
+
+    def test_sent_to_on_the_sms_outage_email_path_and_every_no_send_answer(self):
+        self.member_with(email_state="verified")
+        self.member_with(email_state="unverified", mobile=OVERSEAS, email="lee@buyer.test")
+        hooks._sms_transport.clear()
+        hooks.register_sms_transport(available=lambda: True, deliver_code=self._deliver, precheck=None,
+                                     would_refuse=lambda site: True)
+        down = self.request_ok("09175550123")
+        self.assertEqual((down["next"], down["sent_to"]), ("sms_down", ""))
+        self.age_challenges()
+        accepted = self.post("signin/accept-email/")  # 3: "Email me a code"
+        self.assertEqual(accepted.json()["sent_to"], "p***@buyer.test")
+        self.assertNotIn("pam@buyer.test", accepted.content.decode())
+        for contact, binding in (("+447700900111", OTHER_BINDING), ("09175559999", "third-browser-binding-0123456789")):
+            self.assertEqual(self.request_ok(contact, binding=binding)["sent_to"], "")
+        self.assertEqual(self.request_ok(OVERSEAS, binding="fourth-browser-binding-012345678")["sent_to"], "")  # no_email
 
     def test_every_member_answer_names_next(self):
         self.member_with(email_state="verified")

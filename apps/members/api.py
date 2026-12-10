@@ -110,8 +110,16 @@ class AnswerOut(Schema):
     next: str = "code_sent"  # "username" | "not_found" for a contact no member holds (legacy claim)
 
 
-def _answer(answer):
-    return {"step": answer.step, "message": answer.message, "offer_email": answer.offer_email, "next": answer.next}
+class MemberAnswerOut(AnswerOut):
+    """The member sign-in answer; the pack buyer portal keeps AnswerOut."""
+    sent_to: str = ""  # masked email the code went to, "" when texted or nothing was sent
+
+
+def _answer(answer, *, member=False):
+    out = {"step": answer.step, "message": answer.message, "offer_email": answer.offer_email, "next": answer.next}
+    if member:
+        out["sent_to"] = answer.sent_to
+    return out
 
 
 def _binding(value):
@@ -124,7 +132,7 @@ def _binding(value):
     return value
 
 
-def _paced(call):
+def _paced(call, *, member=False):
     """Run a sign-in step. The code email is held until the challenge rows are written, sent, and
     only then is the response time padded to the floor, so neither the answer nor the time says
     whether a contact is a member and the mail provider never sets the request time."""
@@ -136,7 +144,7 @@ def _paced(call):
             send()
     finally:
         signin.pad(started)
-    return _answer(answer)
+    return _answer(answer, member=member)
 
 
 class RequestIn(Schema):
@@ -146,11 +154,11 @@ class RequestIn(Schema):
     contact: str = ""
 
 
-@router.post("/signin/request/", response=AnswerOut)
+@router.post("/signin/request/", response=MemberAnswerOut)
 def signin_request(request, body: RequestIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
     return _paced(lambda defer: signin.request_code(site, body.contact, binding_raw=binding, ip=ip, defer=defer,
-                                                        member_flow=True))
+                                                        member_flow=True), member=True)
 
 
 class BindingIn(Schema):
@@ -159,16 +167,16 @@ class BindingIn(Schema):
     binding: str = ""
 
 
-@router.post("/signin/resend/", response=AnswerOut)
+@router.post("/signin/resend/", response=MemberAnswerOut)
 def signin_resend(request, body: BindingIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    return _paced(lambda defer: signin.resend(site, binding_raw=binding, ip=ip, defer=defer, member_flow=True))
+    return _paced(lambda defer: signin.resend(site, binding_raw=binding, ip=ip, defer=defer, member_flow=True), member=True)
 
 
-@router.post("/signin/accept-email/", response=AnswerOut)
+@router.post("/signin/accept-email/", response=MemberAnswerOut)
 def signin_accept_email(request, body: BindingIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    return _paced(lambda defer: signin.accept_email(site, binding_raw=binding, ip=ip, defer=defer))
+    return _paced(lambda defer: signin.accept_email(site, binding_raw=binding, ip=ip, defer=defer), member=True)
 
 
 class VerifyIn(Schema):
