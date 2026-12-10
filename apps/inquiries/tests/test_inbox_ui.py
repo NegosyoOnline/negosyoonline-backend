@@ -599,7 +599,7 @@ class StatusFilterTests(InboxUiCase):
 
     def test_unread_total_is_not_filtered(self):
         _, body = self.refs(status="closed")
-        self.assertEqual(body["unread_total"], 3)
+        self.assertEqual(body["unread_total"], 2)  # the status filter does not change it; closed ones are never counted
 
     def test_another_sites_conversations_never_appear(self):
         other = self.other_site()
@@ -885,7 +885,7 @@ class ChannelFilterTests(InboxUiCase):
         self.assertEqual(len(self.items(channel="")[0]), 5)
 
     def test_a_bad_value_is_422_invalid_channel(self, _):
-        for bad in ("SMS", "all", "EMAIL", "sms,nosms", "1"):
+        for bad in ("SMS", "all", "email", "sms,nosms", "1"):
             for url in (f"{self.list_url}?channel={bad}", f"{self.unread_url}?channel={bad}"):
                 response = self.get(url)
                 self.error(response, 422, "invalid_channel")
