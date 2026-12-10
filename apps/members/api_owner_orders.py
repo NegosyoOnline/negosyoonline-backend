@@ -386,4 +386,4 @@ def jnt_tracking_upload(request, body: Form[OwnerIn], file: File[UploadedFile] =
         raise ApiError("invalid_file", "Choose the J&T file with your tracking numbers.", status=422)
     if file.size > jnt_import.FILE_MAX_BYTES:
         raise ApiError("invalid_file", "That file is too large.", status=422)
-    return jnt_import.import_tracking(g.site, g.account, g.label, file.read())
+    return jnt_import.import_tracking(g.site, g.account, g.label, file.read(), pack_on=_pack_on(), shop_on=_shop_on())

@@ -1,8 +1,8 @@
 """The J&T tracking import (ClickUp z8uq9mrmrc, JNT-TRACKING-IMPORT; Coach Ed, 2026-12-10).
 
 Coach Ed uploads the file he got from `jnt_export` after adding a tracking-number column. Each row is matched
-by the order number that starts Remarks ("SMP00001 - ..." a pack order, "SO00012 - ..." a shop order) within
-the owner's site only, and recorded through the same services as the single Add tracking / ship flow
+by the order number that starts Remarks ("SMP00001 - ..."; any number the export wrote) with an exact lookup in this
+site's pack orders, then its shop orders (found in both: skipped), and recorded through the same services as the single Add tracking / ship flow
 (apps/pack/fulfillment.record_shipment, courier "jnt"; apps/shop/review.ship, courier "J&T Express"), so the
 rules, the order event, state_version and notices are the single flow's. The shipped date is today in
 Asia/Manila. One bad row never blocks the others: it is listed with its reason.
@@ -30,7 +30,7 @@ HEADER_ROW, FIRST_DATA_ROW, REMARKS_COL = 7, 8, 12
 SHEET = "List"
 PACK_COURIER = "jnt"  # a code of the shared courier list (apps/pack/constants.py COURIERS)
 SHOP_COURIER = "J&T Express"  # the shared courier list's label (apps/pack/constants.py COURIERS, code "jnt")
-ORDER_NUMBER = re.compile(r"^\s*((?:SMP|SO)\d+)\b", re.IGNORECASE)
+ORDER_NUMBER = re.compile(r"[A-Z0-9]+")
 PLAIN_NUMBER = re.compile(r"^\d+(\.0+)?$")
 EXPONENT_NUMBER = re.compile(r"^\d+(\.\d+)?[eE]\+?\d+$")
 
@@ -86,6 +86,14 @@ def tracking_column(grid):
     raise _bad("We could not find a tracking number column. Add one after Remarks and upload the file again.", "no_tracking_column")
 
 
+def order_number_of(remarks):
+    """The order number leading Remarks: the text before the first " - ", else the first word; upper case, letters and digits only."""
+    text = str(remarks or "").strip()
+    head = text.split(" - ", 1)[0] if " - " in text else (text.split() or [""])[0]
+    head = head.strip().upper()
+    return head if ORDER_NUMBER.fullmatch(head) else None
+
+
 def clean_tracking(value):
     """The tracking text: trimmed; a number Excel made a float is plain digits (no '.0', no exponent)."""
     if value is None:
@@ -139,8 +147,9 @@ def _ship_shop(order, tracking, account, site, label):
     return None
 
 
-def import_tracking(site, account, label, data):
-    """{updated: [{order, tracking}], skipped: [{row, order, reason}]} for one uploaded file."""
+def import_tracking(site, account, label, data, pack_on=True, shop_on=True):
+    """{updated: [{order, tracking}], skipped: [{row, order, reason}]} for one uploaded file. `pack_on` and `shop_on` are
+    the owner routes' own switches (PACK_ENABLED, SHOP_ENABLED); a row of a kind that is off is skipped, as its single flow answers 404."""
     grid = read_grid(data)
     col = tracking_column(grid)
     updated, skipped, seen = [], [], set()
@@ -155,11 +164,10 @@ def import_tracking(site, account, label, data):
         if _blank(remarks) and _blank(raw):
             continue  # an empty template row
         number_row = index + 1  # the row as Excel shows it
-        match = ORDER_NUMBER.match(str(remarks or ""))
-        if match is None:
+        number = order_number_of(remarks)
+        if number is None:
             skip(number_row, "", "No order number at the start of Remarks.")
             continue
-        number = match.group(1).upper()
         tracking = clean_tracking(raw)
         if number in seen:
             skip(number_row, number, "This order appears more than once in the file.")
@@ -168,11 +176,18 @@ def import_tracking(site, account, label, data):
         if not tracking:
             skip(number_row, number, "No tracking number.")
             continue
-        is_pack = number.startswith("SMP")
-        model, visible = (PackOrder, pack_visible) if is_pack else (ShopOrder, shop_visible)
-        order = visible(model.objects.all()).filter(site=site, order_number=number).first()
+        pack_order = pack_visible(PackOrder.objects.all()).filter(site=site, order_number=number).first()
+        shop_order = shop_visible(ShopOrder.objects.all()).filter(site=site, order_number=number).first()
+        if pack_order is not None and shop_order is not None:
+            skip(number_row, number, "Order number matches more than one order.")
+            continue
+        order = pack_order or shop_order
         if order is None:
             skip(number_row, number, "Order not found.")
+            continue
+        is_pack = pack_order is not None
+        if not (pack_on if is_pack else shop_on):
+            skip(number_row, number, "Package orders are not turned on." if is_pack else "Shop orders are not turned on.")
             continue
         try:
             reason = (_ship_pack if is_pack else _ship_shop)(order, tracking, account, site, label)

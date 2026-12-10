@@ -120,7 +120,7 @@ class ImportTests(OwnerOrdersCase):
             (ok.order_number, "OK1"), (shipped.order_number, "T"), (unpaid.order_number, "T"), (noaddr.order_number, "T"),
             (other_order.order_number, "T"), (other_shop.order_number, "T"), ("SMP77777", "T"), (cancelled.order_number, "T"),
             (shop_shipped.order_number, "T"), (ok.order_number, "AGAIN"), (self.ready_pack().order_number, ""),
-            (longone.order_number, "9" * 70), ("hello", "T"),
+            (longone.order_number, "9" * 70), ("not a number", "T"),
         ]
         data = make_xlsx([f"{n} - thing" for n, _ in lines], [t for _, t in lines])
         r = self.upload(data, "j.xlsx")
@@ -154,6 +154,44 @@ class ImportTests(OwnerOrdersCase):
         r = self.upload(make_xlsx([f"{a.order_number} - x"], ["T"]), "j.xlsx")
         self.assertEqual(r.json()["updated"], [])
         self.assertEqual(r.json()["skipped"][0]["reason"], "Shipping is not turned on yet.")
+
+    @override_settings(SHOP_ENABLED=False)
+    def test_shop_switch_off_skips_shop_rows_only(self):
+        a, (b, _) = self.ready_pack(), shop_order(self.site, status=SC.VERIFIED)
+        data = make_xlsx([f"{a.order_number} - x", f"{b.order_number} - y"], ["T1", "T2"])
+        out = self.upload(data, "j.xlsx").json()
+        self.assertEqual(out["updated"], [{"order": a.order_number, "tracking": "T1"}])
+        self.assertEqual([(s["order"], s["reason"]) for s in out["skipped"]], [(b.order_number, "Shop orders are not turned on.")])
+        self.assertIsNone(ShopOrder.objects.get(pk=b.pk).shipped_on)
+
+    @override_settings(PACK_ENABLED=False)
+    def test_pack_switch_off_skips_pack_rows_only(self):
+        a, (b, _) = self.ready_pack(), shop_order(self.site, status=SC.VERIFIED)
+        data = make_xlsx([f"{a.order_number} - x", f"{b.order_number} - y"], ["T1", "T2"])
+        out = self.upload(data, "j.xlsx").json()
+        self.assertEqual(out["updated"], [{"order": b.order_number, "tracking": "T2"}])
+        self.assertEqual([(s["order"], s["reason"]) for s in out["skipped"]], [(a.order_number, "Package orders are not turned on.")])
+        self.assertIsNone(PackOrder.objects.get(pk=a.pk).shipment_recorded_at)
+
+    def test_sp_and_seed_style_numbers_round_trip_export_to_import(self):
+        a, b = self.ready_pack(), self.ready_pack()
+        PackOrder.objects.filter(pk=a.pk).update(order_number="SP90050")
+        PackOrder.objects.filter(pk=b.pk).update(order_number="SMPT0001")
+        data = make_xls(self.export_bytes(), {0: "T1", 1: "T2"})
+        out = self.upload(data).json()
+        self.assertEqual(sorted(u["order"] for u in out["updated"]), ["SMPT0001", "SP90050"])
+        self.assertEqual(out["skipped"], [])
+        self.assertIsNotNone(PackOrder.objects.get(pk=a.pk).shipment_recorded_at)
+
+    def test_number_in_both_kinds_is_skipped_and_unknown_token_is_not_found(self):
+        a, (b, _) = self.ready_pack(), shop_order(self.site, status=SC.VERIFIED)
+        ShopOrder.objects.filter(pk=b.pk).update(order_number=a.order_number)
+        data = make_xlsx([f"{a.order_number} - x", "zz99 - y", "- no number"], ["T1", "T2", "T3"])
+        out = self.upload(data, "j.xlsx").json()
+        self.assertEqual(out["updated"], [])
+        self.assertEqual([s["reason"] for s in out["skipped"]], [
+            "Order number matches more than one order.", "Order not found.", "No order number at the start of Remarks."])
+        self.assertIsNone(PackOrder.objects.get(pk=a.pk).shipment_recorded_at)
 
     def test_bad_files_are_422(self):
         for data in (b"", b"not excel at all", b"\xd0\xcf\x11\xe0 broken", b"PK\x03\x04 broken"):
