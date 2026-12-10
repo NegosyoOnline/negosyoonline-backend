@@ -18,7 +18,7 @@ from apps.catalog import media, services as catalog
 from apps.catalog.models import CatalogProduct
 from apps.common.errors import ApiError
 from apps.members import sessions
-from apps.members.models import DISTRIBUTOR_TYPE, MEMBER_TYPE
+from apps.members.models import DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE
 from apps.members.types import is_affiliate
 from apps.payments import services as payments
 from apps.shop import constants as C, placement, quote, sale_1212 as S, sale_stock, xendit
@@ -47,6 +47,8 @@ def eligibility(site, token):
         return member, "affiliate"
     if getattr(member, "membership_type", None) not in (MEMBER_TYPE, DISTRIBUTOR_TYPE):
         return member, "not_member"
+    if member.source == DISTRIBUTOR_CLAIM and member.membership_type == DISTRIBUTOR_TYPE:
+        return member, None  # SALE-1212-LEGACY-ELIGIBLE (Coach Ed, 2026-12-10): a legacy distributor needs no pack order
     benefits = False
     if settings.PACK_ENABLED:
         from apps.pack import interfaces
