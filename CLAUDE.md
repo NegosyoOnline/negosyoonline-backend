@@ -18,7 +18,7 @@ This repository is the clean Django backend foundation for NegosyoOnline. It is 
 ## Architecture boundaries
 
 - Django owns identity, tenancy, authorization, money, orders, webhook validation, and auditability.
-- PostgreSQL and Redis run as Bunny Magic Containers in their own data app, which a release never touches (`docs/runbooks/bunny-staging.md`, `docs/runbooks/bunny-production.md`). Use `DATABASE_URL` and `REDIS_URL`; do not hard-code provider connection details.
+- PostgreSQL and Redis run as Bunny Magic Containers that a release never touches (`docs/runbooks/bunny-staging.md`, `docs/runbooks/bunny-production.md`). Use `DATABASE_URL` and `REDIS_URL`; do not hard-code provider connection details.
 - Default local checks use SQLite unless `DATABASE_URL` is intentionally supplied.
 - The frontend is a separate repository. Treat browser-visible data as untrusted and never expose private-media URLs, provider credentials, or tenant data to it.
 
