@@ -1,8 +1,10 @@
 """The J&T bulk order file (ClickUp z8uq9mrmka, JNT-BULK-EXPORT; Coach Ed, 2026-12-10).
 
 One .xls of every Ready-to-ship order of a site, filled into Coach Ed's J&T template
-(data/jnt-bulk-template.xls: sheet "List" header block rows 1-8, data from 0-based row 8; the
-"Addressing guide" and "Dich vu" sheets stay). Read-only: no order is changed. The owner routes call
+(data/jnt-bulk-template.xls: sheet "List" header block rows 1-8, data from 0-based row 8). The output keeps
+"List" and "Dich vu" only: the "Addressing guide" sheet is dropped (Coach Ed, 2026-12-11, JNT-NO-ADDRESS-SHEET,
+z8uq9mt0p1: J&T accepted a file without it). The template itself is unchanged and apps/pack/jnt_areas.py still
+reads the guide from it. Read-only: no order is changed. The owner routes call
 `build_file(site)`; the site is the one the owner-only gate already found.
 
 Rows: SMP pack orders (apps/pack/order_state.py ready_to_ship_q, the Ready to ship card) first, then
@@ -14,14 +16,14 @@ our order number ("SMP00001 - Sante Membership Package Offer A", "SO00012 - <pro
 
 Known limit, accepted by Coach Ed (xlutils copy, reported on the task): the template's cell data-validation rules (length,
 number ranges, "+63" hint) and its one drawing object are not carried into the output. Cell values,
-styles, column widths, row heights, merges and all three sheets are kept.
+styles, column widths, row heights and merges of the two remaining sheets are kept.
 """
 import io
 import re
 from pathlib import Path
 
 import xlrd
-from xlutils.copy import copy as copy_workbook
+from xlutils.filter import XLRDReader, XLWTWriter, process
 
 from apps.pack import constants as P, jnt_areas, order_state
 from apps.pack.models import PackOrder
@@ -33,6 +35,7 @@ from apps.shop.owner_visible import owner_visible as shop_visible
 TEMPLATE = Path(__file__).resolve().parent / "data" / "jnt-bulk-template.xls"
 FIRST_DATA_ROW = 8  # 0-based; the column titles are on row 7
 COLUMNS = 13
+DROPPED_SHEETS = ("Addressing guide",)
 
 # Same value on every row (Coach Ed, 2026-12-10).
 EXPRESS_TYPE = "EZ"
@@ -145,13 +148,43 @@ def check(site):
     return {"count": len(orders), "unmatched": unmatched}
 
 
+class _SkipSheetsReader(XLRDReader):
+    """xlutils' copy reader, minus the sheets in DROPPED_SHEETS: they are never parsed (the guide is 43k rows) nor
+    written, so the copy is lighter and faster. Same events as `XLRDReader` for every other sheet (one at a time,
+    unloaded after use), so their cells, styles, widths and merges are copied exactly as `xlutils.copy.copy` does."""
+
+    def __call__(self, filter):
+        filter.start()
+        for workbook, filename in self.get_workbooks():
+            filter.workbook(workbook, filename)
+            for sheet_x in range(workbook.nsheets):
+                if workbook.sheet_names()[sheet_x] in DROPPED_SHEETS:
+                    continue
+                sheet = workbook.sheet_by_index(sheet_x)
+                filter.sheet(sheet, sheet.name)
+                for row_x in range(sheet.nrows):
+                    filter.row(row_x, row_x)
+                    for col_x in range(sheet.row_len(row_x)):
+                        filter.cell(row_x, col_x, row_x, col_x)
+                workbook.unload_sheet(sheet_x)
+        filter.finish()
+
+
+def _copy_template():
+    """An xlwt copy of the template without the "Addressing guide" sheet. xlutils' copy carries no defined names or
+    sheet references, so nothing else pointed at it; "List" stays the first, active sheet."""
+    book = xlrd.open_workbook(TEMPLATE, formatting_info=True, on_demand=True)
+    writer = XLWTWriter()
+    process(_SkipSheetsReader(book, TEMPLATE.name), writer)
+    return writer.output[0][1]
+
+
 def build_file(site):
     """(bytes, row count) of the filled template; (None, 0) when nothing is ready to ship."""
     rows = rows_for(site)
     if not rows:
         return None, 0
-    book = xlrd.open_workbook(TEMPLATE, formatting_info=True)
-    out = copy_workbook(book)
+    out = _copy_template()
     sheet = out.get_sheet(0)
     for i, values in enumerate(rows):
         r = FIRST_DATA_ROW + i

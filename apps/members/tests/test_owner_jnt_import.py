@@ -1,5 +1,6 @@
 """ClickUp z8uq9mrmrc: the J&T tracking import (apps/pack/jnt_import.py), POST /storefront/v1/member/owner/jnt-tracking/."""
 import io
+from unittest import mock
 
 import xlrd
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -84,6 +85,19 @@ class ImportTests(OwnerOrdersCase):
         self.assertEqual(shop.shipped_on, pack.shipped_on)
         self.assertTrue(PackOrderEvent.objects.filter(order=pack, kind=PC.EVENT_SHIPMENT_RECORDED).exists())
         self.assertTrue(shop.events.filter(kind=SC.EVENT_SHIPPED).exists())
+
+    def test_export_is_two_sheets_and_the_old_three_sheet_file_imports_too(self):
+        pack = self.ready_pack()
+        two = self.export_bytes()
+        self.assertEqual(xlrd.open_workbook(file_contents=two).sheet_names(), ["List", "Dịch vụ"])
+        with mock.patch.object(jnt_export, "DROPPED_SHEETS", ()):  # the file as it was exported before z8uq9mt0p1
+            three = self.export_bytes()
+        self.assertEqual(xlrd.open_workbook(file_contents=three).sheet_names(), ["List", "Addressing guide", "Dịch vụ"])
+        r = self.upload(make_xls(three, {0: "JT3333"}))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["updated"], [{"order": pack.order_number, "tracking": "JT3333"}])
+        pack.refresh_from_db()
+        self.assertEqual(pack.tracking_number, "JT3333")
 
     def test_xlsx_and_header_and_fallback_column(self):
         pack = self.ready_pack()
