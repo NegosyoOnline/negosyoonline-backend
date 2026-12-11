@@ -2,6 +2,7 @@
 /storefront/v1/member/owner/jnt-export/ behind the S0 owner gate."""
 
 import io
+from unittest import mock
 
 import xlrd
 from django.core.management.base import CommandError
@@ -76,7 +77,7 @@ class ExportTests(OwnerOrdersCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0][0], ready.delivery_address["receiver_name"])
         self.assertEqual(rows[1][0], sready.receiver_name)
-        self.assertEqual(book.sheet_names()[:2], ["List", "Addressing guide"])
+        self.assertEqual(book.sheet_names(), ["List", "Dịch vụ"])
 
     def test_columns_and_constants(self):
         order = self.ready_pack(package=PC.SALE_B, price_centavos=PC.price_of(PC.SALE_B), delivery_address={
@@ -93,6 +94,27 @@ class ExportTests(OwnerOrdersCase):
         # the phone cell stays text, so the leading 0 is kept
         self.assertEqual(sheet.cell_type(jnt_export.FIRST_DATA_ROW, 1), xlrd.XL_CELL_TEXT)
         self.assertEqual(order.package, PC.SALE_B)
+
+    def test_two_sheets_only_and_list_unchanged_from_the_three_sheet_build(self):
+        self.ready_pack(package=PC.SALE_B, price_centavos=PC.price_of(PC.SALE_B))
+        shop_order(self.site, status=SC.VERIFIED)
+        book, sheet, rows = rows_of(self.export())
+        self.assertEqual(book.sheet_names(), ["List", "Dịch vụ"])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sheet.cell_value(7, 5), "Receiver Region (*)")
+        with mock.patch.object(jnt_export, "DROPPED_SHEETS", ()):  # the build as it was, all three sheets
+            old = xlrd.open_workbook(file_contents=self.export().content, formatting_info=True)
+        self.assertEqual(old.sheet_names(), ["List", "Addressing guide", "Dịch vụ"])
+        for name in ("List", "Dịch vụ"):
+            a, b = book.sheet_by_name(name), old.sheet_by_name(name)
+            self.assertEqual((a.nrows, a.ncols, a.merged_cells, a.colinfo_map.keys()), (b.nrows, b.ncols, b.merged_cells, b.colinfo_map.keys()))
+            for r in range(a.nrows):
+                self.assertEqual(a.row_values(r), b.row_values(r))
+                self.assertEqual([book.xf_list[a.cell_xf_index(r, c)].format_key for c in range(a.ncols)],
+                                 [old.xf_list[b.cell_xf_index(r, c)].format_key for c in range(b.ncols)])
+            self.assertEqual({c: a.colinfo_map[c].width for c in a.colinfo_map}, {c: b.colinfo_map[c].width for c in b.colinfo_map})
+        # the area lookup still reads the guide from the template
+        self.assertEqual(xlrd.open_workbook(jnt_export.TEMPLATE).sheet_names(), ["List", "Addressing guide", "Dịch vụ"])
 
     def test_receiver_falls_back_to_buyer_and_mobile_to_contact(self):
         order = self.ready_pack(delivery_address={
