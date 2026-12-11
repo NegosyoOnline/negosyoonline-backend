@@ -53,6 +53,50 @@ class AddShippingDetailsTests(OwnerTestCase):
         self.assertEqual(order.delivery_address, before)
         self.assertFalse(PackOrderEvent.objects.filter(kind=C.EVENT_ADDRESS_ADDED).exists())
 
+    def test_an_incomplete_address_can_be_completed_and_the_event_says_so(self):
+        order, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        PackOrder.objects.filter(pk=order.pk).update(delivery_address={
+            "line": "12 Rizal St", "barangay": "Triangulo", "city": "Naga City", "province": "Camarines Sur", "zip": "4400"})
+        order.refresh_from_db()
+        res = self.add(order)
+        self.assertEqual(res.status_code, 200, res.content)
+        order.refresh_from_db()
+        self.assertTrue(order_state.has_delivery_details(order))
+        self.assertEqual(order.delivery_address["receiver_name"], "Maria Santos")
+        event = PackOrderEvent.objects.get(order=order, kind=C.EVENT_ADDRESS_ADDED)
+        self.assertEqual((event.old, event.new), ({"incomplete": True}, {"ready": True}))
+
+    def test_a_first_address_records_no_old_value(self):
+        order, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        self.assertEqual(self.add(order).status_code, 200)
+        self.assertEqual(PackOrderEvent.objects.get(order=order, kind=C.EVENT_ADDRESS_ADDED).old, {})
+
+    def test_the_detail_of_a_stuck_order_carries_the_account_address_as_prefill(self):
+        order, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        order.member.delivery_address = {"line": "9 Mabini St", "barangay": "Triangulo", "city": "Naga City",
+                                         "province": "Camarines Sur", "zip": "4400"}
+        order.member.save()
+        SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order,
+                                         status="waiting_for_accept")
+        detail = self.get(self.url(f"{order.public_id}/")).json()
+        self.assertTrue(detail["missing_address"])
+        self.assertEqual(detail["address_prefill"], {
+            "receiver_name": order.buyer_name, "receiver_mobile": order.contact_mobile, "line": "9 Mabini St",
+            "barangay": "Triangulo", "city": "Naga City", "province": "Camarines Sur", "landmark": "", "zip": "4400",
+        })
+        # saving the pre-filled data (receiver completed) clears Needs attention
+        res = self.add(order, line="9 Mabini St", barangay="Triangulo", landmark="Barangay hall")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["address_prefill"], {})
+        self.assertFalse(res.json()["missing_address"])
+
+    def test_the_prefill_is_empty_when_the_order_has_complete_details_or_nothing_is_held(self):
+        complete, _ = make_order(self.site, status=C.VERIFIED)
+        self.assertEqual(self.get(self.url(f"{complete.public_id}/")).json()["address_prefill"], {})
+        bare, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        prefill = self.get(self.url(f"{bare.public_id}/")).json()["address_prefill"]
+        self.assertEqual((prefill["line"], prefill["receiver_name"]), ("", bare.buyer_name))
+
     def test_shipped_returned_and_rejected_are_refused(self):
         shipped, _ = make_order(self.site, status=C.VERIFIED, shipped=True, address=False)
         returned, _ = make_order(self.site, status=C.VERIFIED, shipped=True, address=False)
