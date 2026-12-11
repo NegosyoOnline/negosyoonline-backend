@@ -376,6 +376,15 @@ def jnt_export_file(request, body: OwnerIn):
     return response
 
 
+@router.post("/jnt-export-check/")
+def jnt_export_check(request, body: OwnerIn):
+    """Before the download: the Ready-to-ship orders whose province, city or barangay J&T will not recognise
+    (ClickUp z8uq9mrxxn). Read-only; order number and address names only, no receiver name or phone."""
+    g = Gate(body, lambda: _pack_on() or _shop_on())
+    pack._limit(g.account, pack.LINK_LIMIT)
+    return jnt_export.check(g.site)
+
+
 @router.post("/jnt-tracking/")
 def jnt_tracking_upload(request, body: Form[OwnerIn], file: File[UploadedFile] = None):
     """The J&T file with a tracking column added (multipart, `file`): each Ready-to-ship order in it is marked
