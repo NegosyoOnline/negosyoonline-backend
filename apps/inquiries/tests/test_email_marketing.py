@@ -21,7 +21,7 @@ from apps.inquiries.tests.base import switched_on
 from apps.inquiries.tests.test_email_out import EM_A, EM_B, make_email
 from apps.members.models import Member
 from apps.notifications import email_transport
-from apps.sites.models import Site
+from apps.sites.models import Site, SiteCustomHost
 from apps.sites.tests.api_base import SitesApiTestCase
 
 INBOUND = "inbox.anas-store.test"
@@ -455,6 +455,24 @@ class SettingsTests(MarketingCase):
         self.assertEqual(self.put(from_address="a@evilanas-store.test").status_code, 422)
         self.assertEqual(self.put(from_address="nope").status_code, 422)
         self.assertEqual(self.put(from_name='A "B" <c>').status_code, 422)
+
+    def test_an_active_custom_host_counts_as_an_own_domain_including_a_www_host(self):
+        for host in ("santebarleyph.com", "www.santebarleyph.com"):
+            with self.subTest(host=host):
+                SiteCustomHost.objects.all().delete()
+                SiteCustomHost.objects.create(host=host, site=self.ben_site)
+                for address in ("support@inbox.santebarleyph.com", "hello@santebarleyph.com"):
+                    resp = self.put(base=self.ben_base, client=self.ben, from_address=address)
+                    self.assertEqual(resp.status_code, 200, address)
+                    self.assertEqual(resp.json()["from_address"], address)
+                self.assertEqual(self.put(base=self.ben_base, client=self.ben, from_address="a@other.test").status_code, 422)
+                body = self.get(f"{self.ben_base}email/settings/", client=self.ben).json()
+                self.assertEqual(body["own_domains"], ["santebarleyph.com"])
+
+    def test_a_retired_custom_host_is_not_an_own_domain(self):
+        SiteCustomHost.objects.create(host="santebarleyph.com", site=self.ben_site, state=SiteCustomHost.State.RETIRED)
+        self.assertEqual(self.put(base=self.ben_base, client=self.ben, from_address="a@santebarleyph.com").status_code, 422)
+        self.assertEqual(self.get(f"{self.ben_base}email/settings/", client=self.ben).json()["own_domains"], [])
 
     def test_blank_clears_the_sender(self):
         self.assertEqual(self.put(from_address="").json()["ready"], False)

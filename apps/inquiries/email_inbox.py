@@ -78,11 +78,17 @@ def settings_row(site):
 
 
 def own_domains(site):
-    """The domains this store owns: its succeeded registration and its custom-domain claims that hold a name."""
+    """The domains this store owns: its succeeded registration, its custom-domain claims that hold a name,
+    and its active operator-set custom host (a leading "www." is dropped)."""
     from apps.domains.models import HOLDING_STATES, Domain, DomainRegistration, RegistrationState
+    from apps.sites import custom_hosts
+    from apps.sites.models import SiteCustomHost
     names = set(Domain.objects.filter(site=site, state__in=HOLDING_STATES).values_list("name", flat=True))
     names |= set(DomainRegistration.objects.filter(site=site, state=RegistrationState.SUCCEEDED)
                  .exclude(name__isnull=True).values_list("name", flat=True))
+    if custom_hosts._table_ready():
+        names |= {h.lower().removeprefix("www.") for h in
+                  site.custom_hosts.filter(state=SiteCustomHost.State.ACTIVE).values_list("host", flat=True)}
     return sorted(n.lower() for n in names if n)
 
 
