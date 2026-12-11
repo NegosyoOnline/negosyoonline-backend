@@ -18,6 +18,8 @@ code or a JSON shape never differs from the dash route.
     shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|shipment/correct|deliver|return/
     jnt-export/                                        {}                   -> the J&T bulk .xls of every Ready-to-ship order (apps/pack/jnt_export.py)
     jnt-tracking/                                      multipart {host, token, visitor_ip, file} -> {updated, skipped} (apps/pack/jnt_import.py)
+    jnt-status-export/                                 {}                   -> the shipped-orders .xlsx of the Shipped card (apps/pack/jnt_status.py)
+    jnt-status-upload/                                 multipart {host, token, visitor_ip, file, apply} -> {applied, delivered, returned, unchanged, skipped, counts}
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py); then the dash's own
 switches (PACK_ENABLED, SHOP_ENABLED, MEMBERS_ENABLED answer 404 while off) and its Billing-only rule
@@ -32,7 +34,7 @@ from ninja.files import UploadedFile
 
 from apps.billing import services as billing
 from apps.common.errors import ApiError
-from apps.pack import api_owner as pack, jnt_export, jnt_import
+from apps.pack import api_owner as pack, jnt_export, jnt_import, jnt_status
 from apps.shop import api_owner as shop
 
 from . import owner_link
@@ -396,3 +398,39 @@ def jnt_tracking_upload(request, body: Form[OwnerIn], file: File[UploadedFile] =
     if file.size > jnt_import.FILE_MAX_BYTES:
         raise ApiError("invalid_file", "That file is too large.", status=422)
     return jnt_import.import_tracking(g.site, g.account, g.label, file.read(), pack_on=_pack_on(), shop_on=_shop_on())
+
+
+# --- J&T daily status file (ClickUp z8uq9mt6n0) --------------------------------------------------------------------
+
+class StatusUploadIn(OwnerIn):
+    apply: bool = False
+
+
+@router.post("/jnt-status-export/")
+def jnt_status_export_file(request, body: OwnerIn):
+    """Every Shipped-card order (pack and shop) as one .xlsx with blank New status / Delivered on columns (read-only)."""
+    g = Gate(body, lambda: _pack_on() or _shop_on())
+    pack._limit(g.account, pack.LINK_LIMIT)
+    data, count = jnt_status.build_file(g.site)
+    if data is None:
+        raise ApiError("no_shipped_orders", "There are no Shipped orders to download.", status=422)
+    response = HttpResponse(data, content_type=jnt_status.CONTENT_TYPE)
+    response["Content-Disposition"] = f'attachment; filename="{jnt_status.file_name()}"'
+    response["X-Content-Type-Options"] = "nosniff"
+    response["X-Order-Count"] = str(count)
+    return response
+
+
+@router.post("/jnt-status-upload/")
+def jnt_status_upload(request, body: Form[StatusUploadIn], file: File[UploadedFile] = None):
+    """The shipped orders file back with New status filled in (multipart, `file`, `apply`). `apply` false is a preview
+    that writes nothing; true applies each row through the single flow's services. A bad file answers 422; a bad row is listed."""
+    g = Gate(body, lambda: _pack_on() or _shop_on())
+    pack._limit(g.account, pack.LINK_LIMIT)
+    if file is None:
+        raise ApiError("invalid_file", "Choose the shipped orders file with the New status column filled in.", status=422)
+    if file.size > jnt_import.FILE_MAX_BYTES:
+        raise ApiError("invalid_file", "That file is too large.", status=422)
+    return jnt_status.process(
+        g.site, g.account, g.label, file.read(), apply=body.apply, pack_on=_pack_on(), shop_on=_shop_on(),
+    )
