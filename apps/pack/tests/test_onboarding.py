@@ -363,6 +363,14 @@ class FunnelCodeTests(OnboardingCase):
         self.assertEqual(body["address"]["receiver_mobile"], member.mobile)
         self.assertFalse(PackOrder.objects.get().delivery_address)
 
+    def test_an_order_with_a_receiver_but_no_landmark_stays_on_the_address_step(self):
+        token = self.placed_token()
+        self.verify_both(token)
+        PackOrder.objects.update(delivery_address={
+            "receiver_name": "Maria Santos", "line": "12 Rizal St", "city": "Naga City", "province": "Camarines Sur"})
+        self.assertEqual(self.state(token)["step"], "address")
+        self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).json()["step"], "details")
+
     def test_the_funnel_details_step_without_an_order_address_is_refused(self):
         token = self.placed_token()
         self.verify_both(token)

@@ -28,7 +28,7 @@ def step(member, order):
     """The first onboarding step still open: 1 SMS and email codes, 2 delivery, 3 Santé form."""
     if member.mobile_state == "pending" or member.email_state != "verified":
         return "verify"
-    if not (order.delivery_address or {}).get("receiver_name"):
+    if not order_state.has_delivery_details(order):  # the same gate as submit_details, shipping and Needs attention
         return "address"
     reg = SanteRegistration.objects.filter(member=member).first()
     if reg is None or (reg.details_confirmed_at is None and reg.status in panels.DETAILS_OPEN):
