@@ -109,7 +109,7 @@ def correct_shipment(account, site, order_id, *, state_version, courier, trackin
     return order
 
 
-def confirm_delivery(account, site, order_id, *, state_version, delivered_on=None, actor_label=None):
+def confirm_delivery(account, site, order_id, *, state_version, delivered_on=None, actor_label=None, source="manual"):
     kind, ref, label = subscriber_actor(account, actor_label)
     with transaction.atomic():
         order = _lock(site, order_id, state_version)
@@ -130,7 +130,7 @@ def confirm_delivery(account, site, order_id, *, state_version, delivered_on=Non
         order.delivery_actor_ref, order.delivery_actor_label = ref, label
         _save(order, ["delivered_on", "delivery_confirmed_at", "delivery_actor_ref", "delivery_actor_label"])
         order.add_event(
-            C.EVENT_DELIVERED, new={"delivered_on": str(day), "source": "manual"},
+            C.EVENT_DELIVERED, new={"delivered_on": str(day), "source": source},
             actor_type=kind, actor_ref=ref, actor_label=label,
         )
         notices.after_commit(notices.order_delivered, order.pk)
