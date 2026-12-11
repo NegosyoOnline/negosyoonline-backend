@@ -1,6 +1,6 @@
 """The member Dashboard figures, My Orders cards and the dashboard details form (TWCinc's
 dashboard.py shapes over the member's pack order only)."""
-from apps.pack import constants as C, registration, review
+from apps.pack import constants as C, order_state, registration, review
 from apps.pack.models import PackAgreementAcceptance, PackOrder, SanteRegistration
 from apps.pack.tests.base import HOST, NOT_FOUND
 from apps.pack.tests.test_member_pack import MemberPackCase
@@ -125,7 +125,10 @@ class OrdersTests(DashboardCase):
 
 
 class DetailsFormTests(DashboardCase):
-    ADDRESS = {"line": "1 Rizal St", "barangay": "Poblacion", "city": "Makati City", "province": "Metro Manila", "zip": "1210"}
+    ADDRESS = {
+        "receiver_name": "Maria Santos", "receiver_mobile": "09171234567", "line": "1 Rizal St", "barangay": "Poblacion",
+        "city": "Makati City", "province": "Metro Manila", "landmark": "Barangay hall", "zip": "1210",
+    }
 
     def setUp(self):
         super().setUp()
@@ -141,20 +144,88 @@ class DetailsFormTests(DashboardCase):
         self.assertTrue(card["needs_address"])
         self.assertEqual(card["sante_member_id"], "")
 
-    def test_no_address_is_refused_with_the_address_error(self):
+    def test_no_address_is_refused_with_field_errors_and_the_registration_does_not_move(self):
         response = self.details()
-        self.assertEqual(response.status_code, 400)  # the members address check's status
-        self.assertEqual(response.json()["error"]["code"], "invalid_address")
+        self.assertEqual(response.status_code, 422)
+        body = response.json()["error"]
+        self.assertEqual(body["code"], "invalid_address")
+        self.assertTrue({"receiver_name", "receiver_mobile", "line", "landmark"} <= set(body["fields"]))
+        self.assertEqual(SanteRegistration.objects.get().status, "awaiting_buyer_details")
+        self.assertFalse(PackOrder.objects.get().delivery_address)
+
+    def test_address_and_details_errors_come_together(self):
+        response = self.details(date_of_birth="not-a-date")
+        self.assertEqual(response.status_code, 422)
+        body = response.json()["error"]
+        self.assertEqual(body["code"], "invalid_details")
+        self.assertIn("date_of_birth", body["fields"])
+        self.assertIn("receiver_name", body["fields"])
         self.assertEqual(SanteRegistration.objects.get().status, "awaiting_buyer_details")
 
-    def test_one_date_field_and_no_terms_tick_saves_with_the_address(self):
+    def test_an_invalid_address_is_refused_and_nothing_is_saved(self):
+        response = self.details(delivery_address={**self.ADDRESS, "landmark": "", "receiver_mobile": "12"})
+        self.assertEqual(response.status_code, 422)
+        self.assertTrue({"landmark", "receiver_mobile"} <= set(response.json()["error"]["fields"]))
+        self.assertEqual(SanteRegistration.objects.get().status, "awaiting_buyer_details")
+        self.assertFalse(PackOrder.objects.get().delivery_address)
+
+    def test_one_date_field_and_no_terms_tick_saves_the_address_on_the_order_only(self):
+        before = PackOrder.objects.get().state_version
         response = self.details(delivery_address=self.ADDRESS)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(SanteRegistration.objects.get().status, "waiting_for_accept")
+        order = PackOrder.objects.get()
+        self.assertTrue(order_state.has_delivery_details(order))
+        self.assertEqual((order.delivery_address["line"], order.delivery_address["receiver_name"]), ("1 Rizal St", "Maria Santos"))
+        self.assertTrue(order.delivery_address["zip"])
+        self.assertEqual(order.state_version, before + 1)
         self.member.refresh_from_db()
-        self.assertEqual(self.member.delivery_address["line"], "1 Rizal St")
-        self.assertTrue(self.member.delivery_address["zip"])
-        self.assertFalse(self.route("registration/").json()["registration"]["needs_address"])
+        self.assertFalse(self.member.delivery_address)  # the account is never written
+        card = self.route("registration/").json()["registration"]
+        self.assertFalse(card["needs_address"])
+        self.assertEqual(card["address_prefill"], {})
+
+    def test_the_account_address_prefills_but_never_suppresses_the_step(self):
+        self.member.delivery_address = {"line": "9 Mabini St", "barangay": "Poblacion", "city": "Makati City",
+                                        "province": "Metro Manila", "zip": "1210"}
+        self.member.save()
+        card = self.route("registration/").json()["registration"]
+        self.assertTrue(card["needs_address"])
+        self.assertEqual(card["address_prefill"], {
+            "receiver_name": self.member.full_name, "receiver_mobile": self.member.mobile, "line": "9 Mabini St",
+            "barangay": "Poblacion", "city": "Makati City", "province": "Metro Manila", "landmark": "", "zip": "1210",
+        })
+        self.assertEqual(self.details().status_code, 422)  # an account address does not stand in for the order's
+        self.assertEqual(SanteRegistration.objects.get().status, "awaiting_buyer_details")
+
+    def test_an_address_copied_without_receiver_or_landmark_still_asks(self):
+        PackOrder.objects.update(delivery_address={"line": "1 Rizal St", "barangay": "Poblacion", "city": "Makati City",
+                                                   "province": "Metro Manila", "zip": "1210"})
+        card = self.route("registration/").json()["registration"]
+        self.assertTrue(card["needs_address"])
+        self.assertEqual(card["address_prefill"]["line"], "1 Rizal St")
+        self.assertEqual(card["address_prefill"]["receiver_name"], self.member.full_name)
+
+    def test_an_order_with_the_funnel_address_does_not_ask_and_submits_through_the_zip_check(self):
+        registration.save_delivery(self.site, self.member, self.order, self.ADDRESS)
+        card = self.route("registration/").json()["registration"]
+        self.assertFalse(card["needs_address"])
+        self.assertEqual(card["address_prefill"], {})
+        response = self.details()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(SanteRegistration.objects.get().status, "waiting_for_accept")
+        self.member.refresh_from_db()
+        self.assertFalse(self.member.delivery_address)
+
+    def test_the_zip_check_ignores_the_account_and_other_orders(self):
+        self.member.delivery_address = {"line": "9 Mabini St", "barangay": "Poblacion", "city": "Makati City",
+                                        "province": "Metro Manila", "zip": "1210"}
+        self.member.save()
+        order = PackOrder.objects.get()
+        order.delivery_address = {}
+        with self.assertRaises(registration.ApiError) as ctx:
+            registration._confirm_stored_zip(order)
+        self.assertEqual(ctx.exception.fields, {"line": [registration.DELIVERY_FIELD_ERRORS["line"]]})
 
     def unaccepted(self):
         """An order placed without the agreement at checkout: nothing accepted yet."""

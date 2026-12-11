@@ -11,7 +11,7 @@ from django.utils import timezone
 from apps.billing import services as billing
 from apps.common.errors import ApiError
 from apps.members import contacts, referral, services as member_services
-from apps.pack import address_zip, constants as C, notices, records, registration_rules as rules
+from apps.pack import address_zip, constants as C, notices, order_state, records, registration_rules as rules
 from apps.pack.models import (
     PackAgreementAcceptance, PackOrder, PackRegisteredNotice, SanteRegistration, SanteRegistrationEvent,
 )
@@ -171,10 +171,23 @@ def save_delivery(site, member, order, data):
     return cleaned
 
 
-def has_delivery_address(member):
-    return bool(member.delivery_address) or any(
-        o.delivery_address for o in PackOrder.objects.filter(member=member)
-    )
+PREFILL_KEYS = ("line", "barangay", "city", "province", "landmark", "zip")
+
+
+def address_prefill(order, member, *, name="", mobile=""):
+    """What the delivery form opens with (ClickUp z8uq9mt5z9): the address held for the order (the
+    order's own, else the account's, else another order's) under the receiver's name and mobile, which
+    default to `name` and `mobile` (the member's, or the order's buyer) where the held address has none.
+    It only pre-fills; it never counts as delivery details."""
+    _, held = _held_address(order, member) if member is not None else (None, order.delivery_address or {})
+    held = held if isinstance(held, dict) else {}
+    out = {
+        "receiver_name": str(held.get("receiver_name") or name or "").strip(),
+        "receiver_mobile": str(held.get("receiver_mobile") or mobile or "").strip(),
+    }
+    for key in PREFILL_KEYS:
+        out[key] = str(held.get(key) or "").strip()
+    return out
 
 
 HOME_PROVINCE_ERROR = "Enter the full province name, for example Camarines Sur."
@@ -193,13 +206,13 @@ def _held_address(order, member):
     return None, {}
 
 
-def _confirm_stored_zip(order, member):
-    """An address already on file reaches Santé with a derived or valid ZIP too, by the delivery
+def _confirm_stored_zip(order):
+    """The order's own delivery address reaches Santé with a derived or valid ZIP too, by the delivery
     step's rules: a ZIP the dataset can say wins over a differing held one, which is corrected; a
     held 4-digit ZIP the dataset cannot say stands; a blank or malformed one is derived again, and
-    when nothing can give one the submission is refused. With no address anywhere the "address
-    required" refusal holds."""
-    holder, held = _held_address(order, member)
+    when nothing can give one the submission is refused. It never looks at the member's account or at
+    another order. With no address on the order the "address required" refusal holds."""
+    held = order.delivery_address if isinstance(order.delivery_address, dict) else {}
     if not held:
         raise ApiError(
             "invalid_address", C.MSG_CHECK_FIELDS, status=422, fields={"line": [DELIVERY_FIELD_ERRORS["line"]]}
@@ -216,17 +229,11 @@ def _confirm_stored_zip(order, member):
         new_zip = derived.zip_code
     else:
         raise ApiError("zip_unconfirmed", ZIP_UNCONFIRMED, status=422)
-    fixed = {**held, "zip": new_zip}
-    if isinstance(holder, PackOrder):
-        locked = PackOrder.objects.select_for_update().get(pk=holder.pk)
-        locked.delivery_address = fixed
-        locked.state_version += 1
-        locked.save(update_fields=["delivery_address", "state_version", "updated_at"])
-        if holder is order:
-            order.delivery_address, order.state_version = locked.delivery_address, locked.state_version
-    else:
-        member.delivery_address = fixed
-        member.save(update_fields=["delivery_address"])
+    locked = PackOrder.objects.select_for_update().get(pk=order.pk)
+    locked.delivery_address = {**held, "zip": new_zip}
+    locked.state_version += 1
+    locked.save(update_fields=["delivery_address", "state_version", "updated_at"])
+    order.delivery_address, order.state_version = locked.delivery_address, locked.state_version
 
 
 def _terms_note(order):
@@ -258,15 +265,6 @@ def _derive_home_address(raw):
     return {**cleaned, "zip": derived.zip_code}
 
 
-def _store_address(member, cleaned):
-    member.delivery_address = cleaned
-    member.save(update_fields=["delivery_address"])
-    for order in PackOrder.objects.filter(member=member):
-        if not order.delivery_address:
-            order.delivery_address = cleaned
-            order.save(update_fields=["delivery_address"])
-
-
 def submit_details(site, member, *, date_of_birth, desired_username, alternate_username="",
                    delivery_address=None, terms_accepted=None, agreement_version_id=""):
     """The Santé details form. The mobile is confirmed first. `terms_accepted` is the buyer's tick,
@@ -274,24 +272,44 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
     (the card learns that from `terms_required`), and an explicit False is always refused. While the order has no acceptance on record, the funnel form also posts the version id
     its popup showed and the acceptance is written here, in the same transaction, before the note;
     an order that already has one (placed by an older storefront) writes no second row and needs no
-    tick. The dashboard card works the same way. The note names the Membership Terms version the buyer agreed to, read from the acceptance record. The dashboard card asks for the delivery address while
-    the member has none (or when one is posted); the ZIP is derived and checked on the server."""
+    tick. The dashboard card works the same way. The note names the Membership Terms version the buyer agreed to, read from the acceptance record.
+
+    The delivery details are the order's own and are always explicit (ClickUp z8uq9mt5z9): while the
+    order lacks them (order_state.has_delivery_details) a posted `delivery_address` is required and is
+    cleaned by clean_delivery, the funnel's cleaner (receiver, mobile, address, landmark; the ZIP derived
+    on the server). It is saved on the order only, never on the member's account, which may only pre-fill
+    the form. A missing or invalid address is a 422 with field errors, merged with the details errors, and
+    the registration does not move. Once the order has its details, the order's own address gets its ZIP
+    confirmed instead and a posted address is ignored."""
     refuse_after_point(site.pk)
     if member.mobile_state == "pending":
         raise ApiError("mobile_not_verified", MOBILE_FIRST, status=409)
-    posted = bool(delivery_address and any(str(v or "").strip() for v in delivery_address.values()))
-    address = _derive_home_address(delivery_address) if posted or not has_delivery_address(member) else None
+    current = (
+        SanteRegistration.objects.filter(site=site, member=member).select_related("pack_order").first()
+    )
+    wants_address = current is None or not order_state.has_delivery_details(current.pack_order)
+    address, fields, address_error = None, {}, None
+    if wants_address:
+        try:
+            address = clean_delivery(delivery_address)
+        except ApiError as exc:
+            address_error = exc
     try:
-        cleaned, fields = rules.clean_details(
+        cleaned = rules.clean_details(
             date_of_birth=date_of_birth, desired_username=desired_username,
             alternate_username=alternate_username,
-        ), {}
+        )
     except ApiError as exc:
         cleaned, fields = None, dict(exc.fields or {})
     if terms_accepted is False:
         fields["terms"] = [TERMS_ERROR]
+    if address_error is not None and not fields:
+        raise address_error
+    if address_error is not None:
+        fields = {**(address_error.fields or {}), **fields}
     if fields:
         raise ApiError("invalid_details", C.MSG_CHECK_FIELDS, status=422, fields=fields)
+    saved = None
     with transaction.atomic():
         order_id = (
             SanteRegistration.objects.filter(site=site, member=member)
@@ -315,16 +333,20 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
                 )
             records.accept_at_details(order, agreement_version_id)
         note = _terms_note(order)
-        if address is None:
-            _confirm_stored_zip(order, member)
+        if order_state.has_delivery_details(order):
+            _confirm_stored_zip(order)
+        else:
+            if address is None:  # the order lost its details between the check and the lock
+                address = clean_delivery(delivery_address)
+            order.delivery_address = saved = address
+            order.state_version += 1  # the owner's open order view goes stale, as for every other write
+            order.save(update_fields=["delivery_address", "state_version", "updated_at"])
         _apply_details(
             reg, cleaned, actor=("member", member.pk, contacts.mask("mobile", member.mobile)),
             reason_code="buyer", note=note,
         )
-        if address is not None:
-            _store_address(member, address)
-    if address is not None:
-        address_zip.learn_saved_address(address, "onboarding")  # after the commit; never fails the save
+    if saved is not None:
+        address_zip.learn_saved_address(saved, "onboarding")  # after the commit; never fails the save
     return reg
 
 

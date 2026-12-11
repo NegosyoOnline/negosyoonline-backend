@@ -2,7 +2,7 @@
 TWCinc's negosyoonline_sante_pack/panels.py, the parts the onboarding and the member reads use).
 The wording is TWCinc's."""
 from apps.members import contacts, otp
-from apps.pack import access, constants as C, interfaces, onboarding
+from apps.pack import access, constants as C, interfaces, onboarding, order_state
 from apps.pack.models import PackAgreementAcceptance, PackOrder, SanteRegistration
 
 MEMBER_REG_LABELS = {
@@ -55,16 +55,17 @@ def latest_order(member):
     return PackOrder.objects.filter(member=member).order_by("-created_at", "-pk").first()
 
 
-def _has_address(member):
-    from apps.pack import registration
-    return registration.has_delivery_address(member)
-
-
 def registration_panel(member):
     """The member's registration card, or None when there is no registration."""
     reg = SanteRegistration.objects.filter(member=member).first()
     if reg is None:
         return None
+    from apps.pack import registration
+    needs_address = reg.status in DETAILS_OPEN and not order_state.has_delivery_details(reg.pack_order)
+    address_prefill = (
+        registration.address_prefill(reg.pack_order, member, name=member.full_name, mobile=member.mobile)
+        if needs_address else {}
+    )
     return {
         "status": reg.status, "label": MEMBER_REG_LABELS.get(reg.status, IN_PROGRESS),
         "line": member_reg_line(reg), "tone": REG_TONES.get(reg.status, "rev"),
@@ -73,11 +74,13 @@ def registration_panel(member):
         # TWCinc shows the Santé member ID on the "registered" card; the Subscriber's "Mark
         # registered" records it (ClickUp z8uq9meyqj).
         "sante_member_id": reg.sante_member_id if reg.status == "registered" else "",
-        # The details form asks for the delivery address while the member has none.
         # True only while the order has no Membership Terms acceptance: the details card then asks
         # the tick and posts it with the version id (the pack read's agreement.id).
         "terms_required": not PackAgreementAcceptance.objects.filter(order_id=reg.pack_order_id).exists(),
-        "needs_address": reg.status in DETAILS_OPEN and not _has_address(member),
+        # Every buyer fills the ORDER's delivery details explicitly after payment (z8uq9mt5z9): the account
+        # address only pre-fills `address_prefill`, it never suppresses the step.
+        "needs_address": needs_address,
+        "address_prefill": address_prefill,
     }
 
 
