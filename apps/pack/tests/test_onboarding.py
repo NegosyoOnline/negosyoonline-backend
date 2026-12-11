@@ -349,6 +349,35 @@ class FunnelCodeTests(OnboardingCase):
         self.assertEqual(order.delivery_address["country"], "Philippines")
         self.assertEqual(Member.objects.get().delivery_address, {})
 
+    def test_the_funnel_prefills_the_address_step_from_the_account_but_the_step_stays_on_the_order(self):
+        token = self.placed_token()
+        self.verify_both(token)
+        member = Member.objects.get()
+        member.delivery_address = {"line": "9 Mabini St", "barangay": "Triangulo", "city": "Naga City",
+                                   "province": "Camarines Sur", "zip": "4400"}
+        member.save()
+        body = self.state(token)
+        self.assertEqual(body["step"], "address")  # the account address never skips the step
+        self.assertEqual(body["address"]["line"], "9 Mabini St")
+        self.assertEqual(body["address"]["receiver_name"], member.full_name)
+        self.assertEqual(body["address"]["receiver_mobile"], member.mobile)
+        self.assertFalse(PackOrder.objects.get().delivery_address)
+
+    def test_an_order_with_a_receiver_but_no_landmark_stays_on_the_address_step(self):
+        token = self.placed_token()
+        self.verify_both(token)
+        PackOrder.objects.update(delivery_address={
+            "receiver_name": "Maria Santos", "line": "12 Rizal St", "city": "Naga City", "province": "Camarines Sur"})
+        self.assertEqual(self.state(token)["step"], "address")
+        self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).json()["step"], "details")
+
+    def test_the_funnel_details_step_without_an_order_address_is_refused(self):
+        token = self.placed_token()
+        self.verify_both(token)
+        response = self.call("onboarding/details/", token=token, **DETAILS)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("receiver_name", response.json()["error"]["fields"])
+
     def test_an_address_missing_its_fields_gets_the_twcinc_messages(self):
         token = self.placed_token()
         self.verify_both(token)

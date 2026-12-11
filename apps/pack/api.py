@@ -402,8 +402,10 @@ def _state(site, token, order, member, *, with_held=False):
             "masked": contacts.mask("email", member.email), "code_sent": open_email is not None,
             "resend_in": resend_in(open_email), "attempts_left": attempts_left(open_email),
         },
+        # the order's own address; with none, the held one (account or another order) only pre-fills the step
         "address": {"country": "Philippines", "receiver_name": member.full_name, "receiver_mobile": member.mobile,
-                    **(order.delivery_address or {})},
+                    **(order.delivery_address or registration.address_prefill(
+                        order, member, name=member.full_name, mobile=member.mobile))},
         "details_erased": panels.details_erased(reg), "registration_held": held,
         "payment_method_label": panels.method_label(order),
         "payment_verified": order.payment_status == C.VERIFIED, "expires_at": token.expires_at.isoformat(),
@@ -803,7 +805,7 @@ class MemberRegIn(MemberIn):
     terms: bool | None = None  # the card's tick; needed only while panels.registration_panel says terms_required
     agreement_version_id: str = ""  # the version the card showed; ignored when the order already has an acceptance
     date_of_birth: str = ""  # the dashboard form's one date field, YYYY-MM-DD
-    delivery_address: dict | None = None  # line, barangay, city, province, zip
+    delivery_address: dict | None = None  # receiver_name, receiver_mobile, line, barangay, city, province, landmark, zip (or postal_code)
 
 
 class MemberRegOut(Schema):
@@ -840,8 +842,8 @@ def member_mobile_verify(request, body: MemberRegIn):
 def member_details(request, body: MemberRegIn):
     """The dashboard details form, as TWCinc's: one `date_of_birth` field, a terms tick plus
     `agreement_version_id` only while `registration.terms_required` (the order has no acceptance;
-    the note names the version on record or just accepted), and a delivery address block asked for while the
-    member has none. The three dob_* parts still work when `date_of_birth` is empty."""
+    the note names the version on record or just accepted), and a delivery address block (required, saved on the order
+    only) while the order has no delivery details. The three dob_* parts still work when `date_of_birth` is empty."""
     site, member = _member_only(body.host, body.token)
     dob = body.date_of_birth
     if not dob:

@@ -18,7 +18,8 @@ negosyoonline_sante_pack/api.py), under /v1/sites/{site_id}/pack/orders/:
                                                        409 not_paid | complete | no_email | mobile_confirmed | no_store_host; 429; see onboarding_resume.py)
     POST .../pack/orders/{order_id}/address/           {state_version, receiver_name, receiver_mobile, line, province, city,
                                                        barangay, landmark, postal_code?, zip?}  (shipping details for a buyer who
-                                                       gave none; 200 = the order detail; 409 stale | address_on_file |
+                                                       gave none or an incomplete one; 200 = the order detail, which carries address_prefill while the
+                                                       details are missing; 409 stale | address_on_file (complete details) |
                                                        wrong_status; 422 invalid_address with fields; see shipping_details.py)
 
 and the Subscriber's Santé registration work (ClickUp z8uq9meyqj), keyed by the member's public id:
@@ -233,7 +234,13 @@ def detail(order):
         "contact_update_allowed": order_state.contact_update_allowed(order),  # false once shipped, delivered or returned (ORDERS-LOCAL-FEEDBACK-6)
         "member_contact": _member_contact(order),  # the member's full email and mobile now (ORDERS-LOCAL-FEEDBACK-5), None before a member exists
         "onboarding_link": onboarding_resume.availability(order),  # the "Email onboarding link" action (z8uq9mqc4b)
-        "delivery_address": order.delivery_address, "rejection_lock_active": order.rejection_lock_active,
+        "delivery_address": order.delivery_address,
+        # What the Add shipping details form opens with, only while the order lacks complete details (z8uq9mt5z9).
+        "address_prefill": (
+            registration.address_prefill(order, order.member, name=order.buyer_name, mobile=order.contact_mobile)
+            if not order_state.has_delivery_details(order) else {}
+        ),
+        "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
         "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
         "events": [
