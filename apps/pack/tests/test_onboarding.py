@@ -565,5 +565,109 @@ class DashboardEmailCardTests(OnboardingCase):
             secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}")
         self.assertTrue(account.json()["email_verified"])
 
+    def mobile_verified(self):
+        Member.objects.update(mobile_state="verified")
+
+    def test_required_and_can_change_flags(self):
+        self.placed_token()
+        raw = self.session()
+        card = self.member_call("", token=raw).json()
+        self.assertEqual((card["required"], card["can_change"], card["pending_email"]), (True, False, ""))
+        self.mobile_verified()
+        self.assertTrue(self.member_call("", token=raw).json()["can_change"])
+        self.member_call("send/", token=raw)
+        self.member_call("verify/", token=raw, code=self.email_code())
+        card = self.member_call("", token=raw).json()
+        self.assertEqual((card["required"], card["can_change"], card["verified"]), (False, False, True))
+
+    def test_change_is_refused_while_the_mobile_is_pending(self):
+        self.placed_token()
+        raw = self.session()
+        sent = len(mail.outbox)
+        response = self.member_call("send/", token=raw, new_email="new@buyer.test")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "not_allowed"))
+        self.assertEqual(len(mail.outbox), sent)
+
+    def test_change_is_refused_once_the_email_is_verified(self):
+        self.placed_token()
+        self.mobile_verified()
+        raw = self.session()
+        self.member_call("send/", token=raw)
+        self.member_call("verify/", token=raw, code=self.email_code())
+        response = self.member_call("send/", token=raw, new_email="new@buyer.test")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "not_allowed"))
+
+    def test_a_changed_email_is_saved_only_by_the_new_addresss_code(self):
+        from apps.members.models import MemberContactAudit
+        self.placed_token()
+        self.mobile_verified()
+        raw = self.session()
+        old = Member.objects.get().email
+        card = self.member_call("send/", token=raw, new_email=" New@Buyer.test ").json()
+        self.assertEqual(mail.outbox[-1].to, ["new@buyer.test"])
+        self.assertTrue(card["code_sent"])
+        self.assertIn("***", card["pending_email"])
+        self.assertNotEqual(card["pending_email"], card["email"])
+        self.assertEqual(self.member_call("verify/", token=raw, code="000000").status_code, 400)
+        self.assertEqual(Member.objects.get().email, old)
+        done = self.member_call("verify/", token=raw, code=self.email_code()).json()
+        member = Member.objects.get()
+        self.assertEqual((member.email, member.email_state), ("new@buyer.test", "verified"))
+        self.assertTrue(done["verified"] and not done["required"] and done["pending_email"] == "")
+        audit = MemberContactAudit.objects.get(member=member, kind="self_service", field="email")
+        self.assertEqual((audit.actor_type, audit.actor_ref), ("member", member.pk))
+        self.assertTrue(audit.old_masked and audit.new_masked)
+        self.assertEqual(self.member_call("", token=raw).status_code, 200)  # the session survives
+
+    def test_an_address_used_by_another_member_or_the_same_address_is_refused(self):
+        from apps.members import services as members
+        self.placed_token()
+        self.mobile_verified()
+        raw = self.session()
+        members.create_member(self.site, full_name="Other", mobile="09175550123", email="taken@buyer.test")
+        sent = len(mail.outbox)
+        taken = self.member_call("send/", token=raw, new_email="taken@buyer.test")
+        self.assertEqual((taken.status_code, taken.json()["error"]["code"]), (409, "contact_in_use"))
+        same = self.member_call("send/", token=raw, new_email=Member.objects.exclude(email="taken@buyer.test").get().email)
+        self.assertEqual(same.status_code, 400)
+        self.assertEqual(same.json()["error"]["message"], "This is already your email.")
+        self.assertEqual(len(mail.outbox), sent)
+
+    def test_an_address_taken_after_the_code_was_sent_is_refused_at_verify(self):
+        from apps.members import services as members
+        self.placed_token()
+        self.mobile_verified()
+        raw = self.session()
+        old = Member.objects.get().email
+        self.member_call("send/", token=raw, new_email="race@buyer.test")
+        members.create_member(self.site, full_name="Other", mobile="09175550123", email="race@buyer.test")
+        response = self.member_call("verify/", token=raw, code=self.email_code())
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "contact_in_use"))
+        self.assertNotEqual(Member.objects.get(email=old).email_state, "verified")
+
+    def test_a_resend_during_a_change_goes_to_the_pending_address(self):
+        self.placed_token()
+        self.mobile_verified()
+        raw = self.session()
+        self.member_call("send/", token=raw, new_email="new@buyer.test")
+        self.age_codes()
+        card = self.member_call("send/", token=raw).json()
+        self.assertEqual(mail.outbox[-1].to, ["new@buyer.test"])
+        self.assertIn("***", card["pending_email"])
+        done = self.member_call("verify/", token=raw, code=self.email_code()).json()
+        self.assertEqual((Member.objects.get().email, done["verified"], done["required"]), ("new@buyer.test", True, False))
+
+    def test_a_code_to_the_old_address_still_verifies_the_old_address(self):
+        self.placed_token()
+        self.mobile_verified()
+        raw = self.session()
+        old = Member.objects.get().email
+        self.member_call("send/", token=raw)
+        old_code = self.email_code()
+        self.member_call("send/", token=raw, new_email="new@buyer.test")
+        # the new request superseded the old code: it can no longer set anything
+        self.assertEqual(self.member_call("verify/", token=raw, code=old_code).status_code, 400)
+        self.assertEqual(Member.objects.get().email, old)
+
     def test_a_bad_session_is_401(self):
         self.assertEqual(self.member_call("send/", token="nope").status_code, 401)

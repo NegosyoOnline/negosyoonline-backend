@@ -818,6 +818,7 @@ def _reg_out(member):
 class MemberEmailIn(MemberIn):
     visitor_ip: str = ""
     code: str = ""
+    new_email: str = ""
 
 
 class MemberEmailOut(Schema):
@@ -826,6 +827,9 @@ class MemberEmailOut(Schema):
     code_sent: bool
     resend_in: int
     attempts_left: int
+    required: bool
+    can_change: bool
+    pending_email: str  # masked address the open code went to when it is not the email on file
 
 
 def _email_card(member):
@@ -839,6 +843,8 @@ def _email_card(member):
         "code_sent": ch is not None,
         "resend_in": max(0, otp.RESEND_SECONDS - int((now - ch.created_at).total_seconds())) if ch is not None else 0,
         "attempts_left": max(0, otp.MAX_GUESSES - ch.attempts) if ch is not None else otp.MAX_GUESSES,
+        "required": member.email_state != "verified", "can_change": onboarding.can_change_email(member),
+        "pending_email": contacts.mask("email", ch.target) if ch is not None and ch.target != member.email else "",
     }
 
 
@@ -850,10 +856,10 @@ def member_email(request, body: MemberEmailIn):
 
 @router.post("/member/email/send/", response=MemberEmailOut)
 def member_email_send(request, body: MemberEmailIn):
-    """Mails a code to the email on file (the same code, limits and wording as the onboarding email step). Changing
-    the email stays on the Security path."""
+    """Mails a code to the email on file (the same code, limits and wording as the onboarding email step), or to
+    `new_email` when the mobile is verified and the email is not (the verified code then replaces the email)."""
     site, member = _member(body.host, body.token)
-    onboarding.send_member_email_code(site, member, ip=_ip(body.visitor_ip))
+    onboarding.send_member_email_code(site, member, ip=_ip(body.visitor_ip), new_email=body.new_email)
     return _email_card(member)
 
 
