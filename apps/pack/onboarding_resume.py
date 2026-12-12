@@ -25,9 +25,8 @@ MSG_NOT_SENT = "The email could not be sent. Please try again."
 
 
 def step(member, order):
-    """The first onboarding step still open: 1 SMS and email codes, 2 delivery, 3 Santé form."""
-    if member.mobile_state == "pending" or member.email_state != "verified":
-        return "verify"
+    """The first onboarding step still open (ClickUp z8uq9mt8kh, amended): 1 delivery address, 2 Santé form, then
+    done. Contacts no longer gate anything: the mobile is verified by the first dashboard sign-in code."""
     if not order_state.has_delivery_details(order):  # the same gate as submit_details, shipping and Needs attention
         return "address"
     reg = SanteRegistration.objects.filter(member=member).first()
@@ -41,8 +40,7 @@ def _paid(order):
 
 
 def unfinished(order):
-    """A paid order whose buyer still has to give the delivery address and/or the Santé registration details
-    (or confirm a contact, which the same flow asks for)."""
+    """A paid order whose buyer still has to give the delivery address and/or the Santé registration details."""
     return order.member is not None and step(order.member, order) != "done"
 
 

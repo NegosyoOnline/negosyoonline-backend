@@ -67,7 +67,8 @@ class ReturnedTests(OwnerTestCase):
         review, _ = make_order(self.site)
         for order, st in ((ready, "ready_to_register"), (shipped, "registered"), (returned, "ready_to_register"),
                           (rejected, "ready_to_register")):
-            SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=st)
+            SanteRegistration.objects.update_or_create(
+                site=self.site, member=order.member, defaults={"pack_order": order, "status": st})
 
         def ids(name):
             res = self.get(self.url(f"?filter={name}"))

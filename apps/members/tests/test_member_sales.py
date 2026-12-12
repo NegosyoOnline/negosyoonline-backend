@@ -9,7 +9,7 @@ from apps.members.tests.test_owner_orders import HOST, OwnerOrdersCase, SECRET
 from apps.members.tests.test_owner_routes import new_member
 from apps.pack import constants as PC
 from apps.pack.models import PackOrder, PackOrderEvent
-from apps.pack.tests.owner_base import ADD_ADDRESS, make_order
+from apps.pack.tests.owner_base import ADD_ADDRESS, registered_order as make_order
 
 SALES = "/storefront/v1/member/sales/"
 FORBIDDEN = {"birth_date", "delivery_address", "submissions",
@@ -113,7 +113,8 @@ class MemberSalesTests(OwnerOrdersCase):
         for order, status in ((pending, "ready_to_register"), (shipped, "in_registration"), (done, "registered"),
                               (returned, "ready_to_register"), (rejected, "ready_to_register"),
                               (review, "waiting_for_accept")):
-            SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=status)
+            SanteRegistration.objects.update_or_create(
+                site=self.site, member=order.member, defaults={"pack_order": order, "status": status})
         data = self.s().json()
         self.assertEqual(data["counts"], {"review": 1, "rejected": 1, "verified": 7, "ready": 1, "shipped": 2,
                                           "delivered": 1, "needs_attention": 3, "rejected_rts": 2})

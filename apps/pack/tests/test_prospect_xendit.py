@@ -19,6 +19,10 @@ class XenditStageTests(XenditPackCase, OnboardingCase):
         self.assertEqual(self.stage()[0], "purchased")
         self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).status_code, 200)
         self.assertEqual(self.call("onboarding/details/", token=token, **DETAILS).status_code, 200)
-        self.assertEqual(self.stage()[0], "purchased")  # every step done, the completed session not issued yet
-        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "issued")
+        self.assertEqual(self.stage()[0], "purchased")  # both steps done; onboarding issues no session
+        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "done")
+        self.assertEqual(self.stage()[0], "purchased")
+        from apps.members import sessions
+        from apps.members.models import Member
+        sessions.issue_session(self.site, Member.objects.get(), ip="")  # the first dashboard sign-in
         self.assertEqual(self.stage()[0], "activated")

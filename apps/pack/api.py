@@ -320,7 +320,7 @@ def visit_contact(request, body: VisitContactIn):
 
 # -- the funnel after payment (checkout token -> its own placed order) ------------------------------
 
-STEP_ORDER = ("verify", "address", "details", "done")
+STEP_ORDER = ("address", "details", "done")
 
 
 def _closed():
@@ -344,7 +344,7 @@ def _funnel(host, raw):
 
 
 def _step(member, order):
-    """The first onboarding step still open: 1 SMS and email codes, 2 delivery, 3 Santé form."""
+    """The first onboarding step still open: 1 delivery, 2 Santé form, then done (no code step; the first dashboard sign-in verifies the mobile)."""
     return onboarding_resume.step(member, order)
 
 
@@ -499,19 +499,16 @@ def onboarding_details(request, body: DetailsIn):
 
 
 class CompletedOut(Schema):
-    result: str  # issued | open | stale | spent
-    session_token: str
+    result: str  # done | open
+    session_token: str  # always "": onboarding issues no member session, the buyer signs in on the dashboard
 
 
 @router.post("/onboarding/completed/", response=CompletedOut)
 def onboarding_completed(request, body: FunnelIn):
-    """Only this POST issues the member session, once per checkout token; a reload, a prefetch or a
-    mail scanner never does."""
+    """No session is issued here any more (ClickUp z8uq9mt8kh): the buyer signs in on the dashboard, and the
+    first SMS code verifies the mobile. Answers {"result": "done"|"open", "session_token": ""}."""
     site, token, order, member = _funnel(body.host, body.token)
-    if _step(member, order) != "done":
-        return {"result": "open", "session_token": ""}
-    result, raw = onboarding.issue_completed_session(site, member, token, ip=_ip(body.visitor_ip))
-    return {"result": result, "session_token": raw}
+    return {"result": "done" if _step(member, order) == "done" else "open", "session_token": ""}
 
 
 # -- a returning buyer's code step in the checkout --------------------------------------------------
@@ -620,16 +617,14 @@ class RedeemOut(Schema):
 
 @router.post("/access/redeem/", response=RedeemOut)
 def access_redeem(request, body: AccessIn):
-    """Spends the link once. Marks the email verified (only the inbox owner opens the link) and
-    answers a fresh checkout token for the member's latest order: the link opens the onboarding
-    step, never a session. The session comes only from the Completed step."""
+    """Spends the link once and answers a fresh checkout token for the member's latest order:
+    the link opens the onboarding step, never a session, and proves nothing about the email (the
+    typed address may be someone else's). The email is verified only by the code on the dashboard
+    after sign-in. The session comes only from the Completed step."""
     site, row = _link(body.host, body.link)
     _access_throttle(_ip(body.visitor_ip))
     if access.redeem(row) is None:
         return {"redeemed": False, "token": "", "expires_at": ""}
-    onboarding.confirm_member_email(
-        site, row.member, actor_label="Order access link", target=row.target
-    )
     order = PackOrder.objects.filter(site=site, member=row.member).order_by("-created_at", "-pk").first()
     token, raw = checkout.begin(site)
     token.order_ref = order.pk if order is not None else None
@@ -816,6 +811,61 @@ class MemberRegOut(Schema):
 def _reg_out(member):
     member.refresh_from_db()
     return {"registration": panels.registration_panel(member), "mobile": panels.mobile_check(member)}
+
+
+class MemberEmailIn(MemberIn):
+    visitor_ip: str = ""
+    code: str = ""
+    new_email: str = ""
+
+
+class MemberEmailOut(Schema):
+    email: str  # masked
+    verified: bool
+    code_sent: bool
+    resend_in: int
+    attempts_left: int
+    required: bool
+    can_change: bool
+    pending_email: str  # masked address the open code went to when it is not the email on file
+
+
+def _email_card(member):
+    """The dashboard's email-confirm card state, shaped like the onboarding state's `email` dict (masked address)."""
+    from apps.members import contacts, otp
+    member.refresh_from_db()
+    ch = otp.latest_recent(member.site, purpose="onboarding", binding_raw=onboarding.email_binding(member))
+    now = timezone.now()
+    return {
+        "email": contacts.mask("email", member.email), "verified": member.email_state == "verified",
+        "code_sent": ch is not None,
+        "resend_in": max(0, otp.RESEND_SECONDS - int((now - ch.created_at).total_seconds())) if ch is not None else 0,
+        "attempts_left": max(0, otp.MAX_GUESSES - ch.attempts) if ch is not None else otp.MAX_GUESSES,
+        "required": member.email_state != "verified", "can_change": onboarding.can_change_email(member),
+        "pending_email": contacts.mask("email", ch.target) if ch is not None and ch.target != member.email else "",
+    }
+
+
+@router.post("/member/email/", response=MemberEmailOut)
+def member_email(request, body: MemberEmailIn):
+    _, member = _member(body.host, body.token)
+    return _email_card(member)
+
+
+@router.post("/member/email/send/", response=MemberEmailOut)
+def member_email_send(request, body: MemberEmailIn):
+    """Mails a code to the email on file (the same code, limits and wording as the onboarding email step), or to
+    `new_email` when the mobile is verified and the email is not (the verified code then replaces the email)."""
+    site, member = _member(body.host, body.token)
+    onboarding.send_member_email_code(site, member, ip=_ip(body.visitor_ip), new_email=body.new_email)
+    return _email_card(member)
+
+
+@router.post("/member/email/verify/", response=MemberEmailOut)
+def member_email_verify(request, body: MemberEmailIn):
+    site, member = _member(body.host, body.token)
+    onboarding.verify_member_email_code(site, member, body.code, ip=_ip(body.visitor_ip))
+    return _email_card(member)
 
 
 @router.post("/member/registration/", response=MemberRegOut)

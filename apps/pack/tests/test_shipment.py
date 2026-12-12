@@ -11,7 +11,7 @@ from django.utils import timezone
 from apps.accounts.tests.base import ORIGIN
 from apps.pack import constants as C, dashboard, fulfillment
 from apps.pack.models import PackOrder, PackOrderEvent
-from apps.pack.tests.owner_base import OwnerTestCase, make_order
+from apps.pack.tests.owner_base import OwnerTestCase, registered_order as make_order
 
 SHIP = {"courier": "lbc", "tracking_number": "LBC123456"}
 
@@ -304,7 +304,8 @@ class AttentionAndBookingTests(ShipCase):
 
     def pending(self, order, status="ready_to_register"):
         from apps.pack.models import SanteRegistration
-        SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status=status)
+        SanteRegistration.objects.update_or_create(
+            site=self.site, member=order.member, defaults={"pack_order": order, "status": status})
 
     def test_cards_by_registration_and_address(self):
         ready, _ = make_order(self.site, status=C.VERIFIED)
@@ -332,6 +333,48 @@ class AttentionAndBookingTests(ShipCase):
         self.assertEqual(flags(shipped_no_address), (False, True, False, False))
         detail = self.get(self.url(f"{no_address.public_id}/")).json()
         self.assertEqual((detail["needs_attention"], detail["can_book"]), (True, False))
+
+    def test_needs_attention_reasons_and_ready_to_ship(self):
+        from apps.pack.models import SanteRegistration
+        reg_only, _ = make_order(self.site, status=C.VERIFIED, form=False)
+        awaiting, _ = make_order(self.site, status=C.VERIFIED, form=False)
+        SanteRegistration.objects.create(
+            site=self.site, member=awaiting.member, pack_order=awaiting, status="awaiting_buyer_details")
+        shipped_unreg, _ = make_order(self.site, status=C.VERIFIED, shipped=True, form=False)
+        addr_only, _ = make_order(self.site, status=C.VERIFIED, address=False)
+        both, _ = make_order(self.site, status=C.VERIFIED, address=False, form=False)
+        ready, _ = make_order(self.site, status=C.VERIFIED)
+        returned_unreg, _ = make_order(self.site, status=C.VERIFIED, shipped=True, form=False)
+        PackOrder.objects.filter(pk=returned_unreg.pk).update(returned_at=timezone.now())
+        attention = {reg_only, awaiting, shipped_unreg, addr_only, both}
+        self.assertEqual(self.ids("needs_attention"), {o.public_id for o in attention})
+        self.assertEqual(self.ids("ready_to_ship"), {ready.public_id})
+        rows = {o["id"]: o for o in self.get(self.url()).json()["orders"]}
+        reg, addr = ({"code": "registration", "label": "For user registration"},
+                     {"code": "address", "label": "No delivery address"})
+        self.assertEqual(rows[reg_only.public_id]["attention_reasons"], [reg])
+        self.assertEqual(rows[awaiting.public_id]["attention_reasons"], [reg])
+        self.assertEqual(rows[shipped_unreg.public_id]["attention_reasons"], [reg])
+        self.assertEqual(rows[addr_only.public_id]["attention_reasons"], [addr])
+        self.assertEqual(rows[both.public_id]["attention_reasons"], [reg, addr])
+        self.assertEqual(rows[ready.public_id]["attention_reasons"], [])
+        self.assertEqual(rows[returned_unreg.public_id]["attention_reasons"], [])
+        for o in attention:
+            self.assertFalse(rows[o.public_id]["can_book"])
+        self.assertTrue(rows[ready.public_id]["can_book"])
+        for o in (reg_only, awaiting, addr_only, both):
+            res = self.ship(o)
+            self.assertEqual(res.status_code, 409)
+            self.assertIsNone(self.reload(o).shipment_recorded_at)
+        self.assertEqual(self.ship(ready).status_code, 200)
+
+    def test_registering_moves_the_order_to_ready_to_ship(self):
+        from apps.pack.models import SanteRegistration
+        order, _ = make_order(self.site, status=C.VERIFIED, form=False)
+        self.assertIn(order.public_id, self.ids("needs_attention"))
+        SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status="registered")
+        self.assertIn(order.public_id, self.ids("ready_to_ship"))
+        self.assertNotIn(order.public_id, self.ids("needs_attention"))
 
     def test_booking_is_refused_while_registration_is_pending(self):
         order, _ = make_order(self.site, status=C.VERIFIED)

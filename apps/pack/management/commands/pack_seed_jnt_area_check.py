@@ -22,7 +22,7 @@ from django.utils import timezone
 from apps.members.models import Member
 from apps.pack import constants as C, jnt_areas
 from apps.pack.management.commands.pack_seed_payment_problems import _next_number, local_only
-from apps.pack.models import PackOrder
+from apps.pack.models import PackOrder, SanteRegistration
 from apps.sites.models import Site
 
 # (label, province, city, barangay): the first is the exact row J&T once rejected, now matched; the other three are
@@ -153,6 +153,8 @@ class Command(BaseCommand):
                     "landmark": "Gate", "province": province, "city": city, "barangay": barangay,
                 },
             )
+            # Ready to ship needs the member registered (Coach Ed, 2026-12-12), so the seeded orders are too.
+            SanteRegistration.objects.create(site=site, member=member, pack_order=order, status="registered")
             self.stdout.write(f"{label}: {order.order_number} ({order.public_id})")
         self.stdout.write(f"Orders created: {len(cases)}; fully matched by the resolver: {matched}; unmatched: "
                           f"{len(cases) - matched} ({', '.join(f'{r} {n}' for r, n in sorted(reasons.items()) if r != 'matched')})")

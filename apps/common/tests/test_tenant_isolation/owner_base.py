@@ -548,7 +548,7 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 body="Fixture review", display_name="Maria S.",
             ).public_id
         else:
-            order, proof = make_order(site, status=pack_status, shipped=pack_shipped, address=pack_address)
+            order, proof = make_order(site, status=pack_status, shipped=pack_shipped, address=pack_address, form=not reg_status)
             if reg_status:  # the member's Santé registration, for the pack registration routes
                 SanteRegistration.objects.create(
                     site=site, member=order.member, pack_order=order, status=reg_status,
