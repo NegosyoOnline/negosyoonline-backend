@@ -350,6 +350,7 @@ class VerifyTests(MembersTestCase):
             "mobile": "+639171234567", "email_verified": True, "mobile_verified": False,
             "membership_type": "member", "rank": None, "sante_ref_code": "", "username_step": False,
             "has_avatar": False, "avatar_v": "", "capabilities": {"sms_marketing": False, "affiliate": False, "store_owner": False, "legacy_distributor": False},
+            "registration_required": False,
         })
         self.assertEqual(response["Cache-Control"], "no-store")
 

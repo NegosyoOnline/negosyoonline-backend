@@ -705,9 +705,15 @@ def member_pack(request, body: MemberIn):
     """The payment card, the rejection reason (only here, after sign-in) and the member's own
     proofs. The registration card is shown while benefits are on (TWCinc AC-68) and for a bank-transfer buyer awaiting the verify."""
     _, member = _member_pack_access(body.host, body.token)
+    required = registration.registration_required(member)
+    if required:
+        registration.ensure_registration(member)  # a paid order with no row gets its T1 on demand (z8uq9mt9yx)
     return {
         "pack": panels.pack_panel(member),
-        "registration": panels.registration_panel(member) if interfaces.benefits_active(member) or interfaces.bank_order_placed(member) else None,
+        "registration": (
+            panels.registration_panel(member)
+            if required or interfaces.benefits_active(member) or interfaces.bank_order_placed(member) else None
+        ),
     }
 
 
