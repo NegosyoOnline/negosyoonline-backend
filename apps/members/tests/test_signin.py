@@ -219,12 +219,13 @@ class MobileRequestTests(MembersTestCase):
 
         hooks.register_sms_transport(available=lambda: True, deliver_code=deliver, precheck=precheck)
 
-    def test_an_unconfirmed_onboarding_number_gets_no_code(self):
+    def test_an_unconfirmed_onboarding_number_is_texted(self):
+        # z8uq9mt8kh (Coach Ed 2026-12-12): the first sign-in code proves the pending number
         self.register()
         response = self.request_code(MOBILE)
         self.assertEqual((response.status_code, response.json()), (200, GENERIC))
-        self.assertEqual(self.sent, [])
-        self.assertIsNone(MemberOtpChallenge.objects.get().member)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(MemberOtpChallenge.objects.get().member, self.member)
 
     def test_a_confirmed_mobile_goes_by_sms_through_the_hook(self):
         self.register()
@@ -261,13 +262,13 @@ class MobileRequestTests(MembersTestCase):
         self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
         self.assertEqual(self.sent[0][2], "otp_email_fallback")
 
-    def test_an_unconfirmed_onboarding_number_goes_to_the_verified_email_not_by_sms(self):
+    def test_an_unconfirmed_onboarding_number_with_a_verified_email_is_still_texted(self):
         self.register()
         Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="pending")
         response = self.request_code(MOBILE)
-        self.assertEqual((response.status_code, response.json()), (200, MASKED))
-        self.assertEqual((self.sent, len(mail.outbox)), ([], 1))
-        self.assertEqual(MemberOtpChallenge.objects.get().channel, "email")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
+        self.assertEqual(MemberOtpChallenge.objects.get().channel, "sms")
 
     def test_a_template_that_texts_first_changes_nothing_for_a_typed_mobile(self):
         self.register()
