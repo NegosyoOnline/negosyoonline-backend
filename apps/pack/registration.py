@@ -6,11 +6,12 @@ here reads another site's rows. The Subscriber's registration workflow is a late
 import re
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from apps.billing import services as billing
 from apps.common.errors import ApiError
-from apps.members import contacts, referral, services as member_services
+from apps.members import contacts, referral, services as member_services, types as member_types
 from apps.pack import address_zip, constants as C, notices, order_state, records, registration_rules as rules
 from apps.pack.models import (
     PackAgreementAcceptance, PackOrder, PackRegisteredNotice, SanteRegistration, SanteRegistrationEvent,
@@ -80,6 +81,46 @@ def activate(order, now=None):
     if created:
         _event(reg, "T1", None, "awaiting_buyer_details", actor=SYSTEM)
     return reg
+
+
+OPEN_STATUSES = ("awaiting_buyer_details", "needs_buyer_action")  # the buyer's details form is still open
+
+
+def _qualifying_orders(member):
+    """The member's paid (C.PAYMENT_OK, so never rejected), not returned orders whose registration is not done:
+    no SanteRegistration row, or one still open. Shipping state does not matter (ClickUp z8uq9mt9yx). One query."""
+    not_open = SanteRegistration.objects.filter(
+        site_id=OuterRef("site_id"), member_id=OuterRef("member_id")
+    ).exclude(status__in=OPEN_STATUSES)
+    return PackOrder.objects.filter(
+        site_id=member.site_id, member=member, payment_status__in=C.PAYMENT_OK, returned_at__isnull=True,
+    ).exclude(Exists(not_open))
+
+
+def registration_required(member):
+    """The one rule for "this member must fill the Santé form right after signing in" (ClickUp z8uq9mt9yx):
+    not an affiliate, a paid Membership Pack or Upgrade Sale order that is not returned, the site not past its
+    deletion point, and the registration not done. False for a member with no such order (a non-Santé site
+    has none). One query for the common case; the deletion point is read only when an order qualifies."""
+    if member is None or member_types.is_affiliate(member):
+        return False
+    return _qualifying_orders(member).exists() and not past_deletion_point(member.site_id)
+
+
+def ensure_registration(member):
+    """On-demand T1 for a qualifying paid order that has no registration row (older, shipped or otherwise
+    row-less orders such as SMP00020): `activate` on the member's earliest such order. Idempotent: it never
+    makes a second row or event. Returns the member's row, or None when the member needs none."""
+    if member is None or member_types.is_affiliate(member):
+        return None
+    reg = SanteRegistration.objects.filter(site_id=member.site_id, member=member).select_related("pack_order").first()
+    if reg is not None:
+        return reg
+    order = _qualifying_orders(member).order_by("created_at", "pk").first()
+    if order is None or past_deletion_point(order.site_id):
+        return None
+    with transaction.atomic():
+        return activate(order)
 
 
 def _payment_ok(reg):
@@ -264,6 +305,12 @@ def _derive_home_address(raw):
     return {**cleaned, "zip": derived.zip_code}
 
 
+def needs_address(order):
+    """Whether the details form must ask for the order's delivery address: only while it has none and has not been
+    shipped. A shipped order's parcel is already out, so its form asks the Santé details and the terms tick only."""
+    return order.shipment_recorded_at is None and not order_state.has_delivery_details(order)
+
+
 def submit_details(site, member, *, date_of_birth, desired_username, alternate_username="",
                    delivery_address=None, terms_accepted=None, agreement_version_id=""):
     """The Santé details form. It does not wait for the contacts to be verified (ClickUp z8uq9mt8kh: address, form, done; the first
@@ -282,10 +329,8 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
     the registration does not move. Once the order has its details, the order's own address gets its ZIP
     confirmed instead and a posted address is ignored."""
     refuse_after_point(site.pk)
-    current = (
-        SanteRegistration.objects.filter(site=site, member=member).select_related("pack_order").first()
-    )
-    wants_address = current is None or not order_state.has_delivery_details(current.pack_order)
+    current = ensure_registration(member)  # a paid order with no row gets its T1 here (z8uq9mt9yx)
+    wants_address = current is None or needs_address(current.pack_order)
     address, fields, address_error = None, {}, None
     if wants_address:
         try:
@@ -331,7 +376,9 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
                 )
             records.accept_at_details(order, agreement_version_id)
         note = _terms_note(order)
-        if order_state.has_delivery_details(order):
+        if order.shipment_recorded_at is not None:
+            pass  # shipped: the delivery details stay as they are (or stay absent); nothing is asked or changed
+        elif order_state.has_delivery_details(order):
             _confirm_stored_zip(order)
         else:
             if address is None:  # the order lost its details between the check and the lock
