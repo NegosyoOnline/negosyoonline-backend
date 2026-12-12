@@ -91,7 +91,7 @@ def mobile_check(member):
     ch = onboarding.usable_challenge(member, otp.latest_open(
         member.site, purpose="onboarding", binding_raw=onboarding.member_binding(member)
     ))
-    if access.used(member):  # the emailed link only proved the email: no change of number
+    if access.used(member):  # the emailed link proved nothing about the owner: no change of number
         masked = contacts.mask("mobile", member.mobile)
         return {"pending": True, "locked": True, "mobile": masked, "code_sent_to": masked if ch is not None else ""}
     return {"pending": True, "mobile": member.mobile, "code_sent_to": ch.target if ch is not None else ""}

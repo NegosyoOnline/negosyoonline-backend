@@ -4,8 +4,8 @@ may be used is decided from the typed contact and the counters before any member
 
 The channel rule: the code goes to the contact typed. An email matches only while it is verified or
 pending (an unverified email is no channel) and gets an email; a mobile gets an SMS, with the verified
-email offered only if the SMS fails. A member whose number is an unconfirmed onboarding one is never
-texted: the verified email gets the code if there is one, else none. The SMS branch is the hook the SMS slice fills (hooks.register_sms_transport).
+email offered only if the SMS fails. An onboarding member's unconfirmed number is texted too: the
+first correct code verifies it. The SMS branch is the hook the SMS slice fills (hooks.register_sms_transport).
 """
 import time
 from dataclasses import dataclass
@@ -66,11 +66,12 @@ def _member_by_mobile(site, value):
     whose account mobile has since changed) the member who claimed the invite with that mobile. The code then goes
     to that member's own account contact, never to the invite's."""
     m = Member.objects.filter(site=site, mobile=value).first()
-    if m is not None:
-        return m
     invite = (DistributorInvite.objects.filter(site=site, mobile=value, claimed_member__isnull=False)
               .select_related("claimed_member").first())
-    return invite.claimed_member if invite and invite.claimed_member.site_id == site.pk else None
+    claimed = invite.claimed_member if invite and invite.claimed_member.site_id == site.pk else None
+    if m is not None and claimed is not None and claimed.pk != m.pk and m.mobile_state == "pending" and claimed.mobile_state == "verified":
+        return claimed  # an unconfirmed onboarding number never outranks a member who holds it verified
+    return m if m is not None else claimed
 
 
 def _match(site, kind, value):
@@ -85,11 +86,10 @@ def _match(site, kind, value):
         # OVERSEAS mobile (not +63) with a verified email: the code ALWAYS goes to the verified email, even when the
         # mobile was typed (Coach Ed, 2026-12-07, AFFILIATES-INTL-MIGRATIONS-OK). The answer stays the neutral line.
         return m, "email", m.email, None
-    if m.source == "onboarding" and m.mobile_state == "pending":
-        # A typed, unconfirmed onboarding number is not texted (it may be mistyped and belong to someone else):
-        # the verified email gets the code if there is one, else none; the buyer's way back is the secure link
-        # in the after-payment email.
-        return (m, "email", m.email, None) if m.email_state == "verified" else None
+    # An onboarding member's pending mobile IS texted (ClickUp z8uq9mt8kh, Coach Ed 2026-12-12): onboarding has no
+    # code step, so the first sign-in code proves the number (verify() flips pending to verified). One member holds a
+    # mobile per site (unique), so no pending duplicate can exist; a verified holder (account or claimed invite) wins in
+    # _member_by_mobile.
     # The contact typed is the channel: a mobile gets an SMS. A verified email stays the member's own
     # choice if the SMS fails (offer_email), never the default.
     return m, "sms", m.mobile, ("otp_email_fallback" if m.email_state == "verified" else "otp_no_fallback")
@@ -302,7 +302,8 @@ def accept_email(site, *, binding_raw, ip=None, defer=None):
 
 
 def verify(site, *, binding_raw, code, ip=None):
-    """(member, raw session token), or ApiError. A pending target's first code verifies it. The
+    """(member, raw session token), or ApiError. A pending target's first code verifies it (an onboarding member's
+    first SMS sign-in marks the mobile verified; the code alone is enough). The
     session row is created inside the member-locked transaction; the storefronts server only puts
     the token in its cookie. Never call it inside an atomic block: a wrong guess must stay counted."""
     otp.throttle_verify(ip)

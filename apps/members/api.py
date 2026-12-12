@@ -393,6 +393,7 @@ class AccountOut(Schema):
     mobile_state: str
     email_masked: str
     email_state: str
+    email_verified: bool
     default_channel: str
     hold_banner: str
     # the Account settings page (apps/members/account_settings.py)
@@ -421,7 +422,8 @@ def account(request, body: AccountIn):
         **account_settings.snapshot(site, member), "address": _address_read(member),
         "member_name": member.full_name, "mobile_masked": contacts.mask("mobile", member.mobile),
         "mobile_state": member.mobile_state, "email_masked": contacts.mask("email", member.email),
-        "email_state": member.email_state, "default_channel": services.default_channel(member),
+        "email_state": member.email_state, "email_verified": member.email_state == "verified",
+        "default_channel": services.default_channel(member),
         "hold_banner": _hold_banner(member),
     }
 

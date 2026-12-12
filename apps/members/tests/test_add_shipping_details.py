@@ -3,7 +3,7 @@ member the order is credited to (sales route) add the shipping details for a buy
 from apps.members.tests.test_owner_orders import OwnerOrdersCase
 from apps.pack import constants as PC, order_state
 from apps.pack.models import PackOrder, PackOrderEvent
-from apps.pack.tests.owner_base import ADD_ADDRESS, make_order
+from apps.pack.tests.owner_base import ADD_ADDRESS, registered_order as make_order
 
 
 class OwnerAddressRouteTests(OwnerOrdersCase):

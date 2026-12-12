@@ -4,9 +4,12 @@ booking refusal (fulfillment.record_shipment).
 
 - delivery details: order.delivery_address has a non-blank receiver_name, line, city, province and landmark
   (ADDRESS_REQUIRED of members/services.py, plus the receiver the onboarding `_step` asks for).
-- registration pending: the member's SanteRegistration is ready_to_register or in_registration (no row = fine).
-- Needs attention: payment verified, not returned, and (registration pending, or not shipped and no delivery details).
-- Ready to ship: verified, not shipped, not returned, registration not pending, delivery details present.
+- registration pending ("For user registration"): the member's SanteRegistration is not `registered`: no row, or any other
+  status (awaiting the buyer's form, ready_to_register, in_registration, ...). Coach Ed, 2026-12-12: no form row means
+  the registration is not done, so such an order never shows as Ready to ship.
+- Needs attention: payment verified, not returned, and (registration pending, whatever the shipping state, or not
+  shipped and no delivery details "No delivery address").
+- Ready to ship: verified, not shipped, not returned, registered, delivery details present.
 """
 from django.db.models import Exists, OuterRef, Q, Value
 from django.db.models.fields.json import KeyTextTransform
@@ -16,7 +19,10 @@ from django.db.models.lookups import Exact, GreaterThan
 from apps.pack import constants as C
 from apps.pack.models import SanteRegistration
 
-REGISTRATION_PENDING = ("ready_to_register", "in_registration")
+REGISTRATION_DONE = "registered"
+REGISTRATION_PENDING = ("ready_to_register", "in_registration")  # the two statuses the Subscriber still has to work
+REASON_REGISTRATION = ("registration", "For user registration")
+REASON_ADDRESS = ("address", "No delivery address")
 ADDRESS_REQUIRED_KEYS = ("receiver_name", "line", "city", "province", "landmark")
 
 
@@ -30,9 +36,21 @@ def registration_pending(order):
     flag = getattr(order, "registration_pending", None)
     if flag is not None:
         return bool(flag)
-    return SanteRegistration.objects.filter(
-        site_id=order.site_id, member_id=order.member_id, status__in=REGISTRATION_PENDING,
+    return not SanteRegistration.objects.filter(
+        site_id=order.site_id, member_id=order.member_id, status=REGISTRATION_DONE,
     ).exists()
+
+
+def attention_reasons(order):
+    """[{code, label}] for the Needs attention card: registration not done, and/or (not shipped) no delivery address."""
+    if not needs_attention(order):
+        return []
+    out = []
+    if registration_pending(order):
+        out.append(REASON_REGISTRATION)
+    if order.shipment_recorded_at is None and not has_delivery_details(order):
+        out.append(REASON_ADDRESS)
+    return [{"code": c, "label": t} for c, t in out]
 
 
 def contact_update_allowed(order):
@@ -48,8 +66,9 @@ def can_book(order):
 
 
 def pending_exists():
-    return Exists(SanteRegistration.objects.filter(
-        site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status__in=REGISTRATION_PENDING,
+    """True when the member has no `registered` registration row (the name is kept: it is the "pending" flag)."""
+    return ~Exists(SanteRegistration.objects.filter(
+        site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status=REGISTRATION_DONE,
     ))
 
 

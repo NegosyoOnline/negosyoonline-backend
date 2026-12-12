@@ -14,7 +14,7 @@ from apps.members.tests.base import NOT_FOUND
 from apps.members.tests.test_owner_orders import BASE, HOST, SECRET, OwnerOrdersCase
 from apps.pack import constants as PC, jnt_export, jnt_import
 from apps.pack.models import PackOrder, PackOrderEvent
-from apps.pack.tests.owner_base import make_order as pack_order
+from apps.pack.tests.owner_base import registered_order as pack_order
 from apps.shop import constants as SC
 from apps.shop.models import ShopOrder
 from apps.shop.tests.owner_base import make_order as shop_order
