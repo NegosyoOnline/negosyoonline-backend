@@ -266,8 +266,8 @@ def _derive_home_address(raw):
 
 def submit_details(site, member, *, date_of_birth, desired_username, alternate_username="",
                    delivery_address=None, terms_accepted=None, agreement_version_id=""):
-    """The Santé details form. It is accepted before the contacts are verified (ClickUp z8uq9mt8kh: address, form, then
-    codes); the member session still waits for both codes (onboarding.issue_completed_session). `terms_accepted` is the buyer's tick,
+    """The Santé details form. It does not wait for the contacts to be verified (ClickUp z8uq9mt8kh: address, form, done; the first
+    dashboard sign-in verifies the mobile). `terms_accepted` is the buyer's tick,
     from the funnel's form or the dashboard card; it is needed only while the order has no acceptance
     (the card learns that from `terms_required`), and an explicit False is always refused. While the order has no acceptance on record, the funnel form also posts the version id
     its popup showed and the acceptance is written here, in the same transaction, before the note;

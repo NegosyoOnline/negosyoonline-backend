@@ -21,12 +21,14 @@ Codes: `invalid_contact` 422 (with `fields`), `contact_in_use`, `checkout_expire
 
 ## Onboarding after payment (PK7)
 
+Amended 2026-12-12 (z8uq9mt8kh): address, then the Santé form, then done. `onboarding/completed/` answers `{result: "done"|"open", session_token: ""}` and never issues a session. The buyer signs in on the dashboard: a first SMS sign-in on a still-pending mobile also needs `birth_date` (YYYY-MM-DD, the Santé form's date) on `signin/verify/` (optional field for everyone; wrong or missing counts as a wrong code); a pending member with no date on record is not texted. The dashboard confirms the email with `member/email/` (state), `member/email/send/` and `member/email/verify/` `{host, token, code?}` -> `{email (masked), verified, code_sent, resend_in, attempts_left}`; `member/account/` also carries `email_verified`.
+
 The page is bound to the checkout token that placed the order. A token with no placed order answers `409 checkout_closed` (send the buyer to sign-in). A token that began before a recovery or a contact change answers `409 checkout_stale` (`checkout_closed` page). Every call slides the token two hours; the answer carries `expires_at` so the storefronts server re-sets the cookie.
 
 `onboarding/state/` `{token}` -> state:
 
 ```
-{step: "address"|"details"|"verify"|"done", order_number (steps run in this order, ClickUp z8uq9mt8kh), buyer_first_name, mobile_masked,
+{step: "address"|"details"|"done", order_number (two steps and no code step, ClickUp z8uq9mt8kh amended; `onboarding/mobile/*` and `onboarding/email/*` remain but are no longer a step), buyer_first_name, mobile_masked,
  mobile: {pending, mobile?, locked?, code_sent_to, resend_in, attempts_left},
  email: {verified, email, masked, code_sent, resend_in, attempts_left},
  address: {country, receiver_name, receiver_mobile, line?, barangay?, city?, province?, zip?, landmark?},

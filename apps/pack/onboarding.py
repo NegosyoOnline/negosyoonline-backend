@@ -155,24 +155,3 @@ def verify_member_email_code(site, member, code, *, ip=None):
     if ch.target != member.email:
         raise otp.error("expired")
     return confirm_member_email(site, member, ip=ip, target=ch.target)  # compared on the locked row
-
-
-def issue_completed_session(site, member, token, *, ip=None):
-    """(outcome, raw session token). The outcome is "issued", or why none: "open" (a contact is not
-    verified), "stale" (a recovery or a contact change came after this checkout token began, so
-    its cookie says nothing about who holds the member now) or "spent" (this token already issued
-    one). The session is created inside the member-locked transaction with the contacts re-read
-    there, so a racing recovery either refuses this session or revokes it. The token's once-only
-    marker is set in the same transaction."""
-    with transaction.atomic():
-        m = Member.objects.select_for_update().filter(pk=member.pk, site=site).first()
-        if m is None or m.mobile_state != "verified" or m.email_state != "verified":
-            return "open", ""
-        if access.contacts_replaced_since(m, token.created_at):
-            return "stale", ""
-        if not CheckoutToken.objects.filter(pk=token.pk, session_issued_at__isnull=True).update(
-            session_issued_at=timezone.now()
-        ):
-            return "spent", ""
-        _, raw = sessions.issue_session(site, m, ip=ip or "")
-    return "issued", raw

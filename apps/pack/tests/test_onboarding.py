@@ -158,26 +158,26 @@ class DetailsGateTests(OnboardingCase):
         self.call("onboarding/address/", token=token, **ADDRESS)
         return token
 
-    def test_details_are_accepted_while_the_mobile_is_still_pending(self):
+    def test_details_are_accepted_while_the_contacts_are_unverified(self):
         token = self.placed_token()
         self.call("onboarding/address/", token=token, **ADDRESS)
         response = self.call("onboarding/details/", token=token, **DETAILS)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["step"], "verify")
+        self.assertEqual(response.json()["step"], "done")
         member = Member.objects.get()
         self.assertEqual(member.mobile_state, "pending")
         self.assertIsNotNone(SanteRegistration.objects.get().details_confirmed_at)
 
-    def test_a_buyer_who_leaves_at_verify_keeps_the_address_and_the_form(self):
+    def test_a_buyer_with_unverified_contacts_is_done_once_address_and_form_are_saved(self):
         from apps.pack import onboarding_resume, order_state
         token = self.placed_token()
         self.call("onboarding/address/", token=token, **ADDRESS)
         self.call("onboarding/details/", token=token, **DETAILS)
         order = PackOrder.objects.get()
         self.assertTrue(order_state.has_delivery_details(order))
-        self.assertEqual(onboarding_resume.step(order.member, order), "verify")
-        self.assertTrue(onboarding_resume.unfinished(order))
-        self.assertEqual(self.state(token)["step"], "verify")
+        self.assertEqual(onboarding_resume.step(order.member, order), "done")
+        self.assertFalse(onboarding_resume.unfinished(order))
+        self.assertEqual(self.state(token)["step"], "done")
 
     def test_every_refusal_has_twcincs_wording(self):
         token = self.ready()
@@ -348,20 +348,12 @@ class FunnelCodeTests(OnboardingCase):
                 break
         self.assertEqual(response.status_code, 429)
 
-    def test_the_step_advances_address_details_verify_done(self):
+    def test_the_step_advances_address_details_done_with_no_code_step(self):
         token = self.placed_token()
         self.assertEqual(self.state(token)["step"], "address")
         self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).json()["step"], "details")
-        self.assertEqual(self.call("onboarding/details/", token=token, **DETAILS).json()["step"], "verify")
-        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "open")
-        self.call("onboarding/mobile/send/", token=token)
-        self.call("onboarding/mobile/verify/", token=token, code=self.codes[-1][1])
-        self.assertEqual(self.state(token)["step"], "verify")  # the email is still unverified
-        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "open")
-        self.call("onboarding/email/send/", token=token)
-        state = self.call("onboarding/email/verify/", token=token, code=self.email_code()).json()
-        self.assertEqual(state["step"], "done")
-        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "issued")
+        self.assertEqual(self.call("onboarding/details/", token=token, **DETAILS).json()["step"], "done")
+        self.assertEqual(Member.objects.get().mobile_state, "pending")  # nothing verified, nothing blocks done
 
     def test_the_address_is_kept_on_the_order_with_the_server_derived_zip_never_on_the_member(self):
         token = self.placed_token()
@@ -424,26 +416,18 @@ class FunnelCodeTests(OnboardingCase):
 
 
 class CompletedSessionTests(OnboardingCase):
-    def test_completed_is_open_until_every_step_is_done(self):
+    def test_completed_is_open_until_address_and_form_are_done(self):
         token = self.placed_token()
         self.assertEqual(self.call("onboarding/completed/", token=token).json(), {"result": "open", "session_token": ""})
         self.assertEqual(MemberSession.objects.count(), 0)
 
-    def test_the_session_is_issued_once_and_works_for_the_member(self):
+    def test_completed_answers_done_with_no_session_and_never_issues_one(self):
         token = self.placed_token()
         self.finish(token)
-        first = self.call("onboarding/completed/", token=token).json()
-        self.assertEqual(first["result"], "issued")
-        me = self.client.post(
-            ONBOARDING + "member/me/", {"host": HOST, "token": first["session_token"]},
-            content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}",
-        )
-        self.assertEqual(me.status_code, 200)
-        self.assertEqual(me.json()["member"]["email"], "maria@buyer.test")
-        self.assertTrue(CheckoutToken.objects.get().session_issued_at)
-        second = self.call("onboarding/completed/", token=token).json()
-        self.assertEqual(second, {"result": "spent", "session_token": ""})
-        self.assertEqual(MemberSession.objects.count(), 1)
+        for _ in range(2):
+            self.assertEqual(self.call("onboarding/completed/", token=token).json(), {"result": "done", "session_token": ""})
+        self.assertEqual(MemberSession.objects.count(), 0)
+        self.assertFalse(CheckoutToken.objects.get().session_issued_at)
 
     def test_a_recovery_after_the_checkout_began_makes_it_stale(self):
         token = self.placed_token()
@@ -546,3 +530,40 @@ class CheckoutCodeTests(OnboardingCase):
     def test_send_needs_contact_details_first(self):
         response = self.call("checkout/code/send/", token="x")
         self.assertEqual(response.status_code, 409)
+
+
+class DashboardEmailCardTests(OnboardingCase):
+    """/member/email/* (ClickUp z8uq9mt8kh): the dashboard confirms the email by a code, as onboarding used to."""
+
+    def member_call(self, path, **fields):
+        return self.client.post(
+            "/storefront/v1/member/email/" + path, {"host": HOST, "visitor_ip": VISITOR, **fields},
+            content_type="application/json", secure=True, HTTP_X_REAL_IP="198.51.100.200",
+            HTTP_AUTHORIZATION=f"Bearer {SECRET}",
+        )
+
+    def session(self):
+        from apps.members import sessions
+        _, raw = sessions.issue_session(self.site, Member.objects.get(), ip="")
+        return raw
+
+    def test_send_and_verify_by_member_session(self):
+        self.placed_token()
+        raw = self.session()
+        state = self.member_call("", token=raw).json()
+        self.assertEqual((state["verified"], state["code_sent"]), (False, False))
+        self.assertIn("***", state["email"])
+        sent = self.member_call("send/", token=raw).json()
+        self.assertEqual((sent["verified"], sent["code_sent"]), (False, True))
+        wrong = self.member_call("verify/", token=raw, code="000000")
+        self.assertEqual(wrong.status_code, 400)
+        done = self.member_call("verify/", token=raw, code=self.email_code()).json()
+        self.assertTrue(done["verified"])
+        self.assertEqual(Member.objects.get().email_state, "verified")
+        account = self.client.post(
+            "/storefront/v1/member/account/", {"host": HOST, "token": raw}, content_type="application/json",
+            secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}")
+        self.assertTrue(account.json()["email_verified"])
+
+    def test_a_bad_session_is_401(self):
+        self.assertEqual(self.member_call("send/", token="nope").status_code, 401)
