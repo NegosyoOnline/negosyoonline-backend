@@ -61,7 +61,7 @@ def registration_panel(member):
     if reg is None:
         return None
     from apps.pack import registration
-    needs_address = reg.status in DETAILS_OPEN and not order_state.has_delivery_details(reg.pack_order)
+    needs_address = reg.status in DETAILS_OPEN and registration.needs_address(reg.pack_order)  # a shipped order is never asked
     address_prefill = (
         registration.address_prefill(reg.pack_order, member, name=member.full_name, mobile=member.mobile)
         if needs_address else {}

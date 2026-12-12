@@ -61,6 +61,7 @@ class MemberOut(Schema):
     has_avatar: bool = False
     avatar_v: str = ""
     capabilities: dict
+    registration_required: bool = False  # a paid pack order whose Santé form is not done (z8uq9mt9yx)
 
 
 def capabilities(member):
@@ -81,6 +82,11 @@ def _avatar_version(member):
     return hashlib.sha256(member.avatar_key.encode()).hexdigest()[:12]
 
 
+def _registration_required(member):
+    from apps.pack import registration  # the pack app imports members, so it is read here
+    return registration.registration_required(member)
+
+
 def _member_out(member):
     return {
         "id": member.public_id,
@@ -96,6 +102,7 @@ def _member_out(member):
         "has_avatar": bool(member.avatar_key),
         "avatar_v": _avatar_version(member),
         "capabilities": capabilities(member),
+        "registration_required": _registration_required(member),
     }
 
 
