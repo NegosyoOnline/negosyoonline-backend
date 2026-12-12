@@ -37,7 +37,6 @@ DELIVERY_FIELD_ERRORS = {
     "landmark": "Enter a landmark, like the barangay hall.",
 }
 TERMS_ERROR = "Please agree to the Santé Membership Terms to continue."
-MOBILE_FIRST = "Confirm your mobile number first."
 ZIP_UNCONFIRMED = (
     "We could not confirm the ZIP code for your delivery address. Please contact the store."
 )
@@ -267,7 +266,8 @@ def _derive_home_address(raw):
 
 def submit_details(site, member, *, date_of_birth, desired_username, alternate_username="",
                    delivery_address=None, terms_accepted=None, agreement_version_id=""):
-    """The Santé details form. The mobile is confirmed first. `terms_accepted` is the buyer's tick,
+    """The Santé details form. It is accepted before the contacts are verified (ClickUp z8uq9mt8kh: address, form, then
+    codes); the member session still waits for both codes (onboarding.issue_completed_session). `terms_accepted` is the buyer's tick,
     from the funnel's form or the dashboard card; it is needed only while the order has no acceptance
     (the card learns that from `terms_required`), and an explicit False is always refused. While the order has no acceptance on record, the funnel form also posts the version id
     its popup showed and the acceptance is written here, in the same transaction, before the note;
@@ -282,8 +282,6 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
     the registration does not move. Once the order has its details, the order's own address gets its ZIP
     confirmed instead and a posted address is ignored."""
     refuse_after_point(site.pk)
-    if member.mobile_state == "pending":
-        raise ApiError("mobile_not_verified", MOBILE_FIRST, status=409)
     current = (
         SanteRegistration.objects.filter(site=site, member=member).select_related("pack_order").first()
     )

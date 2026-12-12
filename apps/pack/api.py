@@ -320,7 +320,7 @@ def visit_contact(request, body: VisitContactIn):
 
 # -- the funnel after payment (checkout token -> its own placed order) ------------------------------
 
-STEP_ORDER = ("verify", "address", "details", "done")
+STEP_ORDER = ("address", "details", "verify", "done")
 
 
 def _closed():
@@ -344,7 +344,7 @@ def _funnel(host, raw):
 
 
 def _step(member, order):
-    """The first onboarding step still open: 1 SMS and email codes, 2 delivery, 3 Santé form."""
+    """The first onboarding step still open: 1 delivery, 2 Santé form, 3 SMS and email codes."""
     return onboarding_resume.step(member, order)
 
 

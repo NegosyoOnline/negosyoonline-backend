@@ -78,11 +78,10 @@ class OnboardingCase(PackTestCase):
         return response.json()
 
     def finish(self, token):
-        self.verify_both(token)
         self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).status_code, 200)
         response = self.call("onboarding/details/", token=token, **DETAILS)
         self.assertEqual(response.status_code, 200, response.content)
-        return response.json()
+        return self.verify_both(token)
 
 
 class RegistrationEdgeTests(OnboardingCase):
@@ -159,11 +158,26 @@ class DetailsGateTests(OnboardingCase):
         self.call("onboarding/address/", token=token, **ADDRESS)
         return token
 
-    def test_the_mobile_is_confirmed_first(self):
+    def test_details_are_accepted_while_the_mobile_is_still_pending(self):
         token = self.placed_token()
+        self.call("onboarding/address/", token=token, **ADDRESS)
         response = self.call("onboarding/details/", token=token, **DETAILS)
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["error"]["message"], registration.MOBILE_FIRST)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["step"], "verify")
+        member = Member.objects.get()
+        self.assertEqual(member.mobile_state, "pending")
+        self.assertIsNotNone(SanteRegistration.objects.get().details_confirmed_at)
+
+    def test_a_buyer_who_leaves_at_verify_keeps_the_address_and_the_form(self):
+        from apps.pack import onboarding_resume, order_state
+        token = self.placed_token()
+        self.call("onboarding/address/", token=token, **ADDRESS)
+        self.call("onboarding/details/", token=token, **DETAILS)
+        order = PackOrder.objects.get()
+        self.assertTrue(order_state.has_delivery_details(order))
+        self.assertEqual(onboarding_resume.step(order.member, order), "verify")
+        self.assertTrue(onboarding_resume.unfinished(order))
+        self.assertEqual(self.state(token)["step"], "verify")
 
     def test_every_refusal_has_twcincs_wording(self):
         token = self.ready()
@@ -277,12 +291,12 @@ class TermsAtDetailsTests(OnboardingCase):
 
 
 class FunnelCodeTests(OnboardingCase):
-    def test_the_state_starts_at_verify_and_slides_the_token(self):
+    def test_a_fresh_paid_order_starts_at_address_and_slides_the_token(self):
         token = self.placed_token()
         row = self.token_row(token)
         CheckoutToken.objects.filter(pk=row.pk).update(expires_at=timezone.now() + timedelta(minutes=5))
         state = self.state(token)
-        self.assertEqual(state["step"], "verify")
+        self.assertEqual(state["step"], "address")
         self.assertEqual(state["order_number"], "SMP00001")
         self.assertEqual(state["buyer_first_name"], "Maria")
         self.assertFalse(state["email"]["verified"])
@@ -334,11 +348,20 @@ class FunnelCodeTests(OnboardingCase):
                 break
         self.assertEqual(response.status_code, 429)
 
-    def test_the_step_advances_verify_address_details_done(self):
+    def test_the_step_advances_address_details_verify_done(self):
         token = self.placed_token()
-        self.assertEqual(self.verify_both(token)["step"], "address")
+        self.assertEqual(self.state(token)["step"], "address")
         self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).json()["step"], "details")
-        self.assertEqual(self.call("onboarding/details/", token=token, **DETAILS).json()["step"], "done")
+        self.assertEqual(self.call("onboarding/details/", token=token, **DETAILS).json()["step"], "verify")
+        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "open")
+        self.call("onboarding/mobile/send/", token=token)
+        self.call("onboarding/mobile/verify/", token=token, code=self.codes[-1][1])
+        self.assertEqual(self.state(token)["step"], "verify")  # the email is still unverified
+        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "open")
+        self.call("onboarding/email/send/", token=token)
+        state = self.call("onboarding/email/verify/", token=token, code=self.email_code()).json()
+        self.assertEqual(state["step"], "done")
+        self.assertEqual(self.call("onboarding/completed/", token=token).json()["result"], "issued")
 
     def test_the_address_is_kept_on_the_order_with_the_server_derived_zip_never_on_the_member(self):
         token = self.placed_token()
@@ -454,7 +477,7 @@ class AccessLinkTests(OnboardingCase):
         self.assertEqual(self.call("access/read/", link=link).json()["link_open"], True)
         first = self.call("access/redeem/", link=link).json()
         self.assertTrue(first["redeemed"])
-        self.assertEqual(self.state(first["token"])["step"], "verify")
+        self.assertEqual(self.state(first["token"])["step"], "address")
         self.assertTrue(Member.objects.get().email_state == "verified")
         again = self.call("access/redeem/", link=link).json()
         self.assertEqual(again, {"redeemed": False, "token": "", "expires_at": ""})
