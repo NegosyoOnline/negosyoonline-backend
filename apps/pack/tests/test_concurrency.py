@@ -13,7 +13,7 @@ from apps.members.tests.test_concurrency import run_together
 from apps.pack import checkout, constants as C, fulfillment, placement, records, review
 from apps.pack.models import PackOrder
 from apps.pack.tests.base import PNG, VISITOR
-from apps.pack.tests.owner_base import make_order
+from apps.pack.tests.owner_base import registered_order
 from apps.payments.tests.base import make_payment_account, use_local_private_store
 from apps.sante.tests.agreement_helpers import make_master, make_operator, published
 from apps.sites.models import Site
@@ -89,7 +89,7 @@ class PackConcurrencyTests(TransactionTestCase):
         order that was not verified when it ran, and the order ends verified and not shipped."""
         site = Site.objects.get(pk=self.site.pk)
         account = site.account
-        order, _ = make_order(site, status=C.PENDING_REVIEW)
+        order, _ = registered_order(site, status=C.PENDING_REVIEW)
         version = order.state_version
         results = run_together(
             lambda: review.approve(account, site, order.pk, state_version=version),
@@ -104,7 +104,7 @@ class PackConcurrencyTests(TransactionTestCase):
     def test_two_shipments_at_once_make_one(self):
         site = Site.objects.get(pk=self.site.pk)
         account = site.account
-        order, _ = make_order(site, status=C.VERIFIED)
+        order, _ = registered_order(site, status=C.VERIFIED)
         version = order.state_version
         ship = lambda: fulfillment.record_shipment(  # noqa: E731
             account, site, order.pk, state_version=version, courier="lbc", tracking_number="T1")
