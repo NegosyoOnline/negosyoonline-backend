@@ -14,7 +14,7 @@ from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_routes import new_member
 from apps.pack import constants as PC, notices as pack_notices, recovery_item
 from apps.pack.models import PackOrder, PackProofDecision, PackOrderEvent, SanteRegistration
-from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, make_order as pack_order
+from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, registered_order as pack_order
 from apps.pack.tests.test_payment_problems import REASON, late_order, problem_order
 from apps.shop import constants as SC, notices as shop_notices
 from apps.shop.models import ShopOrder
@@ -265,7 +265,8 @@ class PackWriteTests(OwnerOrdersCase):
 
     def test_registrations(self):
         order, _ = pack_order(self.site, status=PC.VERIFIED)
-        reg = SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order, status="ready_to_register")
+        reg, _ = SanteRegistration.objects.update_or_create(
+            site=self.site, member=order.member, defaults={"pack_order": order, "status": "ready_to_register"})
         listed = self.o("pack/registrations/")
         self.assertEqual(listed.json(), self.dash_get("pack/registrations/").json())
         self.assertEqual(len(listed.json()["registrations"]), 1)

@@ -5,7 +5,7 @@ from django.test import override_settings
 
 from apps.pack import constants as C
 from apps.pack.models import PackOrder
-from apps.pack.tests.owner_base import OwnerTestCase, make_order
+from apps.pack.tests.owner_base import OwnerTestCase, registered_order as make_order
 
 FILTERS = ["", "?filter=all", "?filter=to_review", "?filter=rejected", "?filter=ready_to_ship",
            "?filter=shipped", "?filter=delivered"]

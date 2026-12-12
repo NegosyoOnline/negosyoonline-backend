@@ -17,7 +17,7 @@ from apps.members.tests.test_owner_routes import new_member
 from apps.members.tests.test_owner_link import link
 from apps.pack import constants as PC, jnt_areas, jnt_export
 from apps.pack.models import PackOrder
-from apps.pack.tests.owner_base import make_order as pack_order
+from apps.pack.tests.owner_base import registered_order as pack_order
 from apps.shop import constants as SC
 from apps.shop.models import ShopOrder, ShopOrderLine
 from apps.shop.tests.owner_base import make_order as shop_order

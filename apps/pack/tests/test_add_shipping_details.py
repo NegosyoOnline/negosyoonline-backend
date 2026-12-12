@@ -4,7 +4,7 @@ from django.utils import timezone
 
 from apps.pack import constants as C, order_state
 from apps.pack.models import PackOrder, PackOrderEvent, SanteRegistration
-from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, make_order
+from apps.pack.tests.owner_base import ADD_ADDRESS, OwnerTestCase, registered_order as make_order
 
 
 class AddShippingDetailsTests(OwnerTestCase):
@@ -31,8 +31,8 @@ class AddShippingDetailsTests(OwnerTestCase):
 
     def test_registration_pending_stays_needs_attention(self):
         order, _ = make_order(self.site, status=C.VERIFIED, address=False)
-        SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order,
-                                         status="ready_to_register")
+        SanteRegistration.objects.update_or_create(
+            site=self.site, member=order.member, defaults={"pack_order": order, "status": "ready_to_register"})
         self.assertEqual(self.add(order).status_code, 200)
         order.refresh_from_db()
         self.assertFalse(order_state.can_book(order))
@@ -76,8 +76,8 @@ class AddShippingDetailsTests(OwnerTestCase):
         order.member.delivery_address = {"line": "9 Mabini St", "barangay": "Triangulo", "city": "Naga City",
                                          "province": "Camarines Sur", "zip": "4400"}
         order.member.save()
-        SanteRegistration.objects.create(site=self.site, member=order.member, pack_order=order,
-                                         status="waiting_for_accept")
+        SanteRegistration.objects.update_or_create(
+            site=self.site, member=order.member, defaults={"pack_order": order, "status": "waiting_for_accept"})
         detail = self.get(self.url(f"{order.public_id}/")).json()
         self.assertTrue(detail["missing_address"])
         self.assertEqual(detail["address_prefill"], {

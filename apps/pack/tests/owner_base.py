@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.common import private_files
 from apps.members.models import Member
 from apps.pack import constants as C
-from apps.pack.models import PackOrder, PackProofSubmission
+from apps.pack.models import PackOrder, PackProofSubmission, SanteRegistration
 from apps.payments.tests.base import PNG, make_payment_account, stored_files, use_local_private_store
 from apps.sites.models import Site
 from apps.sites.tests.api_base import SitesApiTestCase
@@ -36,10 +36,11 @@ _contact_n = [0]
 
 
 def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="image/png", lock=False,
-               shipped=False, delivered=False, address=True):
+               shipped=False, delivered=False, address=True, form=False):
     """A member, their order and its first proof submission (a real file in the private store).
     `shipped` / `delivered` (verified orders only) fill the shipment fields as a Subscriber would.
-    `address` False leaves the order without delivery details (the buyer has not given one)."""
+    `address` False leaves the order without delivery details (the buyer has not given one). `form` True gives the
+    member a `registered` Santé registration (otherwise no row: the registration is not done)."""
     _counter[0] += 1
     n = _counter[0]
     member = Member.objects.create(
@@ -52,6 +53,8 @@ def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="imag
         idempotency_key=f"key-{n}", benefits_active_at=timezone.now(),
         delivery_address=FULL_ADDRESS(member.full_name) if address else {},
     )
+    if form:
+        SanteRegistration.objects.create(site=site, member=member, pack_order=order, status="registered")
     if shipped or delivered:
         today = timezone.localdate()
         order.courier, order.tracking_number, order.shipped_on = "lbc", "LBC123456", today
@@ -70,6 +73,11 @@ def make_order(site, *, status=C.PENDING_REVIEW, content=PNG, content_type="imag
         file_key=key, content_type=content_type, size=len(content),
     )
     return order, sub
+
+
+def registered_order(site, **kw):
+    """make_order with the member registered (the Ready to ship precondition) unless `form` says otherwise."""
+    return make_order(site, **{"form": True, **kw})
 
 
 def pack_call(case, method, path, client=None):
@@ -99,6 +107,7 @@ def pack_call(case, method, path, client=None):
             order, proof = make_order(
                 site, status=C.VERIFIED if verified else C.PENDING_REVIEW, address=not path.endswith(("/address/", "/onboarding-link/")),
                 shipped=path.endswith(("/shipment/correct/", "/delivery/", "/return/")),
+                form=path.endswith("/shipment/"),  # booking needs the member registered
             )
             if path.endswith("/onboarding-link/"):  # a paid order whose buyer has not finished onboarding
                 Member.objects.filter(pk=order.member_id).update(mobile_state="pending", email_state="pending", source="onboarding")

@@ -42,7 +42,7 @@ site answers 404; then the Billing-only rule (403 `billing_only`). While PACK_EN
 route answers 404, signed in or not. A write with an old `state_version` answers 409 `stale`.
 """
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from django.http import HttpResponse
 from ninja import Router, Schema
 from pydantic import ConfigDict
@@ -64,7 +64,6 @@ WRITE_LIMIT = ("pack-write-acct", 60, 600)  # TWCinc's numbers
 LINK_LIMIT = ("pack-link-acct", 120, 600)
 LIST_MAX = 200
 # Registration still to do for the order's member (the owner's "to_register" set, below).
-REGISTRATION_PENDING = order_state.REGISTRATION_PENDING
 
 
 FILTERS = {
@@ -171,6 +170,7 @@ def row(order):
         # The Needs attention card: verified, not returned, and registration pending or (not shipped, no address).
         "needs_attention": order_state.needs_attention(order),
         "registration_pending": order_state.registration_pending(order),
+        "attention_reasons": order_state.attention_reasons(order),  # [{code: registration|address, label}]
         "missing_address": not order_state.has_delivery_details(order),
         "can_book": order_state.can_book(order),
         "returned_at": order.returned_at.isoformat() if order.returned_at else None,
@@ -269,9 +269,7 @@ def list_orders(site, filter="all"):
     orders = (
         owner_visible(PackOrder.objects.select_related("member"))
         .filter(order_filter(filter), site=site)
-        .annotate(registration_pending=Exists(SanteRegistration.objects.filter(
-            site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status__in=REGISTRATION_PENDING,
-        )))
+        .annotate(registration_pending=order_state.pending_exists())
         .order_by("-created_at", "-pk")[:LIST_MAX]
     )
     return {"orders": [row(o) for o in orders]}
