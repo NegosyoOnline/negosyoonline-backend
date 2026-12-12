@@ -462,16 +462,21 @@ class AccessLinkTests(OnboardingCase):
         first = self.call("access/redeem/", link=link).json()
         self.assertTrue(first["redeemed"])
         self.assertEqual(self.state(first["token"])["step"], "address")
-        self.assertTrue(Member.objects.get().email_state == "verified")
+        self.assertNotEqual(Member.objects.get().email_state, "verified")
         again = self.call("access/redeem/", link=link).json()
         self.assertEqual(again, {"redeemed": False, "token": "", "expires_at": ""})
         self.assertEqual(MemberSession.objects.count(), 0)
 
-    def test_redeeming_never_issues_a_session_and_marks_only_the_email(self):
+    def test_redeeming_never_issues_a_session_and_verifies_nothing(self):
         self.placed_token()
-        self.call("access/redeem/", link=self.link())
+        before = Member.objects.get()
+        res = self.call("access/redeem/", link=self.link()).json()
+        self.assertTrue(res["redeemed"])
+        self.assertTrue(res["token"])
         member = Member.objects.get()
-        self.assertEqual((member.email_state, member.mobile_state), ("verified", "pending"))
+        self.assertEqual((member.email_state, member.mobile_state), (before.email_state, "pending"))
+        self.assertNotEqual(member.email_state, "verified")
+        self.assertIsNone(member.email_verified_at)
         self.assertEqual(MemberSession.objects.count(), 0)
 
     def test_an_unknown_or_foreign_link_is_404(self):

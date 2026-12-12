@@ -617,16 +617,14 @@ class RedeemOut(Schema):
 
 @router.post("/access/redeem/", response=RedeemOut)
 def access_redeem(request, body: AccessIn):
-    """Spends the link once. Marks the email verified (only the inbox owner opens the link) and
-    answers a fresh checkout token for the member's latest order: the link opens the onboarding
-    step, never a session. The session comes only from the Completed step."""
+    """Spends the link once and answers a fresh checkout token for the member's latest order:
+    the link opens the onboarding step, never a session, and proves nothing about the email (the
+    typed address may be someone else's). The email is verified only by the code on the dashboard
+    after sign-in. The session comes only from the Completed step."""
     site, row = _link(body.host, body.link)
     _access_throttle(_ip(body.visitor_ip))
     if access.redeem(row) is None:
         return {"redeemed": False, "token": "", "expires_at": ""}
-    onboarding.confirm_member_email(
-        site, row.member, actor_label="Order access link", target=row.target
-    )
     order = PackOrder.objects.filter(site=site, member=row.member).order_by("-created_at", "-pk").first()
     token, raw = checkout.begin(site)
     token.order_ref = order.pk if order is not None else None

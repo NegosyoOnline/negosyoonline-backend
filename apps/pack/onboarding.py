@@ -159,8 +159,7 @@ def send_member_email_code(site, member, *, ip=None, new_email=""):
 
 
 def confirm_member_email(site, member, *, ip=None, actor_label="", target=None):
-    """The email is proven (by its code, or by the emailed order-access link that only the inbox
-    owner can open). A `target` is the address that was proven: if the email on file changed
+    """The email is proven by its code. A `target` is the address that was proven: if the email on file changed
     since, nothing is verified."""
     with transaction.atomic():
         m = Member.objects.select_for_update().get(pk=member.pk, site=site)

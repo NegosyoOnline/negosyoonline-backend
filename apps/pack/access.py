@@ -129,5 +129,5 @@ def redeem(row):
 
 
 def used(member):
-    """Whoever opened the link only proved the typed email, which may be someone else's."""
+    """Whoever opened the link proved nothing (the typed email may be someone else's): it locks the mobile."""
     return _links(member).filter(used_at__isnull=False).exists()
