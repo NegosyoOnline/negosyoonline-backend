@@ -23,6 +23,7 @@ class Command(BaseCommand):
         parser.add_argument("--name", default="")
         parser.add_argument("--in-reply-to", default="")
         parser.add_argument("--references", default="")
+        parser.add_argument("--received-at", dest="received_at", default="", help="ISO 8601 received time (the provider's created_at)")
         parser.add_argument("--attachment", action="append", default=[], help="a filename (kept as a name only)")
 
     def handle(self, *args, **opts):
@@ -31,5 +32,6 @@ class Command(BaseCommand):
         outcome = email_inbound.receive(
             to=[opts["to"]], sender=opts["sender"], sender_name=opts["name"], subject=opts["subject"],
             text=opts["text"], in_reply_to=opts["in_reply_to"], references=opts["references"], message_id=f"fake-{uuid.uuid4().hex}", attachments=opts["attachment"],
+            received_at=opts["received_at"] or None,
         )
         self.stdout.write(outcome)
