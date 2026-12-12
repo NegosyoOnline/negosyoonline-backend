@@ -776,6 +776,10 @@ def registration_row(reg, diamonds=None, source=None):
         "sante_member_id": reg.sante_member_id if reg.status == "registered" else "",
         "registered_at": reg.registered_at.isoformat() if reg.registered_at else None,
         "email": email_status(reg),
+        # Display only (ClickUp z8uq9mt8kh): the form is submitted before the codes, so a row may be for a buyer who has
+        # not verified yet. Start stays allowed either way. mobile_verified has step()'s meaning: state is not "pending".
+        "email_verified": reg.member.email_state == "verified",
+        "mobile_verified": reg.member.mobile_state != "pending",
         "source": {"kind": source["kind"], "label": label, "funnel": source["funnel"]},
     }
     if reg.status in ENCODING_STATUSES:

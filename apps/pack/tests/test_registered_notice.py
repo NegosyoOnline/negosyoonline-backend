@@ -232,6 +232,24 @@ class EmailFailureTests(RegistrationBase):
 
 
 class OwnerReadTests(RegistrationBase):
+    def test_the_row_carries_the_buyers_contact_state(self):
+        """Display only (z8uq9mt8kh): the form comes before the codes, so a queued buyer may not have verified."""
+        stopped = make_registration(self.site, email_state="unverified")
+        stopped.member.mobile_state = "pending"
+        stopped.member.save(update_fields=["mobile_state"])
+        done = make_registration(self.site)
+        done.member.mobile_state = "verified"
+        done.member.save(update_fields=["mobile_state"])
+        rows = {r["id"]: r for r in self.listed("to_register")}
+        row = rows[stopped.member.public_id]
+        self.assertEqual((row["email_verified"], row["mobile_verified"]), (False, False))
+        row = rows[done.member.public_id]
+        self.assertEqual((row["email_verified"], row["mobile_verified"]), (True, True))
+        # Start stays allowed for the unverified buyer and its answer carries the same fields
+        response = self.act(stopped, "start")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()["email_verified"], response.json()["mobile_verified"]), (False, False))
+
     def test_a_row_being_worked_on_has_the_encoding_details(self):
         ready = make_registration(self.site)
         busy = make_registration(self.site, "in_registration")
@@ -283,7 +301,7 @@ class OwnerReadTests(RegistrationBase):
         self.assertNotIn("details", row)
         self.assertEqual(
             sorted(row),
-            ["diamond_name", "diamond_username", "email", "first_name", "id", "last_name", "name", "order_number", "registered_at",
+            ["diamond_name", "diamond_username", "email", "email_verified", "first_name", "id", "last_name", "mobile_verified", "name", "order_number", "registered_at",
              "sante_member_id", "source", "sponsor_name", "sponsor_username", "state_version", "status", "status_entered_at"],
         )
         self.assertEqual((row["name"], row["sante_member_id"]), (reg.member.full_name, "SA-1234567"))
