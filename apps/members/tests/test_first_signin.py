@@ -1,5 +1,5 @@
 """First sign-in of an onboarding member whose mobile is still pending (ClickUp z8uq9mt8kh): the SMS code goes to
-the pending number, and the code AND the date of birth on the Santé form open the session and verify the mobile."""
+the pending number, and the code alone opens the session and verifies the mobile."""
 from datetime import date
 
 from django.core import mail
@@ -38,11 +38,11 @@ class FirstSigninTests(MembersTestCase):
     def verify(self, code, **extra):
         return self.post("signin/verify/", code=code, **extra)
 
-    def test_right_code_and_right_dob_signs_in_and_verifies_the_mobile(self):
+    def test_code_alone_signs_in_and_verifies_the_mobile(self):
         self.register()
         self.assertEqual(self.request_code(MOBILE).status_code, 200)
         self.assertEqual((len(self.sent), len(mail.outbox)), (1, 0))
-        response = self.verify(self.sent[0][1], birth_date="1990-05-17")
+        response = self.verify(self.sent[0][1])
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(response.json()["token"])
         self.assertTrue(response.json()["member"]["mobile_verified"])
@@ -50,49 +50,37 @@ class FirstSigninTests(MembersTestCase):
         self.assertEqual(self.member.mobile_state, "verified")
         self.assertEqual(MemberSession.objects.count(), 1)
 
-    def test_right_code_and_wrong_or_missing_dob_is_refused_generically_and_counts_an_attempt(self):
+    def test_a_wrong_code_is_refused_and_counts_an_attempt(self):
         self.register()
         self.request_code(MOBILE)
         code = self.sent[0][1]
-        wrong_code = self.verify("000000" if code != "000000" else "111111", birth_date="1990-05-17")
-        for extra in ({"birth_date": "1990-05-18"}, {}):
-            response = self.verify(code, **extra)
-            self.assertEqual(response.status_code, wrong_code.status_code)
-            self.assertEqual(response.json(), wrong_code.json())  # no hint about which part was wrong
-        self.assertEqual(MemberOtpChallenge.objects.get().attempts, 3)
+        response = self.verify("000000" if code != "000000" else "111111")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(MemberOtpChallenge.objects.get().attempts, 1)
         self.assertEqual(MemberSession.objects.count(), 0)
         self.member.refresh_from_db()
         self.assertEqual(self.member.mobile_state, "pending")
 
-    def test_wrong_dob_attempts_burn_the_code_at_the_same_limit(self):
-        self.register()
-        self.request_code(MOBILE)
-        code = self.sent[0][1]
-        for _ in range(5):
-            self.verify(code, birth_date="2000-01-01")
-        response = self.verify(code, birth_date="1990-05-17")
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(MemberSession.objects.count(), 0)
-
-    def test_a_verified_mobile_needs_no_dob(self):
+    def test_a_verified_mobile_signs_in_with_the_code(self):
         self.register()
         Member.objects.filter(pk=self.member.pk).update(mobile_state="verified")
         self.request_code(MOBILE)
         response = self.verify(self.sent[0][1])
         self.assertEqual(response.status_code, 200, response.content)
 
-    def test_no_dob_on_record_sends_no_sms(self):
+    def test_no_dob_on_record_still_sends_the_sms_and_the_code_signs_in(self):
         self.register(dob=None)
-        response = self.request_code(MOBILE)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.sent, [])
-        self.age_challenges()
-        self.assertEqual(self.post("signin/resend/").status_code, 200)
-        self.assertEqual(self.sent, [])
+        self.assertEqual(self.request_code(MOBILE).status_code, 200)
+        self.assertEqual(len(self.sent), 1)
+        response = self.verify(self.sent[0][1])
+        self.assertEqual(response.status_code, 200, response.content)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.mobile_state, "verified")
 
-    def test_a_pending_member_with_no_registration_at_all_sends_no_sms(self):
+    def test_a_pending_member_with_no_registration_at_all_is_texted(self):
         self.request_code(MOBILE)
-        self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.verify(self.sent[0][1]).status_code, 200)
 
     def test_a_verified_holder_wins_over_a_pending_one(self):
         from apps.members.models import DistributorInvite

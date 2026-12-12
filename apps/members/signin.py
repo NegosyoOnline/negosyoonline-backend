@@ -74,25 +74,6 @@ def _member_by_mobile(site, value):
     return m if m is not None else claimed
 
 
-def _first_signin_member(m):
-    """An onboarding member whose mobile is still unconfirmed: their first SMS sign-in also needs the date of birth
-    from their Santé form (ClickUp z8uq9mt8kh)."""
-    return m.source == "onboarding" and m.mobile_state == "pending"
-
-
-def _dob_on_record(m):
-    from apps.pack.models import SanteRegistration
-
-    return SanteRegistration.objects.filter(site_id=m.site_id, member=m, date_of_birth__isnull=False).values_list(
-        "date_of_birth", flat=True).first()
-
-
-def _dob_matches(m, raw):
-    """True when `raw` (YYYY-MM-DD) is the date of birth on the member's Santé form."""
-    on_record = _dob_on_record(m)
-    return on_record is not None and (raw or "").strip() == on_record.isoformat()
-
-
 def _match(site, kind, value):
     """(member, channel, target, sms_category) or None. An unverified email is no channel."""
     if kind == "email":
@@ -105,11 +86,6 @@ def _match(site, kind, value):
         # OVERSEAS mobile (not +63) with a verified email: the code ALWAYS goes to the verified email, even when the
         # mobile was typed (Coach Ed, 2026-12-07, AFFILIATES-INTL-MIGRATIONS-OK). The answer stays the neutral line.
         return m, "email", m.email, None
-    if _first_signin_member(m) and _dob_on_record(m) is None:
-        # No date of birth on record (the form was not submitted, or its details were erased): nothing is texted.
-        # The old rule stands: the verified email gets the code if there is one, else none; the buyer finishes
-        # through the secure onboarding link.
-        return (m, "email", m.email, None) if m.email_state == "verified" else None
     # An onboarding member's pending mobile IS texted (ClickUp z8uq9mt8kh, Coach Ed 2026-12-12): onboarding has no
     # code step, so the first sign-in code proves the number (verify() flips pending to verified). One member holds a
     # mobile per site (unique), so no pending duplicate can exist; a verified holder (account or claimed invite) wins in
@@ -282,8 +258,7 @@ def text_instead(site, *, binding_raw, ip=None):
         if code is not None:
             _send_email_later(new, code, None)
         return answer
-    if member is None or member.mobile_state not in ("verified", "pending") or (
-            _first_signin_member(member) and _dob_on_record(member) is None):
+    if member is None or member.mobile_state not in ("verified", "pending"):
         otp.open_challenge(site, purpose="signin", channel="sms", target=ch.target, requested=ch.requested_contact,
                            binding_raw=binding_raw, decoy=True, resend_wait=False,
                            channel_wait=hooks.sign_in_sms_first(site))
@@ -326,22 +301,13 @@ def accept_email(site, *, binding_raw, ip=None, defer=None):
     return Answer("code", GENERIC)
 
 
-def verify(site, *, binding_raw, code, ip=None, birth_date=""):
-    """(member, raw session token), or ApiError. A pending target's first code verifies it. The
+def verify(site, *, binding_raw, code, ip=None):
+    """(member, raw session token), or ApiError. A pending target's first code verifies it (an onboarding member's
+    first SMS sign-in marks the mobile verified; the code alone is enough). The
     session row is created inside the member-locked transaction; the storefronts server only puts
-    the token in its cookie. Never call it inside an atomic block: a wrong guess must stay counted.
-
-    The first SMS sign-in of an onboarding member whose mobile is still pending needs the code AND the date of birth
-    on their Santé form (`birth_date`, YYYY-MM-DD). The field is optional for everyone, so the answer never says who
-    is pending; a wrong or missing date is a wrong code (same error, same attempt counter)."""
+    the token in its cookie. Never call it inside an atomic block: a wrong guess must stay counted."""
     otp.throttle_verify(ip)
-    cand = otp.open_candidate(site, purpose="signin", binding_raw=binding_raw)
-    dob_ok = True
-    if cand is not None and cand.channel == "sms" and cand.member_id is not None:
-        owner = Member.objects.filter(pk=cand.member_id, site=site).first()
-        if owner is not None and _first_signin_member(owner) and owner.mobile == cand.target:
-            dob_ok = _dob_matches(owner, birth_date)
-    ch = otp.verify_challenge(site, purpose="signin", binding_raw=binding_raw, code=code, extra_ok=dob_ok)
+    ch = otp.verify_challenge(site, purpose="signin", binding_raw=binding_raw, code=code)
     field = "email" if ch.channel == "email" else "mobile"
     now = timezone.now()
     with transaction.atomic():

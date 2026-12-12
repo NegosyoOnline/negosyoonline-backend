@@ -237,15 +237,9 @@ def latest_recent(site, *, purpose, binding_raw, channel=None, now=None):
     return rows.order_by("-created_at", "-pk").first()
 
 
-def open_candidate(site, *, purpose, binding_raw):
-    """The newest open challenge of this binding, unlocked (a peek for a caller that needs its member or channel)."""
-    return _open_qs(site, purpose, binding_hash(binding_raw)).order_by("-created_at", "-pk").first()
-
-
-def verify_challenge(site, *, purpose, binding_raw, code, now=None, extra_ok=True):
+def verify_challenge(site, *, purpose, binding_raw, code, now=None):
     """The used challenge, or ApiError code_expired / code_burned / wrong_code. Never call it inside an
-    atomic block: a wrong guess must stay counted when this raises. `extra_ok` False (a second proof the caller
-    checked, such as the date of birth) makes even the right code a counted wrong guess."""
+    atomic block: a wrong guess must stay counted when this raises."""
     now = now or timezone.now()
     bhash, code = binding_hash(binding_raw), (code or "").strip()
     outcome, ch = "expired", None
@@ -262,7 +256,7 @@ def verify_challenge(site, *, purpose, binding_raw, code, now=None, extra_ok=Tru
                 outcome = "burned"
             else:
                 ch.attempts += 1
-                good = (extra_ok and not ch.code_hash.startswith(DECOY_PREFIX)
+                good = (not ch.code_hash.startswith(DECOY_PREFIX)
                         and hmac.compare_digest(ch.code_hash, _code_hash(site.pk, purpose, bhash, ch.target, code)))
                 if good:
                     ch.used_at = now

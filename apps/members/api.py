@@ -184,7 +184,6 @@ class VerifyIn(Schema):
     visitor_ip: str = ""
     binding: str = ""
     code: str = ""
-    birth_date: str = ""  # YYYY-MM-DD; optional for everyone, required only for an onboarding member's first sign-in
 
 
 class VerifyOut(Schema):
@@ -195,7 +194,7 @@ class VerifyOut(Schema):
 @router.post("/signin/verify/", response=VerifyOut)
 def signin_verify(request, body: VerifyIn):
     site, binding = _site(body.host), _binding(body.binding)
-    member, token = signin.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip), birth_date=body.birth_date)
+    member, token = signin.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip))
     return {"token": token, "member": _member_out(member)}
 
 
