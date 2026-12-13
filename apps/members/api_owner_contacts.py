@@ -13,8 +13,18 @@ differs from the dash route.
     contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
     contacts/ {group?, q?, cursor?, limit?, referrals?, kind?, rank?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
+        (CONTACT-PANEL-EDIT, z8uq9mtbwh: update and add take ONE form: first_name, last_name, mobile, groups plus main_group
+         (prospect | affiliate | member | distributor; a rank code is a 400), username, sponsor_username, diamond_username; all or
+         nothing, every field error in one 400 `fields{}`; the answer is the row with the full `mobile` and the fresh `main_group`
+         block, whose `kind` reads a stored rank as "distributor"; apps/inbox/contact_editor.py)
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
+        | upline/candidates/ {field, q, member_id|invite_id} -> {results: [{username, name, rank_label}]}  (apps/members/upline.py,
+          z8uq9mtbrq: the store's people by name or username, at most 20, never the person; field "diamond" only rank diamond_ed)
+        | upline/ {member_id|invite_id, field, username} -> {sponsor_username, sponsor_name, diamond_username, diamond_name}
+          (field "sponsor" | "diamond", username "" clears, 400 invalid_request field `username` for a self pick, a
+          loop, a non-Diamond, an unknown or another store's username or "Nothing was changed."; 404 for a person not in the store;
+          the detail read's main_group carries the same four keys as `upline`)
         | distributors/{invite_id}/edit/ {first_name, last_name, mobile, username, rank, sponsor_username, diamond_username}
           (omitted keys keep their value; the updated row; 404 / 400 invalid_request as the dash PATCH route; a username
           change cascades; a claimed row refuses a different mobile; LEGACY-DIST-EDIT, LEGACY-DIST-TABLE-REWORK)
@@ -43,7 +53,7 @@ from apps.inbox import contacts, contacts_owner as dash
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
-from . import api_distributors as legacy, legacy_access, owner_link
+from . import api_distributors as legacy, legacy_access, owner_link, upline
 from .models import Member
 from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
@@ -102,6 +112,11 @@ class AddBody(OwnerIn):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
+    # the one contact editor (CONTACT-PANEL-EDIT, z8uq9mtbwh): Save as contact takes the same extras as an update
+    main_group: str | None = None  # prospect | affiliate | member | distributor
+    username: str | None = None
+    sponsor_username: str | None = None
+    diamond_username: str | None = None
 
 
 class PatchBody(OwnerIn, dash.ContactPatch):
@@ -169,6 +184,33 @@ def contacts_add(request, body: AddBody):
     need(first_name=body.first_name, mobile=body.mobile)
     data = body.model_dump(exclude=_OWNER_KEYS)
     return 201, dash.add_out(c.scope, data)
+
+
+class UplineCandidatesBody(OwnerIn):
+    field: str = ""
+    q: str = ""
+    member_id: str | None = None
+    invite_id: str | None = None
+
+
+class UplineBody(OwnerIn):
+    field: str = ""
+    username: str = ""
+    member_id: str | None = None
+    invite_id: str | None = None
+
+
+@router.post("/contacts/upline/candidates/")
+def upline_candidates(request, body: UplineCandidatesBody):
+    g = Gate(body, _members_on)
+    return upline.candidates(g.site, body.field, body.q, member_id=body.member_id, invite_id=body.invite_id)
+
+
+@router.post("/contacts/upline/")
+def upline_set(request, body: UplineBody):
+    g = Gate(body, _members_on)
+    return upline.set_upline(g.site, body.field, body.username, member_id=body.member_id, invite_id=body.invite_id,
+                             via=owner_link.AUDIT_LABEL)
 
 
 @router.post("/contacts/{contact_id}/")
@@ -267,3 +309,22 @@ def member_username(request, member_id: str, body: MemberUsernameBody):
 
     g = Gate(body, _members_on)
     return _json(username_out(g.site, member_id, body.username))
+
+
+
+@router.post("/members/{member_id}/inactive/")
+def member_set_inactive(request, member_id: str, body: OwnerIn):
+    from . import activation
+    from .api_owner import _json
+
+    g = Gate(body, _members_on)
+    return _json(activation.set_inactive(g.site, member_id, g.account, via=owner_link.AUDIT_LABEL))
+
+
+@router.post("/members/{member_id}/reactivate/")
+def member_reactivate(request, member_id: str, body: OwnerIn):
+    from . import activation
+    from .api_owner import _json
+
+    g = Gate(body, _members_on)
+    return _json(activation.reactivate(g.site, member_id, g.account, via=owner_link.AUDIT_LABEL))

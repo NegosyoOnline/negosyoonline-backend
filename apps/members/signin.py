@@ -314,6 +314,9 @@ def verify(site, *, binding_raw, code, ip=None):
         m = Member.objects.select_for_update().filter(pk=ch.member_id, site=site).first()
         if m is None or getattr(m, field) != ch.target:
             raise otp.error("expired")  # the contact changed after the code was sent
+        if m.deactivated_at is not None:  # set inactive by the store owner: she proved the code, so say so plainly
+            from apps.members import activation
+            raise activation.refused()
         state = getattr(m, f"{field}_state")
         if state == "pending":
             setattr(m, f"{field}_state", "verified")

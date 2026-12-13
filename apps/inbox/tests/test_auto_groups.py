@@ -121,9 +121,9 @@ class SyncTests(MapCase):
 
     def test_a_number_that_cannot_be_a_contact_is_skipped_by_the_store_paths(self):
         groups = self.four()
-        long_one = self.member("Olga Overseas", pack=True, mobile="+447700900123456")  # 16 characters: Member allows it, Contact does not
+        long_one = self.member("Olga Overseas", pack=True, mobile="+447700900123456")  # overseas: Member allows it; auto-groups still place Philippine numbers only (inbox.0008 widened Contact.mobile to 16)
         fine = self.member("Pia Reyes", pack=True)
-        self.assertGreater(len(long_one.mobile), Contact._meta.get_field("mobile").max_length)
+        self.assertFalse(auto_groups.placeable(long_one.mobile))
         with self.assertLogs("apps.inbox.auto_groups", level="INFO") as logged:
             self.run_changed(long_one)
             self.refill()

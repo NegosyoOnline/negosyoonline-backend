@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.common import throttle
 from apps.common.phones import is_ph_mobile
-from apps.members import contacts, messaging, otp, referral, services, sessions, signin
+from apps.members import activation, contacts, messaging, otp, referral, services, sessions, signin
 from apps.members.models import (
     DISTRIBUTOR_TYPE, PENDING, VERIFIED, DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge,
 )
@@ -111,6 +111,8 @@ def verify(site, *, binding_raw, code, ip=None):
         raise otp.error("expired")  # claimed since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=mobile).first()
+    if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
+        raise activation.refused()  # set inactive by the store owner: she proved the code, so say so plainly
     affiliate = invite.membership_type == AFFILIATE  # an affiliate has no Santé username to give (AFF-MORNING-ROUND1-FEEDBACK)
     return {"ticket": ticket, "full_name": invite.full_name, "email": invite.email,
             "username": "" if affiliate else referral.prefill(site, existing, invite),
@@ -198,6 +200,8 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
             if invite is None:
                 raise _refused()  # claimed already (a row is claimed once), or gone
             existing = Member.objects.select_for_update().filter(site=site, mobile=mobile).first()
+            if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
+                raise activation.refused()
             email_proof = None
             # An emailed claim code already proved the invite's email: posting that same email needs no second code.
             email_by_claim = proof.channel == "email" and email == proof.target

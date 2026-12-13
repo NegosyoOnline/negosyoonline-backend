@@ -27,7 +27,7 @@ from apps.inquiries.models import (
     InquirySmsSettings,
 )
 from apps.members import contact_gate, sessions
-from apps.members.models import Member
+from apps.members.models import DistributorInvite, Member
 from apps.members.tests.base import NOT_FOUND, NOT_SIGNED_IN, MembersTestCase
 from apps.notifications import models as models_module, sms
 from apps.notifications.models import SmsDevice, SmsMessage, StoreBulkBatch
@@ -324,6 +324,115 @@ class IsolationTests(DistCase):
         self.assertIsNone(stored.find(self.site, conv.external_id))
 
 
+class MemberDeleteScopeTests(DistCase):
+    """PROSPECT-CONTACT-OWNER-AND-DELETE 4a: a distributor deletes only a Prospect (derived main group); the owner is unchanged."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.inbox import contact_main_group
+        on = mock.patch.object(contact_main_group, "_on", return_value=True)
+        on.start()
+        self.addCleanup(on.stop)
+        self.prospect = self.contact(self.alice, n(401), "Pro")
+        self.person = self.contact(self.alice, n(402), "Per")
+        DistributorInvite.objects.create(site=self.site, username="perinvite", mobile=n(402), rank="director")
+
+    def test_a_prospect_is_deleted_and_a_person_with_a_record_is_refused(self):
+        refused = self.a(f"contacts/{self.person.public_id}/delete/")
+        self.assertEqual(refused.status_code, 403, refused.content)
+        self.assertEqual(refused.json()["error"]["message"], "Only the store owner can remove this person.")
+        self.assertTrue(Contact.objects.filter(pk=self.person.pk).exists())
+        self.assertEqual(self.a(f"contacts/{self.prospect.public_id}/delete/").json(), {"deleted": True})
+        self.assertFalse(Contact.objects.filter(pk=self.prospect.pk).exists())
+
+    def test_the_list_and_the_detail_carry_can_delete_for_the_viewer(self):
+        rows = {r["id"]: r["can_delete"] for r in self.a("contacts/").json()["results"]}
+        self.assertEqual(rows, {self.prospect.public_id: True, self.person.public_id: False})
+        self.assertIs(self.a(f"contacts/{self.person.public_id}/").json()["can_delete"], False)
+        self.assertIs(self.a(f"contacts/{self.prospect.public_id}/").json()["can_delete"], True)
+
+    def test_the_store_owner_deletes_a_prospect_only_and_a_person_with_a_record_is_set_inactive_instead(self):
+        from apps.common.errors import ApiError
+        from apps.inbox import contacts
+        scope = contacts.site_scope(self.account, self.site)
+        person = Contact.objects.create(owner_kind="site", site=self.site, first_name="Per", mobile=n(402), created_by_account=self.account)
+        prospect = Contact.objects.create(owner_kind="site", site=self.site, first_name="Pro", mobile=n(401), created_by_account=self.account)
+        rows, _, _ = contacts.list_contacts_by_name(scope)
+        by = {r["id"]: r for r in rows}
+        self.assertEqual((by[prospect.public_id]["can_delete"], by[prospect.public_id]["person_id"]), (True, None))
+        invite = DistributorInvite.objects.get(mobile=n(402))
+        self.assertEqual((by[person.public_id]["can_delete"], by[person.public_id]["person_id"], by[person.public_id]["is_inactive"]),
+                         (False, invite.public_id, False))
+        with self.assertRaises(ApiError) as refused:
+            contacts.delete_contact(scope, person.public_id)
+        self.assertEqual((refused.exception.status, refused.exception.message), (403, "Use Set inactive for this person."))
+        self.assertTrue(Contact.objects.filter(pk=person.pk).exists())
+        from apps.members import activation
+        activation.set_inactive(self.site, invite.public_id, self.account)
+        rows, _, _ = contacts.list_contacts_by_name(scope)
+        self.assertTrue({r["id"]: r for r in rows}[person.public_id]["is_inactive"])
+        self.assertTrue(contacts.delete_contact(scope, prospect.public_id))
+
+    def test_one_answer_for_the_label_the_search_can_delete_and_the_delete(self):
+        """Bong: a distributor-type member with no Legacy invite. Joy: the store owner's own such member. Karl: a verified member with an
+        unclaimed Legacy invite. None is a Prospect, so each shows its group, is found by that group's search, and is not deletable."""
+        from apps.common.errors import ApiError
+        from apps.inbox import contacts
+        from apps.sites.models import Site
+        bong = self.distributor("bong@buyer.test", "09175550702", "Bong Salazar")
+        joy = self.distributor("joy@buyer.test", "09175550320", "Joy Owner")
+        Site.objects.filter(pk=self.site.pk).update(owner_member=joy)
+        self.site.refresh_from_db()
+        karl = self.new_member(self.site, email="karl@buyer.test", mobile="09175550321", name="Karl Test Member")
+        Member.objects.filter(pk=karl.pk).update(mobile_state="verified")
+        DistributorInvite.objects.create(site=self.site, username="karl1", mobile=karl.mobile)
+        people = {"Bong": bong, "Joy": joy, "Karl": karl}
+        for name, member in people.items():
+            Contact.objects.create(owner_kind="site", site=self.site, first_name=name, mobile=member.mobile, created_by_account=self.account)
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Pro", mobile=n(409), created_by_account=self.account)
+        scope = contacts.site_scope(self.account, self.site)
+        rows, _, _ = contacts.list_contacts_by_name(scope, full=True)
+        by = {r["first_name"]: r for r in rows}
+        for name in people:
+            self.assertEqual((by[name]["main_group_kind"], by[name]["can_delete"]), ("distributor", False), name)
+        prospects = {r["first_name"] for r in contacts.list_contacts_by_name(scope, query="prospect")[0]}
+        distributors = {r["first_name"] for r in contacts.list_contacts_by_name(scope, query="distributor")[0]}
+        self.assertEqual(prospects & set(people), set())
+        self.assertTrue(set(people) <= distributors)
+        self.assertEqual({"Pro"} & prospects, {"Pro"})
+        for name, member in people.items():
+            cid = Contact.objects.get(site=self.site, owner_kind="site", mobile=member.mobile).public_id
+            with self.assertRaises(ApiError):
+                contacts.delete_contact(scope, cid)
+        self.assertEqual((by["Bong"]["person_id"], by["Bong"]["can_deactivate"]), (bong.public_id, True))
+        self.assertEqual((by["Joy"]["person_id"], by["Joy"]["can_deactivate"]), (None, False))
+        self.assertEqual((by["Karl"]["person_id"] is not None, by["Karl"]["can_deactivate"]), (True, True))
+
+    def test_the_store_owners_own_row_cannot_be_set_inactive(self):
+        from apps.common.errors import ApiError
+        from apps.inbox import contacts
+        from apps.members import activation
+        from apps.sites.models import Site
+        owner = self.distributor("owner@buyer.test", "09175550320", "Joy Owner")
+        Site.objects.filter(pk=self.site.pk).update(owner_member=owner)
+        self.site.refresh_from_db()
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Joy", mobile=owner.mobile, created_by_account=self.account)
+        rows, _, _ = contacts.list_contacts_by_name(contacts.site_scope(self.account, self.site), full=True)
+        row = {r["mobile"]: r for r in rows}[owner.mobile]
+        self.assertEqual((row["person_id"], row["can_deactivate"], row["can_delete"]), (None, False, False))
+        with self.assertRaises(ApiError) as refused:
+            activation.set_inactive(self.site, owner.public_id, self.account)
+        self.assertEqual((refused.exception.status, refused.exception.message), (403, "You can't set the store owner as inactive."))
+        owner.refresh_from_db()
+        self.assertIsNone(owner.deactivated_at)
+
+    def test_a_distributor_scope_cannot_change_the_type(self):
+        from apps.common.errors import ApiError
+        from apps.inbox import contact_main_group, contacts
+        with self.assertRaises(ApiError):
+            contact_main_group.validate(contacts.member_scope(self.alice), n(402), "member")
+
+
 class ContactTests(DistCase):
     def test_create_list_search_get_update_delete_and_groups(self):
         group = self.a("groups/create/", name="VIP").json()
@@ -410,7 +519,58 @@ class ComposeTests(DistCase):
         self.assertEqual((last.purpose, last.member_ref), ("distributor_reply", self.alice.pk))
         thread = self.a(f"conversations/{ref}/").json()
         self.assertEqual([m["direction"] for m in thread["messages"]], ["out", "out"])
-        self.assertNotIn(n(1), json.dumps(thread))  # the number is masked
+        self.assertEqual(thread["contact_mobile"], n(1))  # CONTACT-PANEL-EDIT: her own contact, so the number is hers in full
+        self.assertEqual(thread["contact_mobile_masked"], sms_inbox.mask_mobile(n(1)))
+        self.assertEqual(thread["contact"]["contact_id"], self.row.public_id)
+
+    def test_a_distributor_sees_the_full_number_of_her_own_contacts_and_conversations_but_never_another_distributors(self):
+        self.compose(self.row)
+        ref = InquiryConversation.objects.get(member=self.alice).external_id
+        mine = self.a(f"conversations/{ref}/").json()
+        self.assertEqual(mine["contact_mobile"], n(1))
+        self.assertEqual(self.a(f"contacts/{self.row.public_id}/").json()["mobile"], n(1))
+        listed = [r for r in self.a("contacts/").json()["results"] if r["id"] == self.row.public_id][0]
+        self.assertEqual(listed["mobile"], n(1))
+        # the list of conversations stays masked
+        self.assertNotIn(n(1), json.dumps(self.a("conversations/").json()))
+        # Bob reaches neither the thread nor the contact, so he never sees the number
+        for path in (f"conversations/{ref}/", f"contacts/{self.row.public_id}/"):
+            response = self.b(path)
+            self.assertEqual(response.status_code, 404, path)
+            self.assertNotIn(n(1), response.content.decode())
+        self.assertNotIn(n(1), json.dumps(self.b("contacts/").json()))
+        self.assertNotIn(n(1), json.dumps(self.b("conversations/").json()))
+        # the store owner's Inbox does not list it either
+        self.assertFalse(InquiryConversation.objects.filter(member__isnull=True, contact_mobile=n(1)).exists())
+
+    def test_update_and_save_as_contact_for_a_distributors_own_contact_answer_the_full_number(self):
+        self.compose(self.row)
+        ref = InquiryConversation.objects.get(member=self.alice).external_id
+        upd = self.a(f"contacts/{self.row.public_id}/update/", first_name="Pat Two", last_name="Cruz")
+        self.assertEqual(upd.status_code, 200, upd.content)
+        self.assertEqual((upd.json()["mobile"], upd.json()["first_name"]), (n(1), "Pat Two"))
+        self.assertNotIn("main_group", upd.json())  # a distributor's editor has no main group
+        # a number-only conversation: Save as contact (contacts/create/), after which the thread links to it
+        conv = InquiryConversation.objects.create(
+            site=self.site, member=self.alice, provider=InquiryConversation.SMS, external_id="sm_" + "ab" * 12, stores_history=True,
+            display_name="", contact_mobile=n(555), unread=True, last_message_at=timezone.now())
+        self.assertIsNone(self.a(f"conversations/{conv.external_id}/").json()["contact"]["contact_id"])
+        made = self.a("contacts/create/", first_name="New", last_name="Pal", mobile=n(555))
+        self.assertEqual((made.status_code, made.json()["mobile"]), (201, n(555)))
+        linked = self.a(f"conversations/{conv.external_id}/").json()
+        self.assertEqual((linked["contact"]["contact_id"], linked["contact"]["first_name"]), (made.json()["id"], "New"))
+        # only her own: Bob cannot update it, and a distributor's main-group / username fields are refused
+        self.assertEqual(self.b(f"contacts/{made.json()['id']}/update/", first_name="X").status_code, 404)
+        refused = self.a(f"contacts/{made.json()['id']}/update/", username="abcd")
+        self.assertIn(refused.status_code, (400, 422))
+
+    def test_a_member_and_an_affiliate_get_403_on_the_contact_editor_routes(self):
+        for path, body in ((f"contacts/{self.row.public_id}/update/", {"first_name": "X"}), ("contacts/create/", {"first_name": "X", "mobile": n(9)})):
+            self.assertEqual(self.call(path, self.member_token, **body).status_code, 403, path)
+        affiliate = self.distributor("aff@buyer.test", "09175550299", "Aff")
+        Member.objects.filter(pk=affiliate.pk).update(membership_type="affiliate")
+        response = self.call(f"contacts/{self.row.public_id}/update/", self.token(affiliate), first_name="X")
+        self.assertEqual(response.status_code, 403)
 
     def test_the_test_text_goes_to_my_own_verified_mobile_only(self):
         response = self.a("bulk/test/", text="Test {first_name}", idempotency_key="key-test-0001")

@@ -21,8 +21,9 @@ SOURCES = [
 MEMBER_TYPE, DISTRIBUTOR_TYPE = "member", "distributor"
 AFFILIATE_TYPE = "affiliate"  # = apps.members.types.AFFILIATE
 MEMBERSHIP_TYPES = [(MEMBER_TYPE, "Member"), (DISTRIBUTOR_TYPE, "Distributor"), (AFFILIATE_TYPE, "Affiliate")]
-SIGN_OUT, CONTACT_CHANGE, RECOVERY = "sign_out", "contact_change", "recovery"
-REVOKE_REASONS = [(SIGN_OUT, "Signed out"), (CONTACT_CHANGE, "Contact change"), (RECOVERY, "Recovery")]
+SIGN_OUT, CONTACT_CHANGE, RECOVERY, DEACTIVATED = "sign_out", "contact_change", "recovery", "deactivated"
+REVOKE_REASONS = [(SIGN_OUT, "Signed out"), (CONTACT_CHANGE, "Contact change"), (RECOVERY, "Recovery"),
+                  (DEACTIVATED, "Set inactive by the store owner")]
 OTP_PURPOSES = [
     ("signin", "Sign-in"), ("email_verify", "Email verification"),
     ("current_proof", "Current contact proof"), ("replacement_proof", "Replacement contact proof"),
@@ -77,6 +78,9 @@ class Member(models.Model):
     referral_username = models.CharField(max_length=80, blank=True, default="")
     referred_by = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="referrals")
+    # The Diamond the owner set for a member (z8uq9mtbrq): a Legacy Diamond ED's username, text like the invite's own
+    # diamond_username (an unclaimed Legacy Diamond ED can be chosen); "" = none set, the card derives it from the sponsor.
+    diamond_username = models.CharField(max_length=80, blank=True, default="", db_default="")
     # Account settings (z8uq9mpgyw). Every new NOT NULL column has a db_default, so code from before
     # members.0010 still inserts rows after a rollback.
     gender = models.CharField(max_length=12, blank=True, choices=GENDERS, default="", db_default="")
@@ -92,6 +96,11 @@ class Member(models.Model):
     # The member's first sign-in (the first session ever created for them); set once, never moved. The owner's
     # Orders page uses it to tell "has signed in to the dashboard" from "not yet".
     first_signed_in_at = models.DateTimeField(null=True, blank=True)
+    # Set inactive by the store owner (z8uq9mtbwh): null = active. While set the member cannot sign in or claim, and her sessions
+    # were revoked. Nothing else changes (orders, links and the downline stay as they are).
+    deactivated_at = models.DateTimeField(null=True, blank=True)
+    deactivated_by = models.ForeignKey(
+        "accounts.Account", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -424,6 +433,9 @@ class DistributorInvite(models.Model):
     claimed_member = models.ForeignKey(
         Member, null=True, blank=True, on_delete=models.PROTECT, related_name="distributor_invites"
     )
+    deactivated_at = models.DateTimeField(null=True, blank=True)  # set inactive by the store owner: it cannot be claimed
+    deactivated_by = models.ForeignKey(
+        "accounts.Account", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 

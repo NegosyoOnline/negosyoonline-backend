@@ -127,6 +127,8 @@ TURNED_OFF = [
     # Owner help for members, content and inquiries (recovery); each is reached through a Santé site.
     ("GET", "/sites/{site_id}/members/"),
     ("POST", "/sites/{site_id}/members/{member_id}/username/"),
+    ("POST", "/sites/{site_id}/members/{member_id}/inactive/"),
+    ("POST", "/sites/{site_id}/members/{member_id}/reactivate/"),
     # Owner help for members, content and inquiries (notices); each is reached through a Santé site.
     ("GET", "/sites/{site_id}/member-notices/"),
     ("POST", "/sites/{site_id}/member-notices/"),

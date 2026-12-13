@@ -17,7 +17,7 @@ from apps.common.phones import normalise_ph_mobile
 from apps.inbox import reading, storing
 from apps.inbox.models import Conversation, ConversationMessage, InboxAccess
 from apps.inbox.switch import SMS
-from apps.notifications import services
+from apps.notifications import services, sms
 from apps.operators import audit
 
 HOURLY_LIMIT = 60  # texts one staff user may send in an hour
@@ -36,6 +36,7 @@ REFUSALS = {
         f"Today's limit for staff texts is reached. {services.SMS_RESERVED_FOR_CODES} texts "
         "are kept for sign-in codes.",
     ),
+    sms.APP_UPDATE_NEEDED: (409, "app_update_needed", sms.APP_UPDATE_WORDS),
     "rate_limited": (429, "rate_limited", "Too many texts in the last hour. Please wait and try again."),
 }
 
@@ -58,7 +59,7 @@ def _refused(reason):
     return ApiError(code, words, status=status)
 
 
-def _checked(scope, text, request_id):
+def _checked(scope, text, request_id, purpose):
     if not scope.can_send:
         raise ApiError("forbidden", "You may read the inbox but not send texts.", status=403)
     if not isinstance(request_id, str) or not _REQUEST_ID.match(request_id):
@@ -66,7 +67,7 @@ def _checked(scope, text, request_id):
             "invalid_request", "Some values are missing or invalid.",
             fields={"request_id": ["Send a request id of 16 to 64 letters and digits."]},
         )
-    problem = services.sms_text_problem(text)
+    problem = services.sms_text_problem(text, purpose)
     if problem:
         raise ApiError("invalid_text", problem, fields={"text": [problem]})
 
@@ -146,7 +147,7 @@ def _detail(scope, sent, text):
 
 def reply(scope, public_id, text, request_id):
     """Send `text` to the other party of one conversation in the scope."""
-    _checked(scope, text, request_id)
+    _checked(scope, text, request_id, "inbox_reply")
     if not is_public_id(public_id, "conv"):
         raise _not_found()
 
@@ -173,7 +174,7 @@ def reply(scope, public_id, text, request_id):
 
 def compose(scope, to, text, request_id):
     """Send `text` to one Philippine mobile, in its conversation or a new one."""
-    _checked(scope, text, request_id)
+    _checked(scope, text, request_id, "inbox_compose")
     try:
         number = normalise_ph_mobile(to if isinstance(to, str) else "")
     except ValueError:

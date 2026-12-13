@@ -108,10 +108,44 @@ class ContactNameTests(SmsOwnerCase):
         # per-row snippet queries exist already; the name lookup must add none per row
         self.assertLessEqual(len(many) - len(few), 5)
 
-    def test_the_full_number_never_reaches_the_json(self):
+    def test_the_thread_has_the_full_number_and_the_list_never_does(self):  # CONTACT-PANEL-EDIT
         conversation = self.unnamed()
-        self.contact(self.site, LIA)
+        saved = self.contact(self.site, LIA)
         body = self.thread(conversation.external_id)
-        self.assertNotIn(LIA, body.content.decode())
         self.assertNotIn(LIA, self.get(self.base + "conversations/").content.decode())
-        self.assertEqual(body.json()["contact_mobile"], sms_inbox.mask_mobile(LIA))
+        self.assertEqual(body.json()["contact_mobile"], LIA)
+        self.assertEqual(body.json()["contact_mobile_masked"], sms_inbox.mask_mobile(LIA))
+
+    # CONTACT-PANEL-EDIT (z8uq9mtbwh): the owner's thread carries the full number and the link the panel's CTA needs.
+    def test_a_number_only_conversation_offers_save_as_contact_and_links_once_saved(self):
+        from django.test import override_settings
+        with override_settings(STORE_CONTACTS_ENABLED=True):
+            conversation = self.unnamed()
+            panel = self.thread(conversation.external_id).json()
+            self.assertEqual((panel["contact_mobile"], panel["contact"]["contact_id"], panel["display_name"]), (LIA, None, "Customer"))
+            self.assertTrue(panel["contact"]["contacts_available"])
+            saved = self.post(f"/v1/sites/{self.site.public_id}/contacts/", {"first_name": "Lia", "last_name": "Sample", "mobile": LIA})
+            self.assertEqual(saved.status_code, 201, saved.content)
+            linked = self.thread(conversation.external_id).json()
+            self.assertEqual(linked["contact"]["contact_id"], saved.json()["id"])
+            self.assertEqual((linked["contact"]["first_name"], linked["display_name"]), ("Lia", "Lia Sample"))
+
+    def test_a_member_without_a_saved_contact_prefills_the_form(self):
+        from django.test import override_settings
+        make_member(self.site, LIA, name="Maria Member")
+        with override_settings(STORE_CONTACTS_ENABLED=True):
+            conversation = self.incoming()
+            link = self.thread(conversation.external_id).json()["contact"]
+            self.assertEqual((link["contact_id"], link["first_name"], link["last_name"]), (None, "Maria", "Member"))
+            self.assertTrue(link["member_id"])
+
+    def test_another_stores_contact_with_the_same_number_is_not_a_link(self):
+        from django.test import override_settings
+        with override_settings(STORE_CONTACTS_ENABLED=True):
+            self.contact(self.ben_site, LIA)
+            conversation = self.unnamed()
+            self.assertIsNone(self.thread(conversation.external_id).json()["contact"]["contact_id"])
+
+    def test_another_stores_thread_is_not_reachable(self):
+        conversation = self.unnamed()
+        self.assertEqual(self.thread(conversation.external_id, base=self.ben_base, client=self.ben).status_code, 404)
