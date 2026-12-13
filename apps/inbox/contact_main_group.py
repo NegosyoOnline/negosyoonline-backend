@@ -153,6 +153,16 @@ def mobiles_by_choice(site, claimed_only=False, only=None):
     return found
 
 
+def prospect_mobiles(site, mobiles):
+    """The subset of `mobiles` whose derived main group is Prospect (no Affiliate, Member or Distributor record): the one answer
+    behind a distributor's `can_delete` and her delete (PROSPECT-CONTACT-OWNER-AND-DELETE). A store with no main-group screen has no
+    other group, so every number is then a prospect."""
+    mobiles = {m for m in mobiles if m}
+    if not mobiles:
+        return set()
+    return mobiles - set(mobiles_by_choice(site, only=mobiles))
+
+
 def mobiles_by_status(site, only=None):
     """{mobile: choice code} for exactly the people the built-in group counts count (MYTEAM-FILTER-COUNT-BUG, z8uq9mq871):
     `auto_groups.statuses_for_site`, so an unclaimed Legacy invite never appears. Status member -> "member"; a distributor

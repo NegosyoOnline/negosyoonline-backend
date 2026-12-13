@@ -248,6 +248,24 @@ def _row(contact, *, full=False, opted_out=()):
     }
 
 
+ONLY_OWNER_REMOVES = "Only the store owner can remove this person."
+
+
+def _prospects(scope, mobiles):
+    """The numbers (of `mobiles`) a viewer may delete: all of them, except that a member or distributor scope may delete only a
+    prospect (derived main group; PROSPECT-CONTACT-OWNER-AND-DELETE)."""
+    from apps.inbox import contact_main_group
+
+    return contact_main_group.prospect_mobiles(scope.site, mobiles)
+
+
+def _mark_can_delete(scope, items, rows):
+    allowed = _prospects(scope, [c.mobile for c in items]) if scope.is_member else None
+    for contact, row in zip(items, rows):
+        row["can_delete"] = True if allowed is None else contact.mobile in allowed
+    return rows
+
+
 AUTO_NOTE = "{name} fills itself from your Santé members."
 AUTO_PEOPLE = "You can't add or remove people here."
 AUTO_RENAME = "You can't rename it."
@@ -428,7 +446,7 @@ def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=N
             if not scope.store_event("contact_find", detail={"found": len(items)}):
                 audit.record(scope.actor, "contact_find", target_type=CONTACT, detail={"found": len(items)})
     listed = _opted_out((contact.mobile for contact in items), scope)
-    rows = [_row(contact, full=full, opted_out=listed) for contact in items]
+    rows = _mark_can_delete(scope, items, [_row(contact, full=full, opted_out=listed) for contact in items])
     return rows, (items[-1].public_id if more else None), total
 
 
@@ -441,7 +459,7 @@ def open_contact(scope, contact_id):
         return None
     if not scope.store_event("contact_open", contact.public_id):
         audit.record(scope.actor, "contact_open", target_type=CONTACT, target_id=contact.public_id)
-    return _row(contact, full=True, opted_out=_opted_out([contact.mobile], scope))
+    return _mark_can_delete(scope, [contact], [_row(contact, full=True, opted_out=_opted_out([contact.mobile], scope))])[0]
 
 
 def _lock_site(scope):
@@ -551,6 +569,8 @@ def delete_contact(scope, contact_id):
             linked = next((g for g in contact.groups.all() if is_builtin(g)), None)
             if linked is not None:
                 raise ApiError("auto_group", "This person is one of your Santé members, so the contact can't be deleted here.")
+        if scope.is_member and contact.mobile not in _prospects(scope, [contact.mobile]):
+            raise ApiError("forbidden", ONLY_OWNER_REMOVES, status=403)
         groups = contact.groups.count()
         contact.delete()
         if not scope.store_event("contact_delete", contact.public_id, {"groups": groups}):

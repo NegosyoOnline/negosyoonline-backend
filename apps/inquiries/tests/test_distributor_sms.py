@@ -322,6 +322,49 @@ class IsolationTests(DistCase):
         self.assertIsNone(stored.find(self.site, conv.external_id))
 
 
+class MemberDeleteScopeTests(DistCase):
+    """PROSPECT-CONTACT-OWNER-AND-DELETE 4a: a distributor deletes only a Prospect (derived main group); the owner is unchanged."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.inbox import contact_main_group
+        from apps.members.models import DistributorInvite
+        on = mock.patch.object(contact_main_group, "_on", return_value=True)
+        on.start()
+        self.addCleanup(on.stop)
+        self.prospect = self.contact(self.alice, n(401), "Pro")
+        self.person = self.contact(self.alice, n(402), "Per")
+        DistributorInvite.objects.create(site=self.site, username="perinvite", mobile=n(402), rank="director")
+
+    def test_a_prospect_is_deleted_and_a_person_with_a_record_is_refused(self):
+        refused = self.a(f"contacts/{self.person.public_id}/delete/")
+        self.assertEqual(refused.status_code, 403, refused.content)
+        self.assertEqual(refused.json()["error"]["message"], "Only the store owner can remove this person.")
+        self.assertTrue(Contact.objects.filter(pk=self.person.pk).exists())
+        self.assertEqual(self.a(f"contacts/{self.prospect.public_id}/delete/").json(), {"deleted": True})
+        self.assertFalse(Contact.objects.filter(pk=self.prospect.pk).exists())
+
+    def test_the_list_and_the_detail_carry_can_delete_for_the_viewer(self):
+        rows = {r["id"]: r["can_delete"] for r in self.a("contacts/").json()["results"]}
+        self.assertEqual(rows, {self.prospect.public_id: True, self.person.public_id: False})
+        self.assertIs(self.a(f"contacts/{self.person.public_id}/").json()["can_delete"], False)
+        self.assertIs(self.a(f"contacts/{self.prospect.public_id}/").json()["can_delete"], True)
+
+    def test_the_store_owner_can_delete_the_same_person_and_sees_can_delete_true(self):
+        from apps.inbox import contacts
+        scope = contacts.site_scope(self.account, self.site)
+        row = Contact.objects.create(owner_kind="site", site=self.site, first_name="Per", mobile=n(402), created_by_account=self.account)
+        rows, _, _ = contacts.list_contacts_by_name(scope)
+        self.assertTrue(all(r["can_delete"] is True for r in rows))
+        self.assertTrue(contacts.delete_contact(scope, row.public_id))
+
+    def test_a_distributor_scope_cannot_change_the_type(self):
+        from apps.common.errors import ApiError
+        from apps.inbox import contact_main_group, contacts
+        with self.assertRaises(ApiError):
+            contact_main_group.validate(contacts.member_scope(self.alice), n(402), "member")
+
+
 class ContactTests(DistCase):
     def test_create_list_search_get_update_delete_and_groups(self):
         group = self.a("groups/create/", name="VIP").json()
