@@ -414,10 +414,11 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
     return reg
 
 
-OWNER_TERMS_MISSING = (
-    "This member has not accepted the Membership Terms yet. Ask them to sign in and fill in the form."
-)
 OWNER_ENTRY_NOTE = "The store owner entered the registration details for the member. "
+OWNER_ENTRY_NO_TERMS_NOTE = (
+    OWNER_ENTRY_NOTE + "The member has not accepted the Membership Agreement yet; "
+    "they accept it in Account settings."
+)
 
 
 def owner_entry_target(order):
@@ -464,14 +465,13 @@ def submit_owner_details(site, order, *, actor, date_of_birth, desired_username,
                          delivery_address=None, state_version=None):
     """The store owner types in the details a member sent them (OWNER-REG-ENTRY). The same core as the member's
     form (clean_details, the address step, _apply_details, T4 or T13) with the owner as the audit actor and
-    reason_code owner_entry. The owner never accepts the Membership Terms for the member: without an acceptance on
-    record the save is 409 terms_missing. 409 wrong_status when the owner may not enter details for this order, 409
+    reason_code owner_entry. The owner never accepts the Membership Terms for the member and the save does not wait
+    for the member's acceptance (OWNER-REG-TERMS-IN-ACCOUNT): the audit note says so when none is on record, and
+    the member accepts in Account settings. 409 wrong_status when the owner may not enter details for this order, 409
     stale when `state_version` is given and the registration has moved on."""
     reg, target = owner_entry_target(order)
     if target is None:
         raise _wrong_status()
-    if not PackAgreementAcceptance.objects.filter(order=target).exists():
-        raise ApiError("terms_missing", OWNER_TERMS_MISSING, status=409)
     if reg is not None and state_version is not None and state_version != reg.state_version:
         raise ApiError("stale", STALE_MESSAGE, status=409)
     cleaned, address = _clean_form(
@@ -488,9 +488,10 @@ def submit_owner_details(site, order, *, actor, date_of_birth, desired_username,
         if state_version is not None and state_version != reg.state_version:
             raise ApiError("stale", STALE_MESSAGE, status=409)
         locked_order = reg.pack_order
-        if not PackAgreementAcceptance.objects.filter(order=locked_order).exists():
-            raise ApiError("terms_missing", OWNER_TERMS_MISSING, status=409)
-        note = OWNER_ENTRY_NOTE + _terms_note(locked_order)
+        if PackAgreementAcceptance.objects.filter(order=locked_order).exists():
+            note = OWNER_ENTRY_NOTE + _terms_note(locked_order)
+        else:
+            note = OWNER_ENTRY_NO_TERMS_NOTE
         saved = _store_order_address(locked_order, address, delivery_address)
         _apply_details(reg, cleaned, actor=actor, reason_code="owner_entry", note=note)
     if saved is not None:

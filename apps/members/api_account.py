@@ -138,7 +138,7 @@ def delete_avatar(request, body: AccountIn):
 
 
 class LegalIn(AccountIn):
-    document: str = ""  # terms | privacy
+    document: str = ""  # terms | privacy | membership_agreement
     version: str = ""
 
 
