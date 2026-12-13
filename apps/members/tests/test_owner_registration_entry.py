@@ -93,6 +93,13 @@ class SaveTests(EntryCase):
         self.assertEqual(
             list(SanteRegistrationEvent.objects.values_list("edge", flat=True).order_by("pk")), ["T1", "T4"])
 
+    def test_the_registration_label_switches_after_the_owner_saves(self):
+        order = self.order(shipped=True)
+        label = lambda: self.detail(order)["attention_reasons"][0]
+        self.assertEqual(label(), {"code": "registration", "label": "No User Details"})
+        self.assertEqual(self.enter(order).status_code, 200)
+        self.assertEqual(label(), {"code": "registration", "label": "For user registration"})
+
     def test_the_audit_event_names_the_owner(self):
         order = self.order(shipped=True)
         self.assertEqual(self.enter(order).status_code, 200)
