@@ -163,6 +163,28 @@ def prospect_mobiles(site, mobiles):
     return mobiles - set(mobiles_by_choice(site, only=mobiles))
 
 
+def people_for(site, mobiles):
+    """{mobile: (person public id, inactive)} for the non-prospect numbers among `mobiles`: the id the owner's Set inactive and
+    Reactivate take (a claimed person's member id, an unclaimed Legacy invite's invite id, or a pack-only member's id). Same
+    precedence as `block_for_site`. {} when the screen is off. One read, no per-row query."""
+    mobiles = {m for m in mobiles if m}
+    if not mobiles or not _on(site):
+        return {}
+    found = {}
+    invites = list(DistributorInvite.objects.filter(site=site).filter(Q(mobile__in=mobiles) | Q(claimed_member__mobile__in=mobiles))
+                   .select_related("claimed_member").order_by("pk"))
+    for invite in invites:
+        if invite.claimed_member_id is None and invite.mobile in mobiles:
+            found.setdefault(invite.mobile, (invite.public_id, invite.deactivated_at is not None))
+    for invite in invites:
+        member = invite.claimed_member
+        if member is not None and member.mobile_state == "verified" and member.mobile in mobiles:
+            found[member.mobile] = (member.public_id, member.deactivated_at is not None)
+    for member in Member.objects.filter(site=site, mobile__in=mobiles, mobile_state="verified"):
+        found.setdefault(member.mobile, (member.public_id, member.deactivated_at is not None))
+    return found
+
+
 def mobiles_by_status(site, only=None):
     """{mobile: choice code} for exactly the people the built-in group counts count (MYTEAM-FILTER-COUNT-BUG, z8uq9mq871):
     `auto_groups.statuses_for_site`, so an unclaimed Legacy invite never appears. Status member -> "member"; a distributor

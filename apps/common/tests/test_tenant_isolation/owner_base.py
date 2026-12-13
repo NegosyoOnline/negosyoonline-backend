@@ -93,6 +93,8 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/members/distributors/{invite_id}/rank/"): 200,
     ("PATCH", "/sites/{site_id}/members/distributors/{invite_id}/"): 200,
     ("POST", "/sites/{site_id}/members/{member_id}/username/"): 200,
+    ("POST", "/sites/{site_id}/members/{member_id}/inactive/"): 200,
+    ("POST", "/sites/{site_id}/members/{member_id}/reactivate/"): 200,
     # the owner link to the Santé member (ClickUp z8uq9mpr5g)
     ("GET", "/sites/{site_id}/owner-link/"): 200,
     ("POST", "/sites/{site_id}/owner-link/send/"): 200,

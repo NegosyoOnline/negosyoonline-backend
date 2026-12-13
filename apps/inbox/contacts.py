@@ -249,6 +249,7 @@ def _row(contact, *, full=False, opted_out=()):
 
 
 ONLY_OWNER_REMOVES = "Only the store owner can remove this person."
+USE_SET_INACTIVE = "Use Set inactive for this person."
 
 
 def _prospects(scope, mobiles):
@@ -260,9 +261,21 @@ def _prospects(scope, mobiles):
 
 
 def _mark_can_delete(scope, items, rows):
-    allowed = _prospects(scope, [c.mobile for c in items]) if scope.is_member else None
+    """`can_delete` on each row for this viewer: a member or distributor may delete a Prospect only, and the store owner too
+    (an Affiliate, Member or Distributor is never deleted, only set inactive: OWNER-REMOVE-ANSWERS); HQ is unchanged. A store
+    row of a person with a record also carries `person_id` (what Set inactive / Reactivate take) and `is_inactive`."""
+    restricted = scope.is_member or scope.is_site
+    allowed = _prospects(scope, [c.mobile for c in items]) if restricted else None
+    people = {}
+    if scope.is_site:
+        from apps.inbox import contact_main_group
+
+        people = contact_main_group.people_for(scope.site, [c.mobile for c in items])
     for contact, row in zip(items, rows):
         row["can_delete"] = True if allowed is None else contact.mobile in allowed
+        if scope.is_site:
+            person = people.get(contact.mobile)
+            row["person_id"], row["is_inactive"] = (person if person else (None, False))
     return rows
 
 
@@ -571,6 +584,8 @@ def delete_contact(scope, contact_id):
                 raise ApiError("auto_group", "This person is one of your Santé members, so the contact can't be deleted here.")
         if scope.is_member and contact.mobile not in _prospects(scope, [contact.mobile]):
             raise ApiError("forbidden", ONLY_OWNER_REMOVES, status=403)
+        if scope.is_site and contact.mobile not in _prospects(scope, [contact.mobile]):
+            raise ApiError("forbidden", USE_SET_INACTIVE, status=403)
         groups = contact.groups.count()
         contact.delete()
         if not scope.store_event("contact_delete", contact.public_id, {"groups": groups}):

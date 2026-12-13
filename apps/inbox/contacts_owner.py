@@ -169,7 +169,7 @@ def _extra_row(m, choices, opted_out):
         "id": m.public_id,  # a member id: never a contact id, so contact detail, update and delete answer 404
         "first_name": first, "last_name": last, "mobile": m.mobile, "mobile_masked": mask_mobile(m.mobile),
         "groups": [], "opted_out": m.mobile in opted_out, "rank": code, "rank_label": contact_main_group.label_of(code),
-        "can_delete": False, "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
+        "can_delete": False, "person_id": m.public_id, "is_inactive": m.deactivated_at is not None, "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
     }
 
 

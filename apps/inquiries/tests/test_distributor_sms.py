@@ -27,7 +27,7 @@ from apps.inquiries.models import (
     InquirySmsSettings,
 )
 from apps.members import contact_gate, sessions
-from apps.members.models import Member
+from apps.members.models import DistributorInvite, Member
 from apps.members.tests.base import NOT_FOUND, NOT_SIGNED_IN, MembersTestCase
 from apps.notifications import models as models_module, sms
 from apps.notifications.models import SmsDevice, SmsMessage, StoreBulkBatch
@@ -328,7 +328,6 @@ class MemberDeleteScopeTests(DistCase):
     def setUp(self):
         super().setUp()
         from apps.inbox import contact_main_group
-        from apps.members.models import DistributorInvite
         on = mock.patch.object(contact_main_group, "_on", return_value=True)
         on.start()
         self.addCleanup(on.stop)
@@ -350,13 +349,27 @@ class MemberDeleteScopeTests(DistCase):
         self.assertIs(self.a(f"contacts/{self.person.public_id}/").json()["can_delete"], False)
         self.assertIs(self.a(f"contacts/{self.prospect.public_id}/").json()["can_delete"], True)
 
-    def test_the_store_owner_can_delete_the_same_person_and_sees_can_delete_true(self):
+    def test_the_store_owner_deletes_a_prospect_only_and_a_person_with_a_record_is_set_inactive_instead(self):
+        from apps.common.errors import ApiError
         from apps.inbox import contacts
         scope = contacts.site_scope(self.account, self.site)
-        row = Contact.objects.create(owner_kind="site", site=self.site, first_name="Per", mobile=n(402), created_by_account=self.account)
+        person = Contact.objects.create(owner_kind="site", site=self.site, first_name="Per", mobile=n(402), created_by_account=self.account)
+        prospect = Contact.objects.create(owner_kind="site", site=self.site, first_name="Pro", mobile=n(401), created_by_account=self.account)
         rows, _, _ = contacts.list_contacts_by_name(scope)
-        self.assertTrue(all(r["can_delete"] is True for r in rows))
-        self.assertTrue(contacts.delete_contact(scope, row.public_id))
+        by = {r["id"]: r for r in rows}
+        self.assertEqual((by[prospect.public_id]["can_delete"], by[prospect.public_id]["person_id"]), (True, None))
+        invite = DistributorInvite.objects.get(mobile=n(402))
+        self.assertEqual((by[person.public_id]["can_delete"], by[person.public_id]["person_id"], by[person.public_id]["is_inactive"]),
+                         (False, invite.public_id, False))
+        with self.assertRaises(ApiError) as refused:
+            contacts.delete_contact(scope, person.public_id)
+        self.assertEqual((refused.exception.status, refused.exception.message), (403, "Use Set inactive for this person."))
+        self.assertTrue(Contact.objects.filter(pk=person.pk).exists())
+        from apps.members import activation
+        activation.set_inactive(self.site, invite.public_id, self.account)
+        rows, _, _ = contacts.list_contacts_by_name(scope)
+        self.assertTrue({r["id"]: r for r in rows}[person.public_id]["is_inactive"])
+        self.assertTrue(contacts.delete_contact(scope, prospect.public_id))
 
     def test_a_distributor_scope_cannot_change_the_type(self):
         from apps.common.errors import ApiError
