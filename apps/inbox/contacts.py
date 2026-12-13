@@ -17,7 +17,7 @@ from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from apps.common.pagination import page
-from apps.common.phones import normalise_ph_mobile
+from apps.common.phones import normalise_mobile
 from django.conf import settings
 
 from apps.inbox import auto_groups, member_team
@@ -45,7 +45,7 @@ REASONS = {
     "first_name": "The first name is too long or has odd characters.",
     "no_first_name": "This line has no first name.",
     "last_name": "The last name is too long.",
-    "mobile": "The mobile number is not a Philippine mobile.",
+    "mobile": "The mobile number is not a valid mobile number.",
 }
 
 
@@ -319,7 +319,7 @@ def _clean(data, first_required=True):
         problems["last_name"] = "Enter a last name of up to 80 characters."
     mobile = None
     try:
-        mobile = normalise_ph_mobile(data.get("mobile") if isinstance(data.get("mobile"), str) else "")
+        mobile = normalise_mobile(data.get("mobile") if isinstance(data.get("mobile"), str) else "")
     except ValueError as problem:
         problems["mobile"] = str(problem)
     if problems:
@@ -372,7 +372,7 @@ def _filtered(scope, group, query, mobiles=None, also_mobiles=None, team=None):
         contacts = contacts.filter(label)
     elif query:
         try:
-            number = normalise_ph_mobile(query)
+            number = normalise_mobile(query)
         except ValueError:
             number = None
         if number:
@@ -696,7 +696,7 @@ def read_file(text, nameless=False, first_required=False):
                 refused.append((number, REASONS["last_name"]))
                 continue
             try:
-                mobile = normalise_ph_mobile(row[2])
+                mobile = normalise_mobile(row[2])
             except ValueError:
                 refused.append((number, REASONS["mobile"]))
                 continue
