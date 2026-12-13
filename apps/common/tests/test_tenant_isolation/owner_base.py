@@ -217,6 +217,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/address/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"): 200,
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/onboarding-link/"): 200,
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/registration-entry/"): 409,  # the fixture order has no registration to enter (wrong_status), never 200 here
     ("GET", "/sites/{site_id}/pack/payment-problems/"): 200,
     ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/recheck/"): 503,  # no Xendit key in the fixture
     ("POST", "/sites/{site_id}/pack/payment-problems/{order_id}/accept/"): 200,
