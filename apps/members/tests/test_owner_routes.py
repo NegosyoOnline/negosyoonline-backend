@@ -102,6 +102,20 @@ class SearchTests(OwnerRoutesCase):
         self.assertEqual([m["id"] for m in self.get(self.url("?q=" + digits)).json()["members"]],
                          [self.member.public_id])
 
+    def test_whole_name_words_win_over_partial_matches(self):
+        kits = {n: new_member(self.site, name=f"{n} Affiliate") for n in ("Kit1", "Kit10", "Kit100", "Kit1000")}
+
+        def found(q):
+            return {m["id"] for m in self.get(self.url("?q=" + q.replace(" ", "%20"))).json()["members"]}
+
+        for q in ("kit1 affiliate", "affiliate kit1", "KIT1 Affiliate", "kit1"):
+            with self.subTest(q=q):
+                self.assertEqual(found(q), {kits["Kit1"].public_id})
+        everyone = {m.public_id for m in kits.values()}
+        self.assertEqual(found("kit"), everyone)
+        self.assertEqual(found("kit1 aff"), everyone)  # no whole-word match: partial fallback
+        self.assertEqual(found("kit1."), set())
+
     def test_one_character_finds_nothing_and_another_sites_members_never_appear(self):
         self.assertEqual(self.get(self.url("?q=s")).json(), {"members": []})
         ben = self.other_client()

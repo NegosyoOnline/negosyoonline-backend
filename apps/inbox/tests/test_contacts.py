@@ -219,6 +219,17 @@ class ListTests(ContactsCase):
         self.assertEqual(len(self.entries()), self.before)  # a name search is not audited
         self.assertEqual(self.ids(query="917000 0101"), a)  # digits still match the number
 
+    def test_4c_whole_name_words_win_over_partial_matches(self):
+        kit = {n: contacts.add_contact(self.scope(), {"first_name": n, "last_name": "Affiliate", "mobile": f"+63917000{i:04d}"})["id"]
+               for i, n in enumerate(("Kit1", "Kit10", "Kit100", "Kit1000"), start=7000)}
+        for query in ("kit1 affiliate", "affiliate kit1", "KIT1 Affiliate", "kit1"):
+            with self.subTest(query=query):
+                self.assertEqual(self.ids(query=query), [kit["Kit1"]])
+        self.assertEqual(set(self.ids(query="kit")), set(kit.values()))  # a partial word still lists them all
+        self.assertEqual(set(self.ids(query="kit1 aff")), set(kit.values()))  # no whole-word match: partial fallback
+        self.assertEqual(set(self.ids(query="affiliate")), set(kit.values()))
+        self.assertEqual(self.ids(query="Kit1."), [])  # a regex character is only text
+
     def test_5_a_number_search_is_audited_with_a_count_only(self):
         self.assertEqual(self.ids(query="09170000101"), [self.a["id"]])
         self.assertEqual(self.ids(query="+63 917 000 0999"), [])
