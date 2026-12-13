@@ -497,6 +497,7 @@ AUTH_USER_MODEL = "operators.User"
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'apps.common.middleware.NoStoreMiddleware',
     'apps.operators.middleware.HqHostMiddleware',
     'apps.common.middleware.ApiOriginMiddleware',
     'apps.common.middleware.RequestSizeCapMiddleware',
