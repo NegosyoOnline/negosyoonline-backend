@@ -204,6 +204,30 @@ def mobiles_matching(site, kind=None, rank=None, only=None):
     return out
 
 
+SEARCH_LABELS = {"prospect": PROSPECT, "prospects": PROSPECT, "affiliate": AFFILIATE, "affiliates": AFFILIATE,
+                 "member": "member", "members": "member", "distributor": "distributor", "distributors": "distributor"}
+
+
+def search_label(query):
+    """CONTACT-UPDATE-FIXES-2 (z8uq9mtbwh, Coach Ed 2026-12-13): the main group a Contacts search names, or None. A query that, trimmed
+    and ignoring case, is a main-group label (singular or plural) filters by main group instead of by name or number."""
+    return SEARCH_LABELS.get(query.strip().lower()) if isinstance(query, str) else None
+
+
+def group_filter(site, kind, only=None):
+    """A `Q` on a contact's `mobile` for the people whose main group is `kind` (from `search_label`), by the same derivation as the
+    contact editor (`block_for_site`: `mobiles_by_choice` with unclaimed Legacy invites). Distributor includes every rank. A prospect
+    is anyone with no such record (nothing stored). None while the screen is off (no main groups are known: the caller searches by
+    name). `only` (a distributor's team numbers) limits the people read, so her contacts that are someone else's members read as
+    prospects, as in her Kind filter."""
+    if not _on(site):
+        return None
+    known = mobiles_by_choice(site, only=only)
+    if kind == PROSPECT:
+        return ~Q(mobile__in=list(known))
+    return Q(mobile__in=[m for m, code in known.items() if _kind_of(code) == kind])
+
+
 def mobiles_by_username_or_email(site, query):
     """MYTEAM-SEARCH-USERNAME (Coach Ed, 2026-12-05): a `Q` on a contact's `mobile` that matches this site's people whose
     username (a claimed or unclaimed Legacy invite's, or a Member's referral username) or email contains `query`, ignoring

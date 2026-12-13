@@ -140,6 +140,11 @@ def _extra_members(scope, team, group, q, mobiles, also_mobiles):
         allowed = {m["mobile"] if isinstance(m, dict) else m for m in mobiles}
         people = [m for m in people if m.mobile in allowed]
     query = q.strip() if isinstance(q, str) else ""
+    kind = contact_main_group.search_label(query)  # CONTACT-UPDATE-FIXES-2: a main-group label keeps the overseas members of that group
+    if kind and people and contact_main_group.group_filter(scope.site, kind) is not None:
+        have = contact_main_group.mobiles_by_choice(scope.site, only=[m.mobile for m in people])
+        people = [m for m in people if (contact_main_group._kind_of(have[m.mobile]) == kind if m.mobile in have else kind == "prospect")]
+        query = ""
     if query and people:
         needle = query.lower()
         digits = "".join(ch for ch in query if ch.isdigit()).removeprefix("0") if not query.strip("+- 0123456789") else ""

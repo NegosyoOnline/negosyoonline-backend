@@ -345,7 +345,7 @@ def _digits(query):
     return Q(mobile__contains=digits) if len(digits) >= QUERY_MIN else Q(pk__in=[])
 
 
-def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
+def _filtered(scope, group, query, mobiles=None, also_mobiles=None, team=None):
     """(the contacts in `group` that match `query`, the number searched for or None). `mobiles`, when
     given, keeps only the contacts with one of those numbers (the owner's "My referrals"). `also_mobiles` (MYTEAM-SEARCH-USERNAME, a Q on mobile built from
     subqueries, or None) adds the contacts it matches to a text (non-number) match: the My Team search by username or email."""
@@ -359,7 +359,18 @@ def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
         if not isinstance(query, str):
             raise _invalid(query="Enter a name or a full mobile number.")
         query = query.strip()
-    if query:
+    label = None
+    if query and scope.store_like and scope.site is not None:
+        # CONTACT-UPDATE-FIXES-2: "prospect", "members"... as the whole query filters by main group (this viewer's own contacts only)
+        from apps.inbox import contact_main_group
+
+        kind = contact_main_group.search_label(query)
+        if kind:
+            label = contact_main_group.group_filter(
+                scope.site, kind, only=member_team.mobiles(scope.member, team) if scope.is_member else None)
+    if label is not None:
+        contacts = contacts.filter(label)
+    elif query:
         try:
             number = normalise_ph_mobile(query)
         except ValueError:
@@ -395,7 +406,7 @@ def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=N
     case. The cursor is the public id of the last row returned."""
     if scope.is_member and not cursor and auto_on():
         member_team.sync(scope.member, team)  # a distributor's referrals are rows of her My Team (DIST-MY-TEAM-EXACT-COPY)
-    contacts, number = _filtered(scope, group, query, mobiles, also_mobiles)
+    contacts, number = _filtered(scope, group, query, mobiles, also_mobiles, team)
     contacts = contacts.annotate(first_key=Lower("first_name"), last_key=Lower("last_name"))
     total = contacts.count()
     limit = max(1, min(limit if limit is not None else DEFAULT_PAGE, MAX_PAGE))

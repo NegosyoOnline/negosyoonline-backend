@@ -421,3 +421,67 @@ class ClaimedOnlyFilterTests(MainGroupCase):
         DistributorInvite.objects.create(site=ben_site, username="co1", mobile=member.mobile, claimed_member=member,
                                          membership_type="member")
         self.assertNotIn(member.mobile, self.matching(kind="member"))
+
+
+class MainGroupSearchTests(MainGroupCase):
+    """CONTACT-UPDATE-FIXES-2 (z8uq9mtbwh): a search that is a main-group label filters by main group."""
+
+    def setUp(self):
+        super().setUp()
+        self.p1 = self.contact_of("+639170000001")
+        self.p2 = self.contact_of("+639170000002")
+        self.aff, _, _ = self.legacy(kind="affiliate", claimed=False)
+        self.mem, _, _ = self.legacy(kind="member")
+        self.dist, _, _ = self.legacy(rank="director")
+        self.ed, _, _ = self.legacy(rank="diamond_ed", claimed=False)
+
+    def ids(self, q, scope=None, **kw):
+        from apps.inbox import contacts, contacts_owner
+        scope = scope or contacts.site_scope(self.site.account, self.site, via="test")
+        out = contacts_owner.listing_out(scope, "", q, "", 50, None, full_mobile=True, **kw)
+        return {r["id"] for r in out["results"]}, out["count"]
+
+    def test_each_label_singular_plural_any_case_owner_view(self):
+        want = {
+            "prospect": {self.p1, self.p2}, "Prospects": {self.p1, self.p2}, "  PROSPECT ": {self.p1, self.p2},
+            "affiliate": {self.aff}, "affiliates": {self.aff}, "member": {self.mem}, "Members": {self.mem},
+            "distributor": {self.dist, self.ed}, "DISTRIBUTORS": {self.dist, self.ed},
+        }
+        for q, contacts in want.items():
+            ids, count = self.ids(q)
+            self.assertEqual(ids, {c.public_id for c in contacts}, q)
+            self.assertEqual(count, len(contacts), q)
+
+    def test_prospect_excludes_every_non_prospect_and_a_limit_keeps_the_count(self):
+        from apps.inbox import contacts, contacts_owner
+        scope = contacts.site_scope(self.site.account, self.site, via="test")
+        out = contacts_owner.listing_out(scope, "", "prospect", "", 1, None, full_mobile=True)
+        self.assertEqual((len(out["results"]), out["count"]), (1, 2))
+        self.assertIsNotNone(out["next"])
+
+    def test_any_other_query_keeps_the_name_search(self):
+        ids, _ = self.ids("Pia")
+        self.assertIn(self.p1.public_id, ids)
+        self.assertEqual(self.ids("prospec")[0], set())
+        self.assertIn(self.p1.public_id, self.ids("0917 000 0001")[0])
+
+    def test_a_distributor_sees_only_her_own_contacts(self):
+        from unittest import mock
+        from apps.inbox import contacts, member_team
+        distributor = self.member(kind="distributor")
+        scope = contacts.member_scope(distributor)
+        mine = {c.mobile: Contact.objects.create(owner_kind="member", site=self.site, member=distributor, first_name="Own", mobile=c.mobile)
+                for c in (self.p1, self.mem, self.aff)}
+        team = {self.mem.mobile, self.aff.mobile}
+        with mock.patch.object(member_team, "referred", return_value=[]), mock.patch.object(member_team, "mobiles", return_value=team), \
+                mock.patch.object(member_team, "overseas", return_value=[]):
+            pros = self.ids("prospects", scope, team=[])
+            mems = self.ids("members", scope, team=[])
+            dists = self.ids("distributor", scope, team=[])
+        self.assertEqual(pros[0], {mine[self.p1.mobile].public_id})
+        self.assertEqual(mems[0], {mine[self.mem.mobile].public_id})
+        self.assertEqual(dists, (set(), 0))  # the store's other contacts never show
+
+    def test_screen_off_falls_back_to_name_search(self):
+        with override_settings(MEMBERS_ENABLED=False):
+            self.assertEqual(self.ids("prospect"), (set(), 0))
