@@ -64,7 +64,8 @@ class AccountReadTests(AccountSettingsBase):
         self.assertEqual(body["address"]["home_address_locked"], False)
         self.assertEqual(body["legal"]["terms"], {
             "accepted": False, "version": "", "accepted_at": None, "current_version": "1"})
-        self.assertEqual(body["legal"]["membership_agreement"], {"accepted": False, "version": ""})
+        self.assertEqual(body["legal"]["membership_agreement"], {
+            "accepted": False, "version": "", "accepted_at": None, "current_version": "", "available": False})
         self.assertNotIn("maria@buyer.test", str(body))
 
     def test_setup_percent_counts_mobile_email_and_agreements(self):
@@ -113,7 +114,11 @@ class AccountReadTests(AccountSettingsBase):
             accepted_at=tz.now())
         _, raw = sessions.create_session(self.site, order.member)
         legal = self.call("account/", token=raw).json()["legal"]
-        self.assertEqual(legal["membership_agreement"], {"accepted": True, "version": version.version_label})
+        agreement = legal["membership_agreement"]
+        self.assertEqual((agreement["accepted"], agreement["version"], agreement["available"]),
+                         (True, version.version_label, True))
+        self.assertEqual(agreement["current_version"], str(version.pk))
+        self.assertTrue(agreement["accepted_at"])
 
     def test_no_session_a_bad_token_and_another_sites_host(self):
         for path in ("account/", "account/profile/", "account/avatar/read/", "account/avatar/delete/",
@@ -295,6 +300,132 @@ class LegalTests(AccountSettingsBase):
         with self.assertRaises(ImmutableRecordError):
             row.delete()
         self.assertLess(row.accepted_at, timezone.now() + timedelta(seconds=1))
+
+
+class MembershipAgreementTests(AccountSettingsBase):
+    def setUp(self):
+        super().setUp()
+        from apps.sante.tests.agreement_helpers import make_master, make_operator, published
+
+        self.operator = make_operator()
+        make_master(self.operator)
+        self.version = published(self.operator)
+
+    def order(self, member=None, site=None, **kw):
+        from apps.pack import constants as C
+        from apps.pack.models import PackOrder
+        from apps.pack.tests.owner_base import make_order
+
+        order, _ = make_order(site or self.site, status=kw.pop("status", C.VERIFIED))
+        PackOrder.objects.filter(pk=order.pk).update(member=member or self.member, **kw)
+        return PackOrder.objects.get(pk=order.pk)
+
+    def accept(self, version=None, token=None):
+        return self.call("account/legal/accept/", document="membership_agreement",
+                         version=str(self.version.pk) if version is None else version, token=token or self.raw)
+
+    def rows(self):
+        from apps.pack.models import PackAgreementAcceptance
+
+        return PackAgreementAcceptance.objects.all()
+
+    def test_accept_writes_one_row_with_the_active_version_and_sha(self):
+        order = self.order()
+        body = self.accept().json()
+        row = self.rows().get()
+        self.assertEqual((row.order_id, row.version_id, row.sha256, row.site_id),
+                         (order.pk, self.version.pk, self.version.sha256, self.site.pk))
+        legal = body["legal"]["membership_agreement"]
+        self.assertEqual((legal["accepted"], legal["version"], legal["available"]),
+                         (True, self.version.version_label, True))
+        self.assertEqual(legal["current_version"], str(self.version.pk))
+        self.assertTrue(legal["accepted_at"])
+
+    def test_repeat_accept_writes_nothing(self):
+        self.order()
+        self.assertEqual(self.accept().status_code, 200)
+        self.assertEqual(self.accept().status_code, 200)
+        self.assertEqual(self.rows().count(), 1)
+
+    def test_a_stale_version_is_refused(self):
+        self.order()
+        r = self.accept(version=str(self.version.pk + 1000))
+        self.assertEqual((r.status_code, self.err(r)), (400, "version_mismatch"))
+        r = self.accept(version="")
+        self.assertEqual((r.status_code, self.err(r)), (400, "version_mismatch"))
+        self.assertFalse(self.rows().exists())
+
+    def test_no_active_version_is_409_not_available(self):
+        from apps.sante.models import MembershipAgreement
+
+        self.order()
+        with mock.patch("apps.sante.agreement.active_version", return_value=None):
+            r = self.accept()
+            legal = self.call("account/").json()["legal"]["membership_agreement"]
+        self.assertEqual((r.status_code, self.err(r)), (409, "not_available"))
+        self.assertEqual((legal["current_version"], legal["available"]), ("", True))
+        self.assertTrue(MembershipAgreement.objects.exists())
+        self.assertFalse(self.rows().exists())
+
+    def test_no_qualifying_order_is_409_and_not_available(self):
+        r = self.accept()
+        self.assertEqual((r.status_code, self.err(r)), (409, "not_available"))
+        self.assertEqual(r.json()["error"]["message"], "There is no membership order to attach this to.")
+        self.assertFalse(self.call("account/").json()["legal"]["membership_agreement"]["available"])
+
+    def test_another_sites_order_is_never_used(self):
+        self.order(member=self.other, site=self.other_site)
+        self.order(site=self.other_site, member=self.member)  # even with this member's id, wrong site
+        r = self.accept()
+        self.assertEqual((r.status_code, self.err(r)), (409, "not_available"))
+        self.assertFalse(self.rows().exists())
+
+    def test_returned_and_unpaid_orders_are_skipped(self):
+        from apps.pack import constants as C
+        from apps.pack.models import PackOrder
+
+        order = self.order(status=C.PENDING_REVIEW)  # unpaid
+        r = self.accept()
+        self.assertEqual((r.status_code, self.err(r)), (409, "not_available"))
+        PackOrder.objects.filter(pk=order.pk).update(
+            payment_status=C.VERIFIED, returned_at=timezone.now(), courier="lbc", tracking_number="LBC1",
+            shipped_on=timezone.localdate(), shipment_recorded_at=timezone.now())
+        r = self.accept()
+        self.assertEqual((r.status_code, self.err(r)), (409, "not_available"))
+        self.assertFalse(self.call("account/").json()["legal"]["membership_agreement"]["available"])
+        PackOrder.objects.filter(pk=order.pk).update(returned_at=None)
+        self.assertEqual(self.accept().status_code, 200)
+        self.assertEqual(self.rows().get().order_id, order.pk)
+
+    def test_the_members_registration_order_is_used(self):
+        from apps.pack.models import SanteRegistration
+
+        order = self.order()
+        SanteRegistration.objects.create(site=self.site, member=self.member, pack_order=order, status="registered")
+        self.assertEqual(self.accept().status_code, 200)  # a finished registration still lets the member accept
+        self.assertEqual(self.rows().get().order_id, order.pk)
+
+    def test_an_existing_acceptance_on_the_site_means_nothing_more_is_written(self):
+        from apps.pack import records
+
+        order = self.order()
+        records.write_acceptance(order, self.version, timezone.now())
+        self.assertEqual(self.accept().status_code, 200)
+        self.assertEqual(self.rows().count(), 1)
+
+    def test_available_is_true_with_a_qualifying_order_and_setup_is_unchanged(self):
+        self.order()
+        body = self.call("account/").json()
+        self.assertTrue(body["legal"]["membership_agreement"]["available"])
+        self.assertFalse(body["legal"]["membership_agreement"]["accepted"])
+        before = body["setup"]
+        self.accept()
+        self.assertEqual(self.call("account/").json()["setup"], before)
+
+    def test_terms_and_privacy_still_work_and_unknown_documents_are_refused(self):
+        r = self.call("account/legal/accept/", document="shipping", version="1")
+        self.assertEqual((r.status_code, self.err(r)), (400, "invalid_request"))
+        self.assertEqual(self.call("account/legal/accept/", document="terms", version="1").status_code, 200)
 
 
 class UsernameTests(AccountSettingsBase):

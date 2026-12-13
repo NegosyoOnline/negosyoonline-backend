@@ -350,7 +350,7 @@ class AttentionAndBookingTests(ShipCase):
         self.assertEqual(self.ids("needs_attention"), {o.public_id for o in attention})
         self.assertEqual(self.ids("ready_to_ship"), {ready.public_id})
         rows = {o["id"]: o for o in self.get(self.url()).json()["orders"]}
-        reg, addr = ({"code": "registration", "label": "For user registration"},
+        reg, addr = ({"code": "registration", "label": "No User Details"},
                      {"code": "address", "label": "No delivery address"})
         self.assertEqual(rows[reg_only.public_id]["attention_reasons"], [reg])
         self.assertEqual(rows[awaiting.public_id]["attention_reasons"], [reg])
@@ -367,6 +367,44 @@ class AttentionAndBookingTests(ShipCase):
             self.assertEqual(res.status_code, 409)
             self.assertIsNone(self.reload(o).shipment_recorded_at)
         self.assertEqual(self.ship(ready).status_code, 200)
+
+    def test_registration_label_follows_the_details_on_record(self):
+        """STATUS-NO-USER-DETAILS: same code, "No User Details" until the details are on record."""
+        from apps.pack import order_state, registration
+        self.assertEqual(order_state.OPEN_STATUSES, registration.OPEN_STATUSES)
+        expected = {None: "No User Details", "awaiting_buyer_details": "No User Details",
+                    "needs_buyer_action": "No User Details", "ready_to_register": "For user registration",
+                    "in_registration": "For user registration"}
+        orders = {}
+        for status in expected:
+            order, _ = make_order(self.site, status=C.VERIFIED, form=False)
+            if status:
+                self.pending(order, status)
+            orders[status] = order
+        rows = {o["id"]: o for o in self.get(self.url()).json()["orders"]}
+        for status, label in expected.items():
+            order = orders[status]
+            reasons = [{"code": "registration", "label": label}]
+            self.assertEqual(rows[order.public_id]["attention_reasons"], reasons, status)
+            detail = self.get(self.url(f"{order.public_id}/")).json()  # single-order path (one query fallback)
+            self.assertEqual(detail["attention_reasons"], reasons, status)
+            self.assertIn(order.public_id, self.ids("needs_attention"))
+
+    def test_the_list_has_no_per_row_query_for_the_label(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def count():
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.get(self.url()).status_code, 200)
+            return len(ctx)
+        make_order(self.site, status=C.VERIFIED, form=False)
+        one = count()
+        for status in (None, "awaiting_buyer_details", "ready_to_register", "needs_buyer_action"):
+            order, _ = make_order(self.site, status=C.VERIFIED, form=False)
+            if status:
+                self.pending(order, status)
+        self.assertEqual(count(), one)
 
     def test_registering_moves_the_order_to_ready_to_ship(self):
         from apps.pack.models import SanteRegistration

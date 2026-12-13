@@ -7,6 +7,11 @@ booking refusal (fulfillment.record_shipment).
 - registration pending ("For user registration"): the member's SanteRegistration is not `registered`: no row, or any other
   status (awaiting the buyer's form, ready_to_register, in_registration, ...). Coach Ed, 2026-12-12: no form row means
   the registration is not done, so such an order never shows as Ready to ship.
+- "No User Details" (STATUS-NO-USER-DETAILS, z8uq9mtbr3): the same registration reason (code "registration") is labelled
+  "No User Details" when the member has no SanteRegistration row on the order's site, or the row is still in
+  OPEN_STATUSES (the buyer's details form is open), so the owner has nothing to register yet. Every other pending
+  status keeps "For user registration". Only the label changes; membership of Needs attention, Ready to ship and
+  booking are untouched.
 - Needs attention: payment verified, not returned, and (registration pending, whatever the shipping state, or not
   shipped and no delivery details "No delivery address").
 - Ready to ship: verified, not shipped, not returned, registered, delivery details present.
@@ -21,7 +26,10 @@ from apps.pack.models import SanteRegistration
 
 REGISTRATION_DONE = "registered"
 REGISTRATION_PENDING = ("ready_to_register", "in_registration")  # the two statuses the Subscriber still has to work
+# Mirror of registration.OPEN_STATUSES (that module imports this one, so it cannot be imported here).
+OPEN_STATUSES = ("awaiting_buyer_details", "needs_buyer_action")
 REASON_REGISTRATION = ("registration", "For user registration")
+REASON_NO_DETAILS = ("registration", "No User Details")
 REASON_ADDRESS = ("address", "No delivery address")
 ADDRESS_REQUIRED_KEYS = ("receiver_name", "line", "city", "province", "landmark")
 
@@ -41,13 +49,23 @@ def registration_pending(order):
     ).exists()
 
 
+def details_on_record(order):
+    """True when the member has a registration row past the open-form statuses. The annotated flag when the list
+    query set it, else one query."""
+    flag = getattr(order, "registration_details_on_record", None)
+    if flag is not None:
+        return bool(flag)
+    return SanteRegistration.objects.filter(
+        site_id=order.site_id, member_id=order.member_id).exclude(status__in=OPEN_STATUSES).exists()
+
+
 def attention_reasons(order):
     """[{code, label}] for the Needs attention card: registration not done, and/or (not shipped) no delivery address."""
     if not needs_attention(order):
         return []
     out = []
     if registration_pending(order):
-        out.append(REASON_REGISTRATION)
+        out.append(REASON_REGISTRATION if details_on_record(order) else REASON_NO_DETAILS)
     if order.shipment_recorded_at is None and not has_delivery_details(order):
         out.append(REASON_ADDRESS)
     return [{"code": c, "label": t} for c, t in out]
@@ -70,6 +88,12 @@ def pending_exists():
     return ~Exists(SanteRegistration.objects.filter(
         site_id=OuterRef("site_id"), member_id=OuterRef("member_id"), status=REGISTRATION_DONE,
     ))
+
+
+def details_on_record_exists():
+    """True when the member has a registration row whose status is not an open-form status."""
+    return Exists(SanteRegistration.objects.filter(
+        site_id=OuterRef("site_id"), member_id=OuterRef("member_id")).exclude(status__in=OPEN_STATUSES))
 
 
 def _length(key):
