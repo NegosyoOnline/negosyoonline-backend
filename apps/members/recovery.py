@@ -70,7 +70,9 @@ def search(qs, q):
     if "@" in q:
         return qs.filter(email=q.lower()).order_by("full_name", "pk")
     if len(q) >= 2:
-        return qs.filter(full_name__icontains=q).order_by("full_name", "pk")
+        for word in q.split():  # every word must be in the name, in any order ("Affiliate Kit1" finds "Kit1 Affiliate")
+            qs = qs.filter(full_name__icontains=word)
+        return qs.order_by("full_name", "pk")
     return qs.none()
 
 

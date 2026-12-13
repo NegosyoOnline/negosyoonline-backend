@@ -206,6 +206,19 @@ class ListTests(ContactsCase):
         self.assertEqual(self.ids(query="zzz"), [])
         self.assertEqual(len(self.entries()), self.before)
 
+    def test_4b_a_full_name_matches_in_any_order_and_case(self):
+        a, b = [self.a["id"]], [self.b["id"]]
+        for query in ("Ana Sample", "Sample Ana", "ana sample", "SAMPLE ANA", "an sam", "sam an", "  Ana   Sample "):
+            with self.subTest(query=query):
+                self.assertEqual(self.ids(query=query), a)
+        self.assertEqual(self.ids(query="Ben Example"), b)
+        self.assertEqual(self.ids(query="Example Ben"), b)
+        self.assertEqual(self.ids(query="Ana Example"), [])  # every word must match
+        self.assertEqual(self.ids(query="Ana Zzz"), [])
+        self.assertEqual(self.ids(query="Sam"), a)  # a single word is unchanged
+        self.assertEqual(len(self.entries()), self.before)  # a name search is not audited
+        self.assertEqual(self.ids(query="917000 0101"), a)  # digits still match the number
+
     def test_5_a_number_search_is_audited_with_a_count_only(self):
         self.assertEqual(self.ids(query="09170000101"), [self.a["id"]])
         self.assertEqual(self.ids(query="+63 917 000 0999"), [])

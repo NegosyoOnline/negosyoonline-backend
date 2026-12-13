@@ -88,6 +88,20 @@ class SearchTests(OwnerRoutesCase):
         self.assertNotIn(self.member.email, text)
         self.assertNotIn(self.member.mobile, text)
 
+    def test_a_full_name_matches_in_any_order_partial_words_and_case(self):
+        kit = new_member(self.site, name="Kit1 Affiliate")
+        new_member(self.site, name="Kit0 Affiliate")
+        for q in ("Kit1 Affiliate", "Affiliate Kit1", "kit1 AFFILIATE", "affil kit1", "  Kit1   Affiliate "):
+            with self.subTest(q=q):
+                body = self.get(self.url("?q=" + q.replace(" ", "%20"))).json()
+                self.assertEqual([m["id"] for m in body["members"]], [kit.public_id])
+        self.assertEqual(len(self.get(self.url("?q=kit")).json()["members"]), 2)  # one word is unchanged
+        self.assertEqual(len(self.get(self.url("?q=Affiliate")).json()["members"]), 2)
+        self.assertEqual(self.get(self.url("?q=Kit1%20Santos")).json(), {"members": []})  # every word must match
+        digits = self.member.mobile.replace("+63", "0")  # the mobile still matches exactly
+        self.assertEqual([m["id"] for m in self.get(self.url("?q=" + digits)).json()["members"]],
+                         [self.member.public_id])
+
     def test_one_character_finds_nothing_and_another_sites_members_never_appear(self):
         self.assertEqual(self.get(self.url("?q=s")).json(), {"members": []})
         ben = self.other_client()

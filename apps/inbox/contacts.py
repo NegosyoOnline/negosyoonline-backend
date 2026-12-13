@@ -345,6 +345,15 @@ def _digits(query):
     return Q(mobile__contains=digits) if len(digits) >= QUERY_MIN else Q(pk__in=[])
 
 
+def _words(query):
+    """Every whitespace-separated word of `query` must be in the first or the last name, in any order and any
+    case, so "Kit1 Affiliate" and "Affiliate Kit1" both find the contact Kit1 Affiliate."""
+    match = Q()
+    for word in query.split():
+        match &= Q(first_name__icontains=word) | Q(last_name__icontains=word)
+    return match
+
+
 def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
     """(the contacts in `group` that match `query`, the number searched for or None). `mobiles`, when
     given, keeps only the contacts with one of those numbers (the owner's "My referrals"). `also_mobiles` (MYTEAM-SEARCH-USERNAME, a Q on mobile built from
@@ -367,7 +376,7 @@ def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
         if number:
             contacts = contacts.filter(mobile=number)
         elif QUERY_MIN <= len(query) <= NAME_MAX:
-            text = Q(first_name__icontains=query) | Q(last_name__icontains=query) | _digits(query)
+            text = _words(query) | _digits(query)
             if also_mobiles is not None:
                 text |= also_mobiles
             contacts = contacts.filter(text)
