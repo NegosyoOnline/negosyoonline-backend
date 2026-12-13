@@ -238,7 +238,16 @@ class ThreadAndReplyTests(SmsOwnerCase):
         items = self.get(self.base + "conversations/").json()["items"]
         item = next(i for i in items if i["channel"] == "sms")
         self.assertEqual(item["display_name"], "Maria Santos")
-        self.assertNotIn("4567", str(item))
+        # "ref" (random token) and "updated_at" (a timestamp with microseconds) can contain any digits, so
+        # a short digit run such as "4567" can match them by chance. Scan every other field, and the
+        # random ones for the long runs, which cannot collide by chance.
+        random_fields = {"ref", "updated_at"}
+        fixed = {key: value for key, value in item.items() if key not in random_fields}
+        self.assertEqual(set(item) - set(fixed), random_fields)  # the exclusion names real fields only
+        for fragment in ("4567", "9171234567", "639171234567", "+63917", "917***"):
+            self.assertNotIn(fragment, str(fixed))
+        for fragment in ("9171234567", "639171234567", "+63917", "917***"):
+            self.assertNotIn(fragment, str(item))
 
     def test_the_search_does_not_find_a_text_conversation_by_its_number(self):
         self.assertEqual(
