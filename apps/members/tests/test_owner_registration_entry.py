@@ -9,7 +9,10 @@ from apps.pack.models import PackAgreementAcceptance, PackOrder, SanteRegistrati
 from apps.pack.tests.owner_base import make_order
 from apps.sante.tests.agreement_helpers import make_master, make_operator, published
 
-TERMS_MESSAGE = "This member has not accepted the Membership Terms yet. Ask them to sign in and fill in the form."
+NO_TERMS_NOTE = (
+    "The store owner entered the registration details for the member. The member has not accepted the "
+    "Membership Agreement yet; they accept it in Account settings."
+)
 FORM = {"date_of_birth": "1990-05-17", "desired_username": "mariasantos1", "alternate_username": "mariasantos2"}
 ADDRESS = {
     "receiver_name": "Maria Santos", "receiver_mobile": "09171234567", "line": "12 Rizal St",
@@ -152,18 +155,28 @@ class SaveTests(EntryCase):
         self.assertEqual(SanteRegistrationEvent.objects.get(edge="T4").actor_label, LABEL)
 
 
+class NoTermsTests(EntryCase):
+    def test_owner_save_with_no_acceptance_succeeds_with_the_agreement_note(self):
+        order = self.order(terms=False, shipped=True)
+        res = self.enter(order)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(PackAgreementAcceptance.objects.exists())  # the owner records no consent
+        event = SanteRegistrationEvent.objects.get(edge="T4")
+        self.assertEqual((event.reason_code, event.note), ("owner_entry", NO_TERMS_NOTE))
+
+    def test_owner_save_with_an_acceptance_keeps_the_terms_note(self):
+        order = self.order(terms=True, shipped=True)
+        self.assertEqual(self.enter(order).status_code, 200)
+        event = SanteRegistrationEvent.objects.get(edge="T4")
+        self.assertEqual(event.reason_code, "owner_entry")
+        self.assertTrue(event.note.startswith("The store owner entered the registration details for the member. "
+                                              "Santé Membership Terms"))
+
+
 class RefusalTests(EntryCase):
     def refused(self, res, status, code):
         self.assertEqual((res.status_code, res.json()["error"]["code"]), (status, code), res.content)
         self.assertFalse(SanteRegistrationEvent.objects.filter(edge__in=("T3", "T4", "T13")).exists())
-
-    def test_no_terms_on_record(self):
-        order = self.order(terms=False, shipped=True)
-        res = self.enter(order)
-        self.refused(res, 409, "terms_missing")
-        self.assertEqual(res.json()["error"]["message"], TERMS_MESSAGE)
-        self.assertFalse(PackAgreementAcceptance.objects.exists())
-        self.assertFalse(SanteRegistration.objects.exists())  # a refusal leaves no row behind
 
     def test_a_registered_or_ready_member(self):
         done = self.order(form=True)
