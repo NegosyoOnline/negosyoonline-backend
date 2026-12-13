@@ -26,6 +26,10 @@
                                                  another site's, a distributor's or already closed is skipped, never an
                                                  error; duplicates count once; an empty or longer list is 422 `invalid`)
 
+The store's quick reply templates for texts (z8uq9mtbu8): GET and POST .../sms/templates/ ({templates, max} and
+201 {id, shortcut, message}), PATCH and DELETE .../sms/templates/{id}/ (204). Same gate as the SMS routes. Each is the signed-in
+Account's own (private to its owner; a distributor's are under /storefront/v1/member/sms/templates/).
+
 The store bulk text routes are under .../sms/bulk/; Schedule SMS adds .../sms/bulk/scheduled/ (create, list,
 get, PATCH, cancel; apps/inquiries/store_bulk_schedule.py).
 
@@ -56,10 +60,10 @@ from apps.accounts.api import signed_in
 from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
-from apps.inquiries import email_inbox, outcomes, sms_inbox, store_bulk, store_bulk_schedule, stored
+from apps.inquiries import email_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
-    contact_inbox_on, email_marketing_ready, inquiries_on, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
+    contact_inbox_on, email_marketing_ready, inquiries_on, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
@@ -174,6 +178,12 @@ class ChannelsIn(Schema):
 
 
 BULK_CLOSE_MAX = 100
+
+
+class QuickReplyIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    shortcut: str | None = None  # checked in sms_templates, so every refusal names its field in plain words
+    message: str | None = None
 
 
 class BulkCloseIn(Schema):
@@ -371,6 +381,59 @@ def sms_status(request, site_id: str):
 def sms_status_out(site):
     _need_sms()
     return sms_inbox.status(site)
+
+
+# -- quick reply templates for texts (z8uq9mtbu8): per store, owner-managed -------------------
+
+@router.get("/sites/{site_id}/inquiries/sms/templates/")
+def sms_templates_list(request, site_id: str):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return sms_templates_list_out(request.inquiry_site, request.account)
+
+
+def _need_templates():
+    _need_sms()
+    if not quick_reply_table_exists():
+        raise _not_found()
+
+
+def sms_templates_list_out(site, owner):
+    _need_templates()
+    return sms_templates.list_out(site, owner)
+
+
+@router.post("/sites/{site_id}/inquiries/sms/templates/", response={201: dict})
+def sms_templates_create(request, site_id: str, payload: QuickReplyIn):
+    hit("inq-write", request.account.pk, limit=WRITE_LIMIT, window=WINDOW)
+    return 201, sms_templates_create_out(request.inquiry_site, request.account, payload.shortcut, payload.message)
+
+
+def sms_templates_create_out(site, account, shortcut, message, via=""):
+    _need_templates()
+    return sms_templates.create(site, account, shortcut, message, via=via)
+
+
+@router.patch("/sites/{site_id}/inquiries/sms/templates/{template_id}/")
+def sms_templates_edit(request, site_id: str, template_id: str, payload: QuickReplyIn):
+    hit("inq-write", request.account.pk, limit=WRITE_LIMIT, window=WINDOW)
+    return sms_templates_edit_out(request.inquiry_site, request.account, template_id, payload.model_dump(exclude_unset=True))
+
+
+def sms_templates_edit_out(site, account, template_id, data, via=""):
+    _need_templates()
+    return sms_templates.update(site, account, template_id, data, via=via)
+
+
+@router.delete("/sites/{site_id}/inquiries/sms/templates/{template_id}/", response={204: None})
+def sms_templates_delete(request, site_id: str, template_id: str):
+    hit("inq-write", request.account.pk, limit=WRITE_LIMIT, window=WINDOW)
+    sms_templates_delete_out(request.inquiry_site, request.account, template_id)
+    return 204, None
+
+
+def sms_templates_delete_out(site, account, template_id, via=""):
+    _need_templates()
+    sms_templates.delete(site, account, template_id, via=via)
 
 
 # -- bulk text to the store's own members (STORE-BULK) ------------------------------------------

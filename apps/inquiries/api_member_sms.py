@@ -32,6 +32,10 @@ distributor's, the store's or HQ's id answers the same 404 as a missing one.
     groups/create/                           {name} -> 201 group
     groups/{id}/update/                      {name} -> group
     groups/{id}/delete/                      -> {deleted: true}  (the contacts stay)
+    templates/                               -> {templates: [{id, shortcut, message}], max}  (quick replies, private to her; z8uq9mtbu8)
+    templates/add/                           {shortcut, message} -> 201 {id, shortcut, message}  (400 `invalid_request` with `fields`)
+    templates/{id}/update/                   {shortcut?, message?} -> {id, shortcut, message}  (404 for anyone else's id)
+    templates/{id}/delete/                   -> 204
     compose/                                 {contact_id, text, idempotency_key} -> {ref, new_conversation, state, error_code, created_at, message?}
     conversations/                           {q?, unread?, cursor?} -> {items, next_cursor, unread_total}
     conversations/{ref}/                     -> the thread
@@ -66,6 +70,7 @@ from apps.common.throttle import hit
 from apps.inbox import contacts, contacts_owner as dash, member_team
 from apps.inquiries import (
     distributor_sms,
+    sms_templates,
     outcomes,
     store_bulk,
     store_bulk_schedule,
@@ -73,6 +78,7 @@ from apps.inquiries import (
 )
 from apps.inquiries.api_owner import KEY_RE, REF_RE
 from apps.inquiries.switch import (
+    quick_reply_table_exists,
     distributor_sms_on,
     store_bulk_ready,
     stored_tables_exist,
@@ -393,6 +399,48 @@ def groups_delete(request, group_id: str, body: SessionIn):
     _, member = _gate(body, "write")
     contacts.remove_group(_scope(member), group_id)
     return {"deleted": True}
+
+
+# -- quick reply templates (z8uq9mtbu8): her own, private to her ------------------------------
+
+class TemplateIn(SessionIn):
+    shortcut: str | None = None  # checked in sms_templates, so every refusal names its field in plain words
+    message: str | None = None
+
+
+def _templates_ready():
+    _sms_ready()
+    if not quick_reply_table_exists():
+        raise _not_found()
+
+
+@router.post("/sms/templates/", response=dict)
+def templates_list(request, body: SessionIn):
+    site, member = _gate(body)
+    _templates_ready()
+    return sms_templates.list_out(site, member)
+
+
+@router.post("/sms/templates/add/", response={201: dict})
+def templates_add(request, body: TemplateIn):
+    site, member = _gate(body, "write")
+    _templates_ready()
+    return 201, sms_templates.create(site, member, body.shortcut, body.message)
+
+
+@router.post("/sms/templates/{template_id}/update/", response=dict)
+def templates_update(request, template_id: str, body: TemplateIn):
+    site, member = _gate(body, "write")
+    _templates_ready()
+    return sms_templates.update(site, member, template_id, body.model_dump(exclude=_ENVELOPE, exclude_unset=True))
+
+
+@router.post("/sms/templates/{template_id}/delete/", response={204: None})
+def templates_delete(request, template_id: str, body: SessionIn):
+    site, member = _gate(body, "write")
+    _templates_ready()
+    sms_templates.delete(site, member, template_id)
+    return 204, None
 
 
 # -- compose and the inbox ------------------------------------------------------------------

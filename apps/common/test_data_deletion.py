@@ -49,13 +49,14 @@ def _distributor_sms_rows(member):
     messages go with them), batches (their recipients go with them), contacts and groups. A site-wide STOP
     stays: it only loses its link to the message. Then their own send records and their own phone (DIST-OWN-PHONE)."""
     from apps.inbox.models import Contact, ContactGroup
-    from apps.inquiries.models import InquiryConversation, InquiryReply
+    from apps.inquiries.models import InquiryConversation, InquiryReply, SmsQuickReply
     from apps.notifications.models import SmsDevice, SmsMessage, StoreBulkBatch
 
     by_member = {"member": member}
     return {
         "distributor_inquiry_replies": gone(InquiryReply.objects.filter(**by_member)),
         "distributor_conversations": gone(InquiryConversation.objects.filter(**by_member)),
+        "distributor_quick_replies": gone(SmsQuickReply.objects.filter(**by_member)),  # z8uq9mtbu8
         "distributor_bulk_batches": gone(StoreBulkBatch.objects.filter(**by_member)),
         "distributor_contacts": gone(Contact.objects.filter(**by_member)),
         "distributor_contact_groups": gone(ContactGroup.objects.filter(**by_member)),
