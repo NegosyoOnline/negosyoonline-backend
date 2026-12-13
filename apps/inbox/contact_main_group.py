@@ -10,7 +10,7 @@ from django.db.models import Q
 
 from apps.common.errors import ApiError
 from apps.members import auto_groups as status_map
-from apps.members import services
+from apps.members import services, upline
 from apps.members.models import DISTRIBUTOR_TYPE, MEMBER_TYPE, DistributorInvite, Member
 from apps.operators import audit
 from apps.sites import templates
@@ -51,7 +51,7 @@ def _options():
     return [{"group": group, "options": [{"code": c, "label": l} for c, l in options]} for group, options in CHOICES]
 
 
-def block(invite):
+def block(invite, site=None):
     choice = choice_of(invite)
     data = {
         "editable": True, "choice": choice, "choice_label": LABELS[choice], "group": GROUP_OF[choice],
@@ -60,6 +60,7 @@ def block(invite):
         "member_id": invite.claimed_member.public_id if invite.claimed_member_id else None,  # for the username route
         "username": invite.claimed_member.referral_username if invite.claimed_member_id else "",
     }
+    data["upline"] = upline.read(site or invite.site, invite.claimed_member, invite)  # Sponsor and Diamond (z8uq9mtbrq)
     if data["pending_claim"]:  # an unclaimed invite sets the Legacy row only; the groups move once it is claimed
         data["note"] = NOTE_PENDING_CLAIM
     return data
@@ -203,11 +204,12 @@ def main_group(scope, mobile):
         return None
     invite = invite_for(scope.site, mobile)
     if invite is not None:
-        return block(invite)
+        return block(invite, scope.site)
     pack = _pack_only_member(scope.site, mobile)
     if pack is not None:
         return {"invite_id": None, "member_id": pack.public_id, "username": pack.referral_username, "editable": False,
-                "choice": "member", "choice_label": "Member", "group": "Members", "note": NOTE_PACK_ONLY}
+                "choice": "member", "choice_label": "Member", "group": "Members", "note": NOTE_PACK_ONLY,
+                "upline": upline.read(scope.site, pack, None)}
     return None
 
 

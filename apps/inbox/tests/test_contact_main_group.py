@@ -93,7 +93,8 @@ class BlockTests(MainGroupCase):
         block = self.detail(self.contact_of(member.mobile))
         self.assertEqual(block, {"invite_id": None, "member_id": member.public_id, "username": member.referral_username,
                                  "editable": False, "choice": "member", "choice_label": "Member", "group": "Members",
-                                 "note": "Becomes a distributor by claiming from the Legacy list"})
+                                 "note": "Becomes a distributor by claiming from the Legacy list",
+                                 "upline": {"sponsor_username": "", "sponsor_name": None, "diamond_username": "", "diamond_name": None}})
 
     def test_everyone_else_has_none(self):
         self.assertIsNone(self.detail(self.contact_of("+639170009002")))

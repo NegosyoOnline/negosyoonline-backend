@@ -15,6 +15,12 @@ differs from the dash route.
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
+        | upline/candidates/ {field, q, member_id|invite_id} -> {results: [{username, name, rank_label}]}  (apps/members/upline.py,
+          z8uq9mtbrq: the store's people by name or username, at most 20, never the person; field "diamond" only rank diamond_ed)
+        | upline/ {member_id|invite_id, field, username, reason?} -> {sponsor_username, sponsor_name, diamond_username, diamond_name}
+          (field "sponsor" | "diamond", username "" clears, reason up to 200; 400 invalid_request field `username` for a self pick, a
+          loop, a non-Diamond, an unknown or another store's username or "Nothing was changed."; 404 for a person not in the store;
+          the detail read's main_group carries the same four keys as `upline`)
         | distributors/{invite_id}/edit/ {first_name, last_name, mobile, username, rank, sponsor_username, diamond_username}
           (omitted keys keep their value; the updated row; 404 / 400 invalid_request as the dash PATCH route; a username
           change cascades; a claimed row refuses a different mobile; LEGACY-DIST-EDIT, LEGACY-DIST-TABLE-REWORK)
@@ -43,7 +49,7 @@ from apps.inbox import contacts, contacts_owner as dash
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
-from . import api_distributors as legacy, legacy_access, owner_link
+from . import api_distributors as legacy, legacy_access, owner_link, upline
 from .models import Member
 from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
@@ -171,6 +177,34 @@ def contacts_add(request, body: AddBody):
     return 201, dash.add_out(c.scope, data)
 
 
+class UplineCandidatesBody(OwnerIn):
+    field: str = ""
+    q: str = ""
+    member_id: str | None = None
+    invite_id: str | None = None
+
+
+class UplineBody(OwnerIn):
+    field: str = ""
+    username: str = ""
+    reason: str = ""
+    member_id: str | None = None
+    invite_id: str | None = None
+
+
+@router.post("/contacts/upline/candidates/")
+def upline_candidates(request, body: UplineCandidatesBody):
+    g = Gate(body, _members_on)
+    return upline.candidates(g.site, body.field, body.q, member_id=body.member_id, invite_id=body.invite_id)
+
+
+@router.post("/contacts/upline/")
+def upline_set(request, body: UplineBody):
+    g = Gate(body, _members_on)
+    return upline.set_upline(g.site, body.field, body.username, member_id=body.member_id, invite_id=body.invite_id,
+                             reason=body.reason, via=owner_link.AUDIT_LABEL)
+
+
 @router.post("/contacts/{contact_id}/")
 def contact_open(request, contact_id: str, body: OwnerIn):
     return dash.open_out(Call(body).scope, contact_id)
@@ -267,3 +301,4 @@ def member_username(request, member_id: str, body: MemberUsernameBody):
 
     g = Gate(body, _members_on)
     return _json(username_out(g.site, member_id, body.username))
+

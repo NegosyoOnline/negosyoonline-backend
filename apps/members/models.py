@@ -77,6 +77,9 @@ class Member(models.Model):
     referral_username = models.CharField(max_length=80, blank=True, default="")
     referred_by = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="referrals")
+    # The Diamond the owner set for a member (z8uq9mtbrq): a Legacy Diamond ED's username, text like the invite's own
+    # diamond_username (an unclaimed Legacy Diamond ED can be chosen); "" = none set, the card derives it from the sponsor.
+    diamond_username = models.CharField(max_length=80, blank=True, default="", db_default="")
     # Account settings (z8uq9mpgyw). Every new NOT NULL column has a db_default, so code from before
     # members.0010 still inserts rows after a rollback.
     gender = models.CharField(max_length=12, blank=True, choices=GENDERS, default="", db_default="")
