@@ -16,6 +16,10 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/channels/                       the dash's GET: the channel switches, SMS included (sms_available, sms_enabled)
     inquiries/channels/update/                {webchat_enabled?, email_enabled?, sms_enabled?, paused_until?}  the dash's PUT
     inquiries/sms/status/ | inquiries/sms/compose/
+    inquiries/sms/templates/                  the store's quick reply templates (z8uq9mtbu8): the dash's GET -> {templates, max}
+    inquiries/sms/templates/add/              {shortcut, message} -> {id, shortcut, message}  (the dash's POST, 201)
+    inquiries/sms/templates/{id}/update/      {shortcut?, message?}  (the dash's PATCH)
+    inquiries/sms/templates/{id}/delete/      -> 204  (the dash's DELETE; audit `via` is the Santé Dashboard label)
     inquiries/email/status/ | settings/ | settings/update/ {from_address, from_name?, bcc_sender?} | compose/   {email, subject, text, idempotency_key}  (EMAIL_MARKETING_ENABLED)
     inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
     members/                                  {q?}  the plain member search of the New text picker
@@ -37,7 +41,7 @@ from apps.common.throttle import hit
 from apps.inquiries import api_comments as comment_routes, api_owner as inbox, messenger
 from apps.inquiries.switch import comment_tables_exist, comments_on, inquiries_on, tables_exist
 
-from . import api_owner as member_routes
+from . import api_owner as member_routes, owner_link
 from .api_owner_orders import Gate, need
 from .api_owner_store import OwnerIn
 
@@ -192,6 +196,41 @@ def sms_compose(request, body: ComposeIn):
     _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
     need(text=body.text, idempotency_key=body.idempotency_key)
     return inbox.sms_compose_out(g.site, g.account, body)
+
+
+@router.post("/inquiries/sms/templates/")
+def sms_templates(request, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.sms_templates_list_out(g.site, g.account)
+
+
+class TemplateIn(OwnerIn):
+    shortcut: str | None = None
+    message: str | None = None
+
+
+@router.post("/inquiries/sms/templates/add/", response={201: dict})
+def sms_templates_add(request, body: TemplateIn):
+    g = Gate(body, _inbox_on)
+    hit("inq-write", g.account.pk, limit=inbox.WRITE_LIMIT, window=inbox.WINDOW)
+    return 201, inbox.sms_templates_create_out(g.site, g.account, body.shortcut, body.message, via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/inquiries/sms/templates/{template_id}/update/")
+def sms_templates_update(request, template_id: str, body: TemplateIn):
+    g = Gate(body, _inbox_on)
+    hit("inq-write", g.account.pk, limit=inbox.WRITE_LIMIT, window=inbox.WINDOW)
+    data = {k: getattr(body, k) for k in ("shortcut", "message") if k in body.model_fields_set}
+    return inbox.sms_templates_edit_out(g.site, g.account, template_id, data, via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/inquiries/sms/templates/{template_id}/delete/", response={204: None})
+def sms_templates_delete(request, template_id: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    hit("inq-write", g.account.pk, limit=inbox.WRITE_LIMIT, window=inbox.WINDOW)
+    inbox.sms_templates_delete_out(g.site, g.account, template_id, via=owner_link.AUDIT_LABEL)
+    return 204, None
 
 
 class EmailComposeIn(OwnerIn):

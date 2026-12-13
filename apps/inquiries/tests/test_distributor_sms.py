@@ -178,6 +178,8 @@ def every_route(c):
         ("contacts/upload/check/", {"text": "A,09171110000"}), ("contacts/upload/save/", {"text": "A,09171110000", "expected_new": 1}),
         (f"contacts/{cid}/", {}), (f"contacts/{cid}/update/", {"first_name": "B"}), (f"contacts/{cid}/delete/", {}),
         ("groups/", {}), ("groups/create/", {"name": "G"}), (f"groups/{gid}/update/", {"name": "H"}), (f"groups/{gid}/delete/", {}),
+        ("templates/", {}), ("templates/add/", {"shortcut": "hi", "message": "Hi"}),
+        ("templates/tpl_x/update/", {"message": "Hi"}), ("templates/tpl_x/delete/", {}),
         ("compose/", {"contact_id": cid, "text": "Hi", "idempotency_key": "key-12345678"}),
         ("conversations/", {}), (f"conversations/{ref}/", {}),
         (f"conversations/{ref}/reply/", {"text": "Hi", "idempotency_key": "key-12345678"}), (f"conversations/{ref}/read/", {}),
@@ -195,7 +197,7 @@ def every_route(c):
 class GateTests(DistCase):
     def test_the_list_covers_every_route_of_the_router(self):
         covered = {"/sms/" + path.replace("cont_x", "{contact_id}").replace("grp_x", "{group_id}")
-                   .replace("sms_abcdef", "{ref}").replace("sbk_x", "{batch_id}") for path, _ in every_route(self)}
+                   .replace("tpl_x", "{template_id}").replace("sms_abcdef", "{ref}").replace("sbk_x", "{batch_id}") for path, _ in every_route(self)}
         self.assertEqual(covered, set(router.path_operations))
         self.assertTrue(all(op.methods == ["POST"] for op in (o for ops in router.path_operations.values() for o in ops.operations)))
 

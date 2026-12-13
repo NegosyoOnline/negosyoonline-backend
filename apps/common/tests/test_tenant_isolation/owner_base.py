@@ -56,6 +56,7 @@ MISSING_CHILD = {
     "product_id": "prod_00000000000000000000",
     "member_id": "mem_00000000000000000000",
     "notice_id": "ntc_00000000000000000000",
+    "template_id": "sqr_00000000000000000000",
     "article_id": "part_00000000000000000000",
     "invite_id": "dsi_00000000000000000000",
     "course_id": "crs_00000000000000000000",
@@ -251,6 +252,12 @@ OWNER_ROUTES = {
     # that does not exist, which answers the same 404 for Ana's own site as for Ben's
     ("GET", "/sites/{site_id}/inquiries/sms/status/"): 200,
     ("POST", "/sites/{site_id}/inquiries/sms/compose/"): 404,
+    # quick reply templates (z8uq9mtbu8): each user's own; the id is another site's or missing, so 404 (isolation is
+    # tested in apps/inquiries/tests/test_sms_templates.py)
+    ("GET", "/sites/{site_id}/inquiries/sms/templates/"): 200,
+    ("POST", "/sites/{site_id}/inquiries/sms/templates/"): 201,
+    ("PATCH", "/sites/{site_id}/inquiries/sms/templates/{template_id}/"): 404,
+    ("DELETE", "/sites/{site_id}/inquiries/sms/templates/{template_id}/"): 404,
     # Email Marketing (z8uq9mrxeg): the switch is off here, so every one answers 404 (isolation is tested in
     # apps/inquiries/tests/test_email_marketing.py)
     ("GET", "/sites/{site_id}/inquiries/email/status/"): 404,
@@ -893,6 +900,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return {"email": "nobody@example.test", "subject": "Hi", "text": "Hello", "idempotency_key": "fixture-mail-000001"}
         if template.endswith("/email/settings/") and method == "PUT":
             return {"from_address": "support@example.test"}
+        if template.endswith("/sms/templates/") and method == "POST":
+            return {"shortcut": "fixture", "message": "Hello"}
+        if template.endswith("/sms/templates/{template_id}/") and method == "PATCH":
+            return {"message": "Hello"}
         if template.endswith("/sms/compose/"):
             return {"member_id": "mb_missing", "text": "Hello", "idempotency_key": "fixture-sms-000001"}
         if template.endswith("/messenger/connect/"):

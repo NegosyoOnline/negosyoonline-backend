@@ -10,8 +10,10 @@ import secrets
 
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
+from apps.common.ids import new_public_id
 from apps.inquiries import outcomes
 
 
@@ -525,5 +527,53 @@ class StoreEmailSettings(models.Model):
 
     def __repr__(self):
         return f"<StoreEmailSettings site={self.site_id}>"
+
+    __str__ = __repr__
+
+
+def new_quick_reply_id():
+    return new_public_id("sqr")
+
+
+class SmsQuickReply(models.Model):
+    """A user's quick reply template for texts (z8uq9mtbu8): a short `shortcut` and the `message` it inserts. Private
+    to its owner (Coach Ed, 2026-12-13): exactly one of `account` (the store owner; the dash and the Santé Dashboard
+    both act as the site's Account) or `member` (a distributor with SMS access), within one `site`. `message` is kept
+    as typed, #{FIRST_NAME} included literally; the browser fills the name in. A table of its own so that code
+    released before its migration still reads the others. Nothing here is personal."""
+
+    MAX_PER_OWNER = 100
+
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="sms_quick_replies")
+    account = models.ForeignKey(
+        "accounts.Account", null=True, blank=True, on_delete=models.CASCADE, related_name="sms_quick_replies",
+    )
+    member = models.ForeignKey(
+        "members.Member", null=True, blank=True, on_delete=models.CASCADE, related_name="sms_quick_replies",
+    )
+    public_id = models.CharField(max_length=40, unique=True, default=new_quick_reply_id, editable=False)
+    shortcut = models.CharField(max_length=30)  # letters, digits, - and _; unique per site and owner ignoring case
+    message = models.CharField(max_length=160)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(Q(account__isnull=False, member__isnull=True) | Q(account__isnull=True, member__isnull=False)),
+                name="inquiry_sms_quick_reply_one_owner",
+            ),
+            models.UniqueConstraint(
+                Lower("shortcut"), "site", "account", condition=Q(account__isnull=False),
+                name="inquiry_sms_quick_reply_account_shortcut_uniq",
+            ),
+            models.UniqueConstraint(
+                Lower("shortcut"), "site", "member", condition=Q(member__isnull=False),
+                name="inquiry_sms_quick_reply_member_shortcut_uniq",
+            ),
+        ]
+
+    def __repr__(self):
+        return f"<SmsQuickReply site={self.site_id} pk={self.pk}>"
 
     __str__ = __repr__
