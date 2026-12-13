@@ -185,7 +185,7 @@ class TenancyAndGateTests(DashCase):
         self.assertFalse(SmsQuickReply.objects.exists())
 
     def test_signed_out_is_refused(self):
-        self.assertIn(self.client.__class__().get(self.root).status_code, (401, 404))
+        self.assertIn(self.client.__class__().get(self.root, secure=True).status_code, (401, 404))
 
 
 class AuditTests(DashCase):
