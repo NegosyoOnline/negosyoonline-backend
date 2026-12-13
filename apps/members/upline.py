@@ -138,7 +138,8 @@ def set_upline(site, field, username, *, member_id=None, invite_id=None, reason=
                     raise _invalid("username", "That distributor has not claimed their account yet, so they cannot be a sponsor here.")
                 if _would_loop(site, person_key, target):
                     raise _invalid("username", "That would put this person above their own sponsor.")
-        same_text = (old or "").lower() == new_text.lower()
+        effective = read(site, person_member, person_invite)["diamond_username"] if field == "diamond" else old
+        same_text = new_text.lower() in {(old or "").lower(), (effective or "").lower()}
         same_member = field != "sponsor" or person_member is None or (
             person_member.referred_by_id == (target[0].pk if target and target[0] is not None else None))
         if same_text and same_member:
@@ -161,29 +162,27 @@ def set_upline(site, field, username, *, member_id=None, invite_id=None, reason=
             None, "members_upline_changed", reason=reason,
             target_type="member" if person_member is not None else "invite",
             target_id=person_member.public_id if person_member is not None else person_invite.public_id,
-            detail={"site": site.public_id, "field": field, "old": old or "", "new": new_text,
+            detail={"site": site.public_id, "field": field, "old": (effective or "") if field == "diamond" else (old or ""), "new": new_text,
                     **({"invite": person_invite.public_id} if person_invite is not None else {}),
                     **({"via": via} if via else {})},
         )
     return read(site, person_member, person_invite)
 
 
-def _name_of(site, username):
-    if not username:
-        return None
-    found = _lookup(site, username)
-    if found is None:
-        return None
-    member, invite = found
-    return (invite.full_name if invite is not None else "") or (member.full_name if member is not None else "") or None
-
-
 def read(site, member, invite):
-    """{sponsor_username, sponsor_name, diamond_username, diamond_name} as stored for this person ("" / None when none)."""
-    sponsor = _current(member, invite, "sponsor") if (member or invite) else ""
-    diamond = _current(member, invite, "diamond") if (member or invite) else ""
-    return {"sponsor_username": sponsor or "", "sponsor_name": _name_of(site, sponsor),
-            "diamond_username": diamond or "", "diamond_name": _name_of(site, diamond)}
+    """{sponsor_username, sponsor_name, diamond_username, diamond_name} as the registration card shows them: the stored value
+    when set, else the derived one. It is pack.api_owner.sponsor_diamonds run for this one person (a Legacy invite wins; a
+    member's own Member.diamond_username comes before the diamond derived from the sponsor). "" / None when none."""
+    from types import SimpleNamespace
+
+    from apps.pack.api_owner import sponsor_diamonds
+
+    if member is None and invite is None:
+        return {"sponsor_username": "", "sponsor_name": None, "diamond_username": "", "diamond_name": None}
+    subject = member if member is not None else SimpleNamespace(pk=-1, referred_by_id=None, referred_by=None, diamond_username="")
+    info = sponsor_diamonds(site, [subject], legacy={subject.pk: invite} if invite is not None else None)[subject.pk]
+    return {"sponsor_username": info["sponsor_username"] or "", "sponsor_name": info["sponsor_name"],
+            "diamond_username": info["diamond_username"] or "", "diamond_name": info["diamond_name"]}
 
 
 def candidates(site, field, q, *, member_id=None, invite_id=None):

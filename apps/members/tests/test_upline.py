@@ -131,6 +131,25 @@ class UplineServiceTests(RegistrationBase):
         self.assertIn("reason", ctx.exception.fields)
         upline.set_upline(self.site, "sponsor", "bravo", member_id=a.public_id, reason="x" * 200)
 
+    def test_the_derived_diamond_is_what_the_editor_shows_and_the_no_op_check_uses_it(self):
+        person(self.site, "dia", "Dia Mond", rank="diamond_ed", claimed=False)
+        person(self.site, "dia2", "Dia Two", rank="diamond_ed", claimed=False)
+        sp_inv, sp = person(self.site, "spon", "Spon Sor", diamond="dia")
+        kid = plain(self.site, "kid", "Kid One", referred_by=sp)
+        shown = upline.read(self.site, kid, None)
+        self.assertEqual((shown["sponsor_username"], shown["diamond_username"], shown["diamond_name"]), ("spon", "dia", "Dia Mond"))
+        self.assertEqual(self.fail("diamond", "dia", member_id=kid.public_id), "Nothing was changed.")
+        self.assertEqual(self.fail("diamond", "", member_id=kid.public_id), "Nothing was changed.")
+        upline.set_upline(self.site, "diamond", "dia2", member_id=kid.public_id)
+        kid.refresh_from_db()
+        self.assertEqual(kid.diamond_username, "dia2")
+        self.assertEqual(upline.read(self.site, kid, None)["diamond_name"], "Dia Two")
+        self.assertEqual(self.audits().get().detail["old"], "dia")
+        dsp_inv, dsp = person(self.site, "dsp", "Dee Sponsor", rank="diamond_ed")
+        kid2 = plain(self.site, "kid2", "Kid Two", referred_by=dsp)  # the sponsor is a Diamond ED: the sponsor is the Diamond
+        self.assertEqual(upline.read(self.site, kid2, None)["diamond_username"], "dsp")
+        self.assertEqual(self.fail("diamond", "dsp", member_id=kid2.public_id), "Nothing was changed.")
+
     def test_claimed_invite_person_writes_invite_and_member(self):
         sponsor_inv, sponsor = person(self.site, "spon", "Spon Sor")
         dia_inv, _ = person(self.site, "dia", "Dia Mond", rank="diamond_ed", claimed=False)
