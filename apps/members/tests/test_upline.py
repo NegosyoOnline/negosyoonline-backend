@@ -223,12 +223,14 @@ class UplineRouteTests(OwnerTestCase):
 
     def test_set_and_clear_through_the_route_with_the_dashboard_label(self):
         a, b = plain(self.site, "alpha", "Al Pha"), plain(self.site, "bravo", "Bra Vo")
-        r = self.o("upline/", member_id=a.public_id, field="sponsor", username="bravo", reason="ignored")
+        r = self.o("upline/", member_id=a.public_id, field="sponsor", username="bravo")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json(), {"sponsor_username": "bravo", "sponsor_name": "Bra Vo", "diamond_username": "", "diamond_name": None})
         entry = OperatorAuditEntry.objects.get(action="members_upline_changed")
         self.assertEqual(entry.detail["via"], "(Santé Dashboard)")
         self.assertEqual(entry.reason, "")
+        refused = self.o("upline/", member_id=b.public_id, field="sponsor", username="alpha", reason="x")
+        self.assertEqual((refused.status_code, "reason" in refused.json()["error"]["fields"]), (400, True))
         again = self.o("upline/", member_id=a.public_id, field="sponsor", username="bravo")
         self.assertEqual((again.status_code, again.json()["error"]["fields"]["username"]), (400, ["Nothing was changed."]))
         self.assertEqual(self.o("upline/", member_id=a.public_id, field="sponsor", username="").status_code, 200)
