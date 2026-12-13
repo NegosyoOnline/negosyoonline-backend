@@ -10,7 +10,7 @@ code or a JSON shape never differs from the dash route.
     pack/orders/                                       {filter?}            -> {orders}
     pack/orders/{order}/                                                    -> detail
     pack/orders/{order}/proofs/{proof}/                                     -> the file
-    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address|contact|onboarding-link/  the dash's JSON fields
+    pack/orders/{order}/approve|reject|shipment|shipment/correct|delivery|return|address|contact|onboarding-link|registration-entry/  the dash's JSON fields
     pack/payment-problems/                             {}                   -> {count, cards}
     pack/payment-problems/{order}/recheck|accept|contact|close/   the dash's JSON fields (apps/pack/resolution.py)
     pack/registrations/                                {filter?}            -> {registrations}
@@ -245,6 +245,16 @@ def pack_order_address(request, order_id: str, body: PackAddressIn):
     g = Gate(body, _pack_on)
     need(state_version=body.state_version)
     return pack.add_order_address(g.account, g.site, order_id, body, g.label)
+
+
+class PackRegistrationEntryIn(OwnerIn, pack.RegistrationEntryIn):
+    pass
+
+
+@router.post("/pack/orders/{order_id}/registration-entry/")
+def pack_order_registration_entry(request, order_id: str, body: PackRegistrationEntryIn):
+    g = Gate(body, _pack_on)
+    return pack.enter_registration(g.account, g.site, order_id, body, g.label)
 
 
 # --- Santé registrations ----------------------------------------------------------------------
