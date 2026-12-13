@@ -12,7 +12,7 @@ from django.db import transaction
 from apps.members import messaging
 from apps.notifications.services import send_email
 from apps.notifications.store_email import send_store_email
-from apps.pack import access
+from apps.pack import access, constants as C
 from apps.pack.models import PackOrder, PackProofDecision, PackProofSubmission
 from apps.sites import custom_hosts
 
@@ -39,7 +39,7 @@ VERIFIED = (
 )
 SHIPPED = (
     "Your order {no} has shipped",
-    _HI + "Your Membership Pack is on its way.\nCourier: {courier}\nTracking number: {tracking}\n"
+    _HI + "Your Membership Pack is on its way.\nCourier: {courier}\nTracking number: {tracking}{track_link}\n"
     "Shipped on: {shipped_on}" + _SIGN,
 )
 DELIVERED = (
@@ -47,6 +47,7 @@ DELIVERED = (
     _HI + "The store marked your order {no} as delivered on {delivered_on}. If you have not received it, "
     "reply to this email." + _SIGN,
 )
+TRACK_LINK = "\nTrack your parcel: {url}"  # added to the shipped email only for J&T
 ACCESS_EMAIL = (
     "Your secure link to continue your order",
     _HI + "Use this secure link to continue your order: {url}\n\nIt works once and expires in 7 days." + _SIGN,
@@ -203,9 +204,15 @@ def _shipment_email(order_pk, texts, category, extra):
     )
 
 
+def _track_link(courier, tracking):
+    url = C.jnt_tracking_url(courier, tracking)
+    return TRACK_LINK.format(url=url) if url else ""
+
+
 def order_shipped(order_pk):
     return _shipment_email(order_pk, SHIPPED, "pack_shipped", lambda o: {
         "courier": o.courier_name, "tracking": o.tracking_number, "shipped_on": o.shipped_on.isoformat(),
+        "track_link": _track_link(o.courier, o.tracking_number),
     })
 
 

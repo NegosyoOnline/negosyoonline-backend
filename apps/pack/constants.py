@@ -182,6 +182,20 @@ COURIERS = [
     ("2go", "2GO"), ("grab", "Grab"), ("lalamove", "Lalamove"), (COURIER_OTHER, "Other"),
 ]
 COURIER_LABELS = dict(COURIERS)
+# J&T Express Philippines public tracking page (its "trajectoryQuery" route reads the waybillNo query
+# parameter). One constant, used by the pack and shop shipped emails; no API call.
+JNT_COURIER, JNT_LABEL = "jnt", "J&T Express"
+JNT_TRACKING_URL = "https://www.jtexpress.ph/trajectoryQuery?waybillNo={tracking}"
+
+
+def jnt_tracking_url(courier, tracking):
+    """The J&T public tracking link for `courier` (the pack code or the shop label) and `tracking`; "" for any other courier."""
+    from urllib.parse import quote
+
+    tracking = (tracking or "").strip()
+    if tracking and (courier or "").strip().lower() in (JNT_COURIER, JNT_LABEL.lower()):
+        return JNT_TRACKING_URL.format(tracking=quote(tracking, safe=""))
+    return ""
 NOT_SHIPPED, SHIPPED, DELIVERED, RETURNED = "not_shipped", "shipped", "delivered", "returned"
 MSG_CONTACT_SHIPPED = "This order has shipped, so the buyer's details can no longer be updated."
 MSG_NOT_SHIPPABLE = "Shipping opens after the payment is verified."

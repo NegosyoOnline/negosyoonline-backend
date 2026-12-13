@@ -10,6 +10,7 @@ from django.db import transaction
 
 from apps.members import messaging
 from apps.notifications.services import send_email
+from apps.pack.constants import jnt_tracking_url
 from apps.shop.models import ShopOrder
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,9 @@ def order_shipped(order_pk):
         detail = f" Courier: {order.courier}."
         if order.tracking_no:
             detail += f" Tracking number: {order.tracking_no}."
+            url = jnt_tracking_url(order.courier, order.tracking_no)
+            if url:
+                detail += f" Track your parcel: {url}"
     return _buyer(order_pk, SHIPPED, "shop_shipped", courier=detail)
 
 
