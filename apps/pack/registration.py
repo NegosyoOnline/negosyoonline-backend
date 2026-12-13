@@ -311,26 +311,11 @@ def needs_address(order):
     return order.shipment_recorded_at is None and not order_state.has_delivery_details(order)
 
 
-def submit_details(site, member, *, date_of_birth, desired_username, alternate_username="",
-                   delivery_address=None, terms_accepted=None, agreement_version_id=""):
-    """The Santé details form. It does not wait for the contacts to be verified (ClickUp z8uq9mt8kh: address, form, done; the first
-    dashboard sign-in verifies the mobile). `terms_accepted` is the buyer's tick,
-    from the funnel's form or the dashboard card; it is needed only while the order has no acceptance
-    (the card learns that from `terms_required`), and an explicit False is always refused. While the order has no acceptance on record, the funnel form also posts the version id
-    its popup showed and the acceptance is written here, in the same transaction, before the note;
-    an order that already has one (placed by an older storefront) writes no second row and needs no
-    tick. The dashboard card works the same way. The note names the Membership Terms version the buyer agreed to, read from the acceptance record.
-
-    The delivery details are the order's own and are always explicit (ClickUp z8uq9mt5z9): while the
-    order lacks them (order_state.has_delivery_details) a posted `delivery_address` is required and is
-    cleaned by clean_delivery, the funnel's cleaner (receiver, mobile, address, landmark; the ZIP derived
-    on the server). It is saved on the order only, never on the member's account, which may only pre-fill
-    the form. A missing or invalid address is a 422 with field errors, merged with the details errors, and
-    the registration does not move. Once the order has its details, the order's own address gets its ZIP
-    confirmed instead and a posted address is ignored."""
-    refuse_after_point(site.pk)
-    current = ensure_registration(member)  # a paid order with no row gets its T1 here (z8uq9mt9yx)
-    wants_address = current is None or needs_address(current.pack_order)
+def _clean_form(wants_address, delivery_address, date_of_birth, desired_username, alternate_username, *,
+                terms_accepted=None):
+    """The shared validation of the details form, for the member and for the owner's entry: the delivery
+    address (only when asked), the Santé details, and an explicit refusal of the tick. One 422 with every
+    field error merged. Returns (cleaned details, cleaned address or None)."""
     address, fields, address_error = None, {}, None
     if wants_address:
         try:
@@ -352,6 +337,49 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
         fields = {**(address_error.fields or {}), **fields}
     if fields:
         raise ApiError("invalid_details", C.MSG_CHECK_FIELDS, status=422, fields=fields)
+    return cleaned, address
+
+
+def _store_order_address(order, address, delivery_address):
+    """The address step inside the registration lock, shared by the member and the owner: a shipped order
+    keeps its delivery details as they are, one with details gets its ZIP confirmed, otherwise the cleaned
+    address is saved on the order only. Returns the address saved (for the learned-ZIP step), else None."""
+    if order.shipment_recorded_at is not None:
+        return None  # shipped: the delivery details stay as they are (or stay absent); nothing is asked or changed
+    if order_state.has_delivery_details(order):
+        _confirm_stored_zip(order)
+        return None
+    if address is None:  # the order lost its details between the check and the lock
+        address = clean_delivery(delivery_address)
+    order.delivery_address = address
+    order.state_version += 1  # the owner's open order view goes stale, as for every other write
+    order.save(update_fields=["delivery_address", "state_version", "updated_at"])
+    return address
+
+
+def submit_details(site, member, *, date_of_birth, desired_username, alternate_username="",
+                   delivery_address=None, terms_accepted=None, agreement_version_id=""):
+    """The Santé details form. It does not wait for the contacts to be verified (ClickUp z8uq9mt8kh: address, form, done; the first
+    dashboard sign-in verifies the mobile). `terms_accepted` is the buyer's tick,
+    from the funnel's form or the dashboard card; it is needed only while the order has no acceptance
+    (the card learns that from `terms_required`), and an explicit False is always refused. While the order has no acceptance on record, the funnel form also posts the version id
+    its popup showed and the acceptance is written here, in the same transaction, before the note;
+    an order that already has one (placed by an older storefront) writes no second row and needs no
+    tick. The dashboard card works the same way. The note names the Membership Terms version the buyer agreed to, read from the acceptance record.
+
+    The delivery details are the order's own and are always explicit (ClickUp z8uq9mt5z9): while the
+    order lacks them (order_state.has_delivery_details) a posted `delivery_address` is required and is
+    cleaned by clean_delivery, the funnel's cleaner (receiver, mobile, address, landmark; the ZIP derived
+    on the server). It is saved on the order only, never on the member's account, which may only pre-fill
+    the form. A missing or invalid address is a 422 with field errors, merged with the details errors, and
+    the registration does not move. Once the order has its details, the order's own address gets its ZIP
+    confirmed instead and a posted address is ignored."""
+    refuse_after_point(site.pk)
+    current = ensure_registration(member)  # a paid order with no row gets its T1 here (z8uq9mt9yx)
+    cleaned, address = _clean_form(
+        current is None or needs_address(current.pack_order), delivery_address, date_of_birth,
+        desired_username, alternate_username, terms_accepted=terms_accepted,
+    )
     saved = None
     with transaction.atomic():
         order_id = (
@@ -376,22 +404,97 @@ def submit_details(site, member, *, date_of_birth, desired_username, alternate_u
                 )
             records.accept_at_details(order, agreement_version_id)
         note = _terms_note(order)
-        if order.shipment_recorded_at is not None:
-            pass  # shipped: the delivery details stay as they are (or stay absent); nothing is asked or changed
-        elif order_state.has_delivery_details(order):
-            _confirm_stored_zip(order)
-        else:
-            if address is None:  # the order lost its details between the check and the lock
-                address = clean_delivery(delivery_address)
-            order.delivery_address = saved = address
-            order.state_version += 1  # the owner's open order view goes stale, as for every other write
-            order.save(update_fields=["delivery_address", "state_version", "updated_at"])
+        saved = _store_order_address(order, address, delivery_address)
         _apply_details(
             reg, cleaned, actor=("member", member.pk, contacts.mask("mobile", member.mobile)),
             reason_code="buyer", note=note,
         )
     if saved is not None:
         address_zip.learn_saved_address(saved, "onboarding")  # after the commit; never fails the save
+    return reg
+
+
+OWNER_TERMS_MISSING = (
+    "This member has not accepted the Membership Terms yet. Ask them to sign in and fill in the form."
+)
+OWNER_ENTRY_NOTE = "The store owner entered the registration details for the member. "
+
+
+def owner_entry_target(order):
+    """(registration or None, order the details belong to) for the owner's entry on `order`, or (None, None)
+    when it is not allowed (OWNER-REG-ENTRY, z8uq9mtbpw): the member's registration is still open (no row, or
+    awaiting_buyer_details / needs_buyer_action), the order is paid and not returned, the member is not an
+    affiliate, and the site is not past its deletion point. Writes nothing. The details go with the registration's
+    own order, as for the member's form."""
+    member = order.member
+    if (
+        member is None or member_types.is_affiliate(member) or order.payment_status not in C.PAYMENT_OK
+        or order.returned_at is not None or past_deletion_point(order.site_id)
+    ):
+        return None, None
+    reg = SanteRegistration.objects.filter(site_id=order.site_id, member=member).select_related("pack_order").first()
+    if reg is not None:
+        return (reg, reg.pack_order) if reg.status in OPEN_STATUSES else (None, None)
+    target = _qualifying_orders(member).order_by("created_at", "pk").first()
+    return (None, target) if target is not None else (None, None)
+
+
+def owner_entry(order):
+    """The owner order detail's `registration_entry`: None unless the owner may enter the details now."""
+    reg, target = owner_entry_target(order)
+    if target is None:
+        return None
+    wants_address = needs_address(target)
+    member = order.member
+    return {
+        "terms_on_record": PackAgreementAcceptance.objects.filter(order=target).exists(),
+        "needs_address": wants_address,
+        "state_version": reg.state_version if reg is not None else None,
+        "prefill": {
+            "date_of_birth": member.birth_date.isoformat() if member.birth_date else "",
+            "delivery_address": (
+                address_prefill(target, member, name=order.buyer_name, mobile=order.contact_mobile)
+                if wants_address else None
+            ),
+        },
+    }
+
+
+def submit_owner_details(site, order, *, actor, date_of_birth, desired_username, alternate_username="",
+                         delivery_address=None, state_version=None):
+    """The store owner types in the details a member sent them (OWNER-REG-ENTRY). The same core as the member's
+    form (clean_details, the address step, _apply_details, T4 or T13) with the owner as the audit actor and
+    reason_code owner_entry. The owner never accepts the Membership Terms for the member: without an acceptance on
+    record the save is 409 terms_missing. 409 wrong_status when the owner may not enter details for this order, 409
+    stale when `state_version` is given and the registration has moved on."""
+    reg, target = owner_entry_target(order)
+    if target is None:
+        raise _wrong_status()
+    if not PackAgreementAcceptance.objects.filter(order=target).exists():
+        raise ApiError("terms_missing", OWNER_TERMS_MISSING, status=409)
+    if reg is not None and state_version is not None and state_version != reg.state_version:
+        raise ApiError("stale", STALE_MESSAGE, status=409)
+    cleaned, address = _clean_form(
+        needs_address(target), delivery_address, date_of_birth, desired_username, alternate_username,
+    )
+    member, saved = order.member, None
+    with transaction.atomic():
+        reg = ensure_registration(member)  # a paid order with no row gets its T1 here, as for the member
+        if reg is None:
+            raise _wrong_status()
+        PackOrder.objects.select_for_update().filter(pk=reg.pack_order_id).first()  # order, then registration
+        reg = SanteRegistration.objects.select_for_update().select_related("pack_order").get(pk=reg.pk)
+        _require_open_details(reg)
+        if state_version is not None and state_version != reg.state_version:
+            raise ApiError("stale", STALE_MESSAGE, status=409)
+        locked_order = reg.pack_order
+        if not PackAgreementAcceptance.objects.filter(order=locked_order).exists():
+            raise ApiError("terms_missing", OWNER_TERMS_MISSING, status=409)
+        note = OWNER_ENTRY_NOTE + _terms_note(locked_order)
+        saved = _store_order_address(locked_order, address, delivery_address)
+        _apply_details(reg, cleaned, actor=actor, reason_code="owner_entry", note=note)
+    if saved is not None:
+        address_zip.learn_saved_address(saved, "onboarding")
     return reg
 
 
