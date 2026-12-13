@@ -321,6 +321,11 @@ class WriteTests(OwnerInboxCase):
         self.assertEqual(self.o("inquiries/sms/compose/", **{**body, "prospect_mobile": "+639175550778",
                                                              "idempotency_key": "key-prospect-2"}).status_code, 404)
 
+    def test_a_text_compose_to_any_valid_number_works_through_the_owner_proxy(self):
+        body = {"mobile": "0964 189 6268", "text": "Hello.", "idempotency_key": "key-number-1"}
+        self.assertEqual(self.o("inquiries/sms/compose/", **body).status_code, 200)
+        self.assertEqual(self.o("inquiries/sms/compose/", **{**body, "mobile": "12345", "idempotency_key": "key-number-2"}).status_code, 422)
+
     @override_settings(STORE_CONTACTS_ENABLED=True)
     def test_compose_refuses_another_sites_member_and_contacts_that_are_not_the_stores(self):
         ben_site, _ = self.ben()

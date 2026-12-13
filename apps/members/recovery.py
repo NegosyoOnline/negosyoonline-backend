@@ -4,6 +4,7 @@ the new value is stored pending verification. Saving starts the 24-hour hold, re
 the previous verified contacts, naming the hold end. The checklist helpers below are kept for their tests and
 models; no route calls them any more."""
 import logging
+import re
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
@@ -70,7 +71,15 @@ def search(qs, q):
     if "@" in q:
         return qs.filter(email=q.lower()).order_by("full_name", "pk")
     if len(q) >= 2:
-        return qs.filter(full_name__icontains=q).order_by("full_name", "pk")
+        words = q.split()
+        whole = qs
+        for word in words:  # every word a whole name word, in any order: "kit1 affiliate" is Kit1 Affiliate, not Kit10
+            whole = whole.filter(full_name__iregex=r"(^|\s)" + re.escape(word) + r"(\s|$)")
+        if whole.exists():
+            return whole.order_by("full_name", "pk")
+        for word in words:  # else every word partly in the name, in any order ("kit1 aff")
+            qs = qs.filter(full_name__icontains=word)
+        return qs.order_by("full_name", "pk")
     return qs.none()
 
 

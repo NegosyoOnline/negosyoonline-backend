@@ -419,6 +419,34 @@ def compose_prospect(site, account, mobile, text, key):
     return outcomes.OK, {"ref": conversation.external_id, "new_conversation": created, **_reply_out(row)}
 
 
+def compose_number(site, account, mobile, text, key):
+    """Start, or continue, the text conversation with any valid Philippine mobile number the owner types
+    (`mobile` is already normalised to +639XXXXXXXXX and is not a +63900 test number). No Contact is created.
+    A number that is one of the store's own contacts goes through `compose_contact`, so its name shows;
+    otherwise the same path as `compose_prospect` without the "already held" check. Returns (code, dict)."""
+    from apps.inbox import contacts
+    scope = contacts.site_scope(account, site)
+    contact = scope.contacts.filter(mobile=mobile).first() if scope is not None else None
+    if contact is not None:
+        return compose_contact(site, account, contact.public_id, text, key)
+    existing = InquiryReply.objects.filter(site=site, idempotency_key=key).select_related("conversation", "message").first()
+    if existing:
+        code, row = _earlier(existing, mobile)
+        if row is None:
+            return code, None
+        return outcomes.OK, {"ref": existing.conversation.external_id, "new_conversation": False, **_reply_out(row)}
+    _refuse_if_blocked(site, mobile)
+    body = _full_text(site, text)
+    member = _member_of(site, mobile)
+    if member is not None and (member.mobile_state != "verified" or member.mobile.startswith("+63900")):
+        member = None
+    conversation, created = _conversation(site, mobile, member)
+    code, row = _send(site, account, conversation, body, key, "store_compose" if created or not _has_inbound(conversation) else "store_reply")
+    if row is None:
+        return code, None
+    return outcomes.OK, {"ref": conversation.external_id, "new_conversation": created, **_reply_out(row)}
+
+
 def _has_inbound(conversation):
     return InquiryMessage.objects.filter(conversation=conversation, direction=InquiryMessage.IN).exists()
 
