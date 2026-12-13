@@ -139,6 +139,15 @@ class AddressIn(VersionIn):
     zip: str = ""
 
 
+class RegistrationEntryIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+    date_of_birth: str = ""
+    desired_username: str = ""
+    alternate_username: str = ""
+    delivery_address: dict | None = None
+    state_version: int | None = None  # the registration's, from `registration_entry`; optional
+
+
 def _shipping_on():
     if not settings.PACK_SHIPPING_ENABLED:
         raise ApiError("not_found", "Not found.", status=404)
@@ -240,6 +249,8 @@ def detail(order):
             registration.address_prefill(order, order.member, name=order.buyer_name, mobile=order.contact_mobile)
             if not order_state.has_delivery_details(order) else {}
         ),
+        # The "Fill in registration" entry (OWNER-REG-ENTRY, z8uq9mtbpw): None unless the owner may enter now.
+        "registration_entry": registration.owner_entry(order),
         "rejection_lock_active": order.rejection_lock_active,
         "shipment": _shipment(order),
         "submissions": [_submission(s, order) for s in order.submissions.prefetch_related("decisions")],
@@ -376,6 +387,19 @@ def update_order_contact(account, site, order_id, payload, actor_label=None, ip=
         actor_type=kind, actor_ref=ref, actor_label=label, ip=ip)
 
 
+def enter_registration(account, site, order_id, payload, actor_label=None):
+    """The owner types in the Santé details a member sent them (OWNER-REG-ENTRY); see registration.submit_owner_details."""
+    _limit(account, WRITE_LIMIT)
+    order = _order(site, order_id)
+    registration.submit_owner_details(
+        site, order, actor=review.subscriber_actor(account, actor_label),
+        date_of_birth=payload.date_of_birth, desired_username=payload.desired_username,
+        alternate_username=payload.alternate_username, delivery_address=payload.delivery_address,
+        state_version=payload.state_version,
+    )
+    return order_out(site, order_id)
+
+
 def send_onboarding_link(account, site, order_id, actor_label=None):
     """Emails the buyer the secure onboarding link for this paid order (z8uq9mqc4b); see onboarding_resume.py."""
     _limit(account, WRITE_LIMIT)
@@ -439,6 +463,11 @@ def order_contact(request, site_id: str, order_id: str, payload: ContactIn):
 @router.post("/sites/{site_id}/pack/orders/{order_id}/onboarding-link/")
 def order_onboarding_link(request, site_id: str, order_id: str):
     return send_onboarding_link(request.account, request.pack_site, order_id)
+
+
+@router.post("/sites/{site_id}/pack/orders/{order_id}/registration-entry/")
+def order_registration_entry(request, site_id: str, order_id: str, payload: RegistrationEntryIn):
+    return enter_registration(request.account, request.pack_site, order_id, payload)
 
 
 @router.post("/sites/{site_id}/pack/orders/{order_id}/delivery/")

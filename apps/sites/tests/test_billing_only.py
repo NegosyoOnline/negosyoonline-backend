@@ -65,6 +65,7 @@ TURNED_OFF = [
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/contact/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/onboarding-link/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/approve/"),
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/registration-entry/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/reject/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/"),
     ("POST", "/sites/{site_id}/pack/orders/{order_id}/shipment/correct/"),
@@ -171,7 +172,11 @@ CREATED = [
 ]
 # A route that is let through but answers something else than 200 or 201 with the empty settings
 # used here: sending the test event needs a saved Pixel, token and code first.
-OTHER_WHEN_WORKING = {("POST", "/sites/{site_id}/meta/test/"): 409}
+OTHER_WHEN_WORKING = {
+    ("POST", "/sites/{site_id}/meta/test/"): 409,
+    # served, and refused by its own rule: the fixture order has no registration to enter (no terms on record)
+    ("POST", "/sites/{site_id}/pack/orders/{order_id}/registration-entry/"): 409,
+}
 # The routes of the help for members, the training, the media library, the member notices and the
 # inquiries are reached only through a Santé site and need a body, a file or a stored record to
 # do anything. They are gated before any of that is read, so a request with made-up ids and an empty
