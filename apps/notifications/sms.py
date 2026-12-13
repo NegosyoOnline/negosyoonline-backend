@@ -144,14 +144,60 @@ _LINK = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 MAX_LENGTH = 160
+# INBOX-SMS-306-APP-UPDATE (Coach Ed, 2026-12-13): a text written in an Inbox composer (HQ staff
+# or a Santé owner, one number at a time) may run to two parts: 2 x 153 GSM characters. The phone
+# splits it. Every other purpose stays one SMS (MAX_LENGTH): codes, status texts, SMS Marketing,
+# Bulk SMS, a distributor's texts and the quick-reply templates.
+LONG_MAX_LENGTH = 306
+LONG_PURPOSES = frozenset({"inbox_reply", "inbox_compose", "store_reply", "store_compose"})
+# The first gateway app that sends a text over 160 characters as several parts.
+MIN_MULTIPART_VERSION = (0, 3, 0)
+APP_UPDATE_NEEDED = "app_update_needed"
+APP_UPDATE_WORDS = (
+    "This message is over 160 characters. The SMS phone needs the app update to send it as 2 texts. "
+    "Shorten it to 160 or update the app."
+)
+_VERSION = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?![\d.])", re.ASCII)
 
 
-def text_problem(text):
-    """Why a text cannot be sent, or "" when it can."""
+def max_length_for(purpose=None):
+    """The most characters a text of this purpose may have."""
+    return LONG_MAX_LENGTH if purpose in LONG_PURPOSES else MAX_LENGTH
+
+
+def parse_version(version):
+    """An app version as numbers to compare ("0.10.0" is later than "0.3.0"), or None when it is
+    empty or not a version (an unknown app)."""
+    found = _VERSION.match((version or "").strip())
+    return tuple(int(part or 0) for part in found.groups()) if found else None
+
+
+def supports_multipart(device):
+    """Whether this phone's app reports a version that sends a text over 160 characters."""
+    version = parse_version(device.app_version) if device is not None else None
+    return version is not None and version >= MIN_MULTIPART_VERSION
+
+
+def app_refusal(site, category, member_ref, purpose, text):
+    """APP_UPDATE_NEEDED when this text is over one SMS and the phone that would carry it does not
+    report an app that sends it in parts, else "". No phone at all is not decided here: the offline
+    rules answer that."""
+    if len(text) <= MAX_LENGTH:
+        return ""
+    device = line_for(site, category, member_ref)
+    return "" if device is None or supports_multipart(device) else APP_UPDATE_NEEDED
+
+
+def text_problem(text, purpose=None):
+    """Why a text cannot be sent, or "" when it can. `purpose` names the longer limit of an Inbox
+    text; without it the text must fit one SMS."""
     if not isinstance(text, str) or not text.strip():
         return "The text is empty."
-    if len(text) > MAX_LENGTH or not _PLAIN.issuperset(text):
-        return "The text must fit one SMS: at most 160 plain characters."
+    limit = max_length_for(purpose)
+    if len(text) > limit or not _PLAIN.issuperset(text):
+        if limit == MAX_LENGTH:
+            return "The text must fit one SMS: at most 160 plain characters."
+        return f"The text must be at most {limit} plain characters."
     if _LINK.search(text):
         return "The text must not contain a web link."
     return ""

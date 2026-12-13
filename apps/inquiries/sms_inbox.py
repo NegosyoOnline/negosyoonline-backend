@@ -75,6 +75,7 @@ REASON_TEXTS = {
     "stores_limit": "Stores have reached today's text limit. Try again tomorrow.",
     "staff_limit": "Texting has reached today's limit. Try again tomorrow.",
     "expired": "The text was not sent in time.",
+    sms.APP_UPDATE_NEEDED: sms.APP_UPDATE_WORDS,
     TEXT_INVALID: "That text cannot be sent.",
     NOT_SENT: "The text could not be sent.",
 }
@@ -84,7 +85,7 @@ AUDIT_CODE = {
     "site_limit": outcomes.RATE_LIMITED, "site_hour_limit": outcomes.RATE_LIMITED,
     "bulk_limit": outcomes.RATE_LIMITED, "distributor_limit": outcomes.RATE_LIMITED, "no_line": outcomes.PROVIDER_DOWN,
     "stores_limit": outcomes.RATE_LIMITED, "staff_limit": outcomes.RATE_LIMITED,
-    "expired": outcomes.PROVIDER_DOWN, TEXT_INVALID: outcomes.BAD_RESPONSE, NOT_SENT: outcomes.PROVIDER_DOWN,
+    "expired": outcomes.PROVIDER_DOWN, sms.APP_UPDATE_NEEDED: outcomes.PROVIDER_DOWN, TEXT_INVALID: outcomes.BAD_RESPONSE, NOT_SENT: outcomes.PROVIDER_DOWN,
 }
 CONFLICT = {OPTED_OUT: "That number has asked for no more texts from this store.",
             SMS_OFF: "Text conversations are switched off for this store.",
@@ -121,8 +122,8 @@ def opted_out(site, mobile):
 
 
 def max_length(site):
-    """The room for a store's text: the whole SMS. Nothing is added to what the owner types."""
-    return sms.MAX_LENGTH
+    """The room for a store's text: up to two SMS (INBOX-SMS-306-APP-UPDATE). Nothing is added to what the owner types."""
+    return sms.LONG_MAX_LENGTH
 
 
 def status(site):
@@ -130,7 +131,7 @@ def status(site):
     `prefix` stays as an empty string for the clients that still read it."""
     return {
         **services.sms_store_status(site), "enabled": enabled(site), "prefix": "",
-        "max_length": sms.MAX_LENGTH, "incoming_ready": incoming_ready(),
+        "max_length": sms.LONG_MAX_LENGTH, "incoming_ready": incoming_ready(),
     }
 
 
@@ -212,15 +213,16 @@ def _invalid(message):
     return ApiError("invalid", message, status=422, fields={"text": [message]})
 
 
-def _full_text(site, text):
-    """The text as sent: exactly what the owner typed (trimmed), at most one SMS. Raises the 422
-    a person can act on."""
+def _full_text(site, text, purpose="store_reply"):
+    """The text as sent: exactly what the owner typed (trimmed), within the limit of its purpose (an
+    owner's Inbox text up to two SMS, a distributor's one). Raises the 422 a person can act on."""
     text = text.strip()
     if not text:
         raise _invalid("Write a text first.")
-    if len(text) > sms.MAX_LENGTH:
-        raise _invalid(f"A text is at most {sms.MAX_LENGTH} characters.")
-    problem = sms.text_problem(text)
+    limit = sms.max_length_for(purpose)
+    if len(text) > limit:
+        raise _invalid(f"A text is at most {limit} characters.")
+    problem = sms.text_problem(text, purpose)
     if problem:
         raise _invalid(problem)
     return text

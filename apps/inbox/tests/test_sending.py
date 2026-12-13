@@ -115,7 +115,7 @@ class SendingTests(SendingCase):
 
     def test_4_a_bad_text_is_refused_before_anything_is_queued(self):
         conversation = self.receive()
-        bad = ["", "x" * 161, "café ☃", "see example.com", "https://x.test", "www.x.test", "10.0.0.1"]
+        bad = ["", "x" * 307, "café ☃", "see example.com", "https://x.test", "www.x.test", "10.0.0.1"]
         for text in bad:
             for call in (
                 lambda t: sending.reply(self.scope, conversation.public_id, t, REQUEST),
@@ -125,10 +125,33 @@ class SendingTests(SendingCase):
                     call(text)
                 error = caught.exception
                 self.assertEqual(error.code, "invalid_text")
-                self.assertEqual(error.fields, {"text": [sms.text_problem(text)]})
+                self.assertEqual(error.fields, {"text": [sms.text_problem(text, "inbox_reply")]})
         self.assertEqual(SmsMessage.objects.count(), 0)
         self.assertEqual(ConversationMessage.objects.filter(direction=Out).count(), 0)
         self.assertEqual(self.entries(), [])
+
+    def test_4b_a_200_character_reply_goes_to_a_current_phone_and_not_to_an_old_one(self):
+        conversation = self.receive()
+        long = "y" * 200
+        self.phone.app_version = "0.3.0"
+        self.phone.save(update_fields=["app_version"])
+        answer, created = sending.reply(self.scope, conversation.public_id, long, REQUEST)
+        self.assertTrue(created)
+        self.assertEqual(sms.take_text(SmsMessage.objects.get()), long)
+
+        self.phone.app_version = "0.2.0"
+        self.phone.save(update_fields=["app_version"])
+        with self.assertRaises(ApiError) as caught:
+            sending.reply(self.scope, conversation.public_id, long, "request-id-0000002")
+        self.assertEqual((caught.exception.code, caught.exception.status), ("app_update_needed", 409))
+        self.assertEqual(caught.exception.message, sms.APP_UPDATE_WORDS)
+        with self.assertRaises(ApiError) as caught:
+            sending.compose(self.scope, NEW_NUMBER, long, "request-id-0000003")
+        self.assertEqual(caught.exception.code, "app_update_needed")
+        self.assertEqual(ConversationMessage.objects.filter(direction=Out).count(), 1)
+        self.phone.app_version = ""
+        self.phone.save(update_fields=["app_version"])
+        sending.reply(self.scope, conversation.public_id, "z" * 160, "request-id-0000004")
 
     def test_5_a_number_that_is_not_a_philippine_mobile_is_refused(self):
         for number in ("028123456", "+14155550123", "1234", "Ana", None, 639170000042, ["x"]):

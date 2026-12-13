@@ -260,7 +260,7 @@ def compose(member, contact_id, text, key):
             return code, None
         return outcomes.OK, {"ref": existing.conversation.external_id, "new_conversation": False, **sms_inbox._reply_out(row)}
     refuse_if_blocked(member, contact.mobile)
-    body = sms_inbox._full_text(site, text)
+    body = sms_inbox._full_text(site, text, "distributor_reply")
     conv, created = conversation(site, member, contact.mobile)
     purpose = "distributor_compose" if created or not sms_inbox._has_inbound(conv) else "distributor_reply"
     code, row = sms_inbox._send(site, None, conv, body, scoped, purpose, distributor=member)
@@ -281,7 +281,7 @@ def reply(member, ref, text, key):
         code, row = sms_inbox._earlier(existing, conv.contact_mobile)
         return (code, None) if row is None else (outcomes.OK, sms_inbox._reply_out(row))
     refuse_if_blocked(member, conv.contact_mobile)
-    body = sms_inbox._full_text(site, text)
+    body = sms_inbox._full_text(site, text, "distributor_reply")
     code, row = sms_inbox._send(site, None, conv, body, scoped, "distributor_reply", distributor=member)
     if row is None:
         return code, None
