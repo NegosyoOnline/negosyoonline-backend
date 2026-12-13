@@ -51,12 +51,12 @@ class UplineServiceTests(RegistrationBase):
 
     def test_member_without_invite_sponsor_set_and_cleared_with_audit(self):
         a, b = plain(self.site, "alpha", "Al Pha"), plain(self.site, "bravo", "Bra Vo")
-        out = upline.set_upline(self.site, "sponsor", "BRAVO", member_id=a.public_id, reason="moved", via="(Santé Dashboard)")
+        out = upline.set_upline(self.site, "sponsor", "BRAVO", member_id=a.public_id, via="(Santé Dashboard)")
         a.refresh_from_db()
         self.assertEqual(a.referred_by_id, b.pk)
         self.assertEqual((out["sponsor_username"], out["sponsor_name"]), ("bravo", "Bra Vo"))
         entry = self.audits().get()
-        self.assertEqual((entry.reason, entry.target_id), ("moved", a.public_id))
+        self.assertEqual((entry.reason, entry.target_id), ("", a.public_id))
         self.assertEqual(entry.detail, {"site": self.site.public_id, "field": "sponsor", "old": "", "new": "bravo", "via": "(Santé Dashboard)"})
         self.assertNotIn(a.mobile, str(entry.detail) + entry.reason)
         out = upline.set_upline(self.site, "sponsor", "", member_id=a.public_id)
@@ -124,13 +124,6 @@ class UplineServiceTests(RegistrationBase):
         with self.assertRaises(ApiError) as ctx:
             upline.set_upline(self.site, "sponsor", "alpha", invite_id="inv_nope")
         self.assertEqual(ctx.exception.status, 404)
-
-    def test_reason_over_200_is_refused(self):
-        a, b = plain(self.site, "alpha", "Al Pha"), plain(self.site, "bravo", "Bra Vo")
-        with self.assertRaises(ApiError) as ctx:
-            upline.set_upline(self.site, "sponsor", "bravo", member_id=a.public_id, reason="x" * 201)
-        self.assertIn("reason", ctx.exception.fields)
-        upline.set_upline(self.site, "sponsor", "bravo", member_id=a.public_id, reason="x" * 200)
 
     def test_the_derived_diamond_is_what_the_editor_shows_and_the_no_op_check_uses_it(self):
         person(self.site, "dia", "Dia Mond", rank="diamond_ed", claimed=False)
@@ -231,11 +224,14 @@ class UplineRouteTests(OwnerTestCase):
 
     def test_set_and_clear_through_the_route_with_the_dashboard_label(self):
         a, b = plain(self.site, "alpha", "Al Pha"), plain(self.site, "bravo", "Bra Vo")
-        r = self.o("upline/", member_id=a.public_id, field="sponsor", username="bravo", reason="r")
+        r = self.o("upline/", member_id=a.public_id, field="sponsor", username="bravo")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json(), {"sponsor_username": "bravo", "sponsor_name": "Bra Vo", "diamond_username": "", "diamond_name": None})
         entry = OperatorAuditEntry.objects.get(action="members_upline_changed")
         self.assertEqual(entry.detail["via"], "(Santé Dashboard)")
+        self.assertEqual(entry.reason, "")
+        refused = self.o("upline/", member_id=b.public_id, field="sponsor", username="alpha", reason="x")
+        self.assertEqual((refused.status_code, "reason" in refused.json()["error"]["fields"]), (400, True))
         again = self.o("upline/", member_id=a.public_id, field="sponsor", username="bravo")
         self.assertEqual((again.status_code, again.json()["error"]["fields"]["username"]), (400, ["Nothing was changed."]))
         self.assertEqual(self.o("upline/", member_id=a.public_id, field="sponsor", username="").status_code, 200)
