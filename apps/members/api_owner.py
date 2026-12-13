@@ -120,3 +120,21 @@ def username_out(site, member_id, username):
 @router.post("/sites/{site_id}/members/{member_id}/username/")
 def member_username(request, site_id: str, member_id: str, payload: UsernameIn):
     return _json(username_out(request.member_site, member_id, payload.username))
+
+
+class EmptyIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.post("/sites/{site_id}/members/{member_id}/inactive/")
+def member_set_inactive(request, site_id: str, member_id: str, payload: EmptyIn):
+    from . import activation
+
+    return _json(activation.set_inactive(request.member_site, member_id, request.account))
+
+
+@router.post("/sites/{site_id}/members/{member_id}/reactivate/")
+def member_reactivate(request, site_id: str, member_id: str, payload: EmptyIn):
+    from . import activation
+
+    return _json(activation.reactivate(request.member_site, member_id, request.account))

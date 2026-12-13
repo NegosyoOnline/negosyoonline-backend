@@ -96,6 +96,7 @@ class GateTests(OwnerContactsCase):
             (f"{cid}/delete/", {}), (f"{cid}/main-group/", {}),
             ("members/distributors/", {}), ("members/distributors/add/", {"username": "zz1", "mobile": "09170000411"}),
             ("members/distributors/import/", {"text": LEGACY_CSV}),
+            (f"members/{self.buyer.public_id}/inactive/", {}), (f"members/{self.buyer.public_id}/reactivate/", {}),
         ]
 
     def assert_closed(self, response, label):
@@ -965,3 +966,17 @@ class LegacyPerAccountTests(OwnerContactsCase):
             self.assertEqual((response.status_code, response.json()["error"]["code"]), (404, "not_found"))
         self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), before)
         self.assertEqual(self.get(base).status_code, 200)  # the site's own account still works
+
+
+class SetInactiveTests(OwnerContactsCase):
+    def test_the_linked_owner_sets_a_member_inactive_and_back_from_the_dashboard(self):
+        from apps.members import sessions as member_sessions
+        from apps.operators.models import OperatorAuditEntry
+        response = self.o(f"members/{self.buyer.public_id}/inactive/")
+        self.assertEqual((response.status_code, response.json()["inactive"]), (200, True), response.content)
+        self.assertIsNone(member_sessions.find_session(self.site, self.buyer_token))
+        self.buyer.refresh_from_db()
+        self.assertEqual(self.buyer.deactivated_by, self.site.account)
+        self.assertEqual(self.o(f"members/{self.buyer.public_id}/reactivate/").json()["inactive"], False)
+        self.assertEqual(sorted(OperatorAuditEntry.objects.filter(action__startswith="members_member_").values_list("action", flat=True)),
+                         ["members_member_reactivated", "members_member_set_inactive"])

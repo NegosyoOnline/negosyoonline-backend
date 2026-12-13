@@ -678,6 +678,7 @@ def sponsor_diamonds(site, members, sponsors=None, legacy=None, blank_diamond=()
     if not sponsors:
         for pk in blank_diamond:
             out[pk]["diamond_username"] = out[pk]["diamond_name"] = None
+        _own_diamonds(site, members, legacy, out)
         return out
     sponsor_pks = {s.pk for s in sponsors.values()}
     invites = {
@@ -704,7 +705,25 @@ def sponsor_diamonds(site, members, sponsors=None, legacy=None, blank_diamond=()
             info["diamond_name"] = names.get(invite.diamond_username.lower()) or None
     for pk in blank_diamond:
         out[pk]["diamond_username"] = out[pk]["diamond_name"] = None
+    _own_diamonds(site, members, legacy, out)
     return out
+
+
+def _own_diamonds(site, members, legacy, out):
+    """A buyer's own Member.diamond_username (the owner set it, z8uq9mtbrq) is the card's Diamond, before the derived one. A buyer
+    with a Legacy invite keeps the invite's values. One more query, only when a buyer has one set."""
+    from django.db.models.functions import Lower
+
+    from apps.members.models import DistributorInvite
+
+    own = {m.pk: m.diamond_username for m in members if m.diamond_username and m.pk not in legacy}
+    if not own:
+        return
+    low = {u.lower() for u in own.values()}
+    names = dict(DistributorInvite.objects.annotate(low=Lower("username")).filter(site=site, low__in=low).values_list("low", "full_name"))
+    for pk, username in own.items():
+        out[pk]["diamond_username"] = username
+        out[pk]["diamond_name"] = names.get(username.lower()) or None
 
 
 _SWITCH_KINDS = (C.EVENT_AFFILIATE_UPGRADED, C.EVENT_AFFILIATE_UPGRADE_REVERTED)

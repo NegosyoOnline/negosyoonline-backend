@@ -888,7 +888,7 @@ def status(site):
     return {
         "available": True, "blocked": blocked(site), "blocked_message": BLOCKED_TEXTS.get(blocked(site), ""),
         "phone_online": cap["phone_online"], "daily_limit": cap["daily_limit"], "used_today": cap["used_today"],
-        "left_today": cap["left_today"], "prefix": base["prefix"], "max_length": base["max_length"],
+        "left_today": cap["left_today"], "prefix": base["prefix"], "max_length": sms.MAX_LENGTH,  # a bulk text stays one SMS
         "window": {"start": WINDOW[0].strftime("%H:%M"), "end": WINDOW[1].strftime("%H:%M"), "timezone": "Asia/Manila"},
         "in_window": in_window(), "seconds_between": {"min": SECONDS[0], "max": SECONDS[1]},
         # ONE-PHONE (2026-11-26): empty for a store whose bulk goes from the platform phone.

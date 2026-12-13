@@ -170,14 +170,14 @@ class OwnerUsernameTests(DistributorListCase):
 
 class OwnerContactsUsernameTests(OwnerContactsCase):
     def test_santé_dashboard_route_and_the_ids_the_drawer_reads(self):
-        member = new_member(self.site, name="Dina Dist", email="dina@buyer.test", mobile="+639170000555")
+        member = new_member(self.site, name="Dina Dist", email="dina@buyer.test", mobile="+639179990555")
         Member.objects.filter(pk=member.pk).update(mobile_state="verified", referral_username="dina1",
                                                    membership_type="distributor")
-        invite = DistributorInvite.objects.create(site=self.site, username="dina1", mobile="+639170000555",
+        invite = DistributorInvite.objects.create(site=self.site, username="dina1", mobile="+639179990555",
                                                   full_name="Dina Dist", claimed_at=timezone.now(), claimed_member=member)
         response = self.o(f"members/{member.public_id}/username/", username="dina2")
         self.assertEqual((response.status_code, response.json()), (200, {"member_id": member.public_id, "username": "dina2"}))
-        contact = self.add_via_owner({"first_name": "Dina", "last_name": "Dist", "mobile": "09170000555"})
+        contact = self.add_via_owner({"first_name": "Dina", "last_name": "Dist", "mobile": "09179990555"})
         block = self.o(f"{contact['id']}/main-group/").json()["main_group"]
         self.assertEqual((block["invite_id"], block["member_id"], block["username"]),
                          (invite.public_id, member.public_id, "dina2"))
@@ -189,6 +189,6 @@ class OwnerContactsUsernameTests(OwnerContactsCase):
         bad = self.o(f"members/{member.public_id}/username/", username="")
         self.assertEqual((bad.status_code, bad.json()["error"]["code"]), (400, "invalid_request"))
         ben_site, _ = self.ben()
-        foreign = new_member(ben_site, name="Fay", email="fay@buyer.test", mobile="+639170000556")
+        foreign = new_member(ben_site, name="Fay", email="fay@buyer.test", mobile="+639179990556")
         r = self.o(f"members/{foreign.public_id}/username/", username="x1")
         self.assertEqual((r.status_code, r.json()), (404, NOT_FOUND))

@@ -6,8 +6,10 @@
     GET    .../{id}/                    -> the row and the full `mobile`; writes the audit entry `store_contact_opened`
     POST   .../                         {first_name, last_name?, mobile, groups?}  -> 201 the row
     PATCH  .../{id}/                    the same fields, all optional  -> the row
-                                        PATCH also takes `main_group: code` (member, distributor, director, senior_director,
-                                        executive_director, gold_ed, platinum_ed, diamond_ed), saved in the same request;
+                                        PATCH also takes `main_group: code` (prospect, affiliate, member, distributor: a rank is not a main
+                                        group, CONTACT-PANEL-EDIT), `username`, `sponsor_username`, `diamond_username`,
+                                        saved in the same request, all or nothing (apps/inbox/contact_editor.py), the answer
+                                        carrying the full `mobile` and the fresh `main_group` block; POST takes the same extras;
                                         400 when the contact's block is not editable (MAIN-GROUP-IN-EDIT, z8uq9mn888)
     GET    .../{id}/main-group/         -> {main_group: block|null}; no audit entry; 404 only for an unknown or foreign
                                         contact. GET .../{id}/ also carries `main_group`. The block is {editable: true,
@@ -40,7 +42,7 @@ from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from django.db import transaction
 
-from apps.inbox import auto_groups, contact_main_group, contacts, member_team
+from apps.inbox import auto_groups, contact_editor, contact_main_group, contacts, member_team
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.api_owner import inquiries_site
 
@@ -62,6 +64,11 @@ class ContactIn(Schema):
     last_name: str | None = None
     mobile: str
     groups: list[str] | None = None
+    # the one contact editor (CONTACT-PANEL-EDIT, z8uq9mtbwh): a store owner's save-as-contact may carry the same extras as an edit
+    main_group: str | None = None  # affiliate | member | distributor
+    username: str | None = None
+    sponsor_username: str | None = None
+    diamond_username: str | None = None
 
 
 class ContactPatch(Schema):
@@ -70,7 +77,10 @@ class ContactPatch(Schema):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
-    main_group: str | None = None
+    main_group: str | None = None  # prospect | affiliate | member | distributor (a rank is not a main group)
+    username: str | None = None
+    sponsor_username: str | None = None
+    diamond_username: str | None = None
 
 
 class GroupIn(Schema):
@@ -130,6 +140,11 @@ def _extra_members(scope, team, group, q, mobiles, also_mobiles):
         allowed = {m["mobile"] if isinstance(m, dict) else m for m in mobiles}
         people = [m for m in people if m.mobile in allowed]
     query = q.strip() if isinstance(q, str) else ""
+    kind = contact_main_group.search_label(query)  # CONTACT-UPDATE-FIXES-2: a main-group label keeps the overseas members of that group
+    if kind and people and contact_main_group.group_filter(scope.site, kind) is not None:
+        have = contact_main_group.mobiles_by_choice(scope.site, only=[m.mobile for m in people])
+        people = [m for m in people if (contact_main_group._kind_of(have[m.mobile]) == kind if m.mobile in have else kind == "prospect")]
+        query = ""
     if query and people:
         needle = query.lower()
         digits = "".join(ch for ch in query if ch.isdigit()).removeprefix("0") if not query.strip("+- 0123456789") else ""
@@ -147,14 +162,15 @@ def _extra_members(scope, team, group, q, mobiles, also_mobiles):
     return people
 
 
-def _extra_row(m, choices, opted_out):
+def _extra_row(m, choices, opted_out, owner_member_id=None):
     first, last = auto_groups.split_name(m.full_name)
     code = choices.get(m.mobile, "")
     return {
         "id": m.public_id,  # a member id: never a contact id, so contact detail, update and delete answer 404
         "first_name": first, "last_name": last, "mobile": m.mobile, "mobile_masked": mask_mobile(m.mobile),
         "groups": [], "opted_out": m.mobile in opted_out, "rank": code, "rank_label": contact_main_group.label_of(code),
-        "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
+        "can_delete": False, "person_id": None if m.pk == owner_member_id else m.public_id, "can_deactivate": m.pk != owner_member_id,
+        "is_inactive": m.deactivated_at is not None, "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
     }
 
 
@@ -185,7 +201,7 @@ def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False,
             total += len(extra)
             if following is None:
                 shown = contacts._opted_out([m.mobile for m in extra], scope)
-                results += [_extra_row(m, choices, shown) for m in extra]
+                results += [_extra_row(m, choices, shown, scope.site.owner_member_id) for m in extra]
     else:
         results = [_list_row(row) for row in rows]
     return {"results": results, "next": following, "count": total}
@@ -216,8 +232,27 @@ def team_list_out(scope, group, q, cursor, limit, kind=None, rank=None, referred
     return listing_out(scope, group, q, cursor, limit, mobiles, full_mobile=True, also_mobiles=also, team=team)
 
 
+def _editor_row(scope, row):
+    """The saved contact for the editor: the list row and the full `mobile`, because the saver owns this contact (the store owner's
+    own, or the distributor's own, as the detail read has it; `scope.contacts` is only ever the caller's). A store owner's answer
+    also carries the fresh `main_group` block; a distributor's has none."""
+    row = _list_row(row)
+    mobile = scope.contacts.filter(public_id=row["id"]).values_list("mobile", flat=True).first()
+    row = {**row, "mobile": mobile}
+    if scope.is_site:
+        row["main_group"] = contact_main_group.main_group(scope, mobile)
+    return row
+
+
 def add_out(scope, data):
-    return _list_row(contacts.add_contact(scope, data))
+    data, extras = contact_editor.split(data)
+    if not extras:
+        return _editor_row(scope, contacts.add_contact(scope, data))
+    with transaction.atomic():
+        row = contacts.add_contact(scope, data)
+        mobile = scope.contacts.filter(public_id=row["id"]).values_list("mobile", flat=True).first()
+        contact_editor.apply(scope, mobile, extras)
+    return _editor_row(scope, row)
 
 
 def open_out(scope, contact_id):
@@ -229,9 +264,10 @@ def open_out(scope, contact_id):
 
 
 def edit_out(scope, contact_id, data):
-    """`data` holds only the keys the caller sent (the dash's exclude_unset dump)."""
-    data = dict(data)
-    code = data.pop("main_group", None)
+    """`data` holds only the keys the caller sent (the dash's exclude_unset dump). One request saves the contact's own fields and,
+    for a store owner, the main group (affiliate | member | distributor), username, Sponsor and Diamond of the same person
+    (apps/inbox/contact_editor.py): all or nothing, every field error in one 400 `fields{}`."""
+    data, extras = contact_editor.split(data)
     for name in ("first_name", "mobile"):
         if name in data and data[name] is None:
             raise ApiError(
@@ -240,19 +276,21 @@ def edit_out(scope, contact_id, data):
             )
     if "last_name" in data and data["last_name"] is None:
         data["last_name"] = ""
-    invite = None
-    if code is not None:
-        contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
-        if contact is None:
-            raise _not_found()
-        invite = contact_main_group.validate(scope, contact.mobile, code)
-    with transaction.atomic():
+    contact = scope.contacts.filter(public_id=contact_id).first() if is_public_id(contact_id, "cont") else None
+    if contact is None:
+        raise _not_found()
+    old_mobile = contact.mobile
+    done = {}
+
+    def write():
         row = contacts.edit_contact(scope, contact_id, data, partial=True, require_first_on_edit=True)
         if row is None:
             raise _not_found()
-        if invite is not None:
-            contact_main_group.apply(scope.site, invite.pk, code)
-    return _list_row(row)
+        done["row"] = row
+
+    with transaction.atomic():
+        contact_editor.apply(scope, old_mobile, extras, write)
+    return _editor_row(scope, done["row"])
 
 
 def main_group_out(scope, contact_id):

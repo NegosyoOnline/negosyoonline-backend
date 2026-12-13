@@ -135,9 +135,10 @@ SMS_RESERVED_FOR_CODES = sms.RESERVED_FOR_CODES
 STAFF_PURPOSES = ("inbox_reply", "inbox_compose", "inbox_bulk")
 
 
-def sms_text_problem(text):
-    """Why this text cannot be one SMS, or "". For a form that shows the reason before sending."""
-    return sms.text_problem(text)
+def sms_text_problem(text, purpose=None):
+    """Why this text cannot be sent, or "". For a form that shows the reason before sending.
+    `purpose` gives an Inbox text its longer limit; without it the text must be one SMS."""
+    return sms.text_problem(text, purpose)
 
 
 def sms_line():
@@ -247,7 +248,7 @@ def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIF
     declared = sms.PURPOSES.get(purpose)
     if declared is None:
         raise ValueError(f"SMS purpose {purpose!r} is not declared in apps.notifications.sms.")
-    problem = sms.text_problem(text)
+    problem = sms.text_problem(text, purpose)
     if problem:
         raise ValueError(problem)
     if declared.category == sms.STATUS and (site is None or fallback is None):
@@ -274,7 +275,9 @@ def send_sms(*, to, purpose, text, site=None, fallback=None, ttl=sms.DEFAULT_LIF
         member_ref=member.pk if member is not None else None,
         expires_at=timezone.now() + timedelta(seconds=ttl),
     )
-    reason = sms.refusal(message)
+    # A text over one SMS goes only to a phone whose app sends it in parts; checked before the
+    # daily slots are taken.
+    reason = sms.app_refusal(site, declared.category, message.member_ref, purpose, text) or sms.refusal(message)
     if reason:
         message.status = SmsMessage.Status.REFUSED
         message.reason = reason

@@ -60,8 +60,8 @@ class StoreTextPurposeTests(SmsTestCase):
             store_text(self.site, fallback=fallback())
         self.assertEqual(SmsMessage.objects.count(), 0)
 
-    def test_a_store_text_is_one_plain_sms_without_a_link(self):
-        for text in ("x" * 161, "See https://example.test/a", "See example.com/a", ""):
+    def test_a_store_text_is_at_most_two_plain_sms_without_a_link(self):
+        for text in ("x" * 307, "See https://example.test/a", "See example.com/a", ""):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 store_text(self.site, text=text)
 

@@ -15,7 +15,7 @@ Coach Ed 2026-11-26), so its replies and STOP reach that store.
 
 Nothing here logs or audits a number or a text. A number is held only in the conversation's
 `contact_mobile`, which the retention rules blank with the rest of the personal fields, and in
-InquirySmsOptOut. The thread shows the number masked.
+InquirySmsOptOut. The owner's thread shows the full number (CONTACT-PANEL-EDIT); a distributor's stays masked.
 
 Everything is dark behind INQUIRY_SMS_ENABLED (apps/inquiries/switch.py): off, or before
 inquiries.0010 is applied, no function here reads or writes a text table except the disposal ones
@@ -75,6 +75,7 @@ REASON_TEXTS = {
     "stores_limit": "Stores have reached today's text limit. Try again tomorrow.",
     "staff_limit": "Texting has reached today's limit. Try again tomorrow.",
     "expired": "The text was not sent in time.",
+    sms.APP_UPDATE_NEEDED: sms.APP_UPDATE_WORDS,
     TEXT_INVALID: "That text cannot be sent.",
     NOT_SENT: "The text could not be sent.",
 }
@@ -84,7 +85,7 @@ AUDIT_CODE = {
     "site_limit": outcomes.RATE_LIMITED, "site_hour_limit": outcomes.RATE_LIMITED,
     "bulk_limit": outcomes.RATE_LIMITED, "distributor_limit": outcomes.RATE_LIMITED, "no_line": outcomes.PROVIDER_DOWN,
     "stores_limit": outcomes.RATE_LIMITED, "staff_limit": outcomes.RATE_LIMITED,
-    "expired": outcomes.PROVIDER_DOWN, TEXT_INVALID: outcomes.BAD_RESPONSE, NOT_SENT: outcomes.PROVIDER_DOWN,
+    "expired": outcomes.PROVIDER_DOWN, sms.APP_UPDATE_NEEDED: outcomes.PROVIDER_DOWN, TEXT_INVALID: outcomes.BAD_RESPONSE, NOT_SENT: outcomes.PROVIDER_DOWN,
 }
 CONFLICT = {OPTED_OUT: "That number has asked for no more texts from this store.",
             SMS_OFF: "Text conversations are switched off for this store.",
@@ -121,8 +122,8 @@ def opted_out(site, mobile):
 
 
 def max_length(site):
-    """The room for a store's text: the whole SMS. Nothing is added to what the owner types."""
-    return sms.MAX_LENGTH
+    """The room for a store's text: up to two SMS (INBOX-SMS-306-APP-UPDATE). Nothing is added to what the owner types."""
+    return sms.LONG_MAX_LENGTH
 
 
 def status(site):
@@ -130,7 +131,7 @@ def status(site):
     `prefix` stays as an empty string for the clients that still read it."""
     return {
         **services.sms_store_status(site), "enabled": enabled(site), "prefix": "",
-        "max_length": sms.MAX_LENGTH, "incoming_ready": incoming_ready(),
+        "max_length": sms.LONG_MAX_LENGTH, "incoming_ready": incoming_ready(),
     }
 
 
@@ -212,15 +213,16 @@ def _invalid(message):
     return ApiError("invalid", message, status=422, fields={"text": [message]})
 
 
-def _full_text(site, text):
-    """The text as sent: exactly what the owner typed (trimmed), at most one SMS. Raises the 422
-    a person can act on."""
+def _full_text(site, text, purpose="store_reply"):
+    """The text as sent: exactly what the owner typed (trimmed), within the limit of its purpose (an
+    owner's Inbox text up to two SMS, a distributor's one). Raises the 422 a person can act on."""
     text = text.strip()
     if not text:
         raise _invalid("Write a text first.")
-    if len(text) > sms.MAX_LENGTH:
-        raise _invalid(f"A text is at most {sms.MAX_LENGTH} characters.")
-    problem = sms.text_problem(text)
+    limit = sms.max_length_for(purpose)
+    if len(text) > limit:
+        raise _invalid(f"A text is at most {limit} characters.")
+    problem = sms.text_problem(text, purpose)
     if problem:
         raise _invalid(problem)
     return text
@@ -501,9 +503,48 @@ def message_error(message):
     return REASON_TEXTS.get(message.error_code, REASON_TEXTS[NOT_SENT]) if message.delivery_state == "failed" else ""
 
 
+def contact_link(site, mobile):
+    """How the owner's panel links this number to the store's people (CONTACT-PANEL-EDIT, z8uq9mtbwh): `contact_id` of the store's
+    own saved contact with this exact number, `member_id` of the store's verified member with it, `name` (the contact's name, else the
+    member's), the `first_name` / `last_name` to pre-fill a save, and `contacts_available` (the store-contacts switch). With no
+    contact the panel offers "Save as contact" (a number-only conversation, or a member who is not a saved contact yet); a
+    Contact made later is found by the number, so the conversation links to it with nothing written here."""
+    from apps.inbox import auto_groups
+    from apps.inbox import contact_main_group as cmg
+    from apps.inbox.switch import store_contacts_on
+
+    available = store_contacts_on()
+    contact = _contact_of(site, mobile) if available and mobile else None
+    member = _member_of(site, mobile) if mobile else None
+    if member is not None and member.mobile_state != "verified":
+        member = None
+    first = last = ""
+    if contact is not None:
+        first, last = contact.first_name, contact.last_name
+    elif member is not None:
+        first, last = auto_groups.split_name(member.full_name)
+    # CONTACT-UPDATE-FIXES-1: the same editor data as the Contacts editor, so "Update contact" / "Save as contact" opens the full
+    # form from the thread: the full number, the saved groups, and the main-group block (kind with Prospect, rank, username,
+    # options, Sponsor and Diamond) of the person (null while the Santé members screen is off).
+    block = cmg.block_for_site(site, mobile) if mobile else None
+    groups = sorted(contact.groups.all(), key=lambda group: group.name.lower()) if contact is not None else []
+    return {
+        "contacts_available": available,
+        "contact_id": contact.public_id if contact is not None else None,
+        "member_id": member.public_id if member is not None else None,
+        "first_name": first, "last_name": last,
+        "mobile": mobile or "",
+        "groups": [{"id": group.public_id, "name": group.name} for group in groups],
+        "main_group": block,
+        "username": block["username"] if block else "",
+        "rank": block["rank"] if block else None,
+    }
+
+
 def thread_extras(site, conversation):
-    """What an owner's thread of a text conversation adds: the masked number, the room, the
-    opt-out flag and whether a reply can be written now."""
+    """What the store owner's thread of a text conversation adds: the number (full: the owner reads his own store's Inbox; a
+    distributor's own thread is built elsewhere and stays masked, and `contact_mobile_masked` keeps the masked form), the link to
+    the store's contact or member (`contact`), the room, the opt-out flag and whether a reply can be written now."""
     out_of = opted_out(site, conversation.contact_mobile)
     blocked = unavailable(site)
     reason = ""
@@ -514,7 +555,8 @@ def thread_extras(site, conversation):
     elif blocked:
         reason = blocked
     return {
-        "contact_mobile": mask_mobile(conversation.contact_mobile), "max_length": max_length(site),
+        "contact_mobile": conversation.contact_mobile, "contact_mobile_masked": mask_mobile(conversation.contact_mobile),
+        "contact": contact_link(site, conversation.contact_mobile), "max_length": max_length(site),
         "prefix": "", "opted_out": out_of, "reply": {"open": not reason, "reason": reason},
     }
 

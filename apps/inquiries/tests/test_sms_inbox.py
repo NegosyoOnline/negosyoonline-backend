@@ -96,13 +96,24 @@ class ComposeTests(SmsOwnerCase):
         self.assertEqual(InquiryConversation.objects.filter(site=self.site, provider="sms").count(), 1)
         self.assertEqual(InquiryMessage.objects.filter(site=self.site, direction="out").count(), 2)
 
-    def test_a_160_character_text_is_sent_exactly_as_typed_and_161_is_refused(self):
+    def test_a_160_character_text_is_sent_exactly_as_typed_and_307_is_refused(self):
         self.assertEqual(self.compose("x" * 160, key="key-room-001").status_code, 200)
         self.assertEqual(InquiryMessage.objects.get(direction="out").body, "x" * 160)
-        over = self.compose("x" * 161, key="key-room-002")
+        over = self.compose("x" * 307, key="key-room-002")
         self.assertEqual(over.status_code, 422)
         self.assertIn("text", over.json()["error"]["fields"])
         self.assertEqual(SmsMessage.objects.count(), 1)
+
+    def test_a_200_character_text_needs_a_phone_whose_app_sends_it_in_parts(self):
+        old = self.compose("x" * 200, key="key-room-003")  # the phone reports no app version
+        self.assertEqual((old.status_code, old.json()["state"]), (200, "failed"))
+        self.assertEqual(old.json()["error_code"], "app_update_needed")
+        self.assertIn("needs the app update", old.json()["message"])
+        self.phone.app_version = "0.3.0"
+        self.phone.save(update_fields=["app_version"])
+        new = self.compose("x" * 200, key="key-room-004")
+        self.assertEqual((new.status_code, new.json()["state"]), (200, "sending"))
+        self.assertEqual(self.compose("x" * 306, key="key-room-005").json()["state"], "sending")
 
     def test_a_link_an_empty_text_and_a_non_plain_text_are_refused(self):
         for index, text in enumerate(("See https://example.test/a", "See example.com/a", "   ", "café ☃")):
@@ -118,7 +129,7 @@ class ComposeTests(SmsOwnerCase):
         self.assertEqual(self.compose().status_code, 200)
         self.assertEqual(InquiryMessage.objects.get(direction="out").body, "Your order is ready.")
         body = self.get(self.base + "sms/status/").json()
-        self.assertEqual((body["prefix"], body["max_length"]), ("", 160))
+        self.assertEqual((body["prefix"], body["max_length"]), ("", 306))
 
     def test_only_a_verified_member_of_this_store_can_be_texted(self):
         pending = make_member(self.site, OTHER_MOBILE, state="pending", name="Pending")
@@ -203,14 +214,25 @@ class ThreadAndReplyTests(SmsOwnerCase):
         super().setUp()
         self.ref = self.compose().json()["ref"]
 
-    def test_the_thread_shows_the_masked_number_the_room_and_the_flags(self):
+    def test_the_owners_thread_shows_the_full_number_the_room_and_the_flags(self):  # CONTACT-PANEL-EDIT
         body = self.thread(self.ref).json()
         self.assertEqual(body["channel"], "sms")
-        self.assertEqual(body["contact_mobile"], "+63917***4567")
-        self.assertNotIn(MOBILE, str(body))
-        self.assertEqual((body["max_length"], body["prefix"], body["opted_out"]), (160, "", False))
+        self.assertEqual(body["contact_mobile"], MOBILE)
+        self.assertEqual(body["contact_mobile_masked"], "+63917***4567")
+        self.assertEqual(body["contact"]["contact_id"], None)  # a number-only conversation: the panel offers "Save as contact"
+        self.assertEqual((body["max_length"], body["prefix"], body["opted_out"]), (306, "", False))
         self.assertEqual(body["reply"], {"open": True, "reason": ""})
         self.assertEqual(body["contact_email"], "")
+
+    def test_the_thread_carries_the_contacts_editor_data(self):  # CONTACT-UPDATE-FIXES-1
+        from apps.inbox import contact_main_group as cmg
+        with mock.patch("apps.inbox.contact_main_group._on", return_value=True):
+            body = self.thread(self.ref).json()
+            link = body["contact"]
+            self.assertEqual((link["mobile"], link["groups"], link["username"], link["rank"]), (MOBILE, [], "", None))
+            self.assertEqual((link["main_group"]["kind"], link["main_group"]["kinds"][0]["code"]), ("prospect", "prospect"))
+            self.assertEqual(link["main_group"], cmg.block_for_site(self.site, MOBILE))  # the Contacts editor's block
+        self.assertIsNone(self.thread(self.ref).json()["contact"]["main_group"])  # the members screen is off
 
     def test_the_list_shows_the_name_not_the_number(self):
         items = self.get(self.base + "conversations/").json()["items"]
@@ -255,7 +277,7 @@ class ThreadAndReplyTests(SmsOwnerCase):
     def test_a_reply_is_refused_when_opted_out_off_closed_or_too_long(self):
         path = f"{self.base}conversations/{self.ref}/reply/"
         send = lambda key, text="Hello": self.send("post", path, {"text": text, "idempotency_key": key})  # noqa: E731
-        self.assertEqual(send("key-reply-02", "x" * 161).status_code, 422)
+        self.assertEqual(send("key-reply-02", "x" * 307).status_code, 422)
         InquirySmsSettings.objects.filter(site=self.site).update(enabled=False)
         self.error(send("key-reply-03"), 409, "sms_off")
         InquirySmsSettings.objects.filter(site=self.site).update(enabled=True)
@@ -330,7 +352,7 @@ class ChannelsAndSwitchTests(SmsOwnerCase):
         body = self.get(self.base + "sms/status/").json()
         self.assertEqual((body["phone_online"], body["enabled"], body["incoming_ready"]), (True, True, True))
         self.assertEqual((body["daily_limit"], body["left_today"], body["hourly_limit"], body["left_this_hour"]), (None, None, None, None))
-        self.assertEqual((body["prefix"], body["max_length"]), ("", 160))
+        self.assertEqual((body["prefix"], body["max_length"]), ("", 306))
 
     def routes(self):
         return [

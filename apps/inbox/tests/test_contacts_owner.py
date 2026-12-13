@@ -113,10 +113,11 @@ class GateTests(OwnerCase):
 
 
 class ContactTests(OwnerCase):
-    def test_add_returns_masked_row_and_stores_the_site_row(self):
+    def test_add_returns_the_row_with_the_owners_own_full_number_and_stores_the_site_row(self):
         row = self.add({**ANA, "groups": [self.group()["id"]]})
-        self.assertEqual(set(row), {"id", "first_name", "last_name", "mobile_masked", "groups", "opted_out"})
-        self.assertNotIn("9170000201", json.dumps(row))
+        self.assertEqual(set(row), {"id", "first_name", "last_name", "mobile", "mobile_masked", "groups", "opted_out", "main_group"})
+        self.assertEqual((row["mobile"], row["main_group"]), (FULL_ANA, None))
+        self.assertNotIn("9170000201", row["mobile_masked"])
         self.assertEqual(row["groups"][0]["name"], "Regulars")
         stored = Contact.objects.get()
         self.assertEqual((stored.owner_kind, stored.site, stored.created_by_account, stored.created_by),
@@ -482,3 +483,32 @@ class NoContactLimitTests(OwnerCase):
 
     def test_the_file_size_limit_still_holds(self):
         self.error(self.post(self.base + "upload/check/", {"text": "a" * 1_048_577}), 413, "file_too_large")
+
+
+class OverseasNumberTests(OwnerCase):
+    """CONTACT-UPDATE-FIXES-2 item 2: a contact's number is E.164 (a Philippine or an overseas mobile), inbox.0008 widens it to 16."""
+
+    def test_an_overseas_number_is_saved_and_listed(self):
+        saved = self.add({"first_name": "Lee", "mobile": "+1 (415) 555-0132"})
+        self.assertEqual(Contact.objects.get(public_id=saved["id"]).mobile, "+14155550132")
+        listed = self.get(self.base).json()["results"]
+        self.assertEqual([r["id"] for r in listed], [saved["id"]])
+        self.assertEqual(self.add({"first_name": "Kim", "mobile": "0044 20 7946 0958"})["id"] != saved["id"], True)
+
+    def test_a_duplicate_of_the_same_number_is_refused(self):
+        self.add({"first_name": "Lee", "mobile": "+14155550132"})
+        again = self.post(self.base, {"first_name": "Lee2", "mobile": "001 415 555 0132"})
+        self.assertEqual(again.status_code, 409, again.content)
+
+    def test_philippine_forms_still_normalise(self):
+        for raw in ("0917 000 0301", "917 000 0302", "639170000303", "+639170000304"):
+            self.add({"first_name": "Ph", "mobile": raw})
+        self.assertEqual(sorted(Contact.objects.values_list("mobile", flat=True)),
+                         ["+639170000301", "+639170000302", "+639170000303", "+639170000304"])
+
+    def test_a_16_character_number_fits_and_a_bad_number_is_refused(self):
+        saved = self.add({"first_name": "Long", "mobile": "+123456789012345"})
+        self.assertEqual(len(Contact.objects.get(public_id=saved["id"]).mobile), 16)
+        bad = self.error(self.post(self.base, {"first_name": "Bad", "mobile": "+12"}), 400, "invalid_request")
+        self.assertIn("mobile", bad["fields"])
+        self.error(self.post(self.base, {"first_name": "Bad", "mobile": "+631234"}), 400, "invalid_request")

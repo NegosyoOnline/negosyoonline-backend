@@ -110,6 +110,16 @@ def _name_of(member, mobile):
     return f"{contact.first_name} {contact.last_name}".strip() if contact else ""
 
 
+def _contact_link(member, mobile):
+    """The panel's link to this distributor's OWN saved contact with this number (never anyone else's): `contact_id`
+    (null: the panel offers "Save as contact") and the name to pre-fill. Same keys as the store owner's `contact`."""
+    contact = _contact_of(member, mobile)
+    return {
+        "contacts_available": True, "contact_id": contact.public_id if contact else None, "member_id": None,
+        "first_name": contact.first_name if contact else "", "last_name": contact.last_name if contact else "",
+    }
+
+
 def conversation(site, member, mobile, now=None):
     """(conversation, created): this distributor's text conversation with this number. A race for the one
     row the unique constraint allows is settled by reading the winner's."""
@@ -195,7 +205,11 @@ def thread(member, ref):
     return {
         "ref": conv.external_id,
         "display_name": conv.contact_name or conv.display_name or _name_of(member, conv.contact_mobile) or sms_inbox.CUSTOMER,
-        "contact_mobile": mask_mobile(conv.contact_mobile),
+        # CONTACT-PANEL-EDIT (Coach Ed 2026-12-13): the conversation is this distributor's own, so the number is hers in full;
+        # the masked form stays beside it, and the list below stays masked. Another distributor never reaches this thread (`_find`).
+        "contact_mobile": conv.contact_mobile,
+        "contact_mobile_masked": mask_mobile(conv.contact_mobile),
+        "contact": _contact_link(member, conv.contact_mobile),
         "unread": conv.unread,
         "status": conv.status,
         "messages": messages,
@@ -260,7 +274,7 @@ def compose(member, contact_id, text, key):
             return code, None
         return outcomes.OK, {"ref": existing.conversation.external_id, "new_conversation": False, **sms_inbox._reply_out(row)}
     refuse_if_blocked(member, contact.mobile)
-    body = sms_inbox._full_text(site, text)
+    body = sms_inbox._full_text(site, text, "distributor_reply")
     conv, created = conversation(site, member, contact.mobile)
     purpose = "distributor_compose" if created or not sms_inbox._has_inbound(conv) else "distributor_reply"
     code, row = sms_inbox._send(site, None, conv, body, scoped, purpose, distributor=member)
@@ -281,7 +295,7 @@ def reply(member, ref, text, key):
         code, row = sms_inbox._earlier(existing, conv.contact_mobile)
         return (code, None) if row is None else (outcomes.OK, sms_inbox._reply_out(row))
     refuse_if_blocked(member, conv.contact_mobile)
-    body = sms_inbox._full_text(site, text)
+    body = sms_inbox._full_text(site, text, "distributor_reply")
     code, row = sms_inbox._send(site, None, conv, body, scoped, "distributor_reply", distributor=member)
     if row is None:
         return code, None

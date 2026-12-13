@@ -14,7 +14,7 @@ FILE = (
     "Ben,Example,+639170000102,secret-note-2\n"
     "Cai,Demo,0917000\n"
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,NoFirst,09170000103\n"
-    "Dan,Bad,+14155550123\n"
+    "Dan,Bad,+1415\n"
     "Eve,Two\n"
     "Ana,Again,09170000101\n"
     "\n"

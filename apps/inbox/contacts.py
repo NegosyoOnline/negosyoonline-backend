@@ -18,7 +18,7 @@ from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
 from apps.common.masking import mask_mobile
 from apps.common.pagination import page
-from apps.common.phones import normalise_ph_mobile
+from apps.common.phones import normalise_mobile
 from django.conf import settings
 
 from apps.inbox import auto_groups, member_team
@@ -46,7 +46,7 @@ REASONS = {
     "first_name": "The first name is too long or has odd characters.",
     "no_first_name": "This line has no first name.",
     "last_name": "The last name is too long.",
-    "mobile": "The mobile number is not a Philippine mobile.",
+    "mobile": "The mobile number is not a valid mobile number.",
 }
 
 
@@ -249,6 +249,48 @@ def _row(contact, *, full=False, opted_out=()):
     }
 
 
+ONLY_OWNER_REMOVES = "Only the store owner can remove this person."
+USE_SET_INACTIVE = "Use Set inactive for this person."
+
+
+def _prospects(scope, mobiles):
+    """The numbers (of `mobiles`) a viewer may delete: all of them, except that a member or distributor scope may delete only a
+    prospect (derived main group; PROSPECT-CONTACT-OWNER-AND-DELETE)."""
+    from apps.inbox import contact_main_group
+
+    return contact_main_group.prospect_mobiles(scope.site, mobiles)
+
+
+def _mark_can_delete(scope, items, rows):
+    """`can_delete` on each row for this viewer: a member or distributor may delete a Prospect only, and the store owner too
+    (an Affiliate, Member or Distributor is never deleted, only set inactive: OWNER-REMOVE-ANSWERS); HQ is unchanged. A store
+    row also carries `main_group_kind` / `main_group_label` (from the same answer as `can_delete`), and, for a person with a
+    record, `person_id` (what Set inactive / Reactivate take), `is_inactive` and `can_deactivate` (false for the store owner's
+    own row, whose `person_id` is null: the owner can never be set inactive)."""
+    restricted = scope.is_member or scope.is_site
+    mobiles = [c.mobile for c in items]
+    kinds = None
+    people = {}
+    if restricted:
+        from apps.inbox import contact_main_group
+
+        kinds = contact_main_group.kinds_for(scope.site, mobiles)
+        if scope.is_site:
+            people = contact_main_group.people_for(scope.site, mobiles)
+    for contact, row in zip(items, rows):
+        kind = kinds.get(contact.mobile) if kinds is not None else None
+        row["can_delete"] = True if kind is None else kind == "prospect"
+        if scope.is_site:
+            row["main_group_kind"] = kind
+            row["main_group_label"] = contact_main_group.PROSPECT_LABEL if kind == "prospect" else kind.capitalize()
+            person = people.get(contact.mobile) if kind != "prospect" else None  # a prospect has no person to set inactive
+            owner_row = bool(person and person[2])
+            row["person_id"] = person[0] if person and not owner_row else None
+            row["is_inactive"] = bool(person and person[1])
+            row["can_deactivate"] = bool(person) and not owner_row
+    return rows
+
+
 AUTO_NOTE = "{name} fills itself from your Santé members."
 AUTO_PEOPLE = "You can't add or remove people here."
 AUTO_RENAME = "You can't rename it."
@@ -320,7 +362,7 @@ def _clean(data, first_required=True):
         problems["last_name"] = "Enter a last name of up to 80 characters."
     mobile = None
     try:
-        mobile = normalise_ph_mobile(data.get("mobile") if isinstance(data.get("mobile"), str) else "")
+        mobile = normalise_mobile(data.get("mobile") if isinstance(data.get("mobile"), str) else "")
     except ValueError as problem:
         problems["mobile"] = str(problem)
     if problems:
@@ -365,7 +407,7 @@ def _whole_words(query):
     return match
 
 
-def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
+def _filtered(scope, group, query, mobiles=None, also_mobiles=None, team=None):
     """(the contacts in `group` that match `query`, the number searched for or None). `mobiles`, when
     given, keeps only the contacts with one of those numbers (the owner's "My referrals"). `also_mobiles` (MYTEAM-SEARCH-USERNAME, a Q on mobile built from
     subqueries, or None) adds the contacts it matches to a text (non-number) match: the My Team search by username or email."""
@@ -379,9 +421,20 @@ def _filtered(scope, group, query, mobiles=None, also_mobiles=None):
         if not isinstance(query, str):
             raise _invalid(query="Enter a name or a full mobile number.")
         query = query.strip()
-    if query:
+    label = None
+    if query and scope.store_like and scope.site is not None:
+        # CONTACT-UPDATE-FIXES-2: "prospect", "members"... as the whole query filters by main group (this viewer's own contacts only)
+        from apps.inbox import contact_main_group
+
+        kind = contact_main_group.search_label(query)
+        if kind:
+            label = contact_main_group.group_filter(
+                scope.site, kind, only=member_team.mobiles(scope.member, team) if scope.is_member else None)
+    if label is not None:
+        contacts = contacts.filter(label)
+    elif query:
         try:
-            number = normalise_ph_mobile(query)
+            number = normalise_mobile(query)
         except ValueError:
             number = None
         if number:
@@ -418,7 +471,7 @@ def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=N
     case. The cursor is the public id of the last row returned."""
     if scope.is_member and not cursor and auto_on():
         member_team.sync(scope.member, team)  # a distributor's referrals are rows of her My Team (DIST-MY-TEAM-EXACT-COPY)
-    contacts, number = _filtered(scope, group, query, mobiles, also_mobiles)
+    contacts, number = _filtered(scope, group, query, mobiles, also_mobiles, team)
     contacts = contacts.annotate(first_key=Lower("first_name"), last_key=Lower("last_name"))
     total = contacts.count()
     limit = max(1, min(limit if limit is not None else DEFAULT_PAGE, MAX_PAGE))
@@ -440,7 +493,7 @@ def list_contacts_by_name(scope, *, group=None, query=None, cursor=None, limit=N
             if not scope.store_event("contact_find", detail={"found": len(items)}):
                 audit.record(scope.actor, "contact_find", target_type=CONTACT, detail={"found": len(items)})
     listed = _opted_out((contact.mobile for contact in items), scope)
-    rows = [_row(contact, full=full, opted_out=listed) for contact in items]
+    rows = _mark_can_delete(scope, items, [_row(contact, full=full, opted_out=listed) for contact in items])
     return rows, (items[-1].public_id if more else None), total
 
 
@@ -453,7 +506,7 @@ def open_contact(scope, contact_id):
         return None
     if not scope.store_event("contact_open", contact.public_id):
         audit.record(scope.actor, "contact_open", target_type=CONTACT, target_id=contact.public_id)
-    return _row(contact, full=True, opted_out=_opted_out([contact.mobile], scope))
+    return _mark_can_delete(scope, [contact], [_row(contact, full=True, opted_out=_opted_out([contact.mobile], scope))])[0]
 
 
 def _lock_site(scope):
@@ -563,6 +616,10 @@ def delete_contact(scope, contact_id):
             linked = next((g for g in contact.groups.all() if is_builtin(g)), None)
             if linked is not None:
                 raise ApiError("auto_group", "This person is one of your Santé members, so the contact can't be deleted here.")
+        if scope.is_member and contact.mobile not in _prospects(scope, [contact.mobile]):
+            raise ApiError("forbidden", ONLY_OWNER_REMOVES, status=403)
+        if scope.is_site and contact.mobile not in _prospects(scope, [contact.mobile]):
+            raise ApiError("forbidden", USE_SET_INACTIVE, status=403)
         groups = contact.groups.count()
         contact.delete()
         if not scope.store_event("contact_delete", contact.public_id, {"groups": groups}):
@@ -708,7 +765,7 @@ def read_file(text, nameless=False, first_required=False):
                 refused.append((number, REASONS["last_name"]))
                 continue
             try:
-                mobile = normalise_ph_mobile(row[2])
+                mobile = normalise_mobile(row[2])
             except ValueError:
                 refused.append((number, REASONS["mobile"]))
                 continue
