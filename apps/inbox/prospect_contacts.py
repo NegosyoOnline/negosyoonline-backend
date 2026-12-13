@@ -52,7 +52,7 @@ def upsert(site, referrer, name, mobile):
     return "created"
 
 
-def record(site, referrer, name, mobile):
+def capture(site, referrer, name, mobile):
     """`upsert` for the visitor flow: a failure is logged (no number, no name) and never raised."""
     if not mobile:
         return None

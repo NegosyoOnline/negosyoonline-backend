@@ -138,7 +138,7 @@ def _prospect(site, visit, name, mobile):
     try:
         from apps.inbox import prospect_contacts
 
-        prospect_contacts.record(site, visit.referrer, name, mobile)
+        prospect_contacts.capture(site, visit.referrer, name, mobile)
     except Exception:  # noqa: BLE001 - never into the visitor flow
         pass
 

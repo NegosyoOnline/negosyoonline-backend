@@ -310,3 +310,21 @@ def member_username(request, member_id: str, body: MemberUsernameBody):
     g = Gate(body, _members_on)
     return _json(username_out(g.site, member_id, body.username))
 
+
+
+@router.post("/members/{member_id}/inactive/")
+def member_set_inactive(request, member_id: str, body: OwnerIn):
+    from . import activation
+    from .api_owner import _json
+
+    g = Gate(body, _members_on)
+    return _json(activation.set_inactive(g.site, member_id, g.account, via=owner_link.AUDIT_LABEL))
+
+
+@router.post("/members/{member_id}/reactivate/")
+def member_reactivate(request, member_id: str, body: OwnerIn):
+    from . import activation
+    from .api_owner import _json
+
+    g = Gate(body, _members_on)
+    return _json(activation.reactivate(g.site, member_id, g.account, via=owner_link.AUDIT_LABEL))

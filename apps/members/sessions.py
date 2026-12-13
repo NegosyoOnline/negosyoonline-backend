@@ -58,7 +58,7 @@ def find_session(site, raw):
         MemberSession.objects.select_related("member")
         .filter(
             token_hash=token_hash(raw), site_id=site.pk, member__site_id=site.pk,
-            revoked_at__isnull=True, expires_at__gt=timezone.now(),
+            revoked_at__isnull=True, expires_at__gt=timezone.now(), member__deactivated_at__isnull=True,
         )
         .first()
     )

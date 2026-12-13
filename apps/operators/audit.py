@@ -56,6 +56,8 @@ ACTIONS = {
     "auto_group_owner_group_renamed": KEPT,  # site public_id and group public_id only: an owner group named like a new built-in is renamed
     "members_distributor_main_group_changed": KEPT,  # invite public_id and old/new type and rank codes only
     "members_referral_username_changed": KEPT,  # member and site public ids and via (claim, confirm, account, owner) only, never the username
+    "members_member_set_inactive": KEPT,  # member (or invite) and site public ids, via and the count of sessions revoked only
+    "members_member_reactivated": KEPT,  # member (or invite) and site public ids and via only
     "members_distributor_rank_changed": KEPT,  # invite public_id and old/new rank codes only
     "members_distributor_edited": KEPT,  # invite public_id and the changed field names only; never the mobile or name
     "members_upline_changed": KEPT,  # person and site public ids, field (sponsor|diamond), old and new usernames, via; never a mobile
