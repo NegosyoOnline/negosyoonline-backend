@@ -70,6 +70,26 @@ class OwnerActionTests(OwnerRoutesCase):
         invite.refresh_from_db()
         self.assertIsNone(invite.deactivated_at)
 
+    def test_the_legacy_rows_carry_person_id_and_is_inactive(self):
+        legacy = override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=self.site_id)
+        legacy.enable()
+        self.addCleanup(legacy.disable)
+        unclaimed = DistributorInvite.objects.create(site=self.site, username="Leg1", mobile="+639170009903")
+        claimed = DistributorInvite.objects.create(site=self.site, username="Leg2", mobile=self.member.mobile,
+                                                   claimed_member=self.member, claimed_at=self.member.created_at)
+        def rows():
+            response = self.get(f"/v1/sites/{self.site_id}/members/distributors/")
+            out = response.json()
+            self.assertEqual(response.status_code, 200, out)
+            return {r["invite_id"]: r for r in out["distributors"]}
+        r = rows()
+        self.assertEqual((r[unclaimed.public_id]["person_id"], r[unclaimed.public_id]["is_inactive"]), (unclaimed.public_id, False))
+        self.assertEqual((r[claimed.public_id]["person_id"], r[claimed.public_id]["is_inactive"]), (self.member.public_id, False))
+        self.inactive()
+        self.send("post", self.url(f"{unclaimed.public_id}/inactive/"), {})
+        r = rows()
+        self.assertTrue(r[unclaimed.public_id]["is_inactive"] and r[claimed.public_id]["is_inactive"])
+
     def test_a_stranger_signed_out_and_another_sites_member_are_refused(self):
         ben = self.other_client()
         self.error(self.send("post", self.url(f"{self.member.public_id}/inactive/"), {}, client=ben), 404, "not_found")

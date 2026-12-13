@@ -121,6 +121,9 @@ def _row(invite, names=None, full_mobile=False):
         "already_member": bool(member and invite.membership_type == AFFILIATE and member.membership_type != AFFILIATE),
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
         "member_id": member.public_id if member else None,
+        # What the owner's Set inactive / Reactivate take (OWNER-REMOVE-ANSWERS): the member id once claimed, else the invite id.
+        "person_id": member.public_id if member else invite.public_id,
+        "is_inactive": (member.deactivated_at if member else invite.deactivated_at) is not None,
         "referral_username": member.referral_username if member else None,  # the claimed member's current handle
         "rank": AFFILIATE if invite.membership_type == AFFILIATE else (invite.rank or None),
         "rank_label": ("Affiliate" if invite.membership_type == AFFILIATE
