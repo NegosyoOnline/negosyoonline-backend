@@ -12,7 +12,7 @@ Where each value is stored:
                                  be a Member of the store); diamond -> invite.diamond_username (+ Member.diamond_username when claimed)
     member without an invite     sponsor -> Member.referred_by (a Member of the store); diamond -> Member.diamond_username
 One audit entry per change: ids, field, old and new usernames and via; never a mobile or a name. Errors are ApiError 400
-invalid_request with field `username` (or `reason`), 404 for a person who is not in the store."""
+invalid_request with field `username`, 404 for a person who is not in the store."""
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
@@ -24,7 +24,6 @@ from .models import DistributorInvite, Member
 
 FIELDS = ("sponsor", "diamond")
 MAX_HOPS = 50
-MAX_REASON = 200
 MAX_CANDIDATES = 20
 DIAMOND_RANK = "diamond_ed"
 
@@ -103,14 +102,11 @@ def _current(member, invite, field):
     return member.diamond_username
 
 
-def set_upline(site, field, username, *, member_id=None, invite_id=None, reason="", via=""):
+def set_upline(site, field, username, *, member_id=None, invite_id=None, via=""):
     """Set (or clear, username "") the person's Sponsor or Diamond. Returns the person's upline read (see `read`)."""
     if field not in FIELDS:
         raise _invalid("field", "Choose sponsor or diamond.")
     wanted = (username or "").strip()
-    reason = (reason or "").strip()
-    if len(reason) > MAX_REASON:
-        raise _invalid("reason", f"Keep the reason to {MAX_REASON} characters.")
     if len(wanted) > 80:
         raise _invalid("username", "A value is too long.")
     label = "sponsor" if field == "sponsor" else "Diamond"
@@ -159,7 +155,7 @@ def set_upline(site, field, username, *, member_id=None, invite_id=None, reason=
                 person_member.diamond_username = new_text
                 person_member.save(update_fields=["diamond_username", "updated_at"])
         audit.record(
-            None, "members_upline_changed", reason=reason,
+            None, "members_upline_changed",
             target_type="member" if person_member is not None else "invite",
             target_id=person_member.public_id if person_member is not None else person_invite.public_id,
             detail={"site": site.public_id, "field": field, "old": (effective or "") if field == "diamond" else (old or ""), "new": new_text,

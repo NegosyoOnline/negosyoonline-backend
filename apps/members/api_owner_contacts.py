@@ -17,8 +17,8 @@ differs from the dash route.
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
         | upline/candidates/ {field, q, member_id|invite_id} -> {results: [{username, name, rank_label}]}  (apps/members/upline.py,
           z8uq9mtbrq: the store's people by name or username, at most 20, never the person; field "diamond" only rank diamond_ed)
-        | upline/ {member_id|invite_id, field, username, reason?} -> {sponsor_username, sponsor_name, diamond_username, diamond_name}
-          (field "sponsor" | "diamond", username "" clears, reason up to 200; 400 invalid_request field `username` for a self pick, a
+        | upline/ {member_id|invite_id, field, username} -> {sponsor_username, sponsor_name, diamond_username, diamond_name}
+          (field "sponsor" | "diamond", username "" clears, 400 invalid_request field `username` for a self pick, a
           loop, a non-Diamond, an unknown or another store's username or "Nothing was changed."; 404 for a person not in the store;
           the detail read's main_group carries the same four keys as `upline`)
         | distributors/{invite_id}/edit/ {first_name, last_name, mobile, username, rank, sponsor_username, diamond_username}
@@ -187,7 +187,6 @@ class UplineCandidatesBody(OwnerIn):
 class UplineBody(OwnerIn):
     field: str = ""
     username: str = ""
-    reason: str = ""
     member_id: str | None = None
     invite_id: str | None = None
 
@@ -202,7 +201,7 @@ def upline_candidates(request, body: UplineCandidatesBody):
 def upline_set(request, body: UplineBody):
     g = Gate(body, _members_on)
     return upline.set_upline(g.site, body.field, body.username, member_id=body.member_id, invite_id=body.invite_id,
-                             reason=body.reason, via=owner_link.AUDIT_LABEL)
+                             via=owner_link.AUDIT_LABEL)
 
 
 @router.post("/contacts/{contact_id}/")
