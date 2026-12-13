@@ -280,7 +280,8 @@ def list_orders(site, filter="all"):
     orders = (
         owner_visible(PackOrder.objects.select_related("member"))
         .filter(order_filter(filter), site=site)
-        .annotate(registration_pending=order_state.pending_exists())
+        .annotate(registration_pending=order_state.pending_exists(),
+                  registration_details_on_record=order_state.details_on_record_exists())
         .order_by("-created_at", "-pk")[:LIST_MAX]
     )
     return {"orders": [row(o) for o in orders]}

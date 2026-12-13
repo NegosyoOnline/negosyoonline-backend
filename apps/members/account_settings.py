@@ -61,13 +61,38 @@ def legal_status(site, member):
             "current_version": versions[document],
         }
     from apps.pack.models import PackAgreementAcceptance  # lazy: pack imports members
+    from apps.sante import agreement as sante_agreement
 
-    agreement = (PackAgreementAcceptance.objects.select_related("version")
-                 .filter(site=site, order__member=member).order_by("-accepted_at", "-pk").first())
+    accepted = (PackAgreementAcceptance.objects.select_related("version")
+                .filter(site=site, order__member=member).order_by("-accepted_at", "-pk").first())
+    active = sante_agreement.active_version()
     out["membership_agreement"] = {
-        "accepted": agreement is not None, "version": agreement.version.version_label if agreement else "",
+        "accepted": accepted is not None,
+        "version": accepted.version.version_label if accepted else "",
+        "accepted_at": accepted.accepted_at.isoformat() if accepted else None,
+        "current_version": str(active.pk) if active else "",
+        "available": accepted is not None or _agreement_target(site, member) is not None,
     }
     return out
+
+
+def _agreement_target(site, member, *, lock=False):
+    """The member's order a Membership Agreement acceptance attaches to (ClickUp z8uq9mtbr3, S5): the order of
+    the member's registration on this site when it has no acceptance, else the member's oldest paid, not returned
+    order on this site with no acceptance. None when there is none. With `lock` the order row is locked."""
+    from apps.pack import constants as C  # lazy: pack imports members
+    from apps.pack.models import PackOrder, SanteRegistration
+
+    def pick(qs):
+        return qs.select_for_update(of=("self",)).first() if lock else qs.first()
+
+    free = PackOrder.objects.filter(site_id=site.pk, member=member, acceptance__isnull=True)
+    reg = SanteRegistration.objects.filter(site_id=site.pk, member=member).first()
+    if reg is not None:
+        order = pick(free.filter(pk=reg.pack_order_id))
+        if order is not None:
+            return order
+    return pick(free.filter(payment_status__in=C.PAYMENT_OK, returned_at__isnull=True).order_by("created_at", "pk"))
 
 
 def sante_member_id(site, member):
@@ -260,9 +285,37 @@ def _alt_taken(site, member, value):
 # -- legal acceptance ---------------------------------------------------------------------------
 
 
+def _accept_membership_agreement(site, member, version):
+    """The member accepts the Membership Agreement in Account settings (S5/S6): one acceptance per member on the
+    site, written with the active version at that instant. Already accepted writes nothing."""
+    from django.db import transaction
+
+    from apps.pack import records
+    from apps.pack.models import PackAgreementAcceptance
+    from apps.sante import agreement as sante_agreement
+    from apps.sante.models import MembershipAgreement
+
+    with transaction.atomic():
+        MembershipAgreement.objects.select_for_update().filter(pk=1).first()
+        active = sante_agreement.active_version()
+        if active is None:
+            raise ApiError("not_available", "The Membership Agreement is not available right now.", status=409)
+        if (version or "").strip() != str(active.pk):
+            raise ApiError("version_mismatch", "This version is out of date. Reload the page and review it again.",
+                           fields={"version": ["This version is out of date."]})
+        if PackAgreementAcceptance.objects.filter(site=site, order__member=member).exists():
+            return
+        order = _agreement_target(site, member, lock=True)  # re-checked under the order lock
+        if order is None:
+            raise ApiError("not_available", "There is no membership order to attach this to.", status=409)
+        records.write_acceptance(order, active, timezone.now())
+
+
 def accept_legal(site, member, *, document, version):
+    if document == "membership_agreement":
+        return _accept_membership_agreement(site, member, version)
     if document not in DOCUMENTS:
-        raise _invalid("document", "Choose terms or privacy.")
+        raise _invalid("document", "Choose terms, privacy or the membership agreement.")
     current = current_versions()[document]
     if (version or "").strip() != current:
         raise ApiError("version_mismatch", "This version is out of date. Reload the page and review it again.",
