@@ -214,14 +214,25 @@ class ThreadAndReplyTests(SmsOwnerCase):
         super().setUp()
         self.ref = self.compose().json()["ref"]
 
-    def test_the_thread_shows_the_masked_number_the_room_and_the_flags(self):
+    def test_the_owners_thread_shows_the_full_number_the_room_and_the_flags(self):  # CONTACT-PANEL-EDIT
         body = self.thread(self.ref).json()
         self.assertEqual(body["channel"], "sms")
-        self.assertEqual(body["contact_mobile"], "+63917***4567")
-        self.assertNotIn(MOBILE, str(body))
+        self.assertEqual(body["contact_mobile"], MOBILE)
+        self.assertEqual(body["contact_mobile_masked"], "+63917***4567")
+        self.assertEqual(body["contact"]["contact_id"], None)  # a number-only conversation: the panel offers "Save as contact"
         self.assertEqual((body["max_length"], body["prefix"], body["opted_out"]), (306, "", False))
         self.assertEqual(body["reply"], {"open": True, "reason": ""})
         self.assertEqual(body["contact_email"], "")
+
+    def test_the_thread_carries_the_contacts_editor_data(self):  # CONTACT-UPDATE-FIXES-1
+        from apps.inbox import contact_main_group as cmg
+        with mock.patch("apps.inbox.contact_main_group._on", return_value=True):
+            body = self.thread(self.ref).json()
+            link = body["contact"]
+            self.assertEqual((link["mobile"], link["groups"], link["username"], link["rank"]), (MOBILE, [], "", None))
+            self.assertEqual((link["main_group"]["kind"], link["main_group"]["kinds"][0]["code"]), ("prospect", "prospect"))
+            self.assertEqual(link["main_group"], cmg.block_for_site(self.site, MOBILE))  # the Contacts editor's block
+        self.assertIsNone(self.thread(self.ref).json()["contact"]["main_group"])  # the members screen is off
 
     def test_the_list_shows_the_name_not_the_number(self):
         items = self.get(self.base + "conversations/").json()["items"]

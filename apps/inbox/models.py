@@ -206,7 +206,7 @@ class Contact(models.Model):
     member = models.ForeignKey("members.Member", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     first_name = models.CharField(max_length=80)
     last_name = models.CharField(max_length=80, blank=True)
-    mobile = models.CharField(max_length=13)
+    mobile = models.CharField(max_length=16)
     groups = models.ManyToManyField(ContactGroup, blank=True, related_name="contacts")
     auto_created = models.BooleanField(default=False)  # made by AUTO-GROUPS from a member, not typed by the owner
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
@@ -314,7 +314,7 @@ class BulkRecipient(models.Model):
 
     batch = models.ForeignKey(BulkBatch, on_delete=models.CASCADE, related_name="recipients")
     position = models.PositiveIntegerField()
-    mobile = models.CharField(max_length=13)
+    mobile = models.CharField(max_length=16)
     state = models.CharField(max_length=8, choices=State.choices, default=State.WAITING)
     reason = models.CharField(max_length=40, blank=True)
     send_record = models.CharField(max_length=40, blank=True)  # the SmsMessage public id
@@ -329,7 +329,7 @@ class DoNotText(models.Model):
     otherwise; no job and no command removes it."""
 
     platform = models.CharField(max_length=16, choices=Platform.choices, default=SMS)
-    mobile = models.CharField(max_length=13)
+    mobile = models.CharField(max_length=16)
     message = models.ForeignKey(ConversationMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 

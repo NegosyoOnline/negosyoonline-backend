@@ -129,7 +129,18 @@ def save_contact(site, ref, name, mobile, email, *, ip):
         contact_name=name, contact_mobile=mobile, contact_email=email, contact_saved_at=now,
         last_activity_at=now, checkout_started_at=visit.checkout_started_at or now,
     )
+    _prospect(site, visit, name, mobile)
     return True
+
+
+def _prospect(site, visit, name, mobile):
+    """The visitor's mobile becomes a Contact of whoever got the prospect (apps/inbox/prospect_contacts). Never raises."""
+    try:
+        from apps.inbox import prospect_contacts
+
+        prospect_contacts.capture(site, visit.referrer, name, mobile)
+    except Exception:  # noqa: BLE001 - never into the visitor flow
+        pass
 
 
 def link_order(site, ref, order):
@@ -137,8 +148,12 @@ def link_order(site, ref, order):
     is already placed. A ref of another site, or an unknown one, links nothing."""
     if not isinstance(ref, str) or not REF_RE.match(ref):
         return False
-    return bool(PackVisit.objects.filter(site=site, visitor_ref=ref, order__isnull=True).update(
+    visit = PackVisit.objects.filter(site=site, visitor_ref=ref, order__isnull=True).select_related("referrer").first()
+    linked = bool(PackVisit.objects.filter(site=site, visitor_ref=ref, order__isnull=True).update(
         order=order, last_activity_at=timezone.now()))
+    if linked and visit is not None and order.buyer_mobile and not order.member_id:
+        _prospect(site, visit, order.buyer_name, order.buyer_mobile)
+    return linked
 
 
 def valid_ref(ref):
@@ -162,6 +177,8 @@ def note_chat_contact(site, ref, *, email="", mobile=""):
         changes["contact_mobile"] = mobile
     if changes:
         PackVisit.objects.filter(pk=visit.pk).update(contact_saved_at=timezone.now(), **changes)
+        if "contact_mobile" in changes:
+            _prospect(site, visit, visit.contact_name, changes["contact_mobile"])
     return True
 
 

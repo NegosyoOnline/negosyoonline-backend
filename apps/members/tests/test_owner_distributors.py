@@ -96,7 +96,7 @@ class ListTests(DistributorListCase):
         row = self.data()["distributors"][0]
         self.assertEqual(set(row), {"invite_id", "username", "name", "mobile_masked", "membership_type", "claimed_at",
                                     "member_id", "rank", "rank_label", "sponsor_username", "sponsor_name",
-                                    "diamond_username", "diamond_name", "referral_username", "already_member"})
+                                    "diamond_username", "diamond_name", "referral_username", "already_member", "person_id", "is_inactive", "can_deactivate"})
         self.assertEqual(row["invite_id"], inv.public_id)
         self.assertEqual((row["rank"], row["rank_label"]), (None, None))
         self.assertEqual(row["mobile_masked"], "+63917***" + inv.mobile[-4:])
