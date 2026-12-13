@@ -123,6 +123,20 @@ def sms_ready():
     return sms_on() and sms_tables_exist()
 
 
+QUICK_REPLY_TABLE = "inquiries_smsquickreply"
+_QUICK_SEEN = False
+
+
+def quick_reply_table_exists():
+    """True once inquiries.0013 (the quick reply templates) is applied. The code is released before its migration.
+    A positive answer is remembered for the life of the process."""
+    global _QUICK_SEEN
+    if _QUICK_SEEN:
+        return True
+    _QUICK_SEEN = QUICK_REPLY_TABLE in connection.introspection.table_names()
+    return _QUICK_SEEN
+
+
 STORE_BULK_TABLES = ("notifications_storebulkbatch", "notifications_storebulkrecipient")
 _BULK_SEEN = False
 
