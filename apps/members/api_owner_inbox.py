@@ -174,6 +174,7 @@ class ComposeIn(OwnerIn):
     member_id: str | None = None
     contact_id: str | None = None
     prospect_mobile: str | None = None
+    mobile: str | None = None
     text: str | None = None
     idempotency_key: str | None = None
 

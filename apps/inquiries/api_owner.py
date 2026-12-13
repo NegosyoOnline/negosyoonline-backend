@@ -91,6 +91,7 @@ class ComposeIn(Schema):
     member_id: str | None = None
     contact_id: str | None = None
     prospect_mobile: str | None = None
+    mobile: str | None = None
     text: str
     idempotency_key: str
 
@@ -330,14 +331,23 @@ def sms_compose(request, site_id: str, payload: ComposeIn):
 
 
 def sms_compose_out(site, account, payload):
-    """`payload` has member_id, contact_id, prospect_mobile, text, idempotency_key (ComposeIn, or the owner's copy of it)."""
+    """`payload` has member_id, contact_id, prospect_mobile, mobile, text, idempotency_key (ComposeIn, or the owner's copy of it)."""
     _need_sms()
     if not KEY_RE.match(payload.idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     prospect_mobile = getattr(payload, "prospect_mobile", None)
-    if sum(v is not None for v in (payload.member_id, payload.contact_id, prospect_mobile)) != 1:
-        raise _invalid("member_id", "Send one of member_id, contact_id or prospect_mobile.")
-    if prospect_mobile is not None:
+    mobile = getattr(payload, "mobile", None)
+    if sum(v is not None for v in (payload.member_id, payload.contact_id, prospect_mobile, mobile)) != 1:
+        raise _invalid("member_id", "Send one of member_id, contact_id, prospect_mobile or mobile.")
+    if mobile is not None:
+        try:
+            number = normalise_ph_mobile(mobile)
+        except ValueError:
+            raise _invalid("mobile", "Enter a valid Philippine mobile number.")
+        if number.startswith("+63900"):
+            raise _invalid("mobile", "Enter a valid Philippine mobile number.")
+        code, data = sms_inbox.compose_number(site, account, number, payload.text, payload.idempotency_key)
+    elif prospect_mobile is not None:
         code, data = sms_inbox.compose_prospect(site, account, prospect_mobile, payload.text, payload.idempotency_key)
     elif payload.contact_id is not None:
         code, data = sms_inbox.compose_contact(site, account, payload.contact_id, payload.text, payload.idempotency_key)
