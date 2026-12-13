@@ -508,6 +508,7 @@ def contact_link(site, mobile):
     contact the panel offers "Save as contact" (a number-only conversation, or a member who is not a saved contact yet); a
     Contact made later is found by the number, so the conversation links to it with nothing written here."""
     from apps.inbox import auto_groups
+    from apps.inbox import contact_main_group as cmg
     from apps.inbox.switch import store_contacts_on
 
     available = store_contacts_on()
@@ -520,11 +521,21 @@ def contact_link(site, mobile):
         first, last = contact.first_name, contact.last_name
     elif member is not None:
         first, last = auto_groups.split_name(member.full_name)
+    # CONTACT-UPDATE-FIXES-1: the same editor data as the Contacts editor, so "Update contact" / "Save as contact" opens the full
+    # form from the thread: the full number, the saved groups, and the main-group block (kind with Prospect, rank, username,
+    # options, Sponsor and Diamond) of the person (null while the Santé members screen is off).
+    block = cmg.block_for_site(site, mobile) if mobile else None
+    groups = sorted(contact.groups.all(), key=lambda group: group.name.lower()) if contact is not None else []
     return {
         "contacts_available": available,
         "contact_id": contact.public_id if contact is not None else None,
         "member_id": member.public_id if member is not None else None,
         "first_name": first, "last_name": last,
+        "mobile": mobile or "",
+        "groups": [{"id": group.public_id, "name": group.name} for group in groups],
+        "main_group": block,
+        "username": block["username"] if block else "",
+        "rank": block["rank"] if block else None,
     }
 
 

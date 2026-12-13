@@ -6,8 +6,8 @@
     GET    .../{id}/                    -> the row and the full `mobile`; writes the audit entry `store_contact_opened`
     POST   .../                         {first_name, last_name?, mobile, groups?}  -> 201 the row
     PATCH  .../{id}/                    the same fields, all optional  -> the row
-                                        PATCH also takes `main_group: code` (affiliate, member, distributor: a rank is not a main
-                                        group, CONTACT-PANEL-EDIT), `username`, `sponsor_username`, `diamond_username` and `reason`,
+                                        PATCH also takes `main_group: code` (prospect, affiliate, member, distributor: a rank is not a main
+                                        group, CONTACT-PANEL-EDIT), `username`, `sponsor_username`, `diamond_username`,
                                         saved in the same request, all or nothing (apps/inbox/contact_editor.py), the answer
                                         carrying the full `mobile` and the fresh `main_group` block; POST takes the same extras;
                                         400 when the contact's block is not editable (MAIN-GROUP-IN-EDIT, z8uq9mn888)
@@ -69,7 +69,6 @@ class ContactIn(Schema):
     username: str | None = None
     sponsor_username: str | None = None
     diamond_username: str | None = None
-    reason: str | None = None  # the audit reason of a Sponsor or Diamond change, up to 200 characters
 
 
 class ContactPatch(Schema):
@@ -78,11 +77,10 @@ class ContactPatch(Schema):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
-    main_group: str | None = None  # affiliate | member | distributor (a rank is not a main group)
+    main_group: str | None = None  # prospect | affiliate | member | distributor (a rank is not a main group)
     username: str | None = None
     sponsor_username: str | None = None
     diamond_username: str | None = None
-    reason: str | None = None  # the audit reason of a Sponsor or Diamond change, up to 200 characters
 
 
 class GroupIn(Schema):

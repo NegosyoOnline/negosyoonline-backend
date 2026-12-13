@@ -24,7 +24,7 @@ class OneSaveTests(EditorCase):
         response = self.save(contact, {
             "first_name": "Pia Maria", "last_name": "Reyes", "mobile": "+639170001234", "groups": [group["id"]],
             "username": "piamaria", "main_group": "member", "sponsor_username": sponsor.username,
-            "diamond_username": diamond.username, "reason": "ordered by the owner",
+            "diamond_username": diamond.username
         })
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()

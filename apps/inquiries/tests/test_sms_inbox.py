@@ -213,6 +213,16 @@ class ThreadAndReplyTests(SmsOwnerCase):
         self.assertEqual(body["reply"], {"open": True, "reason": ""})
         self.assertEqual(body["contact_email"], "")
 
+    def test_the_thread_carries_the_contacts_editor_data(self):  # CONTACT-UPDATE-FIXES-1
+        from apps.inbox import contact_main_group as cmg
+        with mock.patch("apps.inbox.contact_main_group._on", return_value=True):
+            body = self.thread(self.ref).json()
+            link = body["contact"]
+            self.assertEqual((link["mobile"], link["groups"], link["username"], link["rank"]), (MOBILE, [], "", None))
+            self.assertEqual((link["main_group"]["kind"], link["main_group"]["kinds"][0]["code"]), ("prospect", "prospect"))
+            self.assertEqual(link["main_group"], cmg.block_for_site(self.site, MOBILE))  # the Contacts editor's block
+        self.assertIsNone(self.thread(self.ref).json()["contact"]["main_group"])  # the members screen is off
+
     def test_the_list_shows_the_name_not_the_number(self):
         items = self.get(self.base + "conversations/").json()["items"]
         item = next(i for i in items if i["channel"] == "sms")

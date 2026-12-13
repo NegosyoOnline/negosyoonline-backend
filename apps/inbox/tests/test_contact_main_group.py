@@ -91,22 +91,52 @@ class BlockTests(MainGroupCase):
         self.assertEqual(block, {"invite_id": None, "member_id": member.public_id, "username": member.referral_username,
                                  "editable": False, "choice": "member", "choice_label": "Member", "group": "Members",
                                  "note": "Becomes a distributor by claiming from the Legacy list",
-                                 "kind": "member", "kind_label": "Member",
-                                 "kinds": [{"code": "affiliate", "label": "Affiliate"}, {"code": "member", "label": "Member"},
-                                           {"code": "distributor", "label": "Distributor"}],
+                                 "kind": "member", "kind_label": "Member", "rank": None,
+                                 "kinds": [{"code": "prospect", "label": "Prospect", "disabled": True,
+                                            "disabled_note": "This person already has an account."},
+                                           {"code": "affiliate", "label": "Affiliate", "disabled": False},
+                                           {"code": "member", "label": "Member", "disabled": False},
+                                           {"code": "distributor", "label": "Distributor", "disabled": False}],
                                  "upline": {"sponsor_username": "", "sponsor_name": None, "diamond_username": "", "diamond_name": None}})
 
-    def test_everyone_else_has_none(self):
-        self.assertIsNone(self.detail(self.contact_of("+639170009002")))
-        self.assertIsNone(self.detail(self.contact_of(self.member(kind="member").mobile)))  # no pack, no invite
+    def test_everyone_else_is_a_prospect(self):
+        for contact in (self.contact_of("+639170009002"), self.contact_of(self.member(kind="member").mobile)):  # no pack, no invite
+            self.assertEqual(self.prospect(contact)["rank"], None)
         pending = self.member(kind="member")
         self.buy(pending, verified=False)
-        self.assertIsNone(self.detail(self.contact_of(pending.mobile)))
+        self.prospect(self.contact_of(pending.mobile))
+
+    def prospect(self, contact):
+        block = self.detail(contact)
+        self.assertEqual((block["kind"], block["kind_label"], block["choice"], block["editable"]), ("prospect", "Prospect", "", False))
+        self.assertEqual([(k["code"], k["disabled"]) for k in block["kinds"]],
+                         [("prospect", False), ("affiliate", False), ("member", False), ("distributor", False)])
+        return block
+
+    def test_prospect_is_derived_and_a_noop_or_refused_on_write(self):
+        contact = self.contact_of("+639170009020")
+        self.assertEqual(self.pick(contact, "prospect").status_code, 200)  # a prospect asked for prospect: nothing written
+        self.assertEqual(self.pick(contact, "member").status_code, 400)  # today's refusal for a plain contact stays
+        self.assertFalse(OperatorAuditEntry.objects.filter(action="members_distributor_main_group_changed").exists())
+        for kind in ("member", "affiliate", "distributor"):
+            legacy, invite, _ = self.legacy(kind=kind, claimed=False)
+            self.assertNotEqual(self.detail(legacy)["kind"], "prospect")
+            self.assertTrue(self.detail(legacy)["kinds"][0]["disabled"])
+            response = self.pick(legacy, "prospect")
+            self.assertEqual(response.status_code, 400, kind)
+            self.assertEqual(response.json()["error"]["fields"]["main_group"], ["This person already has an account."])
+            invite.refresh_from_db()
+            self.assertEqual(invite.membership_type, kind)
+
+    def test_rank_is_only_for_a_distributor(self):
+        self.assertEqual(self.detail(self.legacy(rank="gold_ed")[0])["rank"], "gold_ed")
+        self.assertEqual(self.detail(self.legacy(kind="member")[0])["rank"], None)
+        self.assertEqual(self.pick(self.contact_of("+639170009021"), "prospect", rank="gold_ed").status_code, 400)  # unknown field
 
     def test_another_sites_invite_does_not_count(self):
         _, _, ben_site = self.ben_site()
         DistributorInvite.objects.create(site=ben_site, username="b1", mobile="+639170009003")
-        self.assertIsNone(self.detail(self.contact_of("+639170009003")))
+        self.assertEqual(self.detail(self.contact_of("+639170009003"))["kind"], "prospect")
 
     def test_a_non_sante_store_has_none(self):
         contact, _, _ = self.legacy(rank="gold_ed")
@@ -133,7 +163,7 @@ class GetRouteTests(MainGroupCase):
 
     def test_null_unknown_and_foreign(self):
         plain = self.contact_of("+639170009010")
-        self.assertEqual(self.get(self.base + f"{plain.public_id}/main-group/").json(), {"main_group": None})
+        self.assertEqual(self.get(self.base + f"{plain.public_id}/main-group/").json()["main_group"]["kind"], "prospect")
         self.assertEqual(self.get(self.base + "cont_00000000000000000000/main-group/").status_code, 404)
         _, ben_base, ben_site = self.ben_site()
         theirs = self.contact_of("+639170009011", site=ben_site)
@@ -165,7 +195,7 @@ class SaveTests(MainGroupCase):
         block = self.detail(contact)
         self.assertEqual((block["kind"], block["kind_label"], block["choice"], block["choice_label"]),
                          ("distributor", "Distributor", "gold_ed", "Gold ED"))
-        self.assertEqual([k["code"] for k in block["kinds"]], ["affiliate", "member", "distributor"])
+        self.assertEqual([k["code"] for k in block["kinds"]], ["prospect", "affiliate", "member", "distributor"])
         self.assertEqual(self.pick(contact, "distributor").status_code, 200)  # the form sends what it shows: nothing changes
         invite.refresh_from_db()
         self.assertEqual((invite.membership_type, invite.rank), ("distributor", "gold_ed"))

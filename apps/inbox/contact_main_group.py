@@ -51,12 +51,29 @@ def choice_of(invite):
 # CONTACT-PANEL-EDIT (z8uq9mtbwh, Coach Ed 2026-12-13): the main group a person is WRITTEN with is one of three kinds. A stored
 # rank (Director..Diamond) is not a main group: it reads as the kind "distributor" (`kind` below) and its rank stays readable in
 # `choice` / `choice_label` and the rank columns; nothing is migrated, and saving Distributor on a ranked distributor keeps the rank.
-WRITABLE = [("affiliate", "Affiliate"), ("member", "Member"), ("distributor", "Distributor")]
+#
+# CONTACT-UPDATE-FIXES-1 (Coach Ed, 2026-12-13): a fourth kind, "prospect", is the main group of everyone who is not an Affiliate, a
+# Member or a Distributor (no Legacy invite and no claimed member, or a type outside the three). It is DERIVED: nothing is stored
+# (no column, no migration, no backfill); a person stops reading as a prospect the moment an Affiliate/Member/Distributor
+# record exists. Prospect has no rank, like Affiliate and Member.
+PROSPECT = "prospect"
+PROSPECT_LABEL = "Prospect"
+HAS_ACCOUNT = "This person already has an account."
+NOTE_PROSPECT = "Becomes a member or a distributor when they register or claim from the Legacy list"
+WRITABLE = [(PROSPECT, PROSPECT_LABEL), ("affiliate", "Affiliate"), ("member", "Member"), ("distributor", "Distributor")]
 WRITABLE_CODES = {code for code, _ in WRITABLE}
 
 
-def kind_options():
-    return [{"code": c, "label": l} for c, l in WRITABLE]
+def kind_options(has_account=True):
+    """The four main-group options in order. Prospect carries `disabled: true` (and `disabled_note`) for a person who already has
+    an Affiliate/Member/Distributor record, who can no longer be a prospect; every option carries the `disabled` flag."""
+    out = []
+    for c, l in WRITABLE:
+        option = {"code": c, "label": l, "disabled": c == PROSPECT and has_account}
+        if option["disabled"]:
+            option["disabled_note"] = HAS_ACCOUNT
+        out.append(option)
+    return out
 
 
 def kind_of_invite(invite):
@@ -79,6 +96,7 @@ def block(invite, site=None):
         "kind": kind_of_invite(invite), "kinds": kind_options(),
     }
     data["kind_label"] = dict(WRITABLE)[data["kind"]]
+    data["rank"] = choice if data["kind"] == "distributor" else None  # a rank is meaningful for a Distributor only
     data["upline"] = upline.read(site or invite.site, invite.claimed_member, invite)  # Sponsor and Diamond (z8uq9mtbrq)
     if data["pending_claim"]:  # an unclaimed invite sets the Legacy row only; the groups move once it is claimed
         data["note"] = NOTE_PENDING_CLAIM
@@ -218,26 +236,41 @@ def _pack_only_member(site, mobile):
 
 
 def main_group(scope, mobile):
-    """The block for a store (owner_kind "site") contact's full mobile, or None."""
+    """The block for a store (owner_kind "site") contact's full mobile, or None (not a store scope, or the screen is off). A person
+    with no Affiliate/Member/Distributor record reads as the kind "prospect" (see PROSPECT)."""
     if not scope.is_site or not _on(scope.site):
         return None
-    invite = invite_for(scope.site, mobile)
+    return block_for_site(scope.site, mobile)
+
+
+def block_for_site(site, mobile):
+    """`main_group` for a store and a number (the Inbox thread uses it too): the editor's block, never None while the screen is on."""
+    if not _on(site):
+        return None
+    invite = invite_for(site, mobile)
     if invite is not None:
-        return block(invite, scope.site)
-    pack = _pack_only_member(scope.site, mobile)
+        return block(invite, site)
+    pack = _pack_only_member(site, mobile)
     if pack is not None:
         return {"invite_id": None, "member_id": pack.public_id, "username": pack.referral_username, "editable": False,
                 "choice": "member", "choice_label": "Member", "group": "Members", "note": NOTE_PACK_ONLY,
-                "kind": "member", "kind_label": "Member", "kinds": kind_options(),
-                "upline": upline.read(scope.site, pack, None)}
-    return None
+                "kind": "member", "kind_label": "Member", "kinds": kind_options(), "rank": None,
+                "upline": upline.read(site, pack, None)}
+    member = Member.objects.filter(site=site, mobile=mobile, mobile_state="verified").first() if mobile else None
+    return {"invite_id": None, "member_id": member.public_id if member is not None else None,
+            "username": (member.referral_username or "") if member is not None else "",
+            "editable": False, "choice": "", "choice_label": "", "group": "", "note": NOTE_PROSPECT,
+            "kind": PROSPECT, "kind_label": PROSPECT_LABEL, "kinds": kind_options(has_account=False), "rank": None,
+            "upline": upline.read(site, member, None)}
 
 
 def validate(scope, mobile, code):
     """The invite to change, or an ApiError 400 for a code that is unknown or a person whose group is fixed."""
     if code not in WRITABLE_CODES:
         raise ApiError("invalid_request", "Some values are missing or invalid.",
-                       fields={"main_group": ["Choose Affiliate, Member or Distributor."]})
+                       fields={"main_group": ["Choose Prospect, Affiliate, Member or Distributor."]})
+    if code == PROSPECT:  # reached only for a person who is not a prospect (a prospect asked for prospect is a no-op)
+        raise ApiError("invalid_request", "Some values are missing or invalid.", fields={"main_group": [HAS_ACCOUNT]})
     invite = invite_for(scope.site, mobile) if scope.is_site else None
     if invite is None:
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={

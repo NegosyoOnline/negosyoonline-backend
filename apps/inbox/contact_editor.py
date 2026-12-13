@@ -16,7 +16,7 @@ from apps.inbox import contact_main_group as cmg
 from apps.members import referral, services, upline
 from apps.members.models import Member
 
-EXTRA_KEYS = ("main_group", "username", "sponsor_username", "diamond_username", "reason")
+EXTRA_KEYS = ("main_group", "username", "sponsor_username", "diamond_username")
 _REASON = "Some values are missing or invalid."
 
 
@@ -70,7 +70,7 @@ def apply(scope, old_mobile, extras, contact_step=None):
         code = extras["main_group"]
         block = cmg.main_group(scope, old_mobile)
         if block is not None and block["kind"] == code:
-            pass  # unchanged (a ranked distributor sent as Distributor keeps its rank)
+            pass  # unchanged (a ranked distributor sent as Distributor keeps its rank; Prospect on a prospect is a no-op)
         else:
             def step():
                 chosen = cmg.validate(scope, old_mobile, code)
@@ -105,7 +105,7 @@ def apply(scope, old_mobile, extras, contact_step=None):
         def step(field=field, wanted=wanted):
             upline.set_upline(site, field, wanted, member_id=None if invite is not None else member.public_id,
                               invite_id=invite.public_id if invite is not None else None,
-                              reason=extras.get("reason", ""), via=scope.via)
+                              via=scope.via)
         _run(errors, {"username": key}, step)
 
     if errors:

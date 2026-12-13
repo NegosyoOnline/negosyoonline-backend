@@ -327,7 +327,7 @@ class OneSaveRouteTests(OwnerTestCase):
         diamond, _ = person(self.site, "dia1", "Dia One", rank="diamond_ed")
         contact = self.make_contact(member.mobile)
         r = self.o(f"{contact.public_id}/update/", first_name="Pia Maria", last_name="Reyes", mobile="+639170007777",
-                   username="pia2", main_group="member", sponsor_username="spon1", diamond_username="dia1", reason="r")
+                   username="pia2", main_group="member", sponsor_username="spon1", diamond_username="dia1")
         self.assertEqual(r.status_code, 200, r.content)
         body = r.json()
         self.assertEqual((body["first_name"], body["mobile"]), ("Pia Maria", "+639170007777"))
