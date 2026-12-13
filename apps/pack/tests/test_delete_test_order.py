@@ -72,7 +72,7 @@ RELEASED = {"members.DistributorInvite"} | {
     "sites.Site",
     # a distributor's own SMS Marketing rows: delete_member removes them (test_data_deletion._distributor_sms_rows)
     "inbox.Contact", "inbox.ContactGroup", "inquiries.InquiryConversation", "inquiries.InquiryReply",
-    "inquiries.InquiryMessage", "inquiries.InquirySmsOptOut", "notifications.StoreBulkBatch", "notifications.StoreBulkRecipient",
+    "inquiries.InquiryMessage", "inquiries.InquirySmsOptOut", "inquiries.SmsQuickReply", "notifications.StoreBulkBatch", "notifications.StoreBulkRecipient",
     # a distributor's own phone (DIST-OWN-PHONE) and their send records: delete_member removes both
     "notifications.SmsDevice", "notifications.SmsMessage",
 }
