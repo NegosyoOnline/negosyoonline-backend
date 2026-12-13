@@ -264,19 +264,30 @@ def _prospects(scope, mobiles):
 def _mark_can_delete(scope, items, rows):
     """`can_delete` on each row for this viewer: a member or distributor may delete a Prospect only, and the store owner too
     (an Affiliate, Member or Distributor is never deleted, only set inactive: OWNER-REMOVE-ANSWERS); HQ is unchanged. A store
-    row of a person with a record also carries `person_id` (what Set inactive / Reactivate take) and `is_inactive`."""
+    row also carries `main_group_kind` / `main_group_label` (from the same answer as `can_delete`), and, for a person with a
+    record, `person_id` (what Set inactive / Reactivate take), `is_inactive` and `can_deactivate` (false for the store owner's
+    own row, whose `person_id` is null: the owner can never be set inactive)."""
     restricted = scope.is_member or scope.is_site
-    allowed = _prospects(scope, [c.mobile for c in items]) if restricted else None
+    mobiles = [c.mobile for c in items]
+    kinds = None
     people = {}
-    if scope.is_site:
+    if restricted:
         from apps.inbox import contact_main_group
 
-        people = contact_main_group.people_for(scope.site, [c.mobile for c in items])
-    for contact, row in zip(items, rows):
-        row["can_delete"] = True if allowed is None else contact.mobile in allowed
+        kinds = contact_main_group.kinds_for(scope.site, mobiles)
         if scope.is_site:
-            person = people.get(contact.mobile)
-            row["person_id"], row["is_inactive"] = (person if person else (None, False))
+            people = contact_main_group.people_for(scope.site, mobiles)
+    for contact, row in zip(items, rows):
+        kind = kinds.get(contact.mobile) if kinds is not None else None
+        row["can_delete"] = True if kind is None else kind == "prospect"
+        if scope.is_site:
+            row["main_group_kind"] = kind
+            row["main_group_label"] = contact_main_group.PROSPECT_LABEL if kind == "prospect" else kind.capitalize()
+            person = people.get(contact.mobile) if kind != "prospect" else None  # a prospect has no person to set inactive
+            owner_row = bool(person and person[2])
+            row["person_id"] = person[0] if person and not owner_row else None
+            row["is_inactive"] = bool(person and person[1])
+            row["can_deactivate"] = bool(person) and not owner_row
     return rows
 
 

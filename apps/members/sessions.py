@@ -45,7 +45,7 @@ def recheck(session_pk, member_pk, *, now=None):
     now = now or timezone.now()
     return (
         MemberSession.objects.select_for_update()
-        .filter(pk=session_pk, member_id=member_pk, revoked_at__isnull=True, expires_at__gt=now)
+        .filter(pk=session_pk, member_id=member_pk, revoked_at__isnull=True, expires_at__gt=now, member__deactivated_at__isnull=True)
         .first()
     ) is not None
 

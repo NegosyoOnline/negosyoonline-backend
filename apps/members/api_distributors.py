@@ -111,6 +111,7 @@ def _names(site, invites):
 
 def _row(invite, names=None, full_mobile=False):
     member = invite.claimed_member
+    owner_row = member is not None and member.pk == invite.site.owner_member_id  # the store owner is never set inactive
     names = names if names is not None else _names(invite.site, [invite])
     row = {
         "invite_id": invite.public_id,
@@ -122,7 +123,8 @@ def _row(invite, names=None, full_mobile=False):
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
         "member_id": member.public_id if member else None,
         # What the owner's Set inactive / Reactivate take (OWNER-REMOVE-ANSWERS): the member id once claimed, else the invite id.
-        "person_id": member.public_id if member else invite.public_id,
+        "person_id": None if owner_row else (member.public_id if member else invite.public_id),
+        "can_deactivate": not owner_row,
         "is_inactive": (member.deactivated_at if member else invite.deactivated_at) is not None,
         "referral_username": member.referral_username if member else None,  # the claimed member's current handle
         "rank": AFFILIATE if invite.membership_type == AFFILIATE else (invite.rank or None),

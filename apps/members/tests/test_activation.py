@@ -90,6 +90,20 @@ class OwnerActionTests(OwnerRoutesCase):
         r = rows()
         self.assertTrue(r[unclaimed.public_id]["is_inactive"] and r[claimed.public_id]["is_inactive"])
 
+    def test_the_store_owner_cannot_be_set_inactive_and_their_legacy_row_has_no_person_id(self):
+        legacy = override_settings(LEGACY_DISTRIBUTOR_SITE_PUBLIC_ID=self.site_id)
+        legacy.enable()
+        self.addCleanup(legacy.disable)
+        Site.objects.filter(pk=self.site.pk).update(owner_member=self.member)
+        DistributorInvite.objects.create(site=self.site, username="Own1", mobile=self.member.mobile,
+                                         claimed_member=self.member, claimed_at=self.member.created_at)
+        response = self.inactive()
+        self.assertEqual((response.status_code, response.json()["error"]["message"]), (403, "You can't set the store owner as inactive."))
+        self.member.refresh_from_db()
+        self.assertIsNone(self.member.deactivated_at)
+        row = self.get(f"/v1/sites/{self.site_id}/members/distributors/").json()["distributors"][0]
+        self.assertEqual((row["person_id"], row["can_deactivate"]), (None, False))
+
     def test_a_stranger_signed_out_and_another_sites_member_are_refused(self):
         ben = self.other_client()
         self.error(self.send("post", self.url(f"{self.member.public_id}/inactive/"), {}, client=ben), 404, "not_found")
@@ -113,6 +127,20 @@ class SignInTests(MembersTestCase):
         self.assertEqual(response.status_code, 403, response.content)
         self.assertEqual(response.json()["error"], {"code": "member_inactive", "message": INACTIVE})
         self.assertFalse(MemberSession.objects.filter(member=self.member).exists())
+
+    def test_an_open_session_is_cut_the_moment_the_owner_sets_the_member_inactive(self):
+        """Fix 3: a browser already signed in is refused on every member call after Set inactive, and works again only after a new sign-in."""
+        from apps.members import activation
+        _, raw = sessions.create_session(self.site, self.member)
+        for path in ("me/", "account/"):
+            self.assertEqual(self.post(path, token=raw).status_code, 200, path)
+        activation.set_inactive(self.site, self.member.public_id, self.site.account)
+        for path in ("me/", "account/", "account/username/"):
+            response = self.post(path, token=raw)
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (401, "member_session_invalid"), path)
+        self.assertFalse(sessions.recheck(MemberSession.objects.get(member=self.member).pk, self.member.pk))
+        activation.reactivate(self.site, self.member.public_id, self.site.account)
+        self.assertEqual(self.post("me/", token=raw).status_code, 401)  # revoked for good: she signs in again
 
     def test_a_reactivated_member_signs_in_again(self):
         Member.objects.filter(pk=self.member.pk).update(deactivated_at=self.member.created_at)

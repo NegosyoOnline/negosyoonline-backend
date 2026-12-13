@@ -373,6 +373,59 @@ class MemberDeleteScopeTests(DistCase):
         self.assertTrue({r["id"]: r for r in rows}[person.public_id]["is_inactive"])
         self.assertTrue(contacts.delete_contact(scope, prospect.public_id))
 
+    def test_one_answer_for_the_label_the_search_can_delete_and_the_delete(self):
+        """Bong: a distributor-type member with no Legacy invite. Joy: the store owner's own such member. Karl: a verified member with an
+        unclaimed Legacy invite. None is a Prospect, so each shows its group, is found by that group's search, and is not deletable."""
+        from apps.common.errors import ApiError
+        from apps.inbox import contacts
+        from apps.sites.models import Site
+        bong = self.distributor("bong@buyer.test", "09175550702", "Bong Salazar")
+        joy = self.distributor("joy@buyer.test", "09175550320", "Joy Owner")
+        Site.objects.filter(pk=self.site.pk).update(owner_member=joy)
+        self.site.refresh_from_db()
+        karl = self.new_member(self.site, email="karl@buyer.test", mobile="09175550321", name="Karl Test Member")
+        Member.objects.filter(pk=karl.pk).update(mobile_state="verified")
+        DistributorInvite.objects.create(site=self.site, username="karl1", mobile=karl.mobile)
+        people = {"Bong": bong, "Joy": joy, "Karl": karl}
+        for name, member in people.items():
+            Contact.objects.create(owner_kind="site", site=self.site, first_name=name, mobile=member.mobile, created_by_account=self.account)
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Pro", mobile=n(409), created_by_account=self.account)
+        scope = contacts.site_scope(self.account, self.site)
+        rows, _, _ = contacts.list_contacts_by_name(scope, full=True)
+        by = {r["first_name"]: r for r in rows}
+        for name in people:
+            self.assertEqual((by[name]["main_group_kind"], by[name]["can_delete"]), ("distributor", False), name)
+        prospects = {r["first_name"] for r in contacts.list_contacts_by_name(scope, query="prospect")[0]}
+        distributors = {r["first_name"] for r in contacts.list_contacts_by_name(scope, query="distributor")[0]}
+        self.assertEqual(prospects & set(people), set())
+        self.assertTrue(set(people) <= distributors)
+        self.assertEqual({"Pro"} & prospects, {"Pro"})
+        for name, member in people.items():
+            cid = Contact.objects.get(site=self.site, owner_kind="site", mobile=member.mobile).public_id
+            with self.assertRaises(ApiError):
+                contacts.delete_contact(scope, cid)
+        self.assertEqual((by["Bong"]["person_id"], by["Bong"]["can_deactivate"]), (bong.public_id, True))
+        self.assertEqual((by["Joy"]["person_id"], by["Joy"]["can_deactivate"]), (None, False))
+        self.assertEqual((by["Karl"]["person_id"] is not None, by["Karl"]["can_deactivate"]), (True, True))
+
+    def test_the_store_owners_own_row_cannot_be_set_inactive(self):
+        from apps.common.errors import ApiError
+        from apps.inbox import contacts
+        from apps.members import activation
+        from apps.sites.models import Site
+        owner = self.distributor("owner@buyer.test", "09175550320", "Joy Owner")
+        Site.objects.filter(pk=self.site.pk).update(owner_member=owner)
+        self.site.refresh_from_db()
+        Contact.objects.create(owner_kind="site", site=self.site, first_name="Joy", mobile=owner.mobile, created_by_account=self.account)
+        rows, _, _ = contacts.list_contacts_by_name(contacts.site_scope(self.account, self.site), full=True)
+        row = {r["mobile"]: r for r in rows}[owner.mobile]
+        self.assertEqual((row["person_id"], row["can_deactivate"], row["can_delete"]), (None, False, False))
+        with self.assertRaises(ApiError) as refused:
+            activation.set_inactive(self.site, owner.public_id, self.account)
+        self.assertEqual((refused.exception.status, refused.exception.message), (403, "You can't set the store owner as inactive."))
+        owner.refresh_from_db()
+        self.assertIsNone(owner.deactivated_at)
+
     def test_a_distributor_scope_cannot_change_the_type(self):
         from apps.common.errors import ApiError
         from apps.inbox import contact_main_group, contacts

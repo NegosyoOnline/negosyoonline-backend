@@ -162,14 +162,15 @@ def _extra_members(scope, team, group, q, mobiles, also_mobiles):
     return people
 
 
-def _extra_row(m, choices, opted_out):
+def _extra_row(m, choices, opted_out, owner_member_id=None):
     first, last = auto_groups.split_name(m.full_name)
     code = choices.get(m.mobile, "")
     return {
         "id": m.public_id,  # a member id: never a contact id, so contact detail, update and delete answer 404
         "first_name": first, "last_name": last, "mobile": m.mobile, "mobile_masked": mask_mobile(m.mobile),
         "groups": [], "opted_out": m.mobile in opted_out, "rank": code, "rank_label": contact_main_group.label_of(code),
-        "can_delete": False, "person_id": m.public_id, "is_inactive": m.deactivated_at is not None, "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
+        "can_delete": False, "person_id": None if m.pk == owner_member_id else m.public_id, "can_deactivate": m.pk != owner_member_id,
+        "is_inactive": m.deactivated_at is not None, "read_only": True,  # not a Contact: no edit, no delete, never in a group or a bulk audience
     }
 
 
@@ -200,7 +201,7 @@ def listing_out(scope, group, q, cursor, limit, mobiles=None, full_mobile=False,
             total += len(extra)
             if following is None:
                 shown = contacts._opted_out([m.mobile for m in extra], scope)
-                results += [_extra_row(m, choices, shown) for m in extra]
+                results += [_extra_row(m, choices, shown, scope.site.owner_member_id) for m in extra]
     else:
         results = [_list_row(row) for row in rows]
     return {"results": results, "next": following, "count": total}

@@ -122,7 +122,7 @@ def _shown(invite, member=None):
     return choice_of(invite)
 
 
-def mobiles_by_choice(site, claimed_only=False, only=None):
+def mobiles_by_choice(site, claimed_only=False, only=None, with_typed=False):
     """{mobile: choice code} for every person of a Santé store that has a status: the same answer as `main_group` for each
     number (a claimed verified member's invite first, else an unclaimed invite, else a pack-only Member), read in a few
     queries for the My Team Rank filter (MY-TEAM filters, Coach Ed, 2026-12-04). {} when the screen is not on.
@@ -148,23 +148,33 @@ def mobiles_by_choice(site, claimed_only=False, only=None):
             found[mobile] = "member"
         elif status == status_map.AFFILIATE_STATUS and mobile and mobile not in found:
             found[mobile] = AFFILIATE
+        elif with_typed and mobile and mobile not in found:
+            # `with_typed` (the main-group derivation `kinds_for`): any other status is a distributor type with no Legacy invite
+            # (e.g. the store owner's own member). The Ranks tag leaves it out, as it always has.
+            found[mobile] = "distributor"
     if only is not None:
         found = {m: c for m, c in found.items() if m in set(only)}
     return found
 
 
-def prospect_mobiles(site, mobiles):
-    """The subset of `mobiles` whose derived main group is Prospect (no Affiliate, Member or Distributor record): the one answer
-    behind a distributor's `can_delete` and her delete (PROSPECT-CONTACT-OWNER-AND-DELETE). A store with no main-group screen has no
-    other group, so every number is then a prospect."""
+def kinds_for(site, mobiles):
+    """{mobile: "prospect" | "affiliate" | "member" | "distributor"} for every number in `mobiles`: THE answer behind the main group a
+    store row shows, its `can_delete` and its Set inactive (one source, so they cannot disagree). An unclaimed Legacy invite counts
+    (as in `block_for_site`), unlike the My Team rank tag, which is claimed-only by its own ruling (MYTEAM-TAG-CLAIMED-ONLY)."""
     mobiles = {m for m in mobiles if m}
-    if not mobiles:
-        return set()
-    return mobiles - set(mobiles_by_choice(site, only=mobiles))
+    have = mobiles_by_choice(site, only=mobiles, with_typed=True) if mobiles else {}
+    return {m: (_kind_of(have[m]) if m in have else PROSPECT) for m in mobiles}
+
+
+def prospect_mobiles(site, mobiles):
+    """The subset of `mobiles` whose derived main group is Prospect (no Affiliate, Member or Distributor record): behind a
+    distributor's and the owner's `can_delete` and their delete (PROSPECT-CONTACT-OWNER-AND-DELETE). A store with no main-group
+    screen has no other group, so every number is then a prospect."""
+    return {m for m, kind in kinds_for(site, mobiles).items() if kind == PROSPECT}
 
 
 def people_for(site, mobiles):
-    """{mobile: (person public id, inactive)} for the non-prospect numbers among `mobiles`: the id the owner's Set inactive and
+    """{mobile: (person public id, inactive, is_store_owner)} for the non-prospect numbers among `mobiles`: the id the owner's Set inactive and
     Reactivate take (a claimed person's member id, an unclaimed Legacy invite's invite id, or a pack-only member's id). Same
     precedence as `block_for_site`. {} when the screen is off. One read, no per-row query."""
     mobiles = {m for m in mobiles if m}
@@ -175,13 +185,13 @@ def people_for(site, mobiles):
                    .select_related("claimed_member").order_by("pk"))
     for invite in invites:
         if invite.claimed_member_id is None and invite.mobile in mobiles:
-            found.setdefault(invite.mobile, (invite.public_id, invite.deactivated_at is not None))
+            found.setdefault(invite.mobile, (invite.public_id, invite.deactivated_at is not None, False))
     for invite in invites:
         member = invite.claimed_member
         if member is not None and member.mobile_state == "verified" and member.mobile in mobiles:
-            found[member.mobile] = (member.public_id, member.deactivated_at is not None)
+            found[member.mobile] = (member.public_id, member.deactivated_at is not None, member.pk == site.owner_member_id)
     for member in Member.objects.filter(site=site, mobile__in=mobiles, mobile_state="verified"):
-        found.setdefault(member.mobile, (member.public_id, member.deactivated_at is not None))
+        found.setdefault(member.mobile, (member.public_id, member.deactivated_at is not None, member.pk == site.owner_member_id))
     return found
 
 
@@ -254,7 +264,7 @@ def group_filter(site, kind, only=None):
     prospects, as in her Kind filter."""
     if not _on(site):
         return None
-    known = mobiles_by_choice(site, only=only)
+    known = mobiles_by_choice(site, only=only, with_typed=True)
     if kind == PROSPECT:
         return ~Q(mobile__in=list(known))
     return Q(mobile__in=[m for m, code in known.items() if _kind_of(code) == kind])
@@ -313,6 +323,13 @@ def block_for_site(site, mobile):
                 "kind": "member", "kind_label": "Member", "kinds": kind_options(), "rank": None,
                 "upline": upline.read(site, pack, None)}
     member = Member.objects.filter(site=site, mobile=mobile, mobile_state="verified").first() if mobile else None
+    held = mobiles_by_choice(site, only=[mobile], with_typed=True).get(mobile) if member is not None else None
+    if held:  # a verified member whose type is Distributor or Affiliate with no Legacy invite: not a prospect, nothing to edit
+        kind = _kind_of(held)
+        return {"invite_id": None, "member_id": member.public_id, "username": member.referral_username or "", "editable": False,
+                "choice": held, "choice_label": LABELS.get(held, "Affiliate"), "group": GROUP_OF.get(held, "Affiliates"),
+                "note": NOTE_PACK_ONLY, "kind": kind, "kind_label": dict(WRITABLE)[kind], "kinds": kind_options(), "rank": None,
+                "upline": upline.read(site, member, None)}
     return {"invite_id": None, "member_id": member.public_id if member is not None else None,
             "username": (member.referral_username or "") if member is not None else "",
             "editable": False, "choice": "", "choice_label": "", "group": "", "note": NOTE_PROSPECT,

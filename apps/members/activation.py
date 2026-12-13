@@ -37,10 +37,15 @@ def _answer(member, invites):
             "deactivated_at": rows[0].deactivated_at.isoformat() if rows[0].deactivated_at else None}
 
 
+OWNER_MESSAGE = "You can't set the store owner as inactive."
+
+
 def set_inactive(site, public_id, account, *, via="owner"):
-    """Idempotent. Revokes the member's sessions. Returns the new state."""
+    """Idempotent. Revokes the member's sessions. Returns the new state. The store owner's own member is refused (403)."""
     with transaction.atomic():
         member, invites = _target(site, public_id)
+        if member is not None and member.pk == site.owner_member_id:
+            raise ApiError("forbidden", OWNER_MESSAGE, status=403)
         now = timezone.now()
         changed = False
         for row in ([member] if member is not None else []) + invites:
