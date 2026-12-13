@@ -12,6 +12,7 @@ from apps.common.errors import ApiError
 from apps.members import auto_groups as status_map
 from apps.members import services, upline
 from apps.members.models import DISTRIBUTOR_TYPE, MEMBER_TYPE, DistributorInvite, Member
+from apps.members.types import AFFILIATE as AFFILIATE_TYPE
 from apps.operators import audit
 from apps.sites import templates
 
@@ -47,6 +48,22 @@ def choice_of(invite):
     return invite.rank if invite.rank in LABELS else "distributor"
 
 
+# CONTACT-PANEL-EDIT (z8uq9mtbwh, Coach Ed 2026-12-13): the main group a person is WRITTEN with is one of three kinds. A stored
+# rank (Director..Diamond) is not a main group: it reads as the kind "distributor" (`kind` below) and its rank stays readable in
+# `choice` / `choice_label` and the rank columns; nothing is migrated, and saving Distributor on a ranked distributor keeps the rank.
+WRITABLE = [("affiliate", "Affiliate"), ("member", "Member"), ("distributor", "Distributor")]
+WRITABLE_CODES = {code for code, _ in WRITABLE}
+
+
+def kind_options():
+    return [{"code": c, "label": l} for c, l in WRITABLE]
+
+
+def kind_of_invite(invite):
+    """"affiliate" | "member" | "distributor" for a Legacy invite and its claimed member (a rank reads as distributor)."""
+    return _kind_of(_shown(invite, invite.claimed_member))
+
+
 def _options():
     return [{"group": group, "options": [{"code": c, "label": l} for c, l in options]} for group, options in CHOICES]
 
@@ -58,8 +75,10 @@ def block(invite, site=None):
         "choices": _options(), "pending_claim": invite.claimed_member_id is None,
         "invite_id": invite.public_id,  # for the owner's rank route
         "member_id": invite.claimed_member.public_id if invite.claimed_member_id else None,  # for the username route
-        "username": invite.claimed_member.referral_username if invite.claimed_member_id else "",
+        "username": invite.claimed_member.referral_username if invite.claimed_member_id else invite.username,
+        "kind": kind_of_invite(invite), "kinds": kind_options(),
     }
+    data["kind_label"] = dict(WRITABLE)[data["kind"]]
     data["upline"] = upline.read(site or invite.site, invite.claimed_member, invite)  # Sponsor and Diamond (z8uq9mtbrq)
     if data["pending_claim"]:  # an unclaimed invite sets the Legacy row only; the groups move once it is claimed
         data["note"] = NOTE_PENDING_CLAIM
@@ -209,15 +228,16 @@ def main_group(scope, mobile):
     if pack is not None:
         return {"invite_id": None, "member_id": pack.public_id, "username": pack.referral_username, "editable": False,
                 "choice": "member", "choice_label": "Member", "group": "Members", "note": NOTE_PACK_ONLY,
+                "kind": "member", "kind_label": "Member", "kinds": kind_options(),
                 "upline": upline.read(scope.site, pack, None)}
     return None
 
 
 def validate(scope, mobile, code):
     """The invite to change, or an ApiError 400 for a code that is unknown or a person whose group is fixed."""
-    if code not in LABELS:
+    if code not in WRITABLE_CODES:
         raise ApiError("invalid_request", "Some values are missing or invalid.",
-                       fields={"main_group": ["Choose one of the listed groups."]})
+                       fields={"main_group": ["Choose Affiliate, Member or Distributor."]})
     invite = invite_for(scope.site, mobile) if scope.is_site else None
     if invite is None:
         raise ApiError("invalid_request", "Some values are missing or invalid.", fields={
@@ -226,17 +246,16 @@ def validate(scope, mobile, code):
 
 
 def apply(site, invite_id, code):
-    """Write the choice (call inside the caller's transaction). Type and rank on the invite, the Type on the claimed
-    member, one audit entry (ids and codes only), then the auto groups follow."""
-    new_type = MEMBER_TYPE if code == "member" else DISTRIBUTOR_TYPE
-    new_rank = code if code in services.RANK_CODES else None
+    """Write the choice (affiliate, member or distributor; call inside the caller's transaction). Type on the invite (the rank
+    is cleared when the kind changes; the same kind, e.g. Distributor on a Director, changes nothing and keeps the rank) and on
+    the claimed member, one audit entry (ids and codes only), then the auto groups follow."""
+    new_type = {"member": MEMBER_TYPE, "affiliate": AFFILIATE_TYPE}.get(code, DISTRIBUTOR_TYPE)
     with transaction.atomic():
         invite = DistributorInvite.objects.select_for_update(of=("self",)).select_related("claimed_member").get(pk=invite_id, site=site)
-        old_type, old_rank = invite.membership_type, invite.rank
-        if (old_type, old_rank) == (new_type, new_rank) and (
-                invite.claimed_member is None or invite.claimed_member.membership_type == new_type):
+        if kind_of_invite(invite) == code:
             return invite
-        invite.membership_type, invite.rank = new_type, new_rank
+        old_type, old_rank = invite.membership_type, invite.rank
+        invite.membership_type, invite.rank = new_type, None
         invite.save(update_fields=["membership_type", "rank", "updated_at"])
         member = invite.claimed_member
         if member is not None and member.membership_type != new_type:
@@ -245,7 +264,7 @@ def apply(site, invite_id, code):
         audit.record(
             None, "members_distributor_main_group_changed", target_type="site", target_id=site.public_id,
             detail={"invite": invite.public_id, "old_type": old_type, "new_type": new_type,
-                    "old_rank": old_rank, "new_rank": new_rank},
+                    "old_rank": old_rank, "new_rank": None},
         )
         if member is not None:
             services._auto_groups(member)

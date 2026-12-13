@@ -1,6 +1,7 @@
 """The owner moves a person's Sponsor and Diamond (ClickUp z8uq9mtbrq): the service rules, the audit entry, the cards and the
 owner routes. Every name and number is made up."""
 from django.db import connection
+from django.utils import timezone
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -299,3 +300,61 @@ class UplineRouteTests(OwnerTestCase):
                                            "diamond_username": "dia", "diamond_name": "Dia Mond"})
         pb = plain(self.site, "pb", "Plain Bee", diamond_username="dia")
         self.assertEqual(upline.read(self.site, pb, None)["diamond_name"], "Dia Mond")
+
+
+@switched_on
+@override_settings(STORE_CONTACTS_ENABLED=True, BILLING_ENABLED=True, MEMBERS_ENABLED=True, STOREFRONT_ENABLED=True,
+                   STOREFRONT_SERVER_SECRET=SECRET, SMS_GATEWAY_ENABLED=False)
+class OneSaveRouteTests(OwnerTestCase):
+    """CONTACT-PANEL-EDIT (z8uq9mtbwh): the Santé owner proxy saves every detail of a contact in one call, and Save as contact
+    takes the same fields."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = new_member(self.site, name="Olive Owner", email="olive@buyer.test")
+        self.buyer = new_member(self.site, name="Bea Buyer", email="bea@buyer.test")
+        link(self.site, self.owner)
+        self.token = sessions.create_session(self.site, self.owner)[1]
+        self.buyer_token = sessions.create_session(self.site, self.buyer)[1]
+
+    o = UplineRouteTests.o
+
+    def make_contact(self, mobile, first="Pia"):
+        from apps.inbox.models import Contact
+        return Contact.objects.create(owner_kind="site", site=self.site, first_name=first, mobile=mobile,
+                                      created_by_account=self.site.account)
+
+    def test_the_whole_editor_saves_in_one_call_with_the_dashboard_label(self):
+        invite, member = person(self.site, "pia1", "Pia One", rank="director")
+        DistributorInvite.objects.filter(pk=invite.pk).update(claimed_at=timezone.now())  # a claim sets both
+        sponsor, _ = person(self.site, "spon1", "Spon One", rank="gold_ed")
+        diamond, _ = person(self.site, "dia1", "Dia One", rank="diamond_ed")
+        contact = self.make_contact(member.mobile)
+        r = self.o(f"{contact.public_id}/update/", first_name="Pia Maria", last_name="Reyes", mobile="+639170007777",
+                   username="pia2", main_group="member", sponsor_username="spon1", diamond_username="dia1", reason="r")
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertEqual((body["first_name"], body["mobile"]), ("Pia Maria", "+639170007777"))
+        invite.refresh_from_db()
+        member.refresh_from_db()
+        self.assertEqual((invite.username, member.referral_username, invite.membership_type, invite.rank),
+                         ("pia2", "pia2", "member", None))
+        self.assertEqual((invite.sponsor_username, invite.diamond_username), ("spon1", "dia1"))
+        self.assertEqual({e.detail["via"] for e in OperatorAuditEntry.objects.filter(action="members_upline_changed")},
+                         {"(Santé Dashboard)"})
+
+    def test_field_errors_come_back_together_and_nothing_is_saved(self):
+        invite, member = person(self.site, "pia1", "Pia One", rank="director")
+        contact = self.make_contact(member.mobile)
+        r = self.o(f"{contact.public_id}/update/", first_name="Changed", main_group="director", sponsor_username="ghost")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(set(r.json()["error"]["fields"]), {"main_group", "sponsor_username"})
+        contact.refresh_from_db()
+        self.assertEqual(contact.first_name, "Pia")
+
+    def test_save_as_contact_takes_the_same_fields_and_a_non_owner_is_404(self):
+        invite, member = person(self.site, "walk1", "Walk One", rank="director", claimed=False)
+        r = self.o("add/", first_name="Walk", last_name="One", mobile=invite.mobile, main_group="affiliate")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual((r.json()["mobile"], r.json()["main_group"]["kind"]), (invite.mobile, "affiliate"))
+        self.assertEqual(self.o("add/", token=self.buyer_token, first_name="X", mobile="09170007778").status_code, 404)

@@ -408,7 +408,58 @@ class ComposeTests(DistCase):
         self.assertEqual((last.purpose, last.member_ref), ("distributor_reply", self.alice.pk))
         thread = self.a(f"conversations/{ref}/").json()
         self.assertEqual([m["direction"] for m in thread["messages"]], ["out", "out"])
-        self.assertNotIn(n(1), json.dumps(thread))  # the number is masked
+        self.assertEqual(thread["contact_mobile"], n(1))  # CONTACT-PANEL-EDIT: her own contact, so the number is hers in full
+        self.assertEqual(thread["contact_mobile_masked"], sms_inbox.mask_mobile(n(1)))
+        self.assertEqual(thread["contact"]["contact_id"], self.row.public_id)
+
+    def test_a_distributor_sees_the_full_number_of_her_own_contacts_and_conversations_but_never_another_distributors(self):
+        self.compose(self.row)
+        ref = InquiryConversation.objects.get(member=self.alice).external_id
+        mine = self.a(f"conversations/{ref}/").json()
+        self.assertEqual(mine["contact_mobile"], n(1))
+        self.assertEqual(self.a(f"contacts/{self.row.public_id}/").json()["mobile"], n(1))
+        listed = [r for r in self.a("contacts/").json()["results"] if r["id"] == self.row.public_id][0]
+        self.assertEqual(listed["mobile"], n(1))
+        # the list of conversations stays masked
+        self.assertNotIn(n(1), json.dumps(self.a("conversations/").json()))
+        # Bob reaches neither the thread nor the contact, so he never sees the number
+        for path in (f"conversations/{ref}/", f"contacts/{self.row.public_id}/"):
+            response = self.b(path)
+            self.assertEqual(response.status_code, 404, path)
+            self.assertNotIn(n(1), response.content.decode())
+        self.assertNotIn(n(1), json.dumps(self.b("contacts/").json()))
+        self.assertNotIn(n(1), json.dumps(self.b("conversations/").json()))
+        # the store owner's Inbox does not list it either
+        self.assertFalse(InquiryConversation.objects.filter(member__isnull=True, contact_mobile=n(1)).exists())
+
+    def test_update_and_save_as_contact_for_a_distributors_own_contact_answer_the_full_number(self):
+        self.compose(self.row)
+        ref = InquiryConversation.objects.get(member=self.alice).external_id
+        upd = self.a(f"contacts/{self.row.public_id}/update/", first_name="Pat Two", last_name="Cruz")
+        self.assertEqual(upd.status_code, 200, upd.content)
+        self.assertEqual((upd.json()["mobile"], upd.json()["first_name"]), (n(1), "Pat Two"))
+        self.assertNotIn("main_group", upd.json())  # a distributor's editor has no main group
+        # a number-only conversation: Save as contact (contacts/create/), after which the thread links to it
+        conv = InquiryConversation.objects.create(
+            site=self.site, member=self.alice, provider=InquiryConversation.SMS, external_id="sm_" + "ab" * 12, stores_history=True,
+            display_name="", contact_mobile=n(555), unread=True, last_message_at=timezone.now())
+        self.assertIsNone(self.a(f"conversations/{conv.external_id}/").json()["contact"]["contact_id"])
+        made = self.a("contacts/create/", first_name="New", last_name="Pal", mobile=n(555))
+        self.assertEqual((made.status_code, made.json()["mobile"]), (201, n(555)))
+        linked = self.a(f"conversations/{conv.external_id}/").json()
+        self.assertEqual((linked["contact"]["contact_id"], linked["contact"]["first_name"]), (made.json()["id"], "New"))
+        # only her own: Bob cannot update it, and a distributor's main-group / username fields are refused
+        self.assertEqual(self.b(f"contacts/{made.json()['id']}/update/", first_name="X").status_code, 404)
+        refused = self.a(f"contacts/{made.json()['id']}/update/", username="abcd")
+        self.assertIn(refused.status_code, (400, 422))
+
+    def test_a_member_and_an_affiliate_get_403_on_the_contact_editor_routes(self):
+        for path, body in ((f"contacts/{self.row.public_id}/update/", {"first_name": "X"}), ("contacts/create/", {"first_name": "X", "mobile": n(9)})):
+            self.assertEqual(self.call(path, self.member_token, **body).status_code, 403, path)
+        affiliate = self.distributor("aff@buyer.test", "09175550299", "Aff")
+        Member.objects.filter(pk=affiliate.pk).update(membership_type="affiliate")
+        response = self.call(f"contacts/{self.row.public_id}/update/", self.token(affiliate), first_name="X")
+        self.assertEqual(response.status_code, 403)
 
     def test_the_test_text_goes_to_my_own_verified_mobile_only(self):
         response = self.a("bulk/test/", text="Test {first_name}", idempotency_key="key-test-0001")

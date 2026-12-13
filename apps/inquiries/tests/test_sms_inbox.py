@@ -203,11 +203,12 @@ class ThreadAndReplyTests(SmsOwnerCase):
         super().setUp()
         self.ref = self.compose().json()["ref"]
 
-    def test_the_thread_shows_the_masked_number_the_room_and_the_flags(self):
+    def test_the_owners_thread_shows_the_full_number_the_room_and_the_flags(self):  # CONTACT-PANEL-EDIT
         body = self.thread(self.ref).json()
         self.assertEqual(body["channel"], "sms")
-        self.assertEqual(body["contact_mobile"], "+63917***4567")
-        self.assertNotIn(MOBILE, str(body))
+        self.assertEqual(body["contact_mobile"], MOBILE)
+        self.assertEqual(body["contact_mobile_masked"], "+63917***4567")
+        self.assertEqual(body["contact"]["contact_id"], None)  # a number-only conversation: the panel offers "Save as contact"
         self.assertEqual((body["max_length"], body["prefix"], body["opted_out"]), (160, "", False))
         self.assertEqual(body["reply"], {"open": True, "reason": ""})
         self.assertEqual(body["contact_email"], "")

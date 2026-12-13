@@ -15,7 +15,7 @@ Coach Ed 2026-11-26), so its replies and STOP reach that store.
 
 Nothing here logs or audits a number or a text. A number is held only in the conversation's
 `contact_mobile`, which the retention rules blank with the rest of the personal fields, and in
-InquirySmsOptOut. The thread shows the number masked.
+InquirySmsOptOut. The owner's thread shows the full number (CONTACT-PANEL-EDIT); a distributor's stays masked.
 
 Everything is dark behind INQUIRY_SMS_ENABLED (apps/inquiries/switch.py): off, or before
 inquiries.0010 is applied, no function here reads or writes a text table except the disposal ones
@@ -501,9 +501,37 @@ def message_error(message):
     return REASON_TEXTS.get(message.error_code, REASON_TEXTS[NOT_SENT]) if message.delivery_state == "failed" else ""
 
 
+def contact_link(site, mobile):
+    """How the owner's panel links this number to the store's people (CONTACT-PANEL-EDIT, z8uq9mtbwh): `contact_id` of the store's
+    own saved contact with this exact number, `member_id` of the store's verified member with it, `name` (the contact's name, else the
+    member's), the `first_name` / `last_name` to pre-fill a save, and `contacts_available` (the store-contacts switch). With no
+    contact the panel offers "Save as contact" (a number-only conversation, or a member who is not a saved contact yet); a
+    Contact made later is found by the number, so the conversation links to it with nothing written here."""
+    from apps.inbox import auto_groups
+    from apps.inbox.switch import store_contacts_on
+
+    available = store_contacts_on()
+    contact = _contact_of(site, mobile) if available and mobile else None
+    member = _member_of(site, mobile) if mobile else None
+    if member is not None and member.mobile_state != "verified":
+        member = None
+    first = last = ""
+    if contact is not None:
+        first, last = contact.first_name, contact.last_name
+    elif member is not None:
+        first, last = auto_groups.split_name(member.full_name)
+    return {
+        "contacts_available": available,
+        "contact_id": contact.public_id if contact is not None else None,
+        "member_id": member.public_id if member is not None else None,
+        "first_name": first, "last_name": last,
+    }
+
+
 def thread_extras(site, conversation):
-    """What an owner's thread of a text conversation adds: the masked number, the room, the
-    opt-out flag and whether a reply can be written now."""
+    """What the store owner's thread of a text conversation adds: the number (full: the owner reads his own store's Inbox; a
+    distributor's own thread is built elsewhere and stays masked, and `contact_mobile_masked` keeps the masked form), the link to
+    the store's contact or member (`contact`), the room, the opt-out flag and whether a reply can be written now."""
     out_of = opted_out(site, conversation.contact_mobile)
     blocked = unavailable(site)
     reason = ""
@@ -514,7 +542,8 @@ def thread_extras(site, conversation):
     elif blocked:
         reason = blocked
     return {
-        "contact_mobile": mask_mobile(conversation.contact_mobile), "max_length": max_length(site),
+        "contact_mobile": conversation.contact_mobile, "contact_mobile_masked": mask_mobile(conversation.contact_mobile),
+        "contact": contact_link(site, conversation.contact_mobile), "max_length": max_length(site),
         "prefix": "", "opted_out": out_of, "reply": {"open": not reason, "reason": reason},
     }
 

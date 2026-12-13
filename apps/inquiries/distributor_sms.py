@@ -110,6 +110,16 @@ def _name_of(member, mobile):
     return f"{contact.first_name} {contact.last_name}".strip() if contact else ""
 
 
+def _contact_link(member, mobile):
+    """The panel's link to this distributor's OWN saved contact with this number (never anyone else's): `contact_id`
+    (null: the panel offers "Save as contact") and the name to pre-fill. Same keys as the store owner's `contact`."""
+    contact = _contact_of(member, mobile)
+    return {
+        "contacts_available": True, "contact_id": contact.public_id if contact else None, "member_id": None,
+        "first_name": contact.first_name if contact else "", "last_name": contact.last_name if contact else "",
+    }
+
+
 def conversation(site, member, mobile, now=None):
     """(conversation, created): this distributor's text conversation with this number. A race for the one
     row the unique constraint allows is settled by reading the winner's."""
@@ -195,7 +205,11 @@ def thread(member, ref):
     return {
         "ref": conv.external_id,
         "display_name": conv.contact_name or conv.display_name or _name_of(member, conv.contact_mobile) or sms_inbox.CUSTOMER,
-        "contact_mobile": mask_mobile(conv.contact_mobile),
+        # CONTACT-PANEL-EDIT (Coach Ed 2026-12-13): the conversation is this distributor's own, so the number is hers in full;
+        # the masked form stays beside it, and the list below stays masked. Another distributor never reaches this thread (`_find`).
+        "contact_mobile": conv.contact_mobile,
+        "contact_mobile_masked": mask_mobile(conv.contact_mobile),
+        "contact": _contact_link(member, conv.contact_mobile),
         "unread": conv.unread,
         "status": conv.status,
         "messages": messages,

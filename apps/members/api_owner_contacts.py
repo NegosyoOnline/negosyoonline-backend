@@ -13,6 +13,10 @@ differs from the dash route.
     contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
     contacts/ {group?, q?, cursor?, limit?, referrals?, kind?, rank?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
+        (CONTACT-PANEL-EDIT, z8uq9mtbwh: update and add take ONE form: first_name, last_name, mobile, groups plus main_group
+         (affiliate | member | distributor; a rank code is a 400), username, sponsor_username, diamond_username, reason; all or
+         nothing, every field error in one 400 `fields{}`; the answer is the row with the full `mobile` and the fresh `main_group`
+         block, whose `kind` reads a stored rank as "distributor"; apps/inbox/contact_editor.py)
     members/distributors/ {state?, q?, page?} | distributors/add/ {...} 201 | distributors/import/ {text}
         | members/{member_id}/username/ {username} -> {member_id, username} (api_owner.py)
         | upline/candidates/ {field, q, member_id|invite_id} -> {results: [{username, name, rank_label}]}  (apps/members/upline.py,
@@ -108,6 +112,12 @@ class AddBody(OwnerIn):
     last_name: str | None = None
     mobile: str | None = None
     groups: list[str] | None = None
+    # the one contact editor (CONTACT-PANEL-EDIT, z8uq9mtbwh): Save as contact takes the same extras as an update
+    main_group: str | None = None  # affiliate | member | distributor
+    username: str | None = None
+    sponsor_username: str | None = None
+    diamond_username: str | None = None
+    reason: str | None = None
 
 
 class PatchBody(OwnerIn, dash.ContactPatch):

@@ -192,6 +192,20 @@ class ReadParityTests(OwnerInboxCase):
         self.assertEqual(self.o("inquiries/channels/").json(), self.dash_get("inquiries/channels/").json())
         self.assertEqual(self.o("inquiries/sms/status/").json(), self.dash_get("inquiries/sms/status/").json())
 
+    def test_the_sms_thread_gives_the_owner_the_full_number_and_a_non_owner_gets_404(self):  # CONTACT-PANEL-EDIT
+        conv = InquiryConversation.objects.create(
+            site=self.site, provider=InquiryConversation.SMS, external_id="sm_" + "cd" * 12, stores_history=True,
+            display_name="Walk in", contact_mobile="+639170000888", unread=True, last_message_at=timezone.now())
+        InquiryMessage.objects.create(site=self.site, conversation=conv, direction=InquiryMessage.IN,
+                                      sender_kind=InquiryMessage.CUSTOMER, body="hello")
+        mine = self.o(f"inquiries/conversations/{conv.external_id}/").json()
+        self.assertEqual((mine["contact_mobile"], mine["contact_mobile_masked"]), ("+639170000888", "+63917***0888"))
+        self.assertIsNone(mine["contact"]["contact_id"])
+        self.assertEqual(mine, self.dash_get(f"inquiries/conversations/{conv.external_id}/").json())
+        stranger = self.o(f"inquiries/conversations/{conv.external_id}/", token=self.buyer_token)
+        self.assertEqual(stranger.status_code, 404)
+        self.assertNotIn("0888", stranger.content.decode())
+
     def test_the_sms_only_list_and_the_channel_switches_are_the_dashs(self):
         only = self.o("inquiries/conversations/", channel="sms")
         self.assertEqual((only.status_code, only.json()), (200, self.dash_get("inquiries/conversations/?channel=sms").json()))

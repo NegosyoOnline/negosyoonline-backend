@@ -113,10 +113,11 @@ class GateTests(OwnerCase):
 
 
 class ContactTests(OwnerCase):
-    def test_add_returns_masked_row_and_stores_the_site_row(self):
+    def test_add_returns_the_row_with_the_owners_own_full_number_and_stores_the_site_row(self):
         row = self.add({**ANA, "groups": [self.group()["id"]]})
-        self.assertEqual(set(row), {"id", "first_name", "last_name", "mobile_masked", "groups", "opted_out"})
-        self.assertNotIn("9170000201", json.dumps(row))
+        self.assertEqual(set(row), {"id", "first_name", "last_name", "mobile", "mobile_masked", "groups", "opted_out", "main_group"})
+        self.assertEqual((row["mobile"], row["main_group"]), (FULL_ANA, None))
+        self.assertNotIn("9170000201", row["mobile_masked"])
         self.assertEqual(row["groups"][0]["name"], "Regulars")
         stored = Contact.objects.get()
         self.assertEqual((stored.owner_kind, stored.site, stored.created_by_account, stored.created_by),
