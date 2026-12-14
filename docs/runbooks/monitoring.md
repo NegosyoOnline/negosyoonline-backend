@@ -2,7 +2,7 @@
 
 The external uptime monitors for production and staging. Public URLs and expected results only: no account details, keys, tokens, email addresses or phone numbers belong in this file. Alert recipients are role names. The first monitors were set up on 2026-11-13 (see `docs/runbooks/backups-and-restore.md`, "Uptime checks", and the ops rows in `docs/runbooks/launch-gates.md`).
 
-Every URL below was read with `curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}\n'` on 2026-11-28 and answered as stated.
+Every URL below was read with `curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}\n'` on 2026-11-28 and answered as stated, except the Santé rows (the twcako.com store and the dash.twcako.com sign-in), which were read the same way on 2026-12-15.
 
 ## Production
 
@@ -14,11 +14,13 @@ Every URL below was read with `curl -s --max-time 10 -o /dev/null -w '%{http_cod
 | www frontend | `https://www.negosyoonline.com/` | GET | 200 | 5 min | Owner |
 | dash frontend | `https://dash.negosyoonline.com/` | GET | 200 | 5 min | Owner |
 | hq frontend | `https://hq.negosyoonline.com/` | GET | 200 | 5 min | Owner |
-| Santé store (custom domain) | `https://santebarleyph.com/` | GET | 200 | 5 min | Owner |
+| Santé store (custom domain) | `https://twcako.com/` | GET | 200 | 5 min | Owner |
+| Santé member dashboard sign-in redirect | `https://dash.twcako.com/dashboard/` | GET, do not follow redirects | 303; `Location` path exactly `/dashboard/sign-in/` | 5 min | Owner |
 
 Notes:
 
-- `https://www.santebarleyph.com/` answers 308 to the apex; monitor the apex only.
+- Since the twcako.com cutover, `https://santebarleyph.com/` and `https://www.santebarleyph.com/` both answer 308 to `https://twcako.com/`, and `https://www.twcako.com/` answers 308 to `https://twcako.com/`. Monitor the twcako.com apex only. Read on 2026-12-15.
+- `https://dash.twcako.com/` answers 308 to `/dashboard/`, which answers 303 to `/dashboard/sign-in/`, which answers 200 (read one hop at a time on 2026-12-15). The monitor uses the `/dashboard/` hop, so it stays valid if the first redirect changes. On a plan that follows redirects and cannot pick the method, point the monitor at `https://dash.twcako.com/dashboard/sign-in/` and expect 200.
 - `https://live4moreonline.store/` answered 404 on 2026-11-28 and is not live in production, so it has no monitor. Add one when the runbook `docs/runbooks/custom-domain-live4more.md` is done in production.
 - Host mismatch to settle: `docs/runbooks/bunny-production.md` and `.github/workflows/bunny-production.yml` default the production API to `api.negosyonline.com` and `hq-api.negosyonline.com` (one `o`). Those names did not resolve on 2026-11-28 (curl code 000); the live production hosts use `negosyoonline.com` (two `o`), as in the table. The `www`, `dash` and `hq` production hosts are not named anywhere in the repo; they were taken from the live DNS answers above.
 
