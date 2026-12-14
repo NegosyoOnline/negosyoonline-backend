@@ -27,7 +27,8 @@ from django.db import transaction
 from django.db.models import Count, Sum
 
 from apps.accounts.models import Account
-from apps.billing.models import BankTransferPayment, CreditEntry, Subscription
+from apps.billing import plan
+from apps.billing.models import BankTransferPayment, BillingCycle, CreditEntry, Subscription
 from apps.common.errors import ApiError
 from apps.operators import audit
 from apps.sites.models import Site
@@ -206,14 +207,51 @@ def base_paid(payment):
     return max(base - payment.credit_centavos, 0)
 
 
-def _referrer_in_good_standing(referrer, now):
-    """Rule 6: at least one site of the referrer is `active` now."""
+def _counts_as_active(position, now):
+    """Terms section 4: an `active` site counts; so does an Annual one that was cancelled, through
+    the whole paid 12-month term (cancelling only stops the next renewal). A cancelled Monthly
+    one does not count."""
+    if position.state == Subscription.State.ACTIVE:
+        return True
+    if position.state != Subscription.State.CANCELLED or not position.storefront_served:
+        return False
     from apps.billing import services  # noqa: PLC0415
 
-    for site in Site.objects.filter(account=referrer, deleted_at__isnull=True):
-        if services.position(site, now).state == Subscription.State.ACTIVE:
-            return True
-    return False
+    cycle = services._latest_cycle(position.subscription)
+    return (
+        cycle.plan_code == plan.ANNUAL.code
+        and cycle.settlement == BillingCycle.Settlement.PAID
+        and cycle.start_at <= now < cycle.end_at
+    )
+
+
+def _referrer_in_good_standing(referrer, now):
+    """Rule 6 and Referral Terms section 4. All of: (1) a site that counts as active (see
+    `_counts_as_active`); (2) no unpaid balance on any site: none in Payment Requires Attention or
+    suspended (an unpaid base), and no open overage line (`usage.outstanding`); (3) the account is
+    not deactivated (`closed_at` is null); (4) no open `fraud` erasure hold on any site."""
+    from apps.billing import services, usage  # noqa: PLC0415
+    from apps.lifecycle.models import ErasureHold  # noqa: PLC0415
+
+    if referrer.closed_at is not None:
+        return False
+    sites = list(Site.objects.filter(account=referrer, deleted_at__isnull=True))
+    if ErasureHold.objects.filter(
+        site__in=sites, reason_code=ErasureHold.Reason.FRAUD, released_at__isnull=True
+    ).exists():
+        return False
+    unpaid_states = (
+        Subscription.State.PAYMENT_REQUIRES_ATTENTION, Subscription.State.SUSPENDED,
+    )
+    active = False
+    for site in sites:
+        position = services.position(site, now)
+        if position.state in unpaid_states:
+            return False
+        if position.subscription is not None and usage.outstanding(position.subscription, now):
+            return False
+        active = active or _counts_as_active(position, now)
+    return active
 
 
 def earn(payment, now):
