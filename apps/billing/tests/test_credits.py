@@ -14,6 +14,7 @@ from apps.billing.tests.base import (
     make_subscription, method_on_file, submit, transfers_on,
 )
 from apps.common.errors import ApiError
+from apps.lifecycle.models import ErasureHold
 from apps.operators.models import OperatorAuditEntry
 from apps.sites.tests.base import make_site
 from apps.statements.managers import Immutable
@@ -33,6 +34,18 @@ def referred_pair(referred_email="new@example.test", referrer_email="ref@example
     account.referred_by = referrer.site.account
     account.save()
     return referrer, referred
+
+
+def add_site(account, name, state):
+    """Another site of `account`, its first payment made and then put in `state`."""
+    site = make_site(account, name=name, first=False)
+    subscription = services.start_subscription(site, account, now=T0)
+    with method_on_file():
+        services.first_payment_succeeded(subscription, paid_at=TRIAL_END, reference=f"first-{name}")
+    Subscription.objects.filter(pk=subscription.pk).update(
+        state=state, attention_started_at=AT if state != Subscription.State.ACTIVE else None
+    )
+    return fresh(subscription)
 
 
 def kinds(account):
@@ -201,6 +214,105 @@ class EarnTests(CreditCase):
         Subscription.objects.filter(pk=referrer.pk).update(state=Subscription.State.SUSPENDED)
         self.confirm(submit(referred, AT))
         self.assertFalse(CreditEntry.objects.exists())
+
+    def test_an_unpaid_base_charge_blocks_earning(self):
+        # A second site of the referrer is in Payment Requires Attention: unpaid base fee.
+        referrer, referred = referred_pair()
+        owing = add_site(referrer.site.account, "second-site", Subscription.State.PAYMENT_REQUIRES_ATTENTION)
+        self.assertEqual(
+            services.position(owing.site, AT).state, Subscription.State.PAYMENT_REQUIRES_ATTENTION
+        )
+        self.confirm(submit(referred, AT))
+        self.assertFalse(CreditEntry.objects.exists())
+
+    def test_a_suspended_site_with_an_unpaid_balance_blocks_earning(self):
+        referrer, referred = referred_pair()
+        add_site(referrer.site.account, "second-site", Subscription.State.SUSPENDED)
+        self.confirm(submit(referred, AT))
+        self.assertFalse(CreditEntry.objects.exists())
+
+    def test_an_unpaid_usage_charge_blocks_earning(self):
+        referrer, referred = referred_pair()
+        account = referrer.site.account
+        with mock.patch("apps.billing.usage.outstanding", return_value=6_000) as outstanding:
+            self.assertFalse(credits._referrer_in_good_standing(account, AT))
+            outstanding.assert_called_with(referrer, AT)
+            self.confirm(submit(referred, AT))
+        self.assertFalse(CreditEntry.objects.exists())
+        self.assertTrue(credits._referrer_in_good_standing(account, AT))  # nothing owed
+
+    def test_a_deactivated_referrer_account_does_not_earn(self):
+        referrer, referred = referred_pair()
+        Account.objects.filter(pk=referrer.site.account_id).update(closed_at=AT)
+        self.confirm(submit(referred, AT))
+        self.assertFalse(CreditEntry.objects.exists())
+
+    def test_an_open_fraud_hold_blocks_earning_but_other_or_released_holds_do_not(self):
+        referrer, referred = referred_pair()
+        account = referrer.site.account
+        user = account.owner if hasattr(account, "owner") else make_operator("holder")
+        hold = ErasureHold.objects.create(
+            site=referrer.site, reason_code=ErasureHold.Reason.FRAUD, placed_by=user, placed_at=AT
+        )
+        self.assertFalse(credits._referrer_in_good_standing(account, AT))
+        self.confirm(submit(referred, AT))
+        self.assertFalse(CreditEntry.objects.exists())
+        ErasureHold.objects.filter(pk=hold.pk).update(released_at=AT, released_by=user)
+        self.assertTrue(credits._referrer_in_good_standing(account, AT))  # released
+        ErasureHold.objects.create(
+            site=referrer.site, reason_code=ErasureHold.Reason.LEGAL, placed_by=user, placed_at=AT
+        )
+        self.assertTrue(credits._referrer_in_good_standing(account, AT))  # not a fraud hold
+
+    def test_a_referrer_meeting_every_condition_earns_twenty_percent_on_the_first_payment_only(self):
+        referrer, referred = referred_pair()
+        add_site(referrer.site.account, "second-site", Subscription.State.ACTIVE)
+        first = submit(referred, AT)
+        self.confirm(first)
+        self.assertEqual(kinds(referrer.site.account), [("earn", 50_000)])
+        later = CYCLE_1_END - days(5)
+        self.confirm(submit(fresh(referred), later, content=PNG), at=later)
+        self.assertEqual(kinds(referrer.site.account), [("earn", 50_000)])
+
+    def test_a_cancelled_annual_referrer_counts_through_the_paid_term_but_a_monthly_does_not(self):
+        referrer, referred = referred_pair()
+        account = referrer.site.account
+        with override_settings(BILLING_ANNUAL_ENABLED=True):
+            annual = make_subscription("ann@example.test", "ann-store")
+            Account.objects.filter(pk=annual.site.account_id).update(referred_by=None)
+            payment = submit(annual, T0 + days(1), plan_code="annual")
+            self.confirm(payment, T0 + days(2))
+        annual = fresh(annual)
+        annual_account = annual.site.account
+        # Cancel inside the paid term: state cancelled, still served to the term's end.
+        services.cancel(annual, now=TRIAL_END + days(30))
+        during = TRIAL_END + days(60)
+        self.assertEqual(services.position(annual.site, during).state, Subscription.State.CANCELLED)
+        self.assertTrue(credits._referrer_in_good_standing(annual_account, during))
+        after = fresh(annual).service_ended_at + days(1)
+        self.assertFalse(credits._referrer_in_good_standing(annual_account, after))
+        # A cancelled Monthly one does not count.
+        services.cancel(referrer, now=T0 + days(20))
+        self.assertFalse(credits._referrer_in_good_standing(account, T0 + days(21)))
+
+    def test_a_site_cancelled_in_its_trial_does_not_stop_another_active_site_earning(self):
+        referrer, referred = referred_pair()
+        account = referrer.site.account
+        # The referrer's first site (read first) is cancelled with no cycle, still served; a
+        # second site is active and paid.
+        referrer.cycles.all().delete()
+        Subscription.objects.filter(pk=referrer.pk).update(
+            state=Subscription.State.CANCELLED, service_ended_at=AT + days(5)
+        )
+        add_site(account, "second-site", Subscription.State.ACTIVE)
+        position = services.position(referrer.site, AT)
+        self.assertEqual(
+            (position.state, position.storefront_served), (Subscription.State.CANCELLED, True)
+        )
+        self.assertIsNone(services._latest_cycle(fresh(referrer)))
+        self.assertTrue(credits._referrer_in_good_standing(account, AT))
+        self.confirm(submit(referred, AT))
+        self.assertEqual(kinds(account), [("earn", 50_000)])
 
     def test_no_referrer_no_credit(self):
         self.confirm(submit(make_subscription(), AT))
