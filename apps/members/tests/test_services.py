@@ -1,4 +1,6 @@
 """create_member, the onboarding proof, the delivery address and the released-contact tombstone."""
+import json
+
 from django.utils import timezone
 
 from apps.common.errors import ApiError
@@ -262,8 +264,14 @@ class SetDistributorRankTests(MembersTestCase):
             {"invite": self.invite.public_id, "old_rank": None, "new_rank": "gold_ed"},
             {"invite": self.invite.public_id, "old_rank": "gold_ed", "new_rank": None},
         ])
-        self.assertNotIn("u1", str([e.__dict__ for e in self.audit()]))
-        self.assertNotIn("0031", str([e.__dict__ for e in self.audit()]))
+        # Look only at the fields that could hold personal or free text. Never the whole row:
+        # its timestamp, pk and random ids (the invite's public id sits in detail) can contain
+        # "u1" or "0031" by chance. The invite id is blanked out of detail for the same reason.
+        for entry in self.audit():
+            detail = {k: v for k, v in entry.detail.items() if k != "invite"}
+            text = json.dumps([detail, entry.personal, entry.reason, entry.target_type])
+            self.assertNotIn("u1", text)
+            self.assertNotIn("0031", text)
 
     def test_an_empty_string_clears_like_none(self):
         services.set_distributor_rank(self.site, self.invite.public_id, "director", self.actor)
