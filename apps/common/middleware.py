@@ -1,4 +1,6 @@
 """CORS for the allowed browser origins, and refusal of writes from any other origin."""
+import re
+
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from django.utils.cache import patch_vary_headers
@@ -82,3 +84,54 @@ class RequestSizeCapMiddleware:
                 error_body("payload_too_large", "The request is too large."), status=413
             )
         return self.get_response(request)
+
+
+NO_STORE = "private, no-store"
+NO_STORE_PREFIXES = ("/v1/", "/storefront/v1/", "/gateway/v1/")
+CACHEABLE_METHODS = frozenset({"GET", "HEAD"})
+# The public replies a cache may keep: exact paths, GET and HEAD only. Everything else under the
+# prefixes above is account or personal data (or a write) and is never stored.
+PUBLIC_EXACT_PATHS = frozenset(
+    {
+        "/v1/plan/",
+        "/v1/openapi.json",
+        "/v1/public/sites/by-host/",
+        "/storefront/v1/site/",
+        "/storefront/v1/seal/",
+        "/storefront/v1/pack/",
+    }
+)
+PUBLIC_PATH_PATTERNS = (
+    re.compile(r"^/storefront/v1/policies/[^/]+/$"),
+    re.compile(r"^/storefront/v1/pack/agreement/[^/]+/pdf/$"),
+    re.compile(r"^/storefront/v1/payment-accounts/[^/]+/qr/$"),
+)
+
+
+def is_public_cacheable(request):
+    if request.method not in CACHEABLE_METHODS:
+        return False
+    path = request.path
+    return path in PUBLIC_EXACT_PATHS or any(p.match(path) for p in PUBLIC_PATH_PATTERNS)
+
+
+class NoStoreMiddleware:
+    """Cache-Control: private, no-store on every API reply that is not an allowlisted public read.
+
+    A reply that already carries a Cache-Control keeps it (the PDF/QR/seal, the SSE stream, the
+    by-host read, HQ). A browser, a service worker or a CDN must not keep account data.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if (
+            request.method != "OPTIONS"
+            and request.path.startswith(NO_STORE_PREFIXES)
+            and not is_public_cacheable(request)
+            and "Cache-Control" not in response
+        ):
+            response["Cache-Control"] = NO_STORE
+        return response
