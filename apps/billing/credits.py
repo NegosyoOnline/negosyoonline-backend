@@ -218,6 +218,8 @@ def _counts_as_active(position, now):
     from apps.billing import services  # noqa: PLC0415
 
     cycle = services._latest_cycle(position.subscription)
+    if cycle is None:  # cancelled during a trial: no paid term
+        return False
     return (
         cycle.plan_code == plan.ANNUAL.code
         and cycle.settlement == BillingCycle.Settlement.PAID

@@ -295,6 +295,25 @@ class EarnTests(CreditCase):
         services.cancel(referrer, now=T0 + days(20))
         self.assertFalse(credits._referrer_in_good_standing(account, T0 + days(21)))
 
+    def test_a_site_cancelled_in_its_trial_does_not_stop_another_active_site_earning(self):
+        referrer, referred = referred_pair()
+        account = referrer.site.account
+        # The referrer's first site (read first) is cancelled with no cycle, still served; a
+        # second site is active and paid.
+        referrer.cycles.all().delete()
+        Subscription.objects.filter(pk=referrer.pk).update(
+            state=Subscription.State.CANCELLED, service_ended_at=AT + days(5)
+        )
+        add_site(account, "second-site", Subscription.State.ACTIVE)
+        position = services.position(referrer.site, AT)
+        self.assertEqual(
+            (position.state, position.storefront_served), (Subscription.State.CANCELLED, True)
+        )
+        self.assertIsNone(services._latest_cycle(fresh(referrer)))
+        self.assertTrue(credits._referrer_in_good_standing(account, AT))
+        self.confirm(submit(referred, AT))
+        self.assertEqual(kinds(account), [("earn", 50_000)])
+
     def test_no_referrer_no_credit(self):
         self.confirm(submit(make_subscription(), AT))
         self.assertFalse(CreditEntry.objects.exists())
