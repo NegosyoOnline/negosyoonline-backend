@@ -428,8 +428,8 @@ class MainGroupSearchTests(MainGroupCase):
 
     def setUp(self):
         super().setUp()
-        self.p1 = self.contact_of("+639170000001")
-        self.p2 = self.contact_of("+639170000002")
+        self.p1 = self.contact_of("+639190000001")
+        self.p2 = self.contact_of("+639190000002")
         self.aff, _, _ = self.legacy(kind="affiliate", claimed=False)
         self.mem, _, _ = self.legacy(kind="member")
         self.dist, _, _ = self.legacy(rank="director")
@@ -463,7 +463,7 @@ class MainGroupSearchTests(MainGroupCase):
         ids, _ = self.ids("Pia")
         self.assertIn(self.p1.public_id, ids)
         self.assertEqual(self.ids("prospec")[0], set())
-        self.assertIn(self.p1.public_id, self.ids("0917 000 0001")[0])
+        self.assertIn(self.p1.public_id, self.ids("0919 000 0001")[0])
 
     def test_a_distributor_sees_only_her_own_contacts(self):
         from unittest import mock
