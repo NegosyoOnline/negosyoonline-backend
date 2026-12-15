@@ -79,6 +79,36 @@ class StartTests(RegistrationBase):
             if r.status_code == 409:
                 self.assertEqual(r.json()["error"]["code"], "wrong_status")
 
+    def test_no_member_id_is_fine_and_nothing_is_stored(self):
+        for body in ({}, {"sante_member_id": ""}, {"sante_member_id": "   "}):
+            for extra in ({"assigned_username": "desired"},
+                          {"assigned_username": "other", "other_username": "BrandNew123"}):
+                mail.outbox.clear()
+                Member.objects.update(referral_username="")  # each pass reuses the same names
+                reg = self.in_registration()
+                r = self.act(reg, "registered", **body, **extra)
+                self.assertEqual(r.status_code, 200, r.content)
+                self.assertEqual(r.json()["sante_member_id"], "")
+                reg.refresh_from_db()
+                self.assertEqual((reg.status, reg.sante_member_id), ("registered", ""))
+                self.assertTrue(reg.registered_at)
+                self.assertEqual(len(mail.outbox), 1)
+                self.assertEqual(PackRegisteredNotice.objects.filter(registration=reg).count(), 1)
+                reg.member.refresh_from_db()
+                self.assertEqual(reg.member.referral_username,
+                                 "brandnew123" if extra["assigned_username"] == "other" else "mariasantos90")
+                self.assertNotIn("sante_member_id", self.error_fields(r))
+
+    def test_a_stored_id_is_kept_when_none_is_sent(self):
+        reg = self.in_registration()
+        SanteRegistration.objects.filter(pk=reg.pk).update(sante_member_id="SA-7654321")
+        self.assertEqual(self.act(reg, "registered").status_code, 200)
+        reg.refresh_from_db()
+        self.assertEqual(reg.sante_member_id, "SA-7654321")
+
+    def error_fields(self, r):
+        return r.json().get("error", {}).get("fields", {})
+
     def test_a_stale_version_is_409(self):
         reg = make_registration(self.site)
         self.error(self.act(reg, "start", state_version=reg.state_version + 3), 409, "stale")
@@ -155,7 +185,7 @@ class MarkRegisteredTests(RegistrationBase):
 
     def test_a_bad_id_is_422_and_changes_nothing(self):
         reg = self.in_registration()
-        for sid in ("", "  ", "has space", "x" * 33, "ü"):
+        for sid in ("has space", "x" * 33, "ü"):
             r = self.mark(reg, sid=sid)
             self.assertEqual(r.status_code, 422, sid)
             self.assertIn("sante_member_id", r.json()["error"]["fields"])

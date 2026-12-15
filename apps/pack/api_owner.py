@@ -26,12 +26,13 @@ and the Subscriber's Santé registration work (ClickUp z8uq9meyqj), keyed by the
 
     GET  .../pack/registrations/?filter=to_register|registered|all -> {registrations: [row]} newest 200
     POST .../pack/registrations/{member_id}/start/       {state_version}  (T9, ready_to_register -> in_registration)
-    POST .../pack/registrations/{member_id}/registered/  {state_version, sante_member_id}
+    POST .../pack/registrations/{member_id}/registered/  {state_version, assigned_username: desired|alternate|other,
+                                                         other_username?, sante_member_id? (optional, old clients)}
                                                          (T11+, in_registration -> registered; one email to the member)
 
 The encoding details (date of birth, usernames, delivery address, mobile, temp_password) are in a row only while
-it is ready_to_register or in_registration. A registered row has the name, Santé member ID,
-registered date and email status. No export of these fields exists.
+it is ready_to_register or in_registration. A registered row has the name, registered date and email status
+(and a Santé member ID only when one was stored). No export of these fields exists.
 
 The three shipment writes answer 404 while PACK_SHIPPING_ENABLED is off (filters ready_to_ship,
 shipped and delivered and the read fields work regardless; `shipping_enabled` tells the dash).

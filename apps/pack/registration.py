@@ -539,10 +539,10 @@ def start(actor, site, member_public_id, *, state_version):
     return reg
 
 
-def mark_registered(actor, site, member_public_id, *, state_version, sante_member_id, assigned_username="desired",
+def mark_registered(actor, site, member_public_id, *, state_version, sante_member_id="", assigned_username="desired",
                     other_username=""):
     """T11+ (port of TWCinc registration.record_success, without the screenshot): the Subscriber
-    types the member's Santé ID. Only from in_registration; any other status, a second "Mark
+    marks the member registered; the Santé ID is optional (an old client may still send one). Only from in_registration; any other status, a second "Mark
     registered" included, is 409 wrong_status. The once-only notice row is written in the same
     transaction and the email goes after commit, so nothing is sent for a change that did not
     commit, and a repeat sends nothing. `assigned_username` ("desired", "alternate" or "other") is the
@@ -560,8 +560,8 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
         error = rules.USERNAME_REQUIRED_ERROR if not other else rules._username_error(other)
         if error:
             raise ApiError("invalid_success", C.MSG_CHECK_FIELDS, status=422, fields={"other_username": [error]})
-    sid = (sante_member_id or "").strip()
-    if not SANTE_ID_RE.fullmatch(sid):
+    sid = sante_member_id.strip() if isinstance(sante_member_id, str) else ("" if sante_member_id is None else None)
+    if sid is None or (sid and not SANTE_ID_RE.fullmatch(sid)):
         raise ApiError(
             "invalid_success", C.MSG_CHECK_FIELDS, status=422, fields={"sante_member_id": [SANTE_ID_ERROR]}
         )
@@ -576,7 +576,9 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
                 fields={"assigned_username": ["This registration has no alternate username."]},
             )
         now = timezone.now()
-        reg.sante_member_id, reg.registered_at = sid, now
+        reg.registered_at = now
+        if sid:  # optional: the new Santé dashboard needs only the username; a stored ID is never blanked
+            reg.sante_member_id = sid
         _transition(reg, "T11+", actor=actor, now=now, reason_code=f"assigned_{assigned_username}",
                     note=other)
         referral.assign_chosen(reg.member, chosen)  # the referral link handle (z8uq9mnumq, z8uq9mph5q)
