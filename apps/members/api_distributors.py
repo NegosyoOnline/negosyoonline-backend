@@ -78,6 +78,7 @@ class AddIn(Schema):
     rank: str = ""
     sponsor_username: str = ""
     diamond_username: str = ""
+    email: str = ""  # optional; lowercased, validated; only prefills the claim's email step (LEGACY-EMAIL-FIELD)
 
 
 class EditIn(Schema):
@@ -89,6 +90,7 @@ class EditIn(Schema):
     rank: str | None = None  # a code of services.RANKS; "" clears
     sponsor_username: str | None = None
     diamond_username: str | None = None
+    email: str | None = None  # an unclaimed row only: "" clears it; a claimed row keeps its email (LEGACY-EMAIL-FIELD)
     type: str | None = None  # optional (the page sends none): member, distributor or affiliate; Rank Affiliate decides the type
 
 
@@ -118,6 +120,7 @@ def _row(invite, names=None, full_mobile=False):
         "username": invite.username,
         "name": invite.full_name or (member.full_name if member else ""),
         "mobile_masked": mask_mobile(invite.mobile),
+        "email": invite.email,  # the owner's own list entry (LEGACY-EMAIL-FIELD); the claim step only prefills it
         "membership_type": member.membership_type if member else invite.membership_type,  # an unclaimed row's uploaded Type
         "already_member": bool(member and invite.membership_type == AFFILIATE and member.membership_type != AFFILIATE),
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,

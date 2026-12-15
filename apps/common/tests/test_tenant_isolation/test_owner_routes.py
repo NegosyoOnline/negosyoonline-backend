@@ -20,7 +20,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
 # What the guard expects from the URLconf today (18 + 18 + 2 + 1 + 7 + 16 + 4 + 46 + 6 + 28 + 11 + 2 + 4 + 4 + 13 + 7 + 3 = 190). The
 # "sites" count includes the member search and username routes under /sites/{site_id}/members/ and the 4 owner-link routes.
 EXPECTED_COUNTS = {
-    "sites": 20, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "shop_settings": 2, "pack_owner": 23,
+    "sites": 22, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "shop_settings": 2, "pack_owner": 23,
     "meta_ads": 4, "inquiries": 54, "member_notices": 6,
     "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
     "education": 7, "pim": 3, "email_bulk": 7,
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 216)
+        self.assertEqual(len(OWNER_ROUTES), 218)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
