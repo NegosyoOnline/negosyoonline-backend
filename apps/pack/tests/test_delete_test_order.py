@@ -66,6 +66,8 @@ def run(site, *orders, flags=(), actor=None):
 RELEASED = {"members.DistributorInvite"} | {
     # a referral link to the deleted member (referred_by, PackVisit.referrer, PackOrder.referred_by) is SET_NULL
     "members.Member",
+    # the SNS list's member rows (z8uq9muqqw): ON DELETE CASCADE on the member, a list keeps no other personal data
+    "members.SnsListMember",
     # the LEGACY-INVITE-GROUPS removal log (z8uq9mry2j): its member link is SET_NULL, the row holds no number
     "inbox.LegacyInviteRemoval",
     # Site.owner_member (the store owner link) is SET_NULL: deleting the member leaves the site with no owner

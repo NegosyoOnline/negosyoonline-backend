@@ -451,3 +451,29 @@ class DistributorInvite(models.Model):
 
     def __str__(self):
         return self.public_id
+
+
+class SnsList(models.Model):
+    """The members who ordered 15 CV in one calendar month (Manila), as the Subscriber's uploaded file matched them
+    (ClickUp z8uq9muqqw, H69-FIX-1). One list per site and month: a new upload replaces it. The raw file and the
+    values that matched no member are never stored; `rows` and `unmatched` are counts only."""
+
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="sns_lists")
+    month = models.DateField()  # the first day of the month the list is for
+    uploaded_at = models.DateTimeField(default=timezone.now)
+    rows = models.PositiveIntegerField(default=0)
+    unmatched = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "month"], name="members_snslist_site_month")]
+
+    def __str__(self):
+        return f"{self.site_id} {self.month:%Y-%m}"
+
+
+class SnsListMember(models.Model):
+    sns_list = models.ForeignKey(SnsList, on_delete=models.CASCADE, related_name="members")
+    member = models.ForeignKey(Member, on_delete=models.CASCADE, related_name="sns_entries")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["sns_list", "member"], name="members_snslistmember_pair")]
