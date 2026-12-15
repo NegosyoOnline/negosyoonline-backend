@@ -20,7 +20,7 @@ from django.utils import timezone
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.payments import services as payments, xendit_client
-from apps.shop import constants as C, notices, sale_1212, sale_stock
+from apps.shop import campaigns, constants as C, notices, sale_stock
 from apps.shop.models import ShopOrder
 from apps.sites.models import Site
 
@@ -73,7 +73,8 @@ def return_url(order):
     from apps.sites import custom_hosts
 
     base = custom_hosts.public_base_url(order.site)
-    path = C.SALE_RETURN_PATH if order.campaign == sale_1212.CAMPAIGN else C.RETURN_PATH
+    sale = campaigns.get(order.campaign)
+    path = sale.return_path if sale else C.RETURN_PATH
     return f"{base}{path}?order={order.public_id}" if base else ""
 
 
@@ -87,6 +88,7 @@ def ensure_invoice(order_pk):
         return order
     api_key = payments.api_key_for(order.site)
     back = return_url(order)
+    sale = campaigns.get(order.campaign)
     if not api_key or not back:
         raise ApiError("xendit_unavailable", C.MSG_PAYMENT_UNAVAILABLE_XENDIT, status=503)
     claim = f"shop-invoice-claim:{order.pk}"
@@ -99,7 +101,7 @@ def ensure_invoice(order_pk):
                 _problem(order, "several_invoices")
             inv = xendit_client.newest_unexpired(found) or xendit_client.create_invoice(
                 api_key, external_id=order.xendit_external_id, amount=amount(order),
-                description=f"Order {order.order_number}", duration_seconds=sale_1212.INVOICE_SECONDS if order.campaign == sale_1212.CAMPAIGN else C.INVOICE_SECONDS,
+                description=f"Order {order.order_number}", duration_seconds=sale.invoice_seconds if sale else C.INVOICE_SECONDS,
                 success_url=back, failure_url=back,
             )
         except xendit_client.XenditError as exc:
