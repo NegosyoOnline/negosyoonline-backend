@@ -109,10 +109,10 @@ XMAS_GIFT_2026 = Campaign(
     bundles=(
         Bundle("XMAS-A", "Bundle A", "Christmas Gift Pack", "4 Boxes of SB 10's",
                ((BOX, 4),), 296000, 118400, gifts=((MIXER, 1),)),
-        Bundle("XMAS-B", "Bundle B", "Premium Gift Pack", "2 SB Canisters",
-               ((CANISTER, 2),), 560000, 224000, gifts=((SHAKER, 1), (MIXER, 1))),
-        Bundle("XMAS-C", "Bundle C", "Christmas Combo Pack", "1 SB Canister + 2 Boxes of SB 10's",
+        Bundle("XMAS-B", "Bundle B", "Christmas Combo Pack", "1 SB Canister + 2 Boxes of SB 10's",
                ((CANISTER, 1), (BOX, 2)), 428000, 171200, gifts=((MIXER, 1),)),
+        Bundle("XMAS-C", "Bundle C", "Premium Gift Pack", "2 SB Canisters",
+               ((CANISTER, 2),), 560000, 224000, gifts=((SHAKER, 1), (MIXER, 1))),
     ),
 )
 

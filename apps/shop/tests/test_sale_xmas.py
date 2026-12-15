@@ -92,8 +92,8 @@ class SaleXmasTests(ShopTestCase):
     def test_each_bundle_price_and_stock_need(self):
         for cart, total, retail, need in (
             (lines(a=1), 118400, 296000, {BOX: 4, MIXER: 1}),
-            (lines(b=1), 224000, 560000, {CAN: 2, SHAKER: 1, MIXER: 1}),
-            (lines(c=1), 171200, 428000, {CAN: 1, BOX: 2, MIXER: 1}),
+            (lines(b=1), 171200, 428000, {CAN: 1, BOX: 2, MIXER: 1}),
+            (lines(c=1), 224000, 560000, {CAN: 2, SHAKER: 1, MIXER: 1}),
         ):
             body = self.call("quote/", self.buyer, lines=cart).json()
             self.assertEqual((body["subtotal_centavos"], body["total_centavos"]), (total, total), cart)
@@ -103,7 +103,7 @@ class SaleXmasTests(ShopTestCase):
             self.assertEqual(body["shipping_centavos"], 0)
 
     def test_quote_shape_lists_the_gifts_per_line(self):
-        body = self.call("quote/", self.buyer, lines=lines(a=2, b=1)).json()
+        body = self.call("quote/", self.buyer, lines=lines(a=2, c=1)).json()
         self.assertEqual(body["total_centavos"], 2 * 118400 + 224000)
         self.assertEqual(body["components_required"], {BOX: 8, MIXER: 3, CAN: 2, SHAKER: 1})
         first, second = body["lines"]
@@ -111,7 +111,7 @@ class SaleXmasTests(ShopTestCase):
         self.assertEqual(first["qty"], 2)
         self.assertEqual(second["gifts"], [
             {"code": SHAKER, "name": "Shaker", "qty": 1}, {"code": MIXER, "name": "Electric Mixer", "qty": 1}])
-        self.assertEqual((second["id"], second["unit_price_centavos"], second["line_total_centavos"]), (B, 224000, 224000))
+        self.assertEqual((second["id"], second["unit_price_centavos"], second["line_total_centavos"]), (CC, 224000, 224000))
 
     def test_bad_lines_and_other_campaigns_ids(self):
         self.assertEqual(self.call("quote/", self.buyer, lines=[{"id": "SALE1212-A", "qty": 1}]).json()["error"]["code"], "invalid_line")
@@ -129,25 +129,28 @@ class SaleXmasTests(ShopTestCase):
         self.assertEqual((body["starts_at"], body["ends_at"]), ("2026-12-16T00:00:00+08:00", "2026-12-26T00:00:00+08:00"))
         self.assertEqual([b["id"] for b in body["bundles"]], [A, B, CC])
         b = body["bundles"][1]
-        self.assertEqual((b["label"], b["name"], b["description"]), ("Bundle B", "Premium Gift Pack", "2 SB Canisters"))
-        self.assertEqual((b["retail_centavos"], b["price_centavos"], b["savings_centavos"]), (560000, 224000, 336000))
-        self.assertEqual([(c["code"], c["qty"]) for c in b["components"]], [(CAN, 2)])
-        self.assertEqual(b["gifts"], [
-            {"code": SHAKER, "name": "Shaker", "qty": 1}, {"code": MIXER, "name": "Electric Mixer", "qty": 1}])
+        self.assertEqual((b["label"], b["name"], b["description"]),
+                         ("Bundle B", "Christmas Combo Pack", "1 SB Canister + 2 Boxes of SB 10's"))
+        self.assertEqual((b["retail_centavos"], b["price_centavos"], b["savings_centavos"]), (428000, 171200, 256800))
+        self.assertEqual([(x["code"], x["qty"]) for x in b["components"]], [(CAN, 1), (BOX, 2)])
+        self.assertEqual(b["gifts"], [{"code": MIXER, "name": "Electric Mixer", "qty": 1}])
         c = body["bundles"][2]
-        self.assertEqual((c["price_centavos"], c["savings_centavos"]), (171200, 256800))
-        self.assertEqual([(x["code"], x["qty"]) for x in c["components"]], [(CAN, 1), (BOX, 2)])
+        self.assertEqual((c["label"], c["name"], c["description"]), ("Bundle C", "Premium Gift Pack", "2 SB Canisters"))
+        self.assertEqual((c["retail_centavos"], c["price_centavos"], c["savings_centavos"]), (560000, 224000, 336000))
+        self.assertEqual([(x["code"], x["qty"]) for x in c["components"]], [(CAN, 2)])
+        self.assertEqual(c["gifts"], [
+            {"code": SHAKER, "name": "Shaker", "qty": 1}, {"code": MIXER, "name": "Electric Mixer", "qty": 1}])
         self.assertEqual(body["bundles"][0]["savings_centavos"], 177600)
         self.assertNotIn("units_left", json.dumps(body))
 
-    def test_bundle_b_gift_order_is_shaker_then_mixer_everywhere(self):
+    def test_bundle_c_gift_order_is_shaker_then_mixer_everywhere(self):
         """The frontend joins gifts in the order sent: "FREE Shaker + Electric Mixer" (image 1)."""
-        state_b = self.call("state/", self.buyer).json()["bundles"][1]
-        self.assertEqual([g["code"] for g in state_b["gifts"]], [SHAKER, MIXER])
-        quote_b = self.call("quote/", self.buyer, lines=lines(b=1)).json()["lines"][0]
-        self.assertEqual([g["code"] for g in quote_b["gifts"]], [SHAKER, MIXER])
-        order = self.placed(self.buyer, lines(b=1))[1]
-        self.assertEqual([l.code for l in order.lines.order_by("position")], [B, SHAKER, MIXER])
+        state_c = self.call("state/", self.buyer).json()["bundles"][2]
+        self.assertEqual([g["code"] for g in state_c["gifts"]], [SHAKER, MIXER])
+        quote_c = self.call("quote/", self.buyer, lines=lines(c=1)).json()["lines"][0]
+        self.assertEqual([g["code"] for g in quote_c["gifts"]], [SHAKER, MIXER])
+        order = self.placed(self.buyer, lines(c=1))[1]
+        self.assertEqual([l.code for l in order.lines.order_by("position")], [CC, SHAKER, MIXER])
 
     def test_1212_state_gets_campaign_and_empty_gifts_only(self):
         body = self.call("state/", self.buyer, route="sale-1212").json()
@@ -184,7 +187,7 @@ class SaleXmasTests(ShopTestCase):
 
     # -- the order and its gift lines
     def test_place_records_the_order_and_gift_lines(self):
-        body, order = self.placed(self.buyer, lines(a=2, b=1))
+        body, order = self.placed(self.buyer, lines(a=2, c=1))
         self.assertEqual((order.buyer_kind, order.ship_mode, order.campaign), ("member", "guest", "xmas_gift_2026"))
         self.assertEqual((order.payment_method, order.payment_status), ("xendit", "awaiting_xendit"))
         self.assertEqual((order.shipping_policy, order.shipping_charged_centavos), ("zero", 0))
@@ -197,7 +200,7 @@ class SaleXmasTests(ShopTestCase):
         self.assertEqual(rows, [
             (1, A, "Christmas Gift Pack", 2, 296000, 236800),
             (2, MIXER, "FREE Electric Mixer", 2, 0, 0),
-            (3, B, "Premium Gift Pack", 1, 560000, 224000),
+            (3, CC, "Premium Gift Pack", 1, 560000, 224000),
             (4, SHAKER, "FREE Shaker", 1, 0, 0),
             (5, MIXER, "FREE Electric Mixer", 1, 0, 0),
         ])
@@ -211,14 +214,14 @@ class SaleXmasTests(ShopTestCase):
         self.assertEqual(order.events.filter(kind="placed").count(), 1)
 
     def test_stock_deducted_once_for_components_and_gifts(self):
-        self.placed(self.buyer, lines(a=2, b=1))
-        # 2A: 8 boxes + 2 mixers; 1B: 2 canisters + shaker + mixer. Gift lines add nothing more.
+        self.placed(self.buyer, lines(a=2, c=1))
+        # 2A: 8 boxes + 2 mixers; 1C: 2 canisters + shaker + mixer. Gift lines add nothing more.
         self.assertEqual(self.left(), {CAN: 98, BOX: 92, MIXER: 97, SHAKER: 99})
         self.assertEqual(sale_stock.order_need(ShopOrder.objects.get(), XMAS), {BOX: 8, MIXER: 3, CAN: 2, SHAKER: 1})
 
     def test_1212_stock_untouched_by_xmas_and_reverse(self):
         self.set_stock({CAN: 50, BOX: 50}, campaign="sale_1212")
-        self.placed(self.buyer, lines(b=1))
+        self.placed(self.buyer, lines(c=1))
         self.assertEqual(sale_stock.units_left(self.site), {CAN: 50, BOX: 50})
         self.assertEqual(self.left()[CAN], 98)
 
@@ -252,7 +255,7 @@ class SaleXmasTests(ShopTestCase):
     def test_sold_out_per_bundle_when_the_mixer_or_shaker_runs_out(self):
         sold = lambda: {b["id"]: b["sold_out"] for b in self.call("state/", self.buyer).json()["bundles"]}
         self.set_stock({SHAKER: 0})
-        self.assertEqual(sold(), {A: False, B: True, CC: False})
+        self.assertEqual(sold(), {A: False, B: False, CC: True})
         self.set_stock({SHAKER: 5, MIXER: 0})
         self.assertEqual(sold(), {A: True, B: True, CC: True})
         self.set_stock({MIXER: 4, CAN: 0})
@@ -299,7 +302,7 @@ class SaleXmasTests(ShopTestCase):
         self.assertEqual((self.left()[BOX], self.left()[MIXER]), (100, 100))
 
     def test_paid_order_keeps_stock_and_never_releases(self):
-        _, order = self.placed(self.buyer, lines(b=1))
+        _, order = self.placed(self.buyer, lines(c=1))
         self.webhook(order, "PAID")
         order.refresh_from_db()
         self.assertEqual(order.payment_status, "verified")
@@ -307,7 +310,7 @@ class SaleXmasTests(ShopTestCase):
         self.assertEqual(self.left(), {CAN: 98, BOX: 100, MIXER: 99, SHAKER: 99})
 
     def test_late_payment_holds_stock_again_with_gifts(self):
-        _, order = self.placed(self.buyer, lines(b=1))
+        _, order = self.placed(self.buyer, lines(c=1))
         self.webhook(order, "EXPIRED")
         self.assertEqual(self.left()[SHAKER], 100)
         self.webhook(order, "PAID")
@@ -370,7 +373,7 @@ class SaleXmasTests(ShopTestCase):
     # -- the member's own orders; the two campaigns are kept apart
     def test_own_orders_list_detail_and_pay(self):
         mine = self.placed(self.buyer, lines(a=1), key="m1")[1]
-        newer = self.placed(self.buyer, lines(b=1), key="m2")[1]
+        newer = self.placed(self.buyer, lines(c=1), key="m2")[1]
         other = self.member(email="other@example.test", mobile="09190000009", benefits=True)
         theirs = self.placed(other, lines(a=1), key="o1")[1]
         rows = self.call("orders/", self.buyer).json()["orders"]
