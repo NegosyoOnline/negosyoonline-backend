@@ -24,6 +24,7 @@ from apps.members.api_distributors import router as member_distributors_router
 from apps.members.api_notices import router as member_notices_router
 from apps.members.api_owner import router as member_recovery_router
 from apps.members.api_owner_link import router as member_owner_link_router
+from apps.members.api_owner_overview import dash_router as overview_dash_router
 from apps.pack.api_journey import router as pack_journey_router
 from apps.pack.api_owner import router as pack_owner_router
 from apps.notifications.api_email_bulk import public as email_unsubscribe_router, router as email_bulk_router
@@ -83,6 +84,7 @@ api.add_router("", messenger_owner_router)
 api.add_router("", messenger_public_router)
 api.add_router("", email_inbound_router)
 api.add_router("", domains_owner_router)
+api.add_router("", overview_dash_router)  # the Overview figures (apps/members/api_owner_overview.py)
 
 
 @csrf_exempt  # so a write to an unknown path gets this JSON 404, not Django's HTML CSRF page
