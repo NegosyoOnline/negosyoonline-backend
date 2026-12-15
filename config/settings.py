@@ -353,6 +353,10 @@ PACK_PURGE_ENABLED = os.environ.get("PACK_PURGE_ENABLED", "").strip() == "1"
 # route answers 404 and no lifecycle table is read. Nothing is erased by this switch alone: each batch is
 # approved by hand. Needs Coach Ed's word, per environment.
 SITE_ERASURE_ENABLED = os.environ.get("SITE_ERASURE_ENABLED", "").strip() == "1"
+# The one address told each morning that stores are due for erasure and waiting for a proposal
+# (task lifecycle.due_reminder). Empty falls back to BILLING_STAFF_ALERT_EMAIL; with neither set
+# nothing is sent. Needs SITE_ERASURE_ENABLED.
+LIFECYCLE_ALERT_EMAIL = os.environ.get("LIFECYCLE_ALERT_EMAIL", "").strip()
 # The day-76 email to a paid buyer, 14 days before the portal closes. "1" lets the hourly task
 # send it. It is never sent unless PACK_PURGE_ENABLED is on as well. Off, nothing is read or sent.
 PACK_BUYER_NOTICE_ENABLED = os.environ.get("PACK_BUYER_NOTICE_ENABLED", "").strip() == "1"
@@ -737,6 +741,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "lifecycle.run_approved",
         "schedule": 300,
         "options": {"expires": 300},
+    },
+    # One email a day to staff while stores are due for erasure and in no batch, at 09:00 Manila
+    # time. Does nothing while SITE_ERASURE_ENABLED is off. A tick not picked up within the hour
+    # is dropped: it would no longer be the morning reminder.
+    "lifecycle-due-reminder": {
+        "task": "lifecycle.due_reminder",
+        "schedule": crontab(hour=9, minute=0),
+        "options": {"expires": 3600},
     },
     # AUTO-GROUPS safety net: heals a missed trigger. Does nothing while SANTE_AUTO_GROUPS_ENABLED is off.
     "inbox-reconcile-auto-groups": {
