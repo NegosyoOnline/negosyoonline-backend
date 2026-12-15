@@ -86,6 +86,23 @@ def _digest(rows):
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
+def batched_site_public_ids():
+    """The public ids of the sites listed in an open batch (pending or failed items)."""
+    return set(
+        ErasureItem.objects.filter(
+            batch__status__in=OPEN_BATCHES, status__in=(ItemStatus.PENDING, ItemStatus.FAILED)
+        ).values_list("site__public_id", flat=True)
+    )
+
+
+def unbatched_due(now):
+    """The eligible candidates that no open batch lists: the sites waiting for a person to propose
+    them. Reads and counts; writes nothing. Needs SITE_ERASURE_ENABLED, like the lifecycle read."""
+    require_on()
+    taken = batched_site_public_ids()
+    return [c for c in eligibility.classify(now).eligible if c.site.public_id not in taken]
+
+
 def propose(operator, site_ids, now):
     """Freeze a list of 1 to 25 eligible sites as a batch awaiting approval. Deletes nothing.
 
@@ -97,11 +114,7 @@ def propose(operator, site_ids, now):
     found = eligibility.classify(now)
     eligible = {c.site.public_id: c for c in found.eligible}
     refused = {r.subscription.site.public_id: r.reason_code for r in found.refused}
-    taken = set(
-        ErasureItem.objects.filter(
-            batch__status__in=OPEN_BATCHES, status__in=(ItemStatus.PENDING, ItemStatus.FAILED)
-        ).values_list("site__public_id", flat=True)
-    )
+    taken = batched_site_public_ids()
     selected = {eligible[i].site.pk for i in ids if i in eligible}
     problems = []
     for public_id in ids:
