@@ -5,18 +5,20 @@ Shared by the Command Center route (apps/members/api_owner_overview.py) and the 
 
 Rules: every count goes through the owner_visible() of each order kind, so an unpaid Xendit order never
 counts. Money is WHOLE PESOS (centavos rounded half-up). `None` means the figure has no source yet.
-Months and weeks are Manila time (settings.TIME_ZONE), weeks Sunday to Saturday (apps/pack/dashboard.py).
+Months and days are Manila time (settings.TIME_ZONE). Payload contract v2 (H69-FIX-1): no earnings, no money to watch.
 """
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Sum
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
+from apps.inquiries import api_owner as inbox
 from apps.pack import constants as PC, order_state
 from apps.pack.api_owner import FILTERS as PACK_FILTERS, REG_FILTERS
-from apps.pack.models import PackOrder, SanteRegistration
+from apps.pack.models import PackOrder, PackVisit, SanteRegistration
 from apps.pack.owner_visible import owner_visible as pack_visible
 from apps.shop import constants as SC
 from apps.shop.models import ShopOrder, ShopOrderLine
@@ -38,6 +40,10 @@ def _in(qs, field, a, b):
     return qs.filter(**{f"{field}__gte": a, f"{field}__lt": b})
 
 
+def _pct(part, whole):
+    return round(part * 100 / whole, 1) if whole else None
+
+
 def overview_kpis(site, now=None):
     tz = ZoneInfo(settings.TIME_ZONE)
     today = timezone.localtime(now or timezone.now(), tz).date()
@@ -45,65 +51,94 @@ def overview_kpis(site, now=None):
     next_first = (month_first + timedelta(days=32)).replace(day=1)
     last_first = (month_first - timedelta(days=1)).replace(day=1)
     m0, m1, l0 = _start(month_first, tz), _start(next_first, tz), _start(last_first, tz)
-    d0, d1 = _start(today, tz), _start(today + timedelta(days=1), tz)
-    sunday = today - timedelta(days=(today.weekday() + 1) % 7)
 
     pack = pack_visible(PackOrder.objects.filter(site=site))
     shop = shop_visible(ShopOrder.objects.filter(site=site))
+    pack_paid = pack.filter(payment_status=PC.VERIFIED)
+    shop_paid = shop.filter(payment_status=SC.VERIFIED)
 
     def sales(a, b):  # centavos of verified payments created in [a, b)
-        p = _in(pack.filter(payment_status=PC.VERIFIED), "created_at", a, b).aggregate(s=Sum("price_centavos"))["s"]
-        s = _in(shop.filter(payment_status=SC.VERIFIED), "created_at", a, b).aggregate(s=Sum("total_centavos"))["s"]
+        p = _in(pack_paid, "created_at", a, b).aggregate(s=Sum("price_centavos"))["s"]
+        s = _in(shop_paid, "created_at", a, b).aggregate(s=Sum("total_centavos"))["s"]
         return (p or 0) + (s or 0)
 
     this_sales, last_sales = sales(m0, m1), sales(l0, m0)
     change = round((this_sales - last_sales) * 100 / last_sales, 1) if last_sales else None
 
-    def placed(a, b):
-        return _in(pack, "created_at", a, b).count() + _in(shop, "created_at", a, b).count()
+    placed = _in(pack, "created_at", m0, m1).count() + _in(shop, "created_at", m0, m1).count()
+    new_members = _in(pack_paid, "created_at", m0, m1).count()
 
-    backlog_pack = pack.filter(order_state.ready_to_ship_q())
-    backlog_shop = shop.filter(**SHOP_TO_SHIP)
-    backlog = backlog_pack.count() + backlog_shop.count()
-
-    review_pack = pack.filter(payment_status=PC.PENDING_REVIEW)
-    review_shop = shop.filter(payment_status=SC.PENDING_REVIEW)
-    review = review_pack.count() + review_shop.count()
-    review_centavos = ((review_pack.aggregate(s=Sum("price_centavos"))["s"] or 0)
-                       + (review_shop.aggregate(s=Sum("total_centavos"))["s"] or 0))
-
+    ready = pack.filter(order_state.ready_to_ship_q()).count() + shop.filter(**SHOP_TO_SHIP).count()
+    review = (pack.filter(payment_status=PC.PENDING_REVIEW).count()
+              + shop.filter(payment_status=SC.PENDING_REVIEW).count())
     registrations = SanteRegistration.objects.filter(site=site, status__in=REG_FILTERS["to_register"]).count()
-
-    weekly = [placed(_start(sunday + timedelta(days=i), tz), _start(sunday + timedelta(days=i + 1), tz))
-              for i in range(7)]
+    unread = inbox.unread_out(site, None)["count"]
 
     shipping = (pack.filter(PACK_FILTERS["shipped"]).count()
                 + shop.filter(shipped_on__isnull=False, delivered_on__isnull=True, returned_at__isnull=True).count())
     delivered = (pack.filter(delivery_confirmed_at__isnull=False, delivered_on__gte=month_first,
                              delivered_on__lt=next_first).count()
                  + shop.filter(delivered_on__gte=month_first, delivered_on__lt=next_first).count())
+    # A pack order can be rejected or returned, never both (a return needs shipping, which needs a verified payment).
+    rejected_rts = (_in(pack.filter(payment_status=PC.REJECTED), "created_at", m0, m1).count()
+                    + _in(pack, "returned_at", m0, m1).count() + _in(shop, "returned_at", m0, m1).count())
 
     return {
-        "verified_sales": {"amount": pesos(this_sales), "change_pct": change},
-        "orders_placed": {"month": placed(m0, m1), "today": placed(d0, d1)},
-        "fulfillment_backlog": {"count": backlog},
-        "member_earnings_owed": {"amount": None},
+        "gross_sales": {"amount": pesos(this_sales), "change_pct": change},
+        "new_members": {"count": new_members},
+        "total_orders": {"count": placed},
+        "sns_last_month": {"month": last_first.strftime("%Y-%m"), "month_label": last_first.strftime("%B %Y"),
+                           "count": None, "uploaded_at": None},
         "needs_action": {
-            "payments_to_review": review, "ready_to_fulfill": backlog,
-            "withdrawals_to_pay": None, "member_registrations": registrations,
+            "payments_to_review": review, "member_registrations": registrations,
+            "ready_to_book": ready, "unread_messages": unread,
         },
-        "monitoring": {
-            "weekly": weekly, "week_total": sum(weekly), "for_booking": backlog, "for_pickup": None,
-            "shipping": shipping, "delivered": delivered,
+        "pipeline": {
+            "awaiting_approval": review, "for_booking": ready, "shipping": shipping,
+            "delivered_month": delivered, "rejected_rts_month": rejected_rts,
+            "month_label": month_first.strftime("%B"), "return_rate_pct": _pct(rejected_rts, placed),
         },
-        "money_to_watch": {
-            "payment_proofs": {"orders": review, "amount": pesos(review_centavos)},
-            "cod_remittance": {"orders": None, "amount": None},
-            "pending_member_earnings": {"amount": None},
-        },
+        "daily_sales": _daily_sales(pack_paid, shop_paid, today, tz),
         "top_products": {"items": _top_products(site, pack, shop, m0, m1)},
-        "traffic": None,
+        "funnels": _funnels(site, pack, m0, m1),
     }
+
+
+def _daily_sales(pack_paid, shop_paid, today, tz, days=30):
+    """The last `days` Manila days ending today: verified sales by created day (TWCinc _daily_series)."""
+    start = today - timedelta(days=days - 1)
+    a, b = _start(start, tz), _start(today + timedelta(days=1), tz)
+    centavos = {}
+    for qs, field in ((pack_paid, "price_centavos"), (shop_paid, "total_centavos")):
+        rows = (_in(qs, "created_at", a, b).annotate(day=TruncDate("created_at", tzinfo=tz))
+                .values("day").annotate(total=Sum(field)))
+        for row in rows:
+            centavos[row["day"]] = centavos.get(row["day"], 0) + (row["total"] or 0)
+    out = [{"date": (start + timedelta(days=i)).isoformat(),
+            "amount": pesos(centavos.get(start + timedelta(days=i), 0))} for i in range(days)]
+    peak = max(d["amount"] for d in out)
+    for d in out:
+        d["pct"] = int(d["amount"] * 100 / peak) if peak else 0
+    return {"days": out, "start": start.isoformat(), "total": sum(d["amount"] for d in out)}
+
+
+FUNNEL_NAMES = {PC.FUNNEL_PAGE: "Preferred Pack", PC.FUNNEL_SALE: "Upgrade Sale"}
+
+
+def _funnels(site, pack, m0, m1):
+    """Aggregate PackVisit counts for the month, per funnel. Counted once per visitor (one row each)."""
+    out = []
+    for key in (PC.FUNNEL_PAGE, PC.FUNNEL_SALE):
+        visits = _in(PackVisit.objects.filter(site=site, funnel=key), "landed_at", m0, m1)
+        landing = visits.count()
+        if key == PC.FUNNEL_SALE and not landing:
+            continue
+        checkout = visits.filter(checkout_started_at__isnull=False).count()
+        purchased = visits.filter(order__isnull=False, order__in=pack).count()
+        out.append({"key": key, "name": FUNNEL_NAMES[key], "landing": landing, "checkout": checkout,
+                    "purchased": purchased, "landing_to_purchased_pct": _pct(purchased, landing),
+                    "checkout_to_purchased_pct": _pct(purchased, checkout)})
+    return out
 
 
 # The J&T export's Shop set (apps/shop/api_owner.py FILTERS["to_ship"]).

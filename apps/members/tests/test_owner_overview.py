@@ -12,7 +12,7 @@ from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_orders import BASE, HOST, OwnerOrdersCase
 from apps.members.tests.test_owner_routes import new_member
 from apps.pack import constants as PC
-from apps.pack.models import PackOrder, SanteRegistration
+from apps.pack.models import PackOrder, PackVisit, SanteRegistration
 from apps.pack.tests.owner_base import make_order as pack_make
 from apps.shop import constants as SC
 from apps.shop.models import ShopOrder, ShopOrderLine
@@ -23,13 +23,21 @@ TZ = ZoneInfo("Asia/Manila")
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=TZ)  # a Wednesday; the week is Sun 13 to Sat 19 December
 
 KEYS = {
-    "verified_sales": {"amount", "change_pct"}, "orders_placed": {"month", "today"},
-    "fulfillment_backlog": {"count"}, "member_earnings_owed": {"amount"},
-    "needs_action": {"payments_to_review", "ready_to_fulfill", "withdrawals_to_pay", "member_registrations"},
-    "monitoring": {"weekly", "week_total", "for_booking", "for_pickup", "shipping", "delivered"},
-    "money_to_watch": {"payment_proofs", "cod_remittance", "pending_member_earnings"},
-    "top_products": {"items"}, "traffic": None,
+    "gross_sales": {"amount", "change_pct"}, "new_members": {"count"}, "total_orders": {"count"},
+    "sns_last_month": {"month", "month_label", "count", "uploaded_at"},
+    "needs_action": {"payments_to_review", "member_registrations", "ready_to_book", "unread_messages"},
+    "pipeline": {"awaiting_approval", "for_booking", "shipping", "delivered_month", "rejected_rts_month",
+                 "month_label", "return_rate_pct"},
+    "daily_sales": {"days", "start", "total"}, "top_products": {"items"}, "funnels": None,
 }
+REMOVED = ("verified_sales", "orders_placed", "fulfillment_backlog", "member_earnings_owed", "monitoring",
+           "money_to_watch", "traffic")
+
+
+def visit(site, when, ref, funnel=PC.FUNNEL_PAGE, checkout=False, order=None):
+    return PackVisit.objects.create(
+        site=site, visitor_ref=ref, landed_at=when, funnel=funnel, order=order,
+        checkout_started_at=when if checkout else None)
 
 
 def at(y, m, d, h=12):
@@ -62,22 +70,34 @@ class ServiceTests(OwnerOrdersCase):
     def kpis(self, site=None):
         return overview.overview_kpis(site or self.site, now=NOW)
 
-    def test_shape_is_pinned_and_gaps_are_null(self):
+    def test_shape_is_pinned_and_empty_store_is_zeroes(self):
         k = self.kpis()
         self.assertEqual(set(k), set(KEYS))
         for key, sub in KEYS.items():
-            if sub is None:
-                self.assertIsNone(k[key])
-            else:
+            if sub is not None:
                 self.assertEqual(set(k[key]), sub, key)
-        self.assertIsNone(k["member_earnings_owed"]["amount"])
-        self.assertIsNone(k["needs_action"]["withdrawals_to_pay"])
-        self.assertIsNone(k["monitoring"]["for_pickup"])
-        self.assertEqual(k["money_to_watch"]["cod_remittance"], {"orders": None, "amount": None})
-        self.assertEqual(k["money_to_watch"]["pending_member_earnings"], {"amount": None})
-        self.assertEqual(len(k["monitoring"]["weekly"]), 7)
+        for gone in REMOVED:
+            self.assertNotIn(gone, k)
+        self.assertEqual(k["gross_sales"], {"amount": 0, "change_pct": None})
+        self.assertEqual(k["new_members"], {"count": 0})
+        self.assertEqual(k["total_orders"], {"count": 0})
+        self.assertEqual(k["sns_last_month"], {"month": "2026-11", "month_label": "November 2026",
+                                               "count": None, "uploaded_at": None})
+        self.assertEqual(k["needs_action"], {"payments_to_review": 0, "member_registrations": 0,
+                                             "ready_to_book": 0, "unread_messages": 0})
+        self.assertEqual(k["pipeline"], {"awaiting_approval": 0, "for_booking": 0, "shipping": 0,
+                                         "delivered_month": 0, "rejected_rts_month": 0,
+                                         "month_label": "December", "return_rate_pct": None})
         self.assertEqual(k["top_products"], {"items": []})
-        self.assertEqual(k["verified_sales"], {"amount": 0, "change_pct": None})
+        self.assertEqual([f["key"] for f in k["funnels"]], ["pack_page"])
+        self.assertEqual(k["funnels"][0], {"key": "pack_page", "name": "Preferred Pack", "landing": 0,
+                                           "checkout": 0, "purchased": 0, "landing_to_purchased_pct": None,
+                                           "checkout_to_purchased_pct": None})
+
+    def test_sns_month_wraps_the_year(self):
+        k = overview.overview_kpis(self.site, now=at(2027, 1, 5))
+        self.assertEqual((k["sns_last_month"]["month"], k["sns_last_month"]["month_label"]),
+                         ("2026-12", "December 2026"))
 
     def test_payload_names_the_store_like_the_dash_list(self):
         p = overview.payload(self.site, now=NOW)
@@ -94,41 +114,74 @@ class ServiceTests(OwnerOrdersCase):
         shop(self.site, at(2026, 11, 20), total=100000)          # last month 1,000
         shop(self.site, at(2026, 12, 11), status=SC.PENDING_REVIEW, total=99900)  # not verified
         shop(self.site, at(2026, 12, 12), status=SC.CANCELLED, total=99900)       # cancelled
-        sales = self.kpis()["verified_sales"]
+        sales = self.kpis()["gross_sales"]
         self.assertEqual(sales["amount"], 1609)  # 148800 + 12050 = 160850 centavos -> 1,608.50 -> half-up 1,609
         last = 148800 + 100000
         self.assertEqual(sales["change_pct"], round((160850 - last) * 100 / last, 1))
 
     def test_midnight_of_the_manila_month_uses_manila_time(self):
         pack(self.site, datetime(2026, 11, 30, 16, 30, tzinfo=ZoneInfo("UTC")))  # = Dec 1 00:30 Manila
-        self.assertEqual(self.kpis()["orders_placed"]["month"], 1)
+        self.assertEqual(self.kpis()["total_orders"]["count"], 1)
+        pack(self.site, datetime(2026, 12, 31, 16, 30, tzinfo=ZoneInfo("UTC")))  # = Jan 1 00:30 Manila: next month
+        self.assertEqual(self.kpis()["total_orders"]["count"], 1)
 
-    def test_orders_placed_week_today_and_other_site_excluded(self):
-        pack(self.site, at(2026, 12, 16), status=PC.REJECTED)    # counted as the Orders page does
-        shop(self.site, at(2026, 12, 13, 0))                     # Sunday
-        shop(self.site, at(2026, 12, 19, 23))                    # Saturday
-        shop(self.site, at(2026, 12, 20, 1))                     # next Sunday: outside the week
-        shop(self.site, at(2026, 12, 12, 23))                    # previous Saturday
+    def test_total_orders_new_members_and_other_site_excluded(self):
+        pack(self.site, at(2026, 12, 16), status=PC.REJECTED)    # placed, but not a new member
+        pack(self.site, at(2026, 12, 2))                         # verified: a new member
+        pack(self.site, at(2026, 11, 30, 23))                    # last month
+        shop(self.site, at(2026, 12, 13, 0))
+        shop(self.site, at(2026, 12, 12, 23))
+        shop(self.site, at(2027, 1, 1, 0))                       # next month
         _, site2, *_ = self.other_site()
         shop(site2, at(2026, 12, 16))
+        pack(site2, at(2026, 12, 16))
         k = self.kpis()
-        self.assertEqual(k["orders_placed"], {"month": 5, "today": 1})
-        self.assertEqual(k["monitoring"]["weekly"], [1, 0, 0, 1, 0, 0, 1])
-        self.assertEqual(k["monitoring"]["week_total"], 3)
+        self.assertEqual(k["total_orders"], {"count": 4})
+        self.assertEqual(k["new_members"], {"count": 1})
+
+    def test_daily_sales_thirty_days_including_today_and_zero_days(self):
+        pack(self.site, at(2026, 12, 16, 9))                     # today, 1,488
+        shop(self.site, at(2026, 12, 16, 11), total=50025)       # today, 500.25
+        shop(self.site, at(2026, 11, 17, 0), total=74400)        # day 1 of 30 (744)
+        shop(self.site, at(2026, 11, 16, 23), total=99900)       # day 31: outside
+        shop(self.site, at(2026, 12, 10), status=SC.PENDING_REVIEW, total=99900)  # unverified
+        pack(self.site, datetime(2026, 12, 9, 16, 30, tzinfo=ZoneInfo("UTC")))    # = Dec 10 00:30 Manila
+        d = self.kpis()["daily_sales"]
+        self.assertEqual(len(d["days"]), 30)
+        self.assertEqual((d["start"], d["days"][0]["date"], d["days"][-1]["date"]),
+                         ("2026-11-17", "2026-11-17", "2026-12-16"))
+        by = {x["date"]: x for x in d["days"]}
+        self.assertEqual(by["2026-12-16"]["amount"], 1488 + 500)  # 148800 + 50025 = 198825 -> 1,988.25 -> 1,988
+        self.assertEqual(by["2026-12-16"]["pct"], 100)
+        self.assertEqual(by["2026-11-17"]["amount"], 744)
+        self.assertEqual(by["2026-11-17"]["pct"], 744 * 100 // 1988)
+        self.assertEqual(by["2026-12-10"]["amount"], 1488)       # Manila day, not UTC day
+        self.assertEqual(by["2026-12-09"]["amount"], 0)
+        self.assertEqual(by["2026-12-09"]["pct"], 0)
+        self.assertEqual(d["total"], sum(x["amount"] for x in d["days"]))
+
+    def test_daily_sales_empty_has_zero_pct(self):
+        d = self.kpis()["daily_sales"]
+        self.assertEqual((len(d["days"]), d["total"]), (30, 0))
+        self.assertTrue(all(x["amount"] == 0 and x["pct"] == 0 for x in d["days"]))
 
     def test_unpaid_xendit_never_counts(self):
         o = pack(self.site, at(2026, 12, 16), status=PC.AWAITING_XENDIT)
         PackOrder.objects.filter(pk=o.pk).update(payment_method=PC.XENDIT, xendit_external_id="np-1-x")
         s = shop(self.site, at(2026, 12, 16), status=SC.AWAITING_XENDIT, method=SC.XENDIT)
         k = self.kpis()
-        self.assertEqual(k["orders_placed"], {"month": 0, "today": 0})
+        self.assertEqual(k["total_orders"], {"count": 0})
+        self.assertEqual(k["new_members"], {"count": 0})
         self.assertEqual(k["needs_action"]["payments_to_review"], 0)
-        self.assertEqual(sum(k["monitoring"]["weekly"]), 0)
+        self.assertEqual(k["pipeline"]["awaiting_approval"], 0)
+        self.assertEqual(k["daily_sales"]["total"], 0)
         # a PAID xendit order counts
         ShopOrder.objects.filter(pk=s.pk).update(payment_status=SC.VERIFIED)
-        self.assertEqual(self.kpis()["orders_placed"]["month"], 1)
+        k = self.kpis()
+        self.assertEqual(k["total_orders"]["count"], 1)
+        self.assertEqual(k["daily_sales"]["total"], 100)
 
-    def test_needs_action_backlog_monitoring_and_money_to_watch(self):
+    def test_pipeline_and_needs_action(self):
         pack(self.site, at(2026, 12, 14), status=PC.PENDING_REVIEW)            # 1,488.00 to review
         shop(self.site, at(2026, 12, 14), status=SC.PENDING_REVIEW, total=50025)
         pack(self.site, at(2026, 12, 14))                                       # verified, registered: ready to ship
@@ -139,17 +192,81 @@ class ServiceTests(OwnerOrdersCase):
         pack(self.site, at(2026, 11, 2), delivered=True)                        # delivered today (month of delivery)
         shop(self.site, at(2026, 12, 3), shipped=True, delivered=True)
         k = self.kpis_real_today()
-        self.assertEqual(k["fulfillment_backlog"]["count"], 2)
-        self.assertEqual(k["needs_action"]["ready_to_fulfill"], 2)
-        self.assertEqual(k["monitoring"]["for_booking"], 2)
+        self.assertEqual(k["needs_action"]["ready_to_book"], 2)
         self.assertEqual(k["needs_action"]["payments_to_review"], 2)
-        self.assertEqual(k["money_to_watch"]["payment_proofs"], {"orders": 2, "amount": (148800 + 50025 + 50) // 100})
-        self.assertEqual(k["monitoring"]["shipping"], 2)
-        self.assertEqual(k["monitoring"]["delivered"], 2)
+        self.assertEqual(k["pipeline"]["for_booking"], 2)
+        self.assertEqual(k["pipeline"]["awaiting_approval"], 2)
+        self.assertEqual(k["pipeline"]["shipping"], 2)
+        self.assertEqual(k["pipeline"]["delivered_month"], 2)
 
     def kpis_real_today(self):
         # delivered_on is set to the real today by the fixtures, so ask in the real month
         return overview.overview_kpis(self.site)
+
+    def test_delivered_counts_only_the_delivery_month(self):
+        a = pack(self.site, at(2026, 12, 3), delivered=True)
+        b = shop(self.site, at(2026, 12, 3), shipped=True, delivered=True)
+        c = pack(self.site, at(2026, 11, 3), delivered=True)
+        d = shop(self.site, at(2026, 11, 3), shipped=True, delivered=True)
+        PackOrder.objects.filter(pk__in=[a.pk, c.pk]).update(delivered_on=date(2026, 12, 1))
+        ShopOrder.objects.filter(pk=b.pk).update(delivered_on=date(2026, 12, 31))
+        PackOrder.objects.filter(pk=c.pk).update(delivered_on=date(2026, 11, 30))
+        ShopOrder.objects.filter(pk=d.pk).update(delivered_on=date(2027, 1, 1))
+        self.assertEqual(self.kpis()["pipeline"]["delivered_month"], 2)  # a (Dec 1) and b (Dec 31)
+
+    def test_returned_orders_leave_shipping(self):
+        o = pack(self.site, at(2026, 12, 3), shipped=True)
+        s = shop(self.site, at(2026, 12, 3), shipped=True)
+        self.assertEqual(self.kpis()["pipeline"]["shipping"], 2)
+        PackOrder.objects.filter(pk=o.pk).update(returned_at=at(2026, 12, 8))
+        ShopOrder.objects.filter(pk=s.pk).update(returned_at=at(2026, 12, 8))
+        p = self.kpis()["pipeline"]
+        self.assertEqual((p["shipping"], p["rejected_rts_month"]), (0, 2))
+
+    def test_rejected_rts_and_return_rate(self):
+        self.assertIsNone(self.kpis()["pipeline"]["return_rate_pct"])
+        pack(self.site, at(2026, 12, 2), status=PC.REJECTED)                    # rejected this month
+        pack(self.site, at(2026, 11, 20), status=PC.REJECTED)                   # rejected last month: not counted
+        o = pack(self.site, at(2026, 11, 20), shipped=True)                     # placed in Nov, returned in Dec
+        PackOrder.objects.filter(pk=o.pk).update(returned_at=at(2026, 12, 1, 0))
+        o2 = pack(self.site, at(2026, 12, 4), shipped=True)                     # returned last month's end: not counted
+        PackOrder.objects.filter(pk=o2.pk).update(returned_at=at(2026, 11, 30, 23))
+        s = shop(self.site, at(2026, 12, 5), shipped=True)
+        ShopOrder.objects.filter(pk=s.pk).update(returned_at=at(2026, 12, 9))
+        shop(self.site, at(2026, 12, 6))
+        p = self.kpis()["pipeline"]
+        # placed in December: rejected, o2, s, plain shop = 4; rejected/RTS this month: 1 + 1 + 1 = 3
+        self.assertEqual(p["rejected_rts_month"], 3)
+        self.assertEqual(p["return_rate_pct"], 75.0)
+        self.assertEqual(p["month_label"], "December")
+
+    def test_unread_messages_comes_from_the_inbox(self):
+        with mock.patch("apps.members.overview.inbox.unread_out", return_value={"count": 7}) as m:
+            self.assertEqual(self.kpis()["needs_action"]["unread_messages"], 7)
+        m.assert_called_once_with(self.site, None)
+
+    def test_funnels_cohort_counts_and_upgrade_sale_only_when_visited(self):
+        paid = pack(self.site, at(2026, 12, 5))
+        unpaid = pack(self.site, at(2026, 12, 5), status=PC.AWAITING_XENDIT)
+        PackOrder.objects.filter(pk=unpaid.pk).update(payment_method=PC.XENDIT, xendit_external_id="np-9-x")
+        visit(self.site, at(2026, 12, 2), "v1")
+        visit(self.site, at(2026, 12, 3), "v2", checkout=True)
+        visit(self.site, at(2026, 12, 4), "v3", checkout=True, order=paid)
+        visit(self.site, at(2026, 12, 4), "v4", checkout=True, order=unpaid)     # not owner-visible: not purchased
+        visit(self.site, at(2026, 11, 30), "v5", checkout=True, order=paid)      # last month: out
+        _, site2, *_ = self.other_site()
+        visit(site2, at(2026, 12, 4), "v6", checkout=True)                      # another store
+        fs = self.kpis()["funnels"]
+        self.assertEqual([f["key"] for f in fs], ["pack_page"])
+        self.assertEqual(fs[0], {"key": "pack_page", "name": "Preferred Pack", "landing": 4, "checkout": 3,
+                                 "purchased": 1, "landing_to_purchased_pct": 25.0,
+                                 "checkout_to_purchased_pct": 33.3})
+        visit(self.site, at(2026, 12, 6), "s1", funnel=PC.FUNNEL_SALE)
+        fs = self.kpis()["funnels"]
+        self.assertEqual([f["key"] for f in fs], ["pack_page", "upgrade_sale"])
+        self.assertEqual(fs[1], {"key": "upgrade_sale", "name": "Upgrade Sale", "landing": 1, "checkout": 0,
+                                 "purchased": 0, "landing_to_purchased_pct": 0.0,
+                                 "checkout_to_purchased_pct": None})
 
     def test_registrations_to_register(self):
         for status in ("ready_to_register", "in_registration", "registered", "awaiting_buyer_details"):
