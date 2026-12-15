@@ -133,6 +133,7 @@ SETTINGS_TAILS = (
     "business-profile/seal/upload/", "business-profile/seal/remove/", "payment-methods/", "payment-methods/update/",
     "payment-methods/accounts/add/", "payment-methods/accounts/{id}/update/", "payment-methods/accounts/{id}/remove/",
     "payment-methods/xendit/save/", "payment-methods/xendit/remove/",
+    "sante/", "sante/update/", "shop/", "shop/update/",  # the Santé Username row and the Shop settings card (Business tab)
 )
 
 

@@ -257,3 +257,88 @@ class PaymentsTests(OwnerSettingsCase):
     def test_xendit_routes_are_404_when_not_offered(self):
         self.assertEqual(self.o("payment-methods/xendit/save/", api_key=KEY, webhook_token=TOKEN).status_code, 404)
         self.assertEqual(self.o("payment-methods/xendit/remove/").status_code, 404)
+
+
+SANTE_SHOP_TAILS = {
+    "sante/": {}, "sante/update/": {"sponsor_id": "ANA-1"},
+    "shop/": {}, "shop/update/": {"free_shipping_minimum_centavos": 250000},
+}
+
+
+@override_settings(SANTE_SETTINGS_ENABLED=True, SHOP_ENABLED=True)
+class SanteAndShopTests(OwnerSettingsCase):
+    """The Santé Username row and the Shop settings card of the dash's Business page."""
+
+    def test_nobody_but_the_linked_owner_gets_in(self):
+        for label, kw in GateTests.cases(self).items():
+            for tail, fields in SANTE_SHOP_TAILS.items():
+                with self.subTest(case=label, route=tail):
+                    r = self.o(tail, **kw, **fields)
+                    self.assertEqual((r.status_code, r.json()), (404, NOT_FOUND))
+
+    def test_the_reads_are_the_dash_reads(self):
+        sante = self.o("sante/")
+        self.assertEqual((sante.status_code, sante["Cache-Control"]), (200, "no-store"))
+        self.assertEqual(sante.json(), self.get(f"/v1/sites/{self.site_id}/sante/settings/").json())
+        shop = self.o("shop/")
+        self.assertEqual((shop.status_code, shop.json()), (200, {"free_shipping_minimum_centavos": 150000}))
+        self.assertEqual(shop.json(), self.get(f"/v1/sites/{self.site_id}/shop-settings/").json())
+
+    def test_a_sponsor_id_save_gives_the_dash_answer_error_and_audit(self):
+        r = self.o("sante/update/", sponsor_id="  ANA-1 ")
+        self.assertEqual((r.status_code, r.json()["sponsor_id"], r.json()["registration_ready"]), (200, "ANA-1", True))
+        self.assertEqual(r.json(), self.get(f"/v1/sites/{self.site_id}/sante/settings/").json())
+        bad = self.o("sante/update/", sponsor_id="not valid!")
+        dash = self.patch(f"/v1/sites/{self.site_id}/sante/settings/", {"sponsor_id": "not valid!"})
+        self.assertEqual((bad.status_code, bad.json()), (dash.status_code, dash.json()))
+        self.assertEqual(self.o("sante/update/", sponsor_id="").json()["sponsor_id"], "")
+        self.assertTrue(AccountAuditEvent.objects.filter(event="sante_settings_updated").exists())
+        self.assertEqual(self.o("sante/update/", catalog_owner=True).status_code, 400)
+
+    def test_a_shop_minimum_save_gives_the_dash_answer_error_and_audit(self):
+        r = self.o("shop/update/", free_shipping_minimum_centavos=250000)
+        self.assertEqual((r.status_code, r.json()), (200, {"free_shipping_minimum_centavos": 250000}))
+        self.assertEqual(self.o("shop/").json(), {"free_shipping_minimum_centavos": 250000})
+        self.assertTrue(AccountAuditEvent.objects.filter(event="shop_free_shipping_minimum_set").exists())
+        for value in (-1, 100_000_001):
+            bad = self.o("shop/update/", free_shipping_minimum_centavos=value)
+            dash = self.patch(f"/v1/sites/{self.site_id}/shop-settings/", {"free_shipping_minimum_centavos": value})
+            self.assertEqual((bad.status_code, bad.json()), (dash.status_code, dash.json()), value)
+        missing = self.o("shop/update/")
+        self.assertEqual((missing.status_code, missing.json()["error"]["code"]), (400, "invalid_request"))
+        self.assertEqual(self.o("shop/update/", site_id=self.site_id, free_shipping_minimum_centavos=1).status_code, 400)
+
+    def test_only_the_owners_own_store_changes(self):
+        from apps.sante.models import SanteSiteSettings
+        from apps.shop.models import ShopSettings
+        ben_site, _ = self.ben()
+        self.o("sante/update/", sponsor_id="MINE-1")
+        self.o("shop/update/", free_shipping_minimum_centavos=5)
+        self.assertFalse(SanteSiteSettings.objects.filter(site=ben_site).exists())
+        self.assertFalse(ShopSettings.objects.filter(site=ben_site).exists())
+
+    def test_a_site_that_is_not_a_sante_site_is_404(self):
+        from apps.sites.models import Site
+        Site.objects.filter(pk=self.site.pk).update(template="other")
+        for tail, fields in SANTE_SHOP_TAILS.items():
+            with self.subTest(route=tail):
+                self.assertEqual(self.o(tail, **fields).status_code, 404)
+
+    def test_each_route_is_404_while_its_switch_is_off(self):
+        with override_settings(SANTE_SETTINGS_ENABLED=False):
+            for tail in ("sante/", "sante/update/"):
+                self.assertEqual(self.o(tail, **SANTE_SHOP_TAILS[tail]).status_code, 404, tail)
+            self.assertEqual(self.o("shop/").status_code, 200)
+        with override_settings(SHOP_ENABLED=False):
+            for tail in ("shop/", "shop/update/"):
+                self.assertEqual(self.o(tail, **SANTE_SHOP_TAILS[tail]).status_code, 404, tail)
+            self.assertEqual(self.o("sante/").status_code, 200)
+
+    def test_a_site_limited_to_billing_answers_403(self):
+        from unittest import mock
+        from apps.billing import services as billing
+        with mock.patch.object(billing, "position", return_value=mock.Mock(billing_only=True)):
+            for tail, fields in SANTE_SHOP_TAILS.items():
+                with self.subTest(route=tail):
+                    r = self.o(tail, **fields)
+                    self.assertEqual((r.status_code, r.json()["error"]["code"]), (403, "billing_only"))

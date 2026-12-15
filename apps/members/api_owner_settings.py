@@ -21,11 +21,16 @@ the same services and response schemas build them.
     settings/payment-methods/accounts/{id}/remove/  -> {removed: true}
     settings/payment-methods/xendit/save/           {api_key, webhook_token} -> the read (write-only keys, never answered)
     settings/payment-methods/xendit/remove/         -> the read and awaiting_xendit_orders
+    settings/sante/                                 -> {sponsor_id, registration_ready, catalog_owner} (the Santé Username row)
+    settings/sante/update/                          {sponsor_id} -> the same read
+    settings/shop/                                  -> {free_shipping_minimum_centavos} (the Shop settings card)
+    settings/shop/update/                           {free_shipping_minimum_centavos} -> the same read
 
 The gate is the S0 owner check (404 for anything else, see api_owner_store.py), the dash's Billing-only rule (403
 `billing_only`), and for Payments the dash's own PAYMENT_METHODS_ENABLED switch (404 while off). Writes run as the site's
 Account (the audit events are the dash's). Every answer is Cache-Control: no-store.
 """
+from django.conf import settings as django_settings
 from django.http import HttpResponse
 from ninja import Form, Router
 
@@ -33,7 +38,10 @@ from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.payments import services as payments
 from apps.payments.api import MethodsPatch, WRITE_LIMIT, WRITE_WINDOW
-from apps.sites import seal, services as site_services
+from apps.sante import services as sante
+from apps.sante.api import WRITE_LIMIT as SANTE_WRITE_LIMIT, WRITE_WINDOW as SANTE_WRITE_WINDOW
+from apps.shop import api_owner as shop
+from apps.sites import seal, services as site_services, templates
 from apps.sites.api import (
     BusinessProfileOut, BusinessProfilePatch, SEAL_WRITE_LIMIT, SEAL_WRITE_WINDOW, SiteOut, SitePatch, site_out,
 )
@@ -198,3 +206,54 @@ def settings_xendit_remove(request, body: OwnerIn):
     hit("payment-methods-write", g.account.pk, limit=WRITE_LIMIT, window=WRITE_WINDOW)
     waiting = payments.clear_xendit(g.account, g.site)
     return {**payments.settings_out(g.site, _api_base(request)), "awaiting_xendit_orders": waiting}
+
+
+# --- Settings > Business: the Santé Username row and the Shop settings card ---------------------
+# The dash's GET and PATCH /sites/{id}/sante/settings/ (apps/sante/api.py) and /sites/{id}/shop-settings/
+# (apps/shop/api_dash.py). Both answer 404 while their switch is off and for a site that is not a Santé site.
+
+class SanteUpdateIn(OwnerIn):
+    sponsor_id: str | None = None  # the dash's SanteSettingsPatch: the one key; an unknown key is refused (extra=forbid)
+
+
+class ShopUpdateIn(OwnerIn):
+    free_shipping_minimum_centavos: int | None = None
+
+
+def _sante_only(g):
+    if g.site.template != templates.SANTE:
+        raise ApiError("not_found", "Not found.", status=404)
+    return g
+
+
+def _sante_gate(body):
+    return _sante_only(Gate(body, sante.enabled))
+
+
+def _shop_gate(body):
+    return _sante_only(Gate(body, lambda: django_settings.SHOP_ENABLED))
+
+
+@router.post("/settings/sante/")
+def settings_sante(request, body: OwnerIn):
+    return sante.settings_out(_sante_gate(body).site)
+
+
+@router.post("/settings/sante/update/")
+def settings_sante_update(request, body: SanteUpdateIn):
+    g = _sante_gate(body)
+    hit("sante-settings-write", g.account.pk, limit=SANTE_WRITE_LIMIT, window=SANTE_WRITE_WINDOW)
+    site = sante.update_settings(g.account, g.site, body.dict(exclude_unset=True, include={"sponsor_id"}))
+    return sante.settings_out(site)
+
+
+@router.post("/settings/shop/")
+def settings_shop(request, body: OwnerIn):
+    return shop.settings_out(_shop_gate(body).site)
+
+
+@router.post("/settings/shop/update/")
+def settings_shop_update(request, body: ShopUpdateIn):
+    g = _shop_gate(body)
+    need(free_shipping_minimum_centavos=body.free_shipping_minimum_centavos)
+    return shop.set_settings(g.account, g.site, body.free_shipping_minimum_centavos)
