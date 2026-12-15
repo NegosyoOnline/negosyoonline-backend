@@ -165,6 +165,18 @@ class AssignChosenTests(MembersTestCase):
         self.member.refresh_from_db()
         self.assertEqual(self.member.referral_username, "second1")
 
+    def test_a_mixed_case_registration_assigns_a_lowercase_handle(self):
+        make_registration(self.member, "ESaron11", "EmmanuelSaron11")
+        self.assertEqual(referral.assign_chosen(self.member, "ESaron11"), "esaron11")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.referral_username, "esaron11")
+
+    def test_a_mixed_case_choice_still_conflicts_with_a_holder_ignoring_case(self):
+        make_registration(self.member, "ESaron11", "free1")
+        holder = self.new_member(email="h2@b.test", mobile="09170000014")
+        Member.objects.filter(pk=holder.pk).update(referral_username="eSARON11")
+        self.assertEqual(referral.assign_chosen(self.member, "ESaron11"), "")
+
     def test_a_name_held_by_another_member_leaves_it_blank_and_logs_ids_only(self):
         make_registration(self.member, "taken1", "free1")
         holder = self.new_member(email="h@b.test", mobile="09170000013")
@@ -217,6 +229,10 @@ class AssignChosenTests(MembersTestCase):
         self.assertEqual(referral.ensure_username(self.member), "free1")
         self.member.refresh_from_db()
         self.assertEqual(self.member.referral_username, "free1")
+
+    def test_a_mixed_case_recorded_choice_fills_a_lowercase_handle(self):
+        self._marked("assigned_desired", desired="ESaron11", alternate="EmmanuelSaron11")
+        self.assertEqual(referral.ensure_username(self.member), "esaron11")
 
     def test_a_member_registered_before_the_choice_was_recorded_keeps_the_fallback(self):
         self._marked("")  # a T11+ event with no assigned_* code

@@ -75,8 +75,8 @@ class ExportTests(OwnerOrdersCase):
         self.assertEqual(r["X-Order-Count"], "2")
         book, sheet, rows = rows_of(r)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0][0], ready.delivery_address["receiver_name"])
-        self.assertEqual(rows[1][0], sready.receiver_name)
+        self.assertEqual(rows[0][0], ready.delivery_address["receiver_name"].upper())
+        self.assertEqual(rows[1][0], sready.receiver_name.upper())
         self.assertEqual(book.sheet_names(), ["List", "Dịch vụ"])
 
     def test_columns_and_constants(self):
@@ -86,7 +86,7 @@ class ExportTests(OwnerOrdersCase):
         r = self.export()
         book, sheet, rows = rows_of(r)
         self.assertEqual(rows[0], [
-            "Maria Santos", "09171234567", "12 Rizal St, Barangay hall", "CAMARINES-SUR", "CAMARINES-SUR-NAGA-CITY", "BALATAS",
+            "MARIA SANTOS", "09171234567", "12 Rizal St, Barangay hall", "CAMARINES-SUR", "CAMARINES-SUR-NAGA-CITY", "BALATAS",
             "EZ", "TWC-Sante Order", "", 1.0, 500.0, 0.0, f"{order.order_number} - Sante Membership Package Offer B"])
         # Ed's header block and column titles survive.
         self.assertIn("PH GLOBAL JET EXPRESS INC.", [c for row in range(8) for c in sheet.row_values(row)])
@@ -94,6 +94,16 @@ class ExportTests(OwnerOrdersCase):
         # the phone cell stays text, so the leading 0 is kept
         self.assertEqual(sheet.cell_type(jnt_export.FIRST_DATA_ROW, 1), xlrd.XL_CELL_TEXT)
         self.assertEqual(order.package, PC.SALE_B)
+
+    def test_receiver_name_is_written_in_capitals(self):
+        self.ready_pack(package=PC.SALE_B, price_centavos=PC.price_of(PC.SALE_B), delivery_address={
+            "receiver_name": "Juan dela  Cruz", "receiver_mobile": "+639171234567", "line": "1 St",
+            "barangay": "Balatas", "city": "Naga City", "province": "Camarines Sur", "landmark": "Gate"})
+        self.ready_pack(package=PC.SALE_B, price_centavos=PC.price_of(PC.SALE_B), delivery_address={
+            "receiver_name": "Niño Peña", "receiver_mobile": "+639171234568", "line": "2 St",
+            "barangay": "Balatas", "city": "Naga City", "province": "Camarines Sur", "landmark": "Gate"})
+        _, _, rows = rows_of(self.export())
+        self.assertEqual(sorted(r[0] for r in rows), ["JUAN DELA CRUZ", "NIÑO PEÑA"])
 
     def test_two_sheets_only_and_list_unchanged_from_the_three_sheet_build(self):
         self.ready_pack(package=PC.SALE_B, price_centavos=PC.price_of(PC.SALE_B))
