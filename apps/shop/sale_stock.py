@@ -1,27 +1,34 @@
-"""12.12 sale component stock: lock, deduct at placement, give back once for an unpaid order.
+"""Sale campaign component and gift stock (12.12 and Christmas Gift): lock, deduct at placement, give back once for an unpaid order.
 
 Callers hold the order row lock (`select_for_update`) when they release or reclaim, so the event guard
 cannot race. The guard is the order's own events: the latest of `stock_released` / `stock_reclaimed`
 says whether its units are held. A paid order never releases."""
 from django.db import transaction
 
-from apps.shop import constants as C, sale_1212
+from apps.shop import campaigns, constants as C
 from apps.shop.models import ShopCampaignStock
 
 
-def lock_rows(site, codes=sale_1212.COMPONENT_CODES):
+def _campaign(campaign):
+    return campaign or campaigns.SALE_1212
+
+
+def lock_rows(site, codes=None, campaign=None):
     """{code: locked stock row}; a code without a row counts as 0 units left."""
+    campaign = _campaign(campaign)
+    codes = campaign.stock_codes if codes is None else codes
     rows = ShopCampaignStock.objects.select_for_update().filter(
-        site=site, campaign=sale_1212.CAMPAIGN, component_code__in=list(codes)
+        site=site, campaign=campaign.key, component_code__in=list(codes)
     ).order_by("pk")
     return {row.component_code: row for row in rows}
 
 
-def units_left(site):
+def units_left(site, campaign=None):
     """{code: units} without locking (state and quote)."""
-    left = {code: 0 for code in sale_1212.COMPONENT_CODES}
+    campaign = _campaign(campaign)
+    left = {code: 0 for code in campaign.stock_codes}
     for code, units in ShopCampaignStock.objects.filter(
-        site=site, campaign=sale_1212.CAMPAIGN
+        site=site, campaign=campaign.key, component_code__in=campaign.stock_codes
     ).values_list("component_code", "units_left"):
         left[code] = units
     return left
@@ -39,13 +46,15 @@ def deduct(rows, need):
         row.save(update_fields=["units_left", "updated_at"])
 
 
-def order_need(order):
+def order_need(order, campaign):
+    """Units an order holds: counted from its bundle lines only; its 0-price gift lines are not counted again."""
     need = {}
+    by_id = campaign.by_id
     for line in order.lines.all():
-        bundle = sale_1212.BY_ID.get(line.code)
+        bundle = by_id.get(line.code)
         if bundle is None:
             continue
-        for code, units in sale_1212.required_components([(bundle, line.quantity)]).items():
+        for code, units in campaign.required_components([(bundle, line.quantity)]).items():
             need[code] = need.get(code, 0) + units
     return need
 
@@ -57,16 +66,17 @@ def holds_stock(order):
 
 def release(order):
     """Give an unpaid sale order's units back, once. Call under the order's row lock, inside a transaction."""
-    if order.campaign != sale_1212.CAMPAIGN or order.payment_status == C.VERIFIED or not holds_stock(order):
+    campaign = campaigns.get(order.campaign)
+    if campaign is None or order.payment_status == C.VERIFIED or not holds_stock(order):
         return False
-    need = order_need(order)
+    need = order_need(order, campaign)
     with transaction.atomic():
-        rows = lock_rows(order.site, need)
+        rows = lock_rows(order.site, need, campaign)
         for code, units in need.items():
             row = rows.get(code)
             if row is None:
                 row = ShopCampaignStock.objects.create(
-                    site=order.site, campaign=sale_1212.CAMPAIGN, component_code=code, units_left=0
+                    site=order.site, campaign=campaign.key, component_code=code, units_left=0
                 )
             row.units_left += units
             row.save(update_fields=["units_left", "updated_at"])
@@ -77,11 +87,12 @@ def release(order):
 def reclaim(order):
     """A payment that arrives after the units were given back: hold them again (as far as stock allows;
     the buyer has paid, so the order stands either way). Under the order's row lock."""
-    if order.campaign != sale_1212.CAMPAIGN or holds_stock(order):
+    campaign = campaigns.get(order.campaign)
+    if campaign is None or holds_stock(order):
         return False
-    need = order_need(order)
+    need = order_need(order, campaign)
     with transaction.atomic():
-        rows = lock_rows(order.site, need)
+        rows = lock_rows(order.site, need, campaign)
         for code, units in need.items():
             row = rows.get(code)
             if row is not None:
