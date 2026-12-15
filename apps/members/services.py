@@ -373,7 +373,8 @@ def add_distributor(site, data, actor, via=""):
     from apps.members import distributor_import as di
 
     given = {k: (data.get(k) or "").strip() for k in ("username", "mobile", "first_name", "last_name", "type", "rank",
-                                                      "sponsor_username", "diamond_username")}
+                                                      "sponsor_username", "diamond_username", "email")}
+    email = contacts.clean_email(given["email"]) if given["email"] else ""  # optional; a bad one is a 400 on fields.email
     row = {"username": given["username"], "mobile": given["mobile"], "email": "", "type": given["type"],
            "rank": given["rank"], "sponsor": given["sponsor_username"], "diamond": given["diamond_username"],
            "full_name": " ".join(p for p in (given["first_name"], given["last_name"]) if p)}
@@ -399,13 +400,14 @@ def add_distributor(site, data, actor, via=""):
             raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
         invite = DistributorInvite.objects.create(
             site=site, username=got["username"], mobile=got["mobile"], full_name=got["full_name"], rank=got["rank"],
-            membership_type=got["type"] or DISTRIBUTOR_TYPE, sponsor_username=got["sponsor"], diamond_username=got["diamond"])
+            membership_type=got["type"] or DISTRIBUTOR_TYPE, sponsor_username=got["sponsor"], diamond_username=got["diamond"],
+            email=email)
         audit.record(actor, "members_distributor_added", target_type="site", target_id=site.public_id,
                      detail={"invite": invite.public_id, **({"via": via} if via else {})})
     return invite
 
 
-EDIT_KEYS = ("first_name", "last_name", "mobile", "username", "rank", "sponsor_username", "diamond_username", "type")
+EDIT_KEYS = ("first_name", "last_name", "mobile", "username", "rank", "sponsor_username", "diamond_username", "type", "email")
 CLAIMED_MOBILE = "This member changes their mobile number in their own Account."
 
 
@@ -486,6 +488,11 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
                 taken["mobile"] = ["This mobile number is already in your list."]
         if claimed and given.get("type") and got["type"] != (member.membership_type if member else invite.membership_type):
             taken["type"] = ["A claimed row keeps its type."]
+        new_email = invite.email
+        if "email" in given:
+            new_email = contacts.clean_email(given["email"]) if given["email"] else ""  # "" clears; a bad one is a 400 on fields.email
+            if claimed and new_email != invite.email:
+                taken["email"] = ["A claimed row keeps its email."]
         if taken:
             raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
         old_username = invite.username
@@ -508,7 +515,8 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
         for field, value in (("full_name", got["full_name"]), ("mobile", invite.mobile if claimed else got["mobile"]),
                              ("username", got["username"]), ("sponsor_username", got["sponsor"]),
                              ("diamond_username", got["diamond"]),
-                             ("membership_type", invite.membership_type if claimed else got["type"] or invite.membership_type)):
+                             ("membership_type", invite.membership_type if claimed else got["type"] or invite.membership_type),
+                             ("email", new_email)):
             if getattr(invite, field) != value:
                 setattr(invite, field, value)
                 changed.append(field)
