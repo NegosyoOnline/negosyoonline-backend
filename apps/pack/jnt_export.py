@@ -86,9 +86,10 @@ def _area(address):
 
 
 def _row(receiver, mobile, address, remarks):
+    # Receiver name in capitals so it stands out in J&T's sheet (Coach Ed, 2026-12-16). The file has no sender column.
     (province, city, barangay), _reasons = _area(address)
     return [
-        _text(receiver), format_phone(mobile), _address_line(address), province, city, barangay,
+        _text(receiver).upper(), format_phone(mobile), _address_line(address), province, city, barangay,
         EXPRESS_TYPE, PARCEL_NAME, "", TOTAL_PARCELS, PARCEL_VALUE, COD_PHP, remarks,
     ]
 

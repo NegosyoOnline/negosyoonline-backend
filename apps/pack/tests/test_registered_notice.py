@@ -79,6 +79,36 @@ class StartTests(RegistrationBase):
             if r.status_code == 409:
                 self.assertEqual(r.json()["error"]["code"], "wrong_status")
 
+    def test_no_member_id_is_fine_and_nothing_is_stored(self):
+        for body in ({}, {"sante_member_id": ""}, {"sante_member_id": "   "}):
+            for extra in ({"assigned_username": "desired"},
+                          {"assigned_username": "other", "other_username": "BrandNew123"}):
+                mail.outbox.clear()
+                Member.objects.update(referral_username="")  # each pass reuses the same names
+                reg = self.in_registration()
+                r = self.act(reg, "registered", **body, **extra)
+                self.assertEqual(r.status_code, 200, r.content)
+                self.assertEqual(r.json()["sante_member_id"], "")
+                reg.refresh_from_db()
+                self.assertEqual((reg.status, reg.sante_member_id), ("registered", ""))
+                self.assertTrue(reg.registered_at)
+                self.assertEqual(len(mail.outbox), 1)
+                self.assertEqual(PackRegisteredNotice.objects.filter(registration=reg).count(), 1)
+                reg.member.refresh_from_db()
+                self.assertEqual(reg.member.referral_username,
+                                 "brandnew123" if extra["assigned_username"] == "other" else "mariasantos90")
+                self.assertNotIn("sante_member_id", self.error_fields(r))
+
+    def test_a_stored_id_is_kept_when_none_is_sent(self):
+        reg = self.in_registration()
+        SanteRegistration.objects.filter(pk=reg.pk).update(sante_member_id="SA-7654321")
+        self.assertEqual(self.act(reg, "registered").status_code, 200)
+        reg.refresh_from_db()
+        self.assertEqual(reg.sante_member_id, "SA-7654321")
+
+    def error_fields(self, r):
+        return r.json().get("error", {}).get("fields", {})
+
     def test_a_stale_version_is_409(self):
         reg = make_registration(self.site)
         self.error(self.act(reg, "start", state_version=reg.state_version + 3), 409, "stale")
@@ -155,7 +185,7 @@ class MarkRegisteredTests(RegistrationBase):
 
     def test_a_bad_id_is_422_and_changes_nothing(self):
         reg = self.in_registration()
-        for sid in ("", "  ", "has space", "x" * 33, "ü"):
+        for sid in ("has space", "x" * 33, "ü"):
             r = self.mark(reg, sid=sid)
             self.assertEqual(r.status_code, 422, sid)
             self.assertIn("sante_member_id", r.json()["error"]["fields"])
@@ -417,13 +447,48 @@ class AssignedUsernameTests(RegistrationBase):
 
     def test_an_invalid_value_is_422_on_the_field_and_nothing_changes(self):
         reg = self.in_registration()
-        for bad in ("other", "", "DESIRED", None):
+        for bad in ("third", "", "DESIRED", None):
             r = self.mark(reg, assigned_username=bad)
             self.assertEqual(r.status_code, 422, bad)
             self.assertIn("assigned_username", json.dumps(r.json()))
         reg.refresh_from_db()
         self.assertEqual(reg.status, "in_registration")
         self.assertEqual(self.handle(reg), "")
+
+    def test_other_stores_the_lowercased_typed_name_on_the_handle_and_event(self):
+        reg = self.in_registration()
+        r = self.mark(reg, assigned_username="other", other_username="  MyOwnName77 ")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.handle(reg), "myownname77")
+        event = SanteRegistrationEvent.objects.get(registration=reg, edge="T11+")
+        self.assertEqual((event.reason_code, event.note), ("assigned_other", "myownname77"))
+        reg.refresh_from_db()
+        self.assertEqual((reg.desired_username, reg.alternate_username), ("mariasantos90", "msantos1990"))
+        self.assertIn("Your Santé username is: myownname77", mail.outbox[0].body)
+        from apps.members import referral
+
+        Member.objects.filter(pk=reg.member.pk).update(referral_username="")
+        reg.member.refresh_from_db()
+        self.assertEqual(referral.ensure_username(reg.member), "myownname77")
+
+    def test_other_with_a_bad_name_is_422_on_other_username_and_nothing_changes(self):
+        reg = self.in_registration()
+        for bad in ("", "   ", None, 5, "short1", "x" * 21, "esaron 11", "radfadfasf23123!!!!!", "Admin", "SUPERADMIN"):
+            r = self.mark(reg, assigned_username="other", other_username=bad)
+            self.assertEqual(r.status_code, 422, bad)
+            self.assertEqual(list(r.json()["error"]["fields"]), ["other_username"], bad)
+        r = self.mark(reg, assigned_username="other")  # field omitted
+        self.assertEqual(list(r.json()["error"]["fields"]), ["other_username"])
+        reg.refresh_from_db()
+        self.assertEqual(reg.status, "in_registration")
+        self.assertEqual(self.handle(reg), "")
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_other_username_is_ignored_for_desired_and_alternate(self):
+        reg = self.in_registration()
+        self.assertEqual(self.mark(reg, assigned_username="desired", other_username="!!").status_code, 200)
+        self.assertEqual(self.handle(reg), "mariasantos90")
+        self.assertEqual(SanteRegistrationEvent.objects.get(registration=reg, edge="T11+").note, "")
 
     def test_alternate_missing_is_422(self):
         reg = self.in_registration()

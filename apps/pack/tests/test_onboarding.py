@@ -8,6 +8,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.utils import timezone
 
+from apps.common.errors import ApiError
 from apps.members import hooks, otp
 from apps.members.models import Member, MemberContactAudit, MemberOtpChallenge, MemberSession
 from apps.members.tests.base import BINDING
@@ -194,6 +195,31 @@ class DetailsGateTests(OnboardingCase):
         token = self.ready()
         response = self.call("onboarding/details/", token=token, **{**DETAILS, "alternate_username": "MariaSantos1"})
         self.assertEqual(response.json()["error"]["fields"]["alternate_username"], [rules.USERNAME_DUPLICATE_ERROR])
+
+    def test_usernames_are_lowercased_not_rejected_and_checked_case_insensitively(self):
+        from datetime import date
+
+        base = {"date_of_birth": date(1990, 1, 1), "today": date(2026, 12, 15)}
+        cleaned = rules.clean_details(desired_username="  ESaron11 ", alternate_username="EmmanuelSaron11", **base)
+        self.assertEqual((cleaned["desired_username"], cleaned["alternate_username"]), ("esaron11", "emmanuelsaron11"))
+        with self.assertRaises(ApiError) as dup:
+            rules.clean_details(desired_username="ESaron11", alternate_username="esaron11", **base)
+        self.assertEqual(dup.exception.fields["alternate_username"], [rules.USERNAME_DUPLICATE_ERROR])
+        with self.assertRaises(ApiError) as res:
+            rules.clean_details(desired_username="Admin", alternate_username="Second1234", **base)
+        self.assertEqual(res.exception.fields["desired_username"], [rules.USERNAME_FORMAT_ERROR])
+        with self.assertRaises(ApiError) as res:
+            rules.clean_details(desired_username="SUPERADMIN", alternate_username="Second1234", **base)
+        self.assertEqual(res.exception.fields["desired_username"], [rules.USERNAME_RESERVED_ERROR])
+
+    def test_non_alphanumeric_usernames_are_refused_with_the_format_error(self):
+        from datetime import date
+
+        base = {"date_of_birth": date(1990, 1, 1), "today": date(2026, 12, 15)}
+        for bad in ("radfadfasf23123!!!!!", "esaron 11", "esaron_11", "esaron-11"):
+            with self.assertRaises(ApiError) as res:
+                rules.clean_details(desired_username=bad, alternate_username="Second1234", **base)
+            self.assertEqual(res.exception.fields["desired_username"], [rules.USERNAME_FORMAT_ERROR], bad)
 
     def test_a_missing_date_part_is_a_required_error_not_a_crash(self):
         token = self.ready()
