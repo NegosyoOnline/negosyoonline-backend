@@ -81,6 +81,7 @@ OWNER_ROUTES = {
     # sites
     ("GET", "/sites/{site_id}/"): 200,
     ("PATCH", "/sites/{site_id}/"): 200,
+    ("GET", "/sites/{site_id}/overview/"): 200,  # the Overview figures (ClickUp z8uq9muqqw)
     ("GET", "/sites/{site_id}/business-profile/"): 200,
     ("PATCH", "/sites/{site_id}/business-profile/"): 200,
     ("POST", "/sites/{site_id}/business-profile/seal/"): 200,
