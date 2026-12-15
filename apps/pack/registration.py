@@ -539,19 +539,27 @@ def start(actor, site, member_public_id, *, state_version):
     return reg
 
 
-def mark_registered(actor, site, member_public_id, *, state_version, sante_member_id, assigned_username="desired"):
+def mark_registered(actor, site, member_public_id, *, state_version, sante_member_id, assigned_username="desired",
+                    other_username=""):
     """T11+ (port of TWCinc registration.record_success, without the screenshot): the Subscriber
     types the member's Santé ID. Only from in_registration; any other status, a second "Mark
     registered" included, is 409 wrong_status. The once-only notice row is written in the same
     transaction and the email goes after commit, so nothing is sent for a change that did not
-    commit, and a repeat sends nothing. `assigned_username` ("desired" or "alternate") is the registration
-    username the Subscriber used in Santé: the member's referral handle becomes exactly that name; a name
+    commit, and a repeat sends nothing. `assigned_username` ("desired", "alternate" or "other") is the
+    username the Subscriber used in Santé; "other" carries `other_username` (lowercased, same rules as a
+    registration username, kept as the event note, no migration): the member's referral handle becomes exactly that name; a name
     another member already holds leaves the handle blank and the registration still succeeds."""
-    if assigned_username not in ("desired", "alternate"):
+    if assigned_username not in ("desired", "alternate", "other"):
         raise ApiError(
             "invalid_success", C.MSG_CHECK_FIELDS, status=422,
-            fields={"assigned_username": ["Choose the desired or the alternate username."]},
+            fields={"assigned_username": ["Choose the desired username, the alternate username or another username."]},
         )
+    other = ""
+    if assigned_username == "other":
+        other = other_username.strip().lower() if isinstance(other_username, str) else ""
+        error = rules.USERNAME_REQUIRED_ERROR if not other else rules._username_error(other)
+        if error:
+            raise ApiError("invalid_success", C.MSG_CHECK_FIELDS, status=422, fields={"other_username": [error]})
     sid = (sante_member_id or "").strip()
     if not SANTE_ID_RE.fullmatch(sid):
         raise ApiError(
@@ -561,7 +569,7 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
         reg = _lock_for_owner(site, member_public_id, state_version)
         if reg.status != "in_registration":
             raise _wrong_status()
-        chosen = reg.alternate_username if assigned_username == "alternate" else reg.desired_username
+        chosen = {"alternate": reg.alternate_username, "other": other}.get(assigned_username, reg.desired_username)
         if assigned_username == "alternate" and not referral.clean(chosen):
             raise ApiError(
                 "invalid_success", C.MSG_CHECK_FIELDS, status=422,
@@ -569,7 +577,8 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
             )
         now = timezone.now()
         reg.sante_member_id, reg.registered_at = sid, now
-        _transition(reg, "T11+", actor=actor, now=now, reason_code=f"assigned_{assigned_username}")
+        _transition(reg, "T11+", actor=actor, now=now, reason_code=f"assigned_{assigned_username}",
+                    note=other)
         referral.assign_chosen(reg.member, chosen)  # the referral link handle (z8uq9mnumq, z8uq9mph5q)
         notice, created = PackRegisteredNotice.objects.get_or_create(registration=reg, defaults={"site": site})
         if created:

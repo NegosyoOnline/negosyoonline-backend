@@ -585,7 +585,8 @@ class StartIn(VersionIn):
 
 class RegisteredIn(VersionIn):
     sante_member_id: str = ""
-    assigned_username: object = "desired"  # "desired" | "alternate": the Santé username the Subscriber assigned
+    assigned_username: object = "desired"  # "desired" | "alternate" | "other": the Santé username the Subscriber assigned
+    other_username: object = ""  # the name typed for "other" only
 
 
 def email_status(reg):
@@ -885,7 +886,7 @@ def finish_registration(account, site, member_id, payload, actor_label=None):
     registration.mark_registered(
         review.subscriber_actor(account, actor_label), site, member_id,
         state_version=payload.state_version, sante_member_id=payload.sante_member_id,
-        assigned_username=payload.assigned_username,
+        assigned_username=payload.assigned_username, other_username=payload.other_username,
     )
     return registration_row(_registration(site, member_id))
 

@@ -312,10 +312,15 @@ def _assigned_name(member, reg):
     reason_code), or None for a member registered before the choice was recorded."""
     from apps.pack.models import SanteRegistrationEvent
 
-    code = SanteRegistrationEvent.objects.filter(
-        site=member.site_id, registration=reg, edge="T11+", reason_code__in=list(ASSIGNED)).order_by(
-        "-created_at", "-pk").values_list("reason_code", flat=True).first()
-    return None if code is None else clean(getattr(reg, ASSIGNED[code])).lower()
+    row = SanteRegistrationEvent.objects.filter(
+        site=member.site_id, registration=reg, edge="T11+", reason_code__in=[*ASSIGNED, "assigned_other"]).order_by(
+        "-created_at", "-pk").values_list("reason_code", "note").first()
+    if row is None:
+        return None
+    code, note = row
+    if code == "assigned_other":  # typed at Mark registered: kept as the event note
+        return clean(note).lower()
+    return clean(getattr(reg, ASSIGNED[code])).lower()
 
 
 def ensure_username(member, log_conflict=False):

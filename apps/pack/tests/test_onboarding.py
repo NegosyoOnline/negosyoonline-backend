@@ -212,6 +212,15 @@ class DetailsGateTests(OnboardingCase):
             rules.clean_details(desired_username="SUPERADMIN", alternate_username="Second1234", **base)
         self.assertEqual(res.exception.fields["desired_username"], [rules.USERNAME_RESERVED_ERROR])
 
+    def test_non_alphanumeric_usernames_are_refused_with_the_format_error(self):
+        from datetime import date
+
+        base = {"date_of_birth": date(1990, 1, 1), "today": date(2026, 12, 15)}
+        for bad in ("radfadfasf23123!!!!!", "esaron 11", "esaron_11", "esaron-11"):
+            with self.assertRaises(ApiError) as res:
+                rules.clean_details(desired_username=bad, alternate_username="Second1234", **base)
+            self.assertEqual(res.exception.fields["desired_username"], [rules.USERNAME_FORMAT_ERROR], bad)
+
     def test_a_missing_date_part_is_a_required_error_not_a_crash(self):
         token = self.ready()
         response = self.call("onboarding/details/", token=token, **{**DETAILS, "dob_year": "²", "dob_day": ""})
