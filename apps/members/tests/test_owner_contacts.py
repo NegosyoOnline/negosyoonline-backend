@@ -172,7 +172,8 @@ class GateTests(OwnerContactsCase):
 def bare(body):
     """The owner list rows carry the full `mobile` the dash rows lack (MY-TEAM-CONTACTS-COLUMNS); drop it to compare."""
     if isinstance(body, dict) and "results" in body:
-        body = {**body, "results": [{k: v for k, v in row.items() if k not in ("mobile", "rank", "rank_label")} for row in body["results"]]}
+        body = {**body, "results": [{k: v for k, v in row.items() if k not in ("mobile", "rank", "rank_label", "progress")} for row in body["results"]]}
+        body.pop("courses", None)  # H69-FIX-1: the owner list's course columns, tested in test_owner_contacts_courses.py
     return body
 
 
