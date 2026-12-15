@@ -43,6 +43,7 @@ from apps.members.api_owner_prospects import router as member_owner_prospects_ro
 from apps.members.api_owner_inbox import router as member_owner_inbox_router
 from apps.members.api_owner_contacts import router as member_owner_contacts_router
 from apps.members.api_owner_email_bulk import router as member_owner_email_bulk_router
+from apps.members.api_owner_pim import router as member_owner_pim_router
 from apps.members.api_owner_sms import router as member_owner_sms_router
 from apps.members.api_owner_training import router as member_owner_training_router
 from apps.members.api_owner_overview import router as member_owner_overview_router
@@ -87,6 +88,7 @@ api.add_router("/member/owner/", member_owner_sms_router)  # the owner's Store S
 api.add_router("/member/owner/", member_owner_training_router)  # the owner's Command Center Training editor (apps/members/api_owner_training.py)
 api.add_router("/member/owner/", member_owner_overview_router)  # the owner's Overview figures (apps/members/api_owner_overview.py)
 api.add_router("/member/owner/", member_owner_settings_router)  # Command Center step 2d: the owner's Store Settings (apps/members/api_owner_settings.py)
+api.add_router("/member/owner/", member_owner_pim_router)  # Command Center 2f: the owner's Product Information (apps/members/api_owner_pim.py)
 api.add_router("/member/", member_partnership_router)  # Partner HQ referrals (apps/members/api_partnership.py)
 api.add_router("/member/", member_sms_router)  # a distributor's SMS Marketing (apps/inquiries/api_member_sms.py)
 api.add_router("/member/", training_router)  # courses, lessons, live training (apps/training/api.py)

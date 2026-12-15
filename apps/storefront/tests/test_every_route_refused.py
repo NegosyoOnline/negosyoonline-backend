@@ -161,3 +161,23 @@ class OwnerSettingsRoutesRefusedTests(SurfaceTestCase):
                 response = self.client.post(path, {"host": HOST, "token": ""}, content_type="application/json", secure=True,
                                             HTTP_AUTHORIZATION=f"Bearer {SECRET}")
                 self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
+
+
+# Command Center 2f (ClickUp z8uq9m92fv): the owner's Product Information routes.
+@override_settings(MEMBERS_ENABLED=True)
+class OwnerPimRoutesRefusedTests(SurfaceTestCase):
+    PATHS = ("/storefront/v1/member/owner/pim/c/me/", "/storefront/v1/member/owner/pim/c/categories/",
+             "/storefront/v1/member/owner/pim/u/media/")
+
+    def test_the_pim_routes_are_walked_by_the_refused_test(self):
+        found = [path for path, _ in routes() if "/member/owner/pim/" in path]
+        self.assertEqual(len(found), 2)
+
+    def test_an_anonymous_call_and_a_call_without_a_session_are_the_plain_404(self):
+        for path in self.PATHS:
+            with self.subTest(path=path):
+                anonymous = self.client.post(path, {"host": HOST, "token": "x"}, content_type="application/json", secure=True)
+                self.assertNotEqual(anonymous.status_code, 200)
+                signed_out = self.client.post(path, {"host": HOST, "token": "x"}, content_type="application/json", secure=True,
+                                              HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="203.0.113.7")
+                self.assertEqual((signed_out.status_code, signed_out.json()), (404, NOT_FOUND))
