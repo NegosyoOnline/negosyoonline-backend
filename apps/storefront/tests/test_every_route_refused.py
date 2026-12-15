@@ -8,6 +8,7 @@ because a switch is off or the path is wrong.
 """
 import re
 
+from django.core.cache import cache
 from django.test import override_settings
 
 from apps.billing import services
@@ -122,3 +123,40 @@ class EveryRouteRefusedTests(SurfaceTestCase):
         self.at(CYCLE_1_END)
 
         self.assert_every_route_refused(HOST)
+
+
+# Command Center step 2d (ClickUp z8uq9m92fv): the owner's Store Settings routes
+# (apps/members/api_owner_settings.py) are in the walk above; this block also names them, so a route lost from the
+# router, or one that answers a caller without the server credential, is caught by name.
+SETTINGS_TAILS = (
+    "site/", "site/update/", "business-profile/", "business-profile/update/", "business-profile/seal/",
+    "business-profile/seal/upload/", "business-profile/seal/remove/", "payment-methods/", "payment-methods/update/",
+    "payment-methods/accounts/add/", "payment-methods/accounts/{id}/update/", "payment-methods/accounts/{id}/remove/",
+    "payment-methods/xendit/save/", "payment-methods/xendit/remove/",
+)
+
+
+class OwnerSettingsRoutesRefusedTests(SurfaceTestCase):
+    def paths(self):
+        return ["/storefront/v1/member/owner/settings/" + tail.replace("{id}", "pay_00000000000000000000") for tail in SETTINGS_TAILS]
+
+    def test_every_settings_route_is_in_the_surface(self):
+        listed = {path for path, _name in routes()}
+        for path in self.paths():
+            with self.subTest(path=path):
+                self.assertIn(re.sub(r"pay_00000000000000000000", "1", path), listed)
+
+    def test_anonymous_is_refused_without_the_server_credential(self):
+        for path in self.paths():
+            with self.subTest(path=path):
+                cache.clear()  # the credential check counts failures per caller
+                response = self.client.post(path, {"host": HOST, "token": "x"}, content_type="application/json", secure=True)
+                self.assertEqual(response.status_code, 401)
+
+    def test_a_caller_without_a_session_gets_the_plain_404(self):
+        for path in self.paths():
+            with self.subTest(path=path):
+                cache.clear()
+                response = self.client.post(path, {"host": HOST, "token": ""}, content_type="application/json", secure=True,
+                                            HTTP_AUTHORIZATION=f"Bearer {SECRET}")
+                self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
