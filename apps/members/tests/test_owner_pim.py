@@ -12,10 +12,12 @@ from apps.accounts.models import AccountAuditEvent
 from apps.catalog.models import Catalog
 from apps.catalog.tests.base import MEDIA, designate, switched_on
 from apps.education import models as m
+from apps.education.tests.test_pim_video_upload import UuidBunny
 from apps.education.tests.test_staff_pim import PDF, PNG, local_private_store
 from apps.members import sessions
 from apps.members.tests.base import NOT_FOUND
 from apps.members.tests.test_owner_orders import BASE, BEN_HOST, HOST, SECRET, OwnerOrdersCase
+from apps.training.tests.stream_fake import KEYS, set_library
 
 
 @switched_on
@@ -144,3 +146,57 @@ class DriftTests(OwnerPimCase):
     def test_an_upload_to_a_path_that_is_not_an_upload_is_404(self):
         for tail in ("categories", "media/1", "marketing-resources/1/preview", "bulk-assign"):
             self.assertEqual(self.up(tail).status_code, 404, tail)
+
+
+class VideoUploadTests(OwnerPimCase):
+    """The Add a video file upload (the dash's pim-video.js) through the owner passthrough: pim/c/media/video/upload and media/{id}/video/status.
+    The service is apps/education/pim_video.py, the one the dash route calls; these tests are the gates and the shapes."""
+
+    def setUp(self):
+        super().setUp()
+        set_library(self.site, 111, "ANA")
+        self.fake = UuidBunny()
+        self.fake.__enter__()
+        self.addCleanup(self.fake.__exit__, None, None, None)
+
+    def test_the_owner_starts_an_upload_and_gets_a_signed_tus_upload_never_the_key(self):
+        response = self.call("post", "media/video/upload", {"name": "Intro", "size": 5000, "alt": "Clip"})
+        body = self.ok(response, 201)
+        self.assertEqual(set(body["upload"]), {"endpoint", "library_id", "video_id", "signature", "expires"})
+        self.assertEqual(body["media"]["kind"], "video")
+        self.assertEqual(body["media"]["url"], f"https://iframe.mediadelivery.net/embed/111/{body['upload']['video_id']}")
+        self.assertNotIn(KEYS["ANA"], response.content.decode())
+        row = m.PicMedia.objects.get(pk=body["media"]["id"])
+        self.assertEqual((row.kind, row.name, row.alt), ("video", "Intro", "Clip"))
+        self.assertIn((111, body["upload"]["video_id"]), self.fake.videos)
+        event = AccountAuditEvent.objects.filter(event="pic.media-video").get()
+        self.assertEqual(event.detail["site_id"], self.site.public_id)
+        self.assertEqual(event.account, self.site.account)
+        status = self.ok(self.call("get", f"media/{row.pk}/video/status"))
+        self.assertEqual(status["media"]["id"], row.pk)
+        self.assertIn(status["status"], ("processing", "ready", "failed"))
+
+    def test_the_dashs_refusals_are_the_owners(self):
+        too_big = self.call("post", "media/video/upload", {"name": "Big", "size": 10 ** 12})
+        self.assertEqual((too_big.status_code, too_big.json()["error"]["code"]), (400, "video_too_large"))
+        self.assertEqual(self.call("post", "media/video/upload", {"name": "x"}).status_code, 400)
+        self.assertEqual(self.call("get", "media/video/upload").status_code, 405)
+        self.assertEqual(self.call("post", "media/1/video/status", {}).status_code, 405)
+        self.assertEqual(m.PicMedia.objects.filter(kind="video").count(), 0)
+
+    def test_the_buyer_and_another_store_get_the_plain_404_and_nothing_is_created(self):
+        response = self.call("post", "media/video/upload", {"name": "Intro", "size": 5000}, token=self.buyer_token)
+        self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
+        self.assertEqual(self.call("get", "media/1/video/status", token=self.buyer_token).status_code, 404)
+        ben_site, _order, _sub, token, _shop = self.ben()
+        set_library(ben_site, 222, "BEN")
+        for method, tail, data in (("post", "media/video/upload", {"name": "Intro", "size": 5000}), ("get", "media/1/video/status", None)):
+            with self.subTest(tail=tail):
+                response = self.call(method, tail, data, token=token, host=BEN_HOST)
+                self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(m.PicMedia.objects.filter(kind="video").count(), 0)
+
+    def test_the_owner_cannot_read_another_sites_video_status_through_this_one(self):
+        # the site is the host's own store; a video row id that exists only elsewhere is the dash's own 404 for a row that is not a video of this library
+        self.assertEqual(self.call("get", "media/987654/video/status").status_code, 404)
