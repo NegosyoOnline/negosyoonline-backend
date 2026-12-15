@@ -11,7 +11,8 @@ differs from the dash route.
     contacts/status/                                         -> {contacts, count, max, referrals}
     contacts/groups/            | groups/add/ {name} 201 | groups/{id}/update/ {name} | groups/{id}/delete/ 204
     contacts/upload/check/ {text, group?}  | upload/save/ {text, group?, expected_new} 201
-    contacts/ {group?, q?, cursor?, limit?, referrals?, kind?, rank?} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
+    contacts/ {group?, q?, cursor?, limit?, referrals?, kind?, rank?} -> {results, next, count, courses: [{id, title}]; each row also
+        progress: null (not a member of this store) | {course id: {state: not_started|in_progress|completed, percent}}; contact_courses.py} | contacts/add/ {first_name, last_name?, mobile, groups?} 201
     contacts/{id}/ | contacts/{id}/update/ {...} | contacts/{id}/delete/ 204 | contacts/{id}/main-group/
         (CONTACT-PANEL-EDIT, z8uq9mtbwh: update and add take ONE form: first_name, last_name, mobile, groups plus main_group
          (prospect | affiliate | member | distributor; a rank code is a 400), username, sponsor_username, diamond_username; all or
@@ -53,7 +54,7 @@ from apps.inbox import contacts, contacts_owner as dash
 from apps.inbox.switch import store_contacts_on
 from apps.inquiries.switch import inquiries_on, tables_exist
 
-from . import api_distributors as legacy, legacy_access, owner_link, upline
+from . import api_distributors as legacy, contact_courses, legacy_access, owner_link, upline
 from .models import Member
 from .api_owner_orders import Gate, _members_on, need
 from .api_owner_store import OwnerIn
@@ -174,8 +175,11 @@ def upload_save(request, body: UploadSaveBody):
 @router.post("/contacts/")
 def contacts_list(request, body: ListBody):
     c = Call(body)
-    return dash.team_list_out(c.scope, body.group, body.q, body.cursor, body.limit, body.kind, body.rank,
-                              _referred_mobiles(c) if body.referrals else None)
+    out = dash.team_list_out(c.scope, body.group, body.q, body.cursor, body.limit, body.kind, body.rank,
+                             _referred_mobiles(c) if body.referrals else None)
+    # H69-FIX-1 (z8uq9murb5): the site's published Academy courses and each member contact's progress in them
+    out["courses"] = contact_courses.attach(c.gate.site, out["results"])
+    return out
 
 
 @router.post("/contacts/add/", response={201: dict})
