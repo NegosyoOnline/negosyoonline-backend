@@ -1,13 +1,17 @@
 """Overview figures (ClickUp z8uq9muqqw): the service on fake data, and its two routes (the Command Center
 POST /storefront/v1/member/owner/overview/ and the dash GET /v1/sites/{site_id}/overview/)."""
+import io
 from datetime import date, datetime
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, override_settings
 
 from apps.members import overview, sessions
+from apps.members.models import Member, SnsList, SnsListMember
+from apps.pack import jnt_import
 from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_orders import BASE, HOST, OwnerOrdersCase
 from apps.members.tests.test_owner_routes import new_member
@@ -375,3 +379,143 @@ class RouteTests(OwnerOrdersCase):
         r = client.get(f"/v1/sites/{self.site_id}/overview/", secure=True)
         self.assertIn(r.status_code, (401, 404))
         self.assertNotIn("kpis", r.content.decode())
+
+
+def xlsx(rows):
+    from openpyxl import Workbook
+    book = Workbook()
+    sheet = book.active
+    for row in rows:
+        sheet.append(row)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def member(site, n, username="", mobile=None, name=None):
+    return Member.objects.create(
+        site=site, full_name=name or f"Sns Member {n}", mobile=mobile or f"+6392000{n:05d}",
+        email=f"sns{n}@buyer.test", referral_username=username, mobile_state="verified", email_state="verified")
+
+
+@override_settings(PACK_ENABLED=True, SHOP_ENABLED=True)
+class SnsTests(OwnerOrdersCase):
+    def up(self, data, name="sns.csv", token=None, host=HOST):
+        body = {"host": host, "token": self.token if token is None else token, "file": SimpleUploadedFile(name, data)}
+        return self.client.post(BASE + "overview/sns/", body, secure=True,
+                                HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+
+    def listed(self, **kw):
+        return self.o("overview/sns/list/", **kw)
+
+    def setUp(self):
+        super().setUp()
+        self.a = member(self.site, 1, "Ana_Reyes", "+639171110001", "Ana Reyes")
+        self.b = member(self.site, 2, "bongbong", "+639171110002", "Bong")
+        self.ben_client, self.site2, *_ = self.other_site()
+        owner = new_member(self.site2, name="Ben Owner", email="benowner@buyer.test")
+        link(self.site2, owner)
+        self.ben_token = sessions.create_session(self.site2, owner)[1]
+        self.foreign = member(self.site2, 3, "carla", "+639171110003", "Carla Elsewhere")
+
+    def test_csv_matches_username_case_insensitively_and_mobile_variants(self):
+        csv_data = b"Name,USERNAME,mobile\nx,ana_reyes,\ny,,09171110002\nz,nobody,\nw,carla,\n,,\nq,,0917\n"
+        r = self.up(csv_data)
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertEqual((body["matched"], body["not_found"], body["unmatched_rows"]), (2, 3, [4, 5, 7]))
+        self.assertEqual((body["month"], body["month_label"]), (f"{last_month():%Y-%m}", f"{last_month():%B %Y}"))
+        self.assertNotIn("nobody", r.content.decode())
+        self.assertNotIn("Carla", r.content.decode())          # another store's member never matches
+        sns_list = SnsList.objects.get(site=self.site)
+        self.assertEqual((sns_list.rows, sns_list.unmatched, sns_list.month), (5, 3, last_month()))
+
+    def test_mobile_formats_xlsx_and_replace(self):
+        data = xlsx([["Mobile"], ["9171110001"], ["+639171110002"], ["639171110002"]])
+        r = self.up(data, name="List.XLSX")
+        self.assertEqual((r.status_code, r.json()["matched"], r.json()["not_found"]), (200, 2, 0))
+        self.assertEqual(SnsListMember.objects.count(), 2)
+        r = self.up(b"Username\nbongbong\n")                     # replaces the month's list
+        self.assertEqual(r.json()["matched"], 1)
+        self.assertEqual(SnsList.objects.filter(site=self.site).count(), 1)
+        self.assertEqual(SnsListMember.objects.get().member, self.b)
+
+    def test_list_and_summary_and_dash_list(self):
+        self.assertEqual(self.listed().json()["items"], [])
+        self.assertIsNone(self.listed().json()["uploaded_at"])
+        self.assertIsNone(overview.overview_kpis(self.site)["sns_last_month"]["count"])
+        self.up(b"Username\nana_reyes\nbongbong\n")
+        got = self.listed().json()
+        self.assertEqual(got["items"], [{"name": "Ana Reyes", "username": "Ana_Reyes"},
+                                        {"name": "Bong", "username": "bongbong"}])
+        self.assertEqual(set(got), {"month", "month_label", "uploaded_at", "items"})
+        self.assertEqual(self.dash_get("overview/sns/").json(), got)
+        k = overview.overview_kpis(self.site)["sns_last_month"]
+        self.assertEqual((k["count"], k["month"]), (2, f"{last_month():%Y-%m}"))
+        self.assertEqual(k["uploaded_at"], got["uploaded_at"])
+        self.assertIsNone(overview.overview_kpis(self.site2)["sns_last_month"]["count"])  # per site
+
+    def test_old_month_list_is_not_this_months(self):
+        SnsList.objects.create(site=self.site, month=date(2020, 1, 1))
+        self.assertIsNone(overview.overview_kpis(self.site)["sns_last_month"]["count"])
+
+    def test_bad_files_are_422_with_no_values_echoed(self):
+        cases = [(b"", "a.csv"), (b"Foo,Bar\n1,2\n", "a.csv"), (b"Username\nx\n", "a.txt"), (b"Username\nx\n", "a"),
+                 (b"PK" + b"x" * 20, "a.xlsx"), (b"Username\nx\n", "a.xlsx"), (b"PK\x03\x04" + b"x" * 20, "a.csv"),
+                 (b"Username\n\xff\xfe\n", "a.csv"), (b"\xd0\xcf\x11\xe0" + b"x" * 20, "a.xlsx"),
+                 (b"Username\n" + b"u\n" * 5001, "a.csv")]
+        for data, name in cases:
+            r = self.up(data, name=name)
+            self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid_file"), (name, data[:12]))
+        self.assertEqual(SnsList.objects.count(), 0)
+        self.assertEqual(self.up(b"Username\n" + b"u\n" * 5000).status_code, 200)   # the cap itself is allowed
+        r = self.client.post(BASE + "overview/sns/", {"host": HOST, "token": self.token}, secure=True,
+                             HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid_file"))
+        big = b"Username\n" + b"x" * (jnt_import.FILE_MAX_BYTES + 1)
+        self.assertEqual(self.up(big).status_code, 422)
+
+    def test_every_sns_route_is_404_to_everyone_but_the_owner(self):
+        ben_token = self.ben_token
+        data = b"Username\nana_reyes\n"
+        for token, host in ((self.buyer_token, HOST), ("nope", HOST), ("", HOST), (self.token, "bens-store.negosyotest.com"),
+                            (ben_token, HOST), (self.token, "unknown.negosyotest.com")):
+            self.assertEqual(self.up(data, token=token, host=host).status_code, 404, (token, host))
+            self.assertEqual(self.listed(token=token, host=host).status_code, 404, (token, host))
+        self.assertEqual(SnsList.objects.count(), 0)
+        staff = get_user_model().objects.create_user(username="hq3", password="x-long-test-passphrase", is_staff=True, is_superuser=True)
+        client = Client()
+        client.force_login(staff)
+        for tail, kw in (("overview/sns/", {}), ("overview/sns/list/", {"content_type": "application/json"})):
+            r = client.post(BASE + tail, {"host": HOST, "token": "hq-token"}, secure=True,
+                            HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200", **kw)
+            self.assertEqual(r.status_code, 404)
+        r = client.get(f"/v1/sites/{self.site_id}/overview/sns/", secure=True)
+        self.assertIn(r.status_code, (401, 404))
+        self.assertNotIn("items", r.content.decode())
+
+    def test_dash_sns_foreign_missing_anonymous_and_billing(self):
+        ben, site = self.ben_client, self.site2
+        self.up(b"Username\nana_reyes\n")
+        self.assertEqual(self.get(f"/v1/sites/{site.public_id}/overview/sns/").status_code, 404)
+        self.assertEqual(self.get(f"/v1/sites/{self.site_id}/overview/sns/", client=ben).status_code, 404)
+        self.assertEqual(self.get("/v1/sites/nosuch/overview/sns/").status_code, 404)
+        r = Client().get(f"/v1/sites/{self.site_id}/overview/sns/", secure=True)
+        self.assertIn(r.status_code, (401, 404))
+        self.assertNotIn("Ana", r.content.decode())
+        position = mock.Mock(billing_only=True)
+        with mock.patch("apps.sites.api.billing.position", return_value=position):
+            self.assertEqual(self.dash_get("overview/sns/").json()["error"]["code"], "billing_only")
+
+    def test_switch_off_and_billing_only_on_the_member_routes(self):
+        with override_settings(PACK_ENABLED=False, SHOP_ENABLED=False):
+            self.assertEqual(self.up(b"Username\nx\n").status_code, 404)
+            self.assertEqual(self.listed().status_code, 404)
+        position = mock.Mock(billing_only=True)
+        with mock.patch("apps.members.api_owner_orders.billing.position", return_value=position):
+            self.assertEqual(self.up(b"Username\nx\n").json()["error"]["code"], "billing_only")
+            self.assertEqual(self.listed().json()["error"]["code"], "billing_only")
+
+
+def last_month():
+    return overview.sns.last_month_first()

@@ -24,6 +24,8 @@ from apps.shop import constants as SC
 from apps.shop.models import ShopOrder, ShopOrderLine
 from apps.shop.owner_visible import owner_visible as shop_visible
 
+from . import sns
+
 TOP_MAX = 5
 
 
@@ -87,8 +89,7 @@ def overview_kpis(site, now=None):
         "gross_sales": {"amount": pesos(this_sales), "change_pct": change},
         "new_members": {"count": new_members},
         "total_orders": {"count": placed},
-        "sns_last_month": {"month": last_first.strftime("%Y-%m"), "month_label": last_first.strftime("%B %Y"),
-                           "count": None, "uploaded_at": None},
+        "sns_last_month": sns.summary(site, now),
         "needs_action": {
             "payments_to_review": review, "member_registrations": registrations,
             "ready_to_book": ready, "unread_messages": unread,
