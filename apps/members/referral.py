@@ -291,7 +291,7 @@ def assign_chosen(member, name):
     handle instead (`ensure_username`). Returns the handle, or "" when there is none."""
     if DistributorInvite.objects.filter(site=member.site_id, claimed_member=member, claimed_at__isnull=False).exists():
         return ensure_username(member, log_conflict=True)
-    name = clean(name)
+    name = clean(name).lower()  # Santé usernames are lowercase only; a registration saved earlier may be mixed case
     if not name:
         return member.referral_username
     holder = Member.objects.filter(site=member.site_id, referral_username__iexact=name).exclude(pk=member.pk).first()
@@ -315,7 +315,7 @@ def _assigned_name(member, reg):
     code = SanteRegistrationEvent.objects.filter(
         site=member.site_id, registration=reg, edge="T11+", reason_code__in=list(ASSIGNED)).order_by(
         "-created_at", "-pk").values_list("reason_code", flat=True).first()
-    return None if code is None else clean(getattr(reg, ASSIGNED[code]))
+    return None if code is None else clean(getattr(reg, ASSIGNED[code])).lower()
 
 
 def ensure_username(member, log_conflict=False):
@@ -351,7 +351,7 @@ def ensure_username(member, log_conflict=False):
             _store(member, chosen)
         return member.referral_username
     for name in (reg.desired_username, reg.alternate_username):
-        name = clean(name)
+        name = clean(name).lower()
         if name and not _taken(member.site_id, name, member) and _store(member, name):
             break
     return member.referral_username

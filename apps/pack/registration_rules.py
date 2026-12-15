@@ -64,7 +64,8 @@ def clean_details(*, date_of_birth, desired_username, alternate_username="", tod
             errors["date_of_birth"] = DOB_FUTURE
         elif today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18:
             errors["date_of_birth"] = DOB_MINOR
-    desired, alternate = (desired_username or "").strip(), (alternate_username or "").strip()
+    # Santé usernames are lowercase only (Coach Ed 2026-12-15): uppercase input is lowercased, never rejected.
+    desired, alternate = (desired_username or "").strip().lower(), (alternate_username or "").strip().lower()
     if not desired:
         errors["desired_username"] = USERNAME_REQUIRED_ERROR
     elif _username_error(desired):
@@ -74,7 +75,7 @@ def clean_details(*, date_of_birth, desired_username, alternate_username="", tod
         errors["alternate_username"] = ALTERNATE_REQUIRED_ERROR
     elif _username_error(alternate):
         errors["alternate_username"] = _username_error(alternate)
-    elif desired and alternate.lower() == desired.lower():
+    elif desired and alternate == desired:
         errors["alternate_username"] = USERNAME_DUPLICATE_ERROR
     if errors:
         raise ApiError("invalid_details", "Check the highlighted fields.", status=422,
