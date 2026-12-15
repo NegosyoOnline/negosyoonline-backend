@@ -48,6 +48,7 @@ from apps.members.api_owner_sms import router as member_owner_sms_router
 from apps.members.api_owner_training import router as member_owner_training_router
 from apps.members.api_owner_overview import router as member_owner_overview_router
 from apps.members.api_owner_settings import router as member_owner_settings_router
+from apps.members.api_owner_media import router as member_owner_media_router
 from apps.members.api_owner_gateway import router as member_owner_gateway_router
 from apps.members.api_partnership import router as member_partnership_router
 from apps.meta_ads.api_storefront import router as meta_storefront_router
@@ -84,6 +85,7 @@ api.add_router("/member/owner/", member_owner_inbox_router)
 api.add_router("/member/owner/", member_owner_contacts_router)  # the owner's Store Contacts there (apps/members/api_owner_contacts.py)
 api.add_router("/member/owner/", member_owner_gateway_router)  # the owner's SMS Gateway there (apps/members/api_owner_gateway.py)
 api.add_router("/member/owner/", member_owner_email_bulk_router)  # the owner's bulk and scheduled email (apps/members/api_owner_email_bulk.py)
+api.add_router("/member/owner/", member_owner_media_router)  # the owner's Media Library (apps/members/api_owner_media.py)
 api.add_router("/member/owner/", member_owner_sms_router)  # the owner's Store SMS there (apps/members/api_owner_sms.py)
 api.add_router("/member/owner/", member_owner_training_router)  # the owner's Command Center Training editor (apps/members/api_owner_training.py)
 api.add_router("/member/owner/", member_owner_overview_router)  # the owner's Overview figures (apps/members/api_owner_overview.py)
