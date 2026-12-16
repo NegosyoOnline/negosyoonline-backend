@@ -242,7 +242,7 @@ STEVIA_CONTENT = {
 }
 
 
-class LoaderTests(PimBase):
+class LoaderBase(PimBase):
     """The pic_load_partner_brands command, on a small Santé tree (Daily-C family and a barley sachet)."""
 
     def setUp(self):
@@ -277,6 +277,39 @@ class LoaderTests(PimBase):
     def counts(self):
         return (m.ProductCategory.objects.count(), m.ProductFamily.objects.count(), m.ProductVariant.objects.count())
 
+    def production_sachets(self, plain_image=None):
+        """The production shape of the Santé Barley Sachets card: ONE family, the display group "Santé Barley
+        Sachets" (pack x sweetener) and its 4 variants (10/30 x with Stevia / No Added Sweetener). The plain
+        variants are the setUp ones (SPHN01002 / SPHN01004); `plain_image` = {code: catalog photo key}."""
+        go = lambda row: editorial.publish_now(row, self.user)  # noqa: E731
+        family = self.plain["SPHN01002"].family
+        for code, image in (plain_image or {}).items():
+            make = m.ProductVariant.objects.get(product__code=code).product
+            make.image_key = image
+            make.save()
+            go(m.ProductVariant.objects.get(product__code=code))
+        rows = {}
+        for code, n in (("SPHN01001", 10), ("SPHN01003", 30)):
+            product = make_product(code=code, name=f"With stevia {n}")
+            rows[code] = go(m.ProductVariant.objects.create(
+                catalog=self.catalog, family=family, product=product, slug=f"with-stevia-{n}", servings=n, sachets=n))
+        for code in ("SPHN01002", "SPHN01004"):
+            rows[code] = m.ProductVariant.objects.get(product__code=code)
+        spec = (("SPHN01001", "10", "stevia"), ("SPHN01002", "10", "plain"),
+                ("SPHN01003", "30", "stevia"), ("SPHN01004", "30", "plain"))
+        group = m.ProductDisplayGroup.objects.create(
+            catalog=self.catalog, category=family.category, slug="sante-barley-sachets", title="Santé Barley Sachets",
+            default_variant=rows["SPHN01001"],
+            option_groups=[{"key": "pack", "label": "Pack", "values": [{"key": "10", "label": "10 sachets"}, {"key": "30", "label": "30 sachets"}]},
+                           {"key": "sweetener", "label": "Sweetener", "values": [{"key": "stevia", "label": "With Stevia"}, {"key": "plain", "label": "No Added Sweetener"}]}])
+        for i, (code, pack, sweet) in enumerate(spec, start=1):
+            m.ProductDisplayGroupItem.objects.create(group=group, variant=rows[code], options={"pack": pack, "sweetener": sweet}, order=i)
+        go(group)
+        return group
+
+
+
+class LoaderTests(LoaderBase):
     def test_dry_run_writes_nothing_apply_is_idempotent_and_audited(self):
         before = self.counts()
         text = self.load()
@@ -439,3 +472,80 @@ class LoaderTests(PimBase):
         m.ProductFamily.objects.filter(slug="daily-c").update(name="Other")
         with self.assertRaises(CommandError):
             self.load()
+
+
+class ProductionShapeTests(LoaderBase):
+    """The loader against the production shape: one sachet family inside the display group, never a card per variant."""
+
+    def cat(self):
+        cat = Catalog.objects.get(template_key="sante")
+        pic.load_alts(cat)
+        return cat
+
+    def snapshot(self, model):
+        return {r.pk: (r.updated_at, r.published_data) for r in model.objects.all()}
+
+    def test_plain_options_show_no_stevia_text_inside_the_group_and_the_group_is_unchanged(self):
+        group = self.production_sachets()
+        group.refresh_from_db()
+        before_group = (group.updated_at, group.published_data)
+        self.load("--apply")
+        group.refresh_from_db()
+        self.assertEqual((group.updated_at, group.published_data), before_group)
+        self.assertEqual(m.ProductDisplayGroup.objects.filter(slug="sante-barley-sachets").count(), 1)
+        cat = self.cat()
+        for slug, plain in (("plain-10", True), ("plain-30", True), ("with-stevia-10", False), ("with-stevia-30", False)):
+            row = pic._lookup(cat, slug)
+            fam, var = row.family.published_data, row.published_data
+            block = pic._group_block(cat, row)
+            self.assertEqual((block["slug"], block["selected"], len(block["items"])), ("sante-barley-sachets", slug, 4))
+            self.assertEqual([og["key"] for og in block["option_groups"]], ["pack", "sweetener"])
+            text = " ".join(str(pic._val(fam, var, k)) for k in ("short_description", "full_list", "quick_facts", "about")).lower()
+            self.assertEqual("stevia" in text, not plain, slug)
+        self.assertEqual(m.ProductVariant.objects.get(slug="plain-10").servings, 10)
+
+    def test_the_group_card_is_one_card_and_never_a_card_per_sachet_variant(self):
+        self.production_sachets()
+        self.load("--apply")
+        cat = self.cat()
+        with mock.patch.object(pic, "catalog_of", lambda _site: cat):
+            got = pic.catalog_out(None, tab="sante")
+        cards = [c for c in got["products"] if c["slug"].startswith(("plain-", "with-stevia-"))]
+        self.assertEqual([(c["name"], c["group"]["count"]) for c in cards], [("Santé Barley Sachets", 4)])
+
+    def test_existing_images_are_never_overwritten_and_no_canister_fallback_is_used(self):
+        import tempfile
+        from pathlib import Path
+
+        self.production_sachets(plain_image={"SPHN01004": "catalog/own-30.png"})
+        canister = make_product(code="SPHN01006", name="Canister")
+        canister.image_key = "catalog/canister.png"
+        canister.save()
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "SPHN01004.png").write_bytes(png)
+            with mock.patch("apps.catalog.media.save", return_value="pic/new.png") as saved, \
+                    mock.patch("apps.catalog.media.configured", return_value=True):
+                self.load("--images-dir", folder, "--apply")
+                self.assertEqual(saved.call_count, 0)
+        for code in ("SPHN01002", "SPHN01004"):
+            self.assertNotIn("primary_image", m.ProductVariant.objects.get(product__code=code).overrides["set"])
+        self.assertEqual(m.ProductVariant.objects.get(product__code="SPHN01004").product.image_key, "catalog/own-30.png")
+        row = pic._lookup(self.cat(), "plain-10")  # no photo anywhere: the page keeps its placeholder
+        self.assertEqual(pic._card(row)["image"], None)
+
+    def test_the_loader_needs_nothing_from_the_kit_script_and_adds_no_santé_card_or_group(self):
+        group = self.production_sachets()
+        sante_cats = set(m.ProductCategory.objects.filter(tab="sante").values_list("pk", flat=True))
+        groups_before = self.snapshot(m.ProductDisplayGroup)
+        self.load("--apply")
+        self.assertEqual(set(m.ProductCategory.objects.filter(tab="sante").values_list("pk", flat=True)), sante_cats)
+        after = self.snapshot(m.ProductDisplayGroup)
+        self.assertEqual({k: after[k] for k in groups_before}, groups_before)  # the existing group is untouched
+        self.assertEqual(set(after) - set(groups_before), {m.ProductDisplayGroup.objects.get(slug="nutri-del-instant-cereal").pk})
+        choco = m.ProductFamily.objects.get(slug="choco-barley")
+        plus = m.ProductVariant.objects.get(slug="daily-c-plus")
+        self.assertEqual((choco.category.code, plus.family.category.code), ("drinks", "drinks"))
+        self.assertFalse(hasattr(choco.variants.get(), "display_group_item") and choco.variants.get().display_group_item)
+        self.assertFalse(m.ProductDisplayGroupItem.objects.filter(variant=plus).exists())
+        self.assertEqual(m.ProductDisplayGroup.objects.get(slug="sante-barley-sachets").pk, group.pk)

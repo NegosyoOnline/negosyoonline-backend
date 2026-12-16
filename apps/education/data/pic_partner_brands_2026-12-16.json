@@ -268,7 +268,6 @@
   "customer_questions": [{"question": "Do the 10- and 30-sachet boxes differ?", "enabled": true, "response": "Both listed versions have no added sweetener and use 3 g sachets. They differ in the number of sachets."}],
   "seo_description": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes."
  },
- "plain_sachet_fallback_photo_from": "SPHN01006",
  "hide_ingredient_name": "Stevia",
  "notes": {
   "SPHN01002": "shop page 'Failed to load product': no photo, canister photo used when it has one"

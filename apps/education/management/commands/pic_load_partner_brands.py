@@ -205,7 +205,6 @@ class Run:
 
     def plain_sachets(self):
         doc, catalog = self.doc, self.catalog
-        canister = CatalogProduct.objects.filter(catalog=catalog, code=doc["plain_sachet_fallback_photo_from"]).first()
         stevia = m.Ingredient.objects.filter(catalog=catalog, name__iexact=doc["hide_ingredient_name"]).first()
         for spec in doc["plain_sachets"]:
             sku, servings = spec["sku"], spec["servings"]
@@ -214,18 +213,20 @@ class Run:
                 self.say(f"  {sku}: no PIC variant here, skipped (nothing to fix)")
                 continue
             want = {}
-            key = _set(row).get("primary_image") or self.photo(sku, row.product.name, spec.get("image_source"))
-            if not key and canister is not None and canister.image_key:
-                key = canister.image_key
-                self.say(f"    {sku}: no shop photo, using the {canister.code} product photo")
-            if key:
-                want["primary_image"] = key
+            product = row.product
+            owns = (_set(row).get("primary_image") or row.image_key
+                    or any(getattr(product, f) for f in ("image_key", "image_key_2", "image_key_3", "image_key_4", "image_key_5")))
+            if owns:  # the production photo stays as it is: never overwritten, no fallback
+                self.say(f"    {sku}: already has its own photo, left as it is")
+            else:  # only the product's own public shop photo; with none, the page keeps its placeholder
+                key = self.photo(sku, product.name, spec.get("image_source"))
+                if key:
+                    want["primary_image"] = key
             if stevia is not None:
                 want["hidden_ingredients"] = [stevia.slug]
             nutrition = _set(row).get("nutrition")
             if isinstance(nutrition, dict) and nutrition.get("servings") not in (None, "", servings, str(servings)):
                 want["nutrition"] = {**nutrition, "servings": type(nutrition["servings"])(servings)}
-
             want.update(self.plain_text(row))
 
             def holds(r, want=want, servings=servings):
@@ -233,7 +234,7 @@ class Run:
             body = {"servings": servings, "overrides": {k: v for k, v in want.items() if _set(row).get(k) != v}}
             self.put("variants", row, body, holds,
                      f"plain sachet {sku}: servings {servings}, {'no Stevia card' if stevia else 'no Stevia ingredient here'}, "
-                     f"{'main photo set' if key else 'no photo available'}")
+                     f"{'photo as it was' if owns else ('main photo set' if want.get('primary_image') else 'no photo available')}")
 
     # the run -----------------------------------------------------------------------------------------
     def run(self):
