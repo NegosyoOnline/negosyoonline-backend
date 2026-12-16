@@ -55,7 +55,8 @@ class MemberWatchTests(WatchCase):
         self.assertIsNone(self.row().completed_at)
         self.assertEqual(self.call(f"lessons/{self.lessons[1].public_id}/").status_code, 409)
         bare = make_lesson(make_module(make_course(self.site, "Bare")), "B", video_url="", needs_video=True)
-        self.assertFalse(self.watch(bare, 100, ended=True).json()["completed"])
+        r = self.watch(bare, 100, ended=True)  # no playable video: coming soon (ACADEMY-STRUCTURE)
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "coming_soon"))
 
     def test_the_manual_complete_route_refuses_every_lesson_with_403(self):
         stream = self.stream_course()
@@ -99,7 +100,9 @@ class MemberWatchTests(WatchCase):
         first, _ = self.stream_course()
         first.stream_status = "processing"
         first.save()
-        self.assertFalse(self.watch(first, 100, ended=True).json()["completed"])
+        r = self.watch(first, 100, ended=True)  # not playable yet: coming soon, never completed
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "coming_soon"))
+        self.assertFalse(LessonProgress.objects.filter(completed_at__isnull=False).exists())
 
     def test_a_non_boolean_ended_is_refused(self):
         self.assertEqual(self.watch(self.lessons[0], 10, ended="yes").status_code, 400)
@@ -154,16 +157,17 @@ class MemberReadTests(WatchCase):
         body = self.call(f"lessons/{self.lessons[0].public_id}/").json()
         self.assertEqual((body["video_url"], body["video"]["kind"]), (YT, "legacy"))
         bare = make_lesson(make_module(make_course(self.site, "Bare")), "B", video_url="", needs_video=True)
-        body = self.call(f"lessons/{bare.public_id}/").json()
-        self.assertEqual((body["video_url"], body["video"]["kind"], body["video"]["needs_video"]), (None, "none", True))
+        r = self.call(f"lessons/{bare.public_id}/")  # no video at all: coming soon (ACADEMY-STRUCTURE)
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "coming_soon"))
 
-    def test_a_video_still_processing_has_no_embed_yet(self):
+    def test_a_video_still_processing_is_coming_soon_and_has_no_embed_yet(self):
         lesson = make_lesson(
             make_module(make_course(self.site, "Wait")), "W", video_url="",
             stream_library_id=816560, stream_video_id="abc-12345678", stream_status="processing",
         )
-        body = self.call(f"lessons/{lesson.public_id}/").json()
-        self.assertEqual((body["video"]["status"], body["video"]["embed_url"]), ("processing", None))
+        r = self.call(f"lessons/{lesson.public_id}/")
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "coming_soon"))
+        self.assertNotIn("embed", r.content.decode())
 
 
 @override_settings(MEMBERS_ENABLED=True)

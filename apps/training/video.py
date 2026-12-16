@@ -39,7 +39,10 @@ def completes_by_watching(lesson):
     return has_ready_stream(lesson)
 
 
-VIDEO_REQUIRED_MSG = "Every lesson needs a video before members can see this course."
+def is_playable(lesson):
+    """Member-facing: a lesson with a ready Stream video, or a legacy video link (legacy lessons keep
+    behaving as before). Anything else is "coming soon" (ACADEMY-STRUCTURE, 16 Dec 2026)."""
+    return completes_by_watching(lesson) or bool(lesson.video_url)
 
 
 def _in_flight_any(lesson):
@@ -54,18 +57,6 @@ def needs_video(lesson):
     return not has_ready_stream(lesson) and not _in_flight_any(lesson)
 
 
-def video_required(lessons):
-    """The refusal when a course (or lesson/module) would be shown to members without a ready video.
-    Body is exactly {code, detail, lessons: [{id, title}]} (Supervisor, 22 Nov); the standard `error`
-    envelope rides along so a client that reads either shape still works."""
-    listed = [{"id": lesson.public_id, "title": lesson.title} for lesson in lessons]
-    body = {
-        "code": "video_required", "detail": VIDEO_REQUIRED_MSG, "lessons": listed,
-        "error": {"code": "video_required", "message": VIDEO_REQUIRED_MSG},
-    }
-    return ApiError("video_required", VIDEO_REQUIRED_MSG, status=400, body=body)
-
-
 def lessons_missing_video(course=None, module=None):
     """The active lessons of active modules (of the course, or just this module) with no ready Stream
     video, in sequence order."""
@@ -76,12 +67,6 @@ def lessons_missing_video(course=None, module=None):
         found = Lesson.objects.filter(module__course=course, module__active=True, active=True)
     found = found.select_related("module").order_by("module__order", "module__pk", "order", "pk")
     return [lesson for lesson in found if not has_ready_stream(lesson)]
-
-
-def require_course_videos(course):
-    missing = lessons_missing_video(course=course)
-    if missing:
-        raise video_required(missing)
 
 
 _BUNNY_PATH = re.compile(r"^/(?:embed|play)/(\d+)/([0-9a-fA-F-]{8,64})/?$")

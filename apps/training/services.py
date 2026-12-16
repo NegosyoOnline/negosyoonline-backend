@@ -9,9 +9,15 @@ the active/archived rule and next/previous lesson), trimmed as the plan sets out
 unlock is new: TWCinc opens every lesson of a course the member may enter.
 
 The sequence of a course is its active lessons of active modules, in module order and then
-lesson order. A lesson is open when it is the first of the sequence or the one before it is
-complete. A lesson completed before it was switched off stays in the database and counts for
-nothing while it is off.
+lesson order, and only the PLAYABLE ones (video.is_playable: a ready Stream video, or a legacy link).
+A lesson is open when it is the first of the sequence or the one before it is complete. A lesson
+completed before it was switched off stays in the database and counts for nothing while it is off.
+
+ACADEMY-STRUCTURE (Coach Ed, 16 Dec 2026): an active lesson with no playable video is "coming soon".
+It is listed (coming_soon true), cannot be opened (409 coming_soon), is left out of the totals, the
+percent and the lock chain (so it never locks the lessons after it), and a module whose active lessons
+are all coming soon is listed as coming_soon too. This replaces the 22 Nov video_required activation
+rule: a course, module or lesson may be switched on without a video.
 """
 import re
 from datetime import timedelta
@@ -37,6 +43,7 @@ INVALID_MSG = "Some values are missing or invalid."
 IMAGE_NOT_CONFIGURED_MSG = "Pictures cannot be stored yet: the image store is not configured."
 IMAGE_NOT_SAVED_MSG = "The picture could not be stored. Try again."
 LOCKED_MSG = "Finish the lesson before this one first."
+COMING_SOON_MSG = "This lesson is coming soon."
 
 # -- video allowlist ----------------------------------------------------------------------------
 # https embed URLs of YouTube, Vimeo and Bunny Stream only. Anything else (a watch page, a file, a
@@ -99,6 +106,10 @@ def _locked():
     return ApiError("lesson_locked", LOCKED_MSG, status=409)
 
 
+def _coming_soon():
+    return ApiError("coming_soon", COMING_SOON_MSG, status=409)
+
+
 # -- member reads -------------------------------------------------------------------------------
 
 def visible_courses(site):
@@ -106,8 +117,8 @@ def visible_courses(site):
     return Course.objects.filter(site=site, active=True, archived_at__isnull=True)
 
 
-def _course_lessons(course_ids):
-    """{course pk: [lesson, ...]} in sequence order, active lessons of active modules only."""
+def _course_active_lessons(course_ids):
+    """{course pk: [lesson, ...]} in sequence order, active lessons of active modules, playable or not."""
     rows = (
         Lesson.objects.filter(module__course_id__in=course_ids, module__active=True, active=True)
         .select_related("module")
@@ -117,6 +128,11 @@ def _course_lessons(course_ids):
     for lesson in rows:
         found[lesson.module.course_id].append(lesson)
     return found
+
+
+def _course_lessons(course_ids):
+    """The same, playable lessons only: the sequence that totals, percent and the lock chain run over."""
+    return {pk: [x for x in rows if video.is_playable(x)] for pk, rows in _course_active_lessons(course_ids).items()}
 
 
 def _completed_ids(member, lessons):
@@ -144,9 +160,10 @@ def _lesson_ref(lesson):
     return None if lesson is None else {"id": lesson.public_id, "title": lesson.title}
 
 
-def course_out(course, lessons, done):
+def course_out(course, lessons, done, active_lessons=None):
+    """`lessons` are the playable ones; `active_lessons` all the active ones (modules shown)."""
     count = len(lessons)
-    visible_modules = len({lesson.module_id for lesson in lessons})
+    visible_modules = len({lesson.module_id for lesson in (lessons if active_lessons is None else active_lessons)})
     finished = sum(1 for lesson in lessons if lesson.pk in done)
     return {
         "id": course.public_id, "slug": course.slug, "title": course.title,
@@ -164,9 +181,10 @@ def list_courses(member):
     """Every visible course with its percent, and where to pick up: the first unfinished lesson of
     the course the member touched last (None when they have not started or have finished all)."""
     courses = list(visible_courses(member.site))
-    sequences = _course_lessons([c.pk for c in courses])
+    every = _course_active_lessons([c.pk for c in courses])
+    sequences = {pk: [x for x in rows if video.is_playable(x)] for pk, rows in every.items()}
     done = _completed_ids(member, [lesson for lessons in sequences.values() for lesson in lessons])
-    out = [course_out(c, sequences[c.pk], done) for c in courses]
+    out = [course_out(c, sequences[c.pk], done, every[c.pk]) for c in courses]
     resume = None
     by_pk = {c.pk: c for c in courses}
     touched = (
@@ -195,29 +213,33 @@ def _visible_course(member, course_id):
 
 def course_detail(member, course_id):
     course = _visible_course(member, course_id)
-    lessons = _course_lessons([course.pk])[course.pk]
+    every = _course_active_lessons([course.pk])[course.pk]
+    lessons = [x for x in every if video.is_playable(x)]
     done = _completed_ids(member, lessons)
     locked = _open_flags(lessons, done)
     modules = []
     for module in course.modules.filter(active=True):
-        mine = [lesson for lesson in lessons if lesson.module_id == module.pk]
+        mine = [lesson for lesson in every if lesson.module_id == module.pk]
         if not mine:
             continue  # a module with no active lesson is not shown
+        playable = [lesson for lesson in mine if lesson.pk in locked]
         modules.append({
             "id": module.public_id, "title": module.title, "order": module.order,
-            "module_number": len(modules) + 1,
-            "completed_lessons": sum(1 for lesson in mine if lesson.pk in done), "total_lessons": len(mine),
+            "module_number": len(modules) + 1, "coming_soon": not playable,
+            "completed_lessons": sum(1 for lesson in playable if lesson.pk in done),
+            "total_lessons": len(playable),
             "lessons": [
                 {
                     "id": lesson.public_id, "title": lesson.title, "duration": lesson.duration,
                     "image_url": media.url_for(lesson.image_key),
-                    "completed": lesson.pk in done, "locked": locked[lesson.pk],
+                    "completed": lesson.pk in done, "locked": locked.get(lesson.pk, False),
+                    "coming_soon": lesson.pk not in locked,
                 }
                 for lesson in mine
             ],
         })
     nxt = _next_incomplete(lessons, done)
-    return {**course_out(course, lessons, done), "modules": modules, "next_lesson": _lesson_ref(nxt)}
+    return {**course_out(course, lessons, done, every), "modules": modules, "next_lesson": _lesson_ref(nxt)}
 
 
 def _visible_lesson(member, lesson_id):
@@ -230,19 +252,26 @@ def _visible_lesson(member, lesson_id):
     return lesson
 
 
-def _module_ref(module, lessons, number):
-    first = next((lesson for lesson in lessons if lesson.module_id == module.pk), None)
+def _module_ref(module, every, playable, number):
+    """A neighbouring module. first_lesson_id is its first playable lesson, or its first active one
+    when the module is coming soon (opening it answers 409 coming_soon), so the id is never empty."""
+    mine = [lesson for lesson in every if lesson.module_id == module.pk]
+    first = next((lesson for lesson in mine if lesson in playable), mine[0])
     return {
         "id": module.public_id, "title": module.title, "module_number": number,
-        "first_lesson_id": first.public_id,
+        "first_lesson_id": first.public_id, "coming_soon": not any(lesson in playable for lesson in mine),
     }
 
 
 def lesson_detail(member, lesson_id):
-    """The lesson, or 409 lesson_locked. Opening an open lesson records that the member started it."""
+    """The lesson, or 409 coming_soon (no playable video) or 409 lesson_locked. Opening an open lesson
+    records that the member started it."""
     lesson = _visible_lesson(member, lesson_id)
+    if not video.is_playable(lesson):
+        raise _coming_soon()
     course = lesson.module.course
-    lessons = _course_lessons([course.pk])[course.pk]
+    every = _course_active_lessons([course.pk])[course.pk]
+    lessons = [x for x in every if video.is_playable(x)]
     done = _completed_ids(member, lessons)
     locked = _open_flags(lessons, done)
     if locked[lesson.pk]:
@@ -250,13 +279,13 @@ def lesson_detail(member, lesson_id):
     LessonProgress.objects.get_or_create(member=member, lesson=lesson)
     index = lessons.index(lesson)
     module = lesson.module
-    with_lessons = {x.module_id for x in lessons}
+    with_lessons = {x.module_id for x in every}
     modules = [m for m in course.modules.filter(active=True) if m.pk in with_lessons]  # the visible ones
     position = modules.index(module)
-    mine = [x for x in lessons if x.module_id == module.pk]
-    previous_module = _module_ref(modules[position - 1], lessons, position) if position > 0 else None
+    mine = [x for x in every if x.module_id == module.pk]
+    previous_module = _module_ref(modules[position - 1], every, lessons, position) if position > 0 else None
     next_module = (
-        _module_ref(modules[position + 1], lessons, position + 2) if position + 1 < len(modules) else None
+        _module_ref(modules[position + 1], every, lessons, position + 2) if position + 1 < len(modules) else None
     )
     nxt = lessons[index + 1] if index + 1 < len(lessons) else None
     return {
@@ -268,7 +297,7 @@ def lesson_detail(member, lesson_id):
         "module": {"id": module.public_id, "title": module.title, "module_number": position + 1},
         "lessons": [
             {"id": x.public_id, "title": x.title, "duration": x.duration,
-             "completed": x.pk in done, "locked": locked[x.pk]}
+             "completed": x.pk in done, "locked": locked.get(x.pk, False), "coming_soon": x.pk not in locked}
             for x in mine
         ],
         "previous_lesson": _lesson_ref(lessons[index - 1] if index > 0 else None),
@@ -298,6 +327,8 @@ def record_watch(member, lesson_id, percent, ended=False):
     watching (video.completes_by_watching) is marked complete in the same transaction; a completion is
     never undone. Answers {percent, completed, next_unlocked, next_lesson_id}."""
     lesson = _visible_lesson(member, lesson_id)
+    if not video.is_playable(lesson):
+        raise _coming_soon()
     if isinstance(percent, bool) or not isinstance(percent, int) or not 0 <= percent <= 100:
         raise _invalid({"percent": "Send a whole number from 0 to 100."})
     throttle.hit("lesson_watch", member.pk, limit=WATCH_LIMIT, window=WATCH_WINDOW)
@@ -554,8 +585,8 @@ def update_course(site, public_id, data):
     if "shared" in out:
         _check_shared(site, course, out, errors)
     _finish(errors)
-    if out.get("active") is True and not course.active:
-        video.require_course_videos(course)  # shown to members only when every lesson has a video
+    # No video check on switching a course on: ACADEMY-STRUCTURE (16 Dec 2026) shows lessons without a
+    # video as "coming soon", replacing the 22 Nov video_required rule.
     if "slug" in out:
         out["slug"] = _unique_slug(site, out["slug"], exclude_pk=course.pk)
     archived = out.pop("archived", None)
@@ -616,17 +647,7 @@ def update_module(site, public_id, data):
     _flag(data, "active", errors, out)
     _number(data, "order", errors, out, low=1, high=100000)
     _finish(errors)
-    if out.get("active") is True and not module.active and module.course.active:
-        missing = video.lessons_missing_video(module=_active_copy(module))
-        if missing:
-            raise video.video_required(missing)
-    return _apply(module, out)
-
-
-def _active_copy(module):
-    """The module as it would be once switched on (unsaved)."""
-    module.active = True
-    return module
+    return _apply(module, out)  # no video check: lessons without one show "coming soon" (ACADEMY-STRUCTURE)
 
 
 def delete_module(site, public_id):
@@ -667,11 +688,7 @@ def update_lesson(site, public_id, data):
     errors, out = {}, {}
     _lesson_values(data, errors, out, creating=False)
     _finish(errors)
-    if out.get("active") is True and not lesson.active:
-        course = lesson.module.course
-        if course.active and lesson.module.active and not video.has_ready_stream(lesson):
-            raise video.video_required([lesson])
-    return _apply(lesson, out)
+    return _apply(lesson, out)  # no video check: a lesson without one shows "coming soon" (ACADEMY-STRUCTURE)
 
 
 def delete_lesson(site, public_id):
