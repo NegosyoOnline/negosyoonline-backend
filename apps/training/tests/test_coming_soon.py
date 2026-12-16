@@ -120,6 +120,67 @@ class ComingSoonReadTests(TrainingTestCase):
         self.assertEqual(self.call(f"lessons/{self.b.public_id}/").status_code, 200)
 
 
+class AlwaysOpenTests(TrainingTestCase):
+    def setUp(self):
+        super().setUp()
+        self.course = make_course(self.site, "How to", always_open=True)
+        self.m1 = make_module(self.course, "M1", order=1)
+        self.m2 = make_module(self.course, "M2", order=2)
+        self.a = ready_lesson(self.m1, "A", order=1)
+        self.b = ready_lesson(self.m1, "B", order=2, stream_video_id="g-2")
+        self.c = soon_lesson(self.m2, "C", order=1)
+        self.d = ready_lesson(self.m2, "D", order=2, stream_video_id="g-3")
+
+    def detail(self):
+        return self.call(f"courses/{self.course.public_id}/").json()
+
+    def test_no_lock_chain_and_coming_soon_lessons_still_flagged(self):
+        body = self.detail()
+        rows = {x["title"]: x for m in body["modules"] for x in m["lessons"]}
+        self.assertEqual([(t, rows[t]["coming_soon"], rows[t]["locked"]) for t in "ABCD"],
+                         [("A", False, False), ("B", False, False), ("C", True, False), ("D", False, False)])
+        self.assertTrue(body["always_open"])
+        self.assertEqual((body["total_lessons"], body["percent"]), (3, 0))
+
+    def test_any_playable_lesson_opens_and_can_be_watched_out_of_order(self):
+        self.assertEqual(self.call(f"lessons/{self.d.public_id}/").status_code, 200)
+        r = self.call(f"lessons/{self.b.public_id}/watch/", percent=95, ended=True)
+        self.assertEqual(r.status_code, 200, r.content)
+        body = self.call(f"lessons/{self.d.public_id}/").json()
+        self.assertFalse(body["next_lesson_locked"])
+        self.assertTrue(all(not x["locked"] for x in body["lessons"]))
+
+    def test_no_video_lesson_still_answers_coming_soon(self):
+        for path in (f"lessons/{self.c.public_id}/", f"lessons/{self.c.public_id}/watch/"):
+            r = self.call(path, json={"percent": 10}) if "watch" in path else self.call(path)
+            self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "coming_soon"), path)
+
+    def test_course_with_no_playable_lesson_is_not_coming_soon_but_a_plain_one_is(self):
+        empty = make_course(self.site, "Empty how to", always_open=True)
+        soon_lesson(make_module(empty, "X"), "Y")
+        plain = make_course(self.site, "Plain empty")
+        soon_lesson(make_module(plain, "X"), "Y")
+        listed = {c["id"]: c for c in self.call("courses/").json()["courses"]}
+        self.assertEqual((listed[empty.public_id]["coming_soon"], listed[empty.public_id]["always_open"],
+                          listed[empty.public_id]["total_lessons"], listed[empty.public_id]["module_count"]),
+                         (False, True, 0, 1))
+        self.assertEqual((listed[plain.public_id]["coming_soon"], listed[plain.public_id]["always_open"]), (True, False))
+        detail = self.call(f"courses/{empty.public_id}/").json()
+        self.assertEqual((detail["coming_soon"], detail["next_lesson"]), (False, None))
+
+    def test_resume_and_next_follow_the_first_unfinished_playable_lesson(self):
+        self.call(f"lessons/{self.d.public_id}/")  # touched out of order
+        self.assertEqual(self.detail()["next_lesson"]["title"], "A")
+        self.complete(self.d)
+        self.assertEqual(self.call("courses/").json()["resume"]["title"], "A")
+
+    def test_percent_stays_over_playable_lessons(self):
+        self.complete(self.a)
+        self.complete(self.d)
+        body = self.detail()
+        self.assertEqual((body["completed_lessons"], body["total_lessons"], body["percent"]), (2, 3, 66))
+
+
 def LessonProgressExists(lesson, member):
     from apps.training.models import LessonProgress
 
@@ -171,6 +232,29 @@ class LoaderTests(TrainingTestCase):
         self.assertEqual((mine.active, mine.description, mine.modules.count()), (False, "Mine", 4))
         self.assertEqual(Course.objects.filter(site=self.site, title="Meta Marketing Mastery").count(), 1)
         self.assertEqual(module.lessons.count(), 1)  # the lesson is added to the reused module
+
+    def test_walkthroughs_is_created_always_open_and_others_are_not(self):
+        self.run_cmd("--apply")
+        flags = dict(Course.objects.filter(site=self.site).values_list("title", "always_open"))
+        self.assertTrue(flags["TWC & Sante Tech Walkthroughs"])
+        self.assertFalse(flags["TWC Business Mastery"])
+        self.assertFalse(flags["Meta Marketing Mastery"])
+
+    def test_open_walkthroughs_is_explicit_dry_by_default_and_touches_only_that_title(self):
+        walk = make_course(self.site, "TWC & Sante Tech Walkthroughs", description="Mine")
+        other = make_course(self.site, "Meta Marketing Mastery")
+        self.run_cmd("--apply")  # plain run never edits an existing row
+        walk.refresh_from_db()
+        self.assertFalse(walk.always_open)
+        out = self.run_cmd("--open-walkthroughs")
+        self.assertIn("would set always_open", out)
+        walk.refresh_from_db()
+        self.assertFalse(walk.always_open)
+        out = self.run_cmd("--open-walkthroughs", "--apply")
+        self.assertIn("set always_open", out)
+        walk.refresh_from_db(); other.refresh_from_db()
+        self.assertEqual((walk.always_open, walk.description, other.always_open), (True, "Mine", False))
+        self.assertNotIn("always_open on", self.run_cmd("--open-walkthroughs", "--apply"))  # already on
 
     def test_other_sites_are_untouched_and_unknown_site_is_refused(self):
         other = Site.objects.exclude(pk=self.site.pk).first()

@@ -41,6 +41,9 @@ class Course(models.Model):
     # copy. copied_from is the public id of the source course this one was copied from, a plain
     # string and never a foreign key across stores.
     shared = models.BooleanField(default=False)
+    # How-to courses: members may open any playable lesson at any time (no unlock order), and the
+    # course is never "coming soon" as a whole. A lesson with no video is still coming soon.
+    always_open = models.BooleanField(default=False)
     copied_from = models.CharField(max_length=40, blank=True, default="")
     # The timestamp is the flag (TWCinc spec 2026-08-08): archiving also switches the course off.
     archived_at = models.DateTimeField(null=True, blank=True)

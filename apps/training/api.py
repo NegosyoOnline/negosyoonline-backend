@@ -52,6 +52,7 @@ class CourseOut(Schema):
     image_url: str | None
     order: int
     coming_soon: bool
+    always_open: bool = False
     module_count: int
     completed_lessons: int
     total_lessons: int

@@ -18,6 +18,10 @@ It is listed (coming_soon true), cannot be opened (409 coming_soon), is left out
 percent and the lock chain (so it never locks the lessons after it), and a module whose active lessons
 are all coming soon is listed as coming_soon too. This replaces the 22 Nov video_required activation
 rule: a course, module or lesson may be switched on without a video.
+
+always_open (16 Dec 2026, how-to videos): a course with this flag has no lock chain, so every playable
+lesson is open, and it is never coming_soon as a course even with no playable lesson. A lesson with no
+playable video is still coming soon (409 coming_soon); percent and totals stay over playable lessons.
 """
 import re
 from datetime import timedelta
@@ -147,11 +151,12 @@ def _percent(done, total):
     return 0 if total == 0 else (done * 100) // total
 
 
-def _open_flags(lessons, done):
-    """{lesson pk: locked?} - a lesson is open when the one before it is complete."""
+def _open_flags(lessons, done, always_open=False):
+    """{lesson pk: locked?} - a lesson is open when the one before it is complete. An always_open
+    course (how-to videos) has no chain: every playable lesson is open."""
     flags, previous_done = {}, True
     for lesson in lessons:
-        flags[lesson.pk] = not previous_done
+        flags[lesson.pk] = not previous_done and not always_open
         previous_done = lesson.pk in done
     return flags
 
@@ -168,7 +173,8 @@ def course_out(course, lessons, done, active_lessons=None):
     return {
         "id": course.public_id, "slug": course.slug, "title": course.title,
         "description": course.description, "image_url": media.url_for(course.image_key),
-        "order": course.order, "coming_soon": count == 0, "module_count": visible_modules,
+        "order": course.order, "coming_soon": count == 0 and not course.always_open,
+        "always_open": course.always_open, "module_count": visible_modules,
         "completed_lessons": finished, "total_lessons": count, "percent": _percent(finished, count),
     }
 
@@ -216,7 +222,7 @@ def course_detail(member, course_id):
     every = _course_active_lessons([course.pk])[course.pk]
     lessons = [x for x in every if video.is_playable(x)]
     done = _completed_ids(member, lessons)
-    locked = _open_flags(lessons, done)
+    locked = _open_flags(lessons, done, course.always_open)
     modules = []
     for module in course.modules.filter(active=True):
         mine = [lesson for lesson in every if lesson.module_id == module.pk]
@@ -273,7 +279,7 @@ def lesson_detail(member, lesson_id):
     every = _course_active_lessons([course.pk])[course.pk]
     lessons = [x for x in every if video.is_playable(x)]
     done = _completed_ids(member, lessons)
-    locked = _open_flags(lessons, done)
+    locked = _open_flags(lessons, done, course.always_open)
     if locked[lesson.pk]:
         raise _locked()
     LessonProgress.objects.get_or_create(member=member, lesson=lesson)
@@ -302,7 +308,7 @@ def lesson_detail(member, lesson_id):
         ],
         "previous_lesson": _lesson_ref(lessons[index - 1] if index > 0 else None),
         "next_lesson": _lesson_ref(nxt),
-        "next_lesson_locked": nxt is not None and lesson.pk not in done,
+        "next_lesson_locked": nxt is not None and lesson.pk not in done and not course.always_open,
         "previous_module": previous_module, "next_module": next_module,
     }
 
@@ -336,7 +342,7 @@ def record_watch(member, lesson_id, percent, ended=False):
     with transaction.atomic():
         lessons = _course_lessons([course.pk])[course.pk]
         done = _completed_ids(member, lessons)
-        if _open_flags(lessons, done)[lesson.pk]:
+        if _open_flags(lessons, done, course.always_open)[lesson.pk]:
             raise _locked()
         try:
             with transaction.atomic():
@@ -471,7 +477,7 @@ def course_owner_out(course):
         "id": course.public_id, "title": course.title,
         "slug": course.slug, "description": course.description,
         "image_url": media.url_for(course.image_key), "order": course.order, "active": course.active,
-        "shared": course.shared, "copied_from": course.copied_from or None,
+        "shared": course.shared, "always_open": course.always_open, "copied_from": course.copied_from or None,
         "archived_at": course.archived_at, "created_at": course.created_at, "updated_at": course.updated_at,
         "module_count": course.modules.count(),
         "needs_video_count": len(video.lessons_missing_video(course=course)),
@@ -562,6 +568,7 @@ def create_course(site, data):
     _text(data, "slug", errors, out, maximum=120)
     _text(data, "description", errors, out, maximum=5000)
     _flag(data, "active", errors, out)
+    _flag(data, "always_open", errors, out)
     _number(data, "order", errors, out, low=1, high=100000)
     _finish(errors)
     out["slug"] = _unique_slug(site, out.get("slug") or out["title"])
@@ -581,6 +588,7 @@ def update_course(site, public_id, data):
     _flag(data, "active", errors, out)
     _flag(data, "archived", errors, out)
     _flag(data, "shared", errors, out)
+    _flag(data, "always_open", errors, out)
     _number(data, "order", errors, out, low=1, high=100000)
     if "shared" in out:
         _check_shared(site, course, out, errors)

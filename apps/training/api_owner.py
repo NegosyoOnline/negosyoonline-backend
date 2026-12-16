@@ -61,6 +61,7 @@ class CourseIn(StrictSchema):
     description: str | None = None
     order: int | None = None
     active: bool | None = None
+    always_open: bool | None = None
 
 
 class CoursePatch(StrictSchema):
@@ -73,6 +74,7 @@ class CoursePatch(StrictSchema):
     active: bool | None = None
     archived: bool | None = None
     shared: bool | None = None  # only the content source store may send this
+    always_open: bool | None = None  # how-to course: no unlock order, never coming soon
 
 
 class ModuleIn(StrictSchema):
