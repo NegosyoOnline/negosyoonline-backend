@@ -28,16 +28,9 @@
    "icon": "cup"
   }
  ],
- "specialty_drinks": {
-  "code": "specialty-drinks",
-  "slug": "specialty-drinks",
-  "name": "Specialty Drinks",
-  "icon": "cup",
-  "tab": "sante"
- },
  "families": [
   {
-   "category": "specialty-drinks",
+   "category": "@code:drinks",
    "slug": "choco-barley",
    "name": "Choco Barley",
    "short_description": "",
@@ -77,7 +70,7 @@
     {
      "sku": "SPHO06001",
      "slug": "gluta-white-500",
-     "packaging": "500 mg x 30 caps",
+     "packaging": "L-Glutathione 500 mg, 30 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887835-0f05aa18.jpg"
     }
@@ -92,7 +85,7 @@
     {
      "sku": "SPHO06002",
      "slug": "gluta-white-100-ala",
-     "packaging": "100 mg + 25 mg x 100 caps",
+     "packaging": "L-Glutathione 100 mg + Alpha Lipoic Acid 25 mg, 100 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887932-c53bde0f.jpg"
     }
@@ -107,7 +100,7 @@
     {
      "sku": "SPHO06008",
      "slug": "kenko-bi-collagen",
-     "packaging": "450 mg x 60 caps",
+     "packaging": "Hydrolyzed collagen 450 mg, 60 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887950-b60df2b4.jpg"
     }
@@ -122,7 +115,7 @@
     {
      "sku": "SPHO06004",
      "slug": "metafit-gls",
-     "packaging": "250 mg + 25 mg x 60 caps",
+     "packaging": "L-Glutathione 250 mg + ALA 25 mg, 60 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887941-acab9a22.jpg"
     }
@@ -137,7 +130,7 @@
     {
      "sku": "SPHO06006",
      "slug": "dyna-msm",
-     "packaging": "500 mg x 100 caps",
+     "packaging": "MSM 500 mg, 100 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887958-49535808.jpg"
     }
@@ -152,7 +145,7 @@
     {
      "sku": "SPHO07002",
      "slug": "immuno-stem",
-     "packaging": "500 mg x 60 caps",
+     "packaging": "Psyllium husk + rosehips, 500 mg x 60 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887922-69643548.jpg"
     }
@@ -167,7 +160,7 @@
     {
      "sku": "SPHO07001",
      "slug": "salvicare",
-     "packaging": "400 mg x 60 caps",
+     "packaging": "Moringa + mangosteen, 400 mg x 60 caps",
      "variant_label": "",
      "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887902-5fa00762.jpg"
     }
@@ -184,44 +177,57 @@
      "slug": "nutri-del-apple-banana-carrots",
      "packaging": "120 g",
      "variant_label": "Apple, Banana & Carrots",
-     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543828-98d8232d.png"
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543828-98d8232d.png",
+     "option_value": "apple-banana-carrots"
     },
     {
      "sku": "SPHO05008",
      "slug": "nutri-del-apple-squash-malunggay",
      "packaging": "120 g",
      "variant_label": "Apple, Squash & Malunggay",
-     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543876-6f4f3a70.png"
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543876-6f4f3a70.png",
+     "option_value": "apple-squash-malunggay"
     },
     {
      "sku": "SPHO05009",
      "slug": "nutri-del-banana-squash-spinach",
      "packaging": "120 g",
      "variant_label": "Banana, Squash, Spinach",
-     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543960-ad8973a5.png"
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543960-ad8973a5.png",
+     "option_value": "banana-squash-spinach"
     },
     {
      "sku": "SPHO05010",
      "slug": "nutri-del-carrots-greenbeans-sweet-potato",
      "packaging": "120 g",
      "variant_label": "Carrots, Greenbeans, Sweet potato",
-     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544036-ade794c1.png"
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544036-ade794c1.png",
+     "option_value": "carrots-greenbeans-sweet-potato"
     },
     {
      "sku": "SPHO05011",
      "slug": "nutri-del-squash-carrots",
      "packaging": "120 g",
      "variant_label": "Squash, Carrots",
-     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544100-eb5f8755.png"
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544100-eb5f8755.png",
+     "option_value": "squash-carrots"
     },
     {
      "sku": "SPHO05012",
      "slug": "nutri-del-squash-monggo-pears",
      "packaging": "120 g",
      "variant_label": "Squash, Monggo, Pears",
-     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544168-d113a26e.png"
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544168-d113a26e.png",
+     "option_value": "squash-monggo-pears"
     }
-   ]
+   ],
+   "group": {
+    "slug": "nutri-del-instant-cereal",
+    "title": "Nutri-del Instant Cereal",
+    "option_key": "flavour",
+    "option_label": "Flavour",
+    "default": "SPHO05007"
+   }
   },
   {
    "category": "partner-drinks",

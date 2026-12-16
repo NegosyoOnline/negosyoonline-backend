@@ -101,16 +101,13 @@ class Run:
                         lambda r: (r.name, r.icon, r.tab) == (spec["name"], spec["icon"], tab),
                         f"category {spec['name']} ({tab})")
 
-    def specialty_drinks(self):
-        spec, catalog = self.doc["specialty_drinks"], self.catalog
-        found = (m.ProductCategory.objects.filter(catalog=catalog, slug__in=(spec["slug"], "specialty_drinks", "specialty")).first()
-                 or m.ProductCategory.objects.filter(catalog=catalog, code__in=(spec["code"], "specialty")).first()
-                 or m.ProductCategory.objects.filter(catalog=catalog, name__iexact=spec["name"]).first())
-        if found is not None:
-            self.say(f"  Specialty Drinks category exists: {found.name} (slug {found.slug})")
-            return found
-        self.say("  Specialty Drinks category did not exist: CREATED")
-        return self.category(spec, "sante")
+    def code_category(self, code):
+        """An existing Santé category by its code. Never created here: a missing one stops the run."""
+        found = m.ProductCategory.objects.filter(catalog=self.catalog, code=code).first()
+        if found is None:
+            raise CommandError(f"The Santé category with code '{code}' does not exist; this command never creates it.")
+        self.say(f"  Santé category {found.name} (code {code}) used")
+        return found
 
     # families and variants ---------------------------------------------------------------------------
     def family(self, spec, category):
@@ -153,6 +150,26 @@ class Run:
         label = f"variant {sku or shop_sku} {name} {spec['variant_label']}".strip()
         return self.put("variants", row, body, holds, f"{label} [{spec['packaging'] or 'no pack size'}]")
 
+    # one card with the flavours as options (a display group) ------------------------------------------
+    def group(self, spec, category, variant_specs, rows):
+        key = spec["option_key"]
+        options = [{"key": key, "label": spec["option_label"],
+                    "values": [{"key": v["option_value"], "label": v["variant_label"]} for v in variant_specs]}]
+        items = [{"variant_id": r.pk, "options": {key: v["option_value"]}, "order": i}
+                 for i, (r, v) in enumerate(zip(rows, variant_specs), start=1)]
+        default = next(r for r, v in zip(rows, variant_specs) if v["sku"] == spec["default"])
+        row = m.ProductDisplayGroup.objects.filter(catalog=self.catalog, slug=spec["slug"]).first()
+        body = {"category": category.pk, "slug": spec["slug"], "title": spec["title"], "option_groups": options,
+                "items": items, "default_variant_id": default.pk}
+        if row is None:
+            body["order"] = self.next_order(m.ProductDisplayGroup, catalog=self.catalog, category=category)
+
+        def holds(r):
+            return (r.title == spec["title"] and r.option_groups == options and r.default_variant_id == default.pk
+                    and [(i.variant_id, i.options, i.order) for i in r.items.all()]
+                    == [(i["variant_id"], i["options"], i["order"]) for i in items])
+        self.put("groups", row, body, holds, f"display group {spec['title']} ({len(items)} {spec['option_label'].lower()}s)")
+
     # plain sachets -----------------------------------------------------------------------------------
     def plain_sachets(self):
         doc, catalog = self.doc, self.catalog
@@ -190,8 +207,6 @@ class Run:
         say("Partner categories")
         for spec in doc["partner_categories"]:
             self.category(spec, "partner")
-        say("Santé categories")
-        specialty = self.specialty_drinks()
         daily = m.ProductFamily.objects.filter(catalog=self.catalog, name__iexact=doc["daily_c_family_name"]).select_related("category").first()
         if daily is None:
             raise CommandError("The existing Daily-C family was not found: Daily-C Plus needs its category.")
@@ -199,13 +214,14 @@ class Run:
         for spec in doc["families"]:
             if spec["category"] == "@daily-c":
                 category = daily.category
-            elif spec["category"] == doc["specialty_drinks"]["slug"]:
-                category = specialty
+            elif spec["category"].startswith("@code:"):
+                category = self.code_category(spec["category"][len("@code:"):])
             else:
                 category = m.ProductCategory.objects.get(catalog=self.catalog, slug=spec["category"])
             family = self.family(spec, category)
-            for var in spec["variants"]:
-                self.variant(family, var, spec["name"])
+            rows = [self.variant(family, var, spec["name"]) for var in spec["variants"]]
+            if spec.get("group"):
+                self.group(spec["group"], category, spec["variants"], rows)
         say("Plain No Added Sweetener sachets")
         self.plain_sachets()
         return self

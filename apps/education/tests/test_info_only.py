@@ -267,13 +267,12 @@ class LoaderTests(PimBase):
         text = self.load()
         self.assertIn("Dry run, would write: 32 created, 2 updated.", text)
         self.assertEqual(self.counts(), before)
-        self.assertIn("Specialty Drinks category did not exist: CREATED", text)
+        self.assertIn("Santé category Drinks (code drinks) used", text)
         first = self.load("--apply")
         self.assertIn("Wrote: 32 created, 2 updated.", first)
-        self.assertEqual(self.counts(), (before[0] + 5, before[1] + 11, before[2] + 16))
+        self.assertEqual(self.counts(), (before[0] + 4, before[1] + 11, before[2] + 16))
         again = self.load("--apply")
         self.assertIn("Wrote: 0 created, 0 updated.", again)
-        self.assertIn("Specialty Drinks category exists", again)
         from apps.operators.models import OperatorAuditEntry
 
         self.assertEqual(OperatorAuditEntry.objects.filter(action="pic_partner_brands_loaded").count(), 1)
@@ -283,7 +282,18 @@ class LoaderTests(PimBase):
         tabs = dict(m.ProductCategory.objects.filter(slug__startswith="partner-").values_list("slug", "tab"))
         self.assertEqual(tabs, {"partner-beauty": "partner", "partner-wellness": "partner",
                                 "partner-baby-food": "partner", "partner-drinks": "partner"})
-        self.assertEqual(m.ProductCategory.objects.get(slug="specialty-drinks").tab, "sante")
+        self.assertFalse(m.ProductCategory.objects.filter(name__icontains="specialty").exists())
+        self.assertEqual(m.ProductFamily.objects.get(slug="choco-barley").category.code, "drinks")
+        group = m.ProductDisplayGroup.objects.get(slug="nutri-del-instant-cereal")
+        self.assertEqual((group.category.slug, group.items.count(), group.default_variant.sku),
+                         ("partner-baby-food", 6, "SPHO05007"))
+        self.assertEqual(group.option_groups[0]["label"], "Flavour")
+        self.assertEqual(group.option_groups[0]["values"][0], {"key": "apple-banana-carrots", "label": "Apple, Banana & Carrots"})
+        self.assertEqual(group.status, "published")
+        self.assertEqual(m.ProductVariant.objects.get(sku="SPHO06001").packaging, "L-Glutathione 500 mg, 30 caps")
+        self.assertEqual(m.ProductVariant.objects.get(sku="SPHO07001").packaging, "Moringa + mangosteen, 400 mg x 60 caps")
+        self.assertEqual(m.ProductVariant.objects.get(sku="SPHB02001").packaging, "15 g x 10 sachets")
+        self.assertTrue(all(len(p) <= 80 for p in m.ProductVariant.objects.values_list("packaging", flat=True)))
         nutri = m.ProductFamily.objects.get(slug="nutri-del-instant-cereal")
         self.assertEqual(nutri.variants.count(), 6)
         self.assertEqual(nutri.short_description, "Rice-based infant cereal, made in the Philippines. HALAL certified, "
@@ -300,6 +310,22 @@ class LoaderTests(PimBase):
             self.assertEqual(row.servings, n)
             self.assertEqual(row.published_data["overrides"]["set"]["hidden_ingredients"], ["stevia"])
             self.assertEqual(row.published_data["overrides"]["set"]["nutrition"]["servings"], str(n))
+
+    def test_the_six_flavours_are_one_partner_card(self):
+        self.load("--apply")
+        cat = Catalog.objects.get(template_key="sante")
+
+        def of_catalog(_site):
+            pic.load_alts(cat)
+            return cat
+        with mock.patch.object(pic, "catalog_of", of_catalog):
+            got = pic.catalog_out(None, tab="partner")
+        self.assertEqual((got["tabs"]["partner"], got["total"]), (9, 9))
+        baby = next(c for c in got["categories"] if c["slug"] == "partner-baby-food")
+        self.assertEqual(baby["count"], 1)
+        card = next(p for p in got["products"] if p["category"] == "partner-baby-food")
+        self.assertEqual((card["name"], card["group"]["count"], card["partner_brand"]), ("Nutri-del Instant Cereal", 6, True))
+        self.assertEqual(card["slug"], "nutri-del-apple-banana-carrots")  # opens on its default flavour
 
     def test_plain_sachets_show_no_stevia_and_the_stevia_variants_are_untouched(self):
         stevia_product = make_product(code="SPHN01001", name="With stevia")
@@ -347,6 +373,12 @@ class LoaderTests(PimBase):
             (Path(folder) / "SPHO06001.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
             with mock.patch("apps.catalog.media.configured", return_value=False), self.assertRaises(CommandError):
                 self.load("--images-dir", folder, "--apply")
+
+    def test_never_creates_the_drinks_category(self):
+        m.ProductCategory.objects.filter(code="drinks").update(code="other")
+        with self.assertRaises(CommandError):
+            self.load()
+        self.assertFalse(m.ProductCategory.objects.filter(code="drinks").exists())
 
     def test_needs_the_existing_daily_c_family(self):
         m.ProductFamily.objects.filter(slug="daily-c").update(name="Other")
