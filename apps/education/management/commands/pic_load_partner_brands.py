@@ -175,7 +175,7 @@ class Run:
         """The variant-level text of a plain (No Added Sweetener) sachet page: the family's with-Stevia wording
         replaced by neutral wording from the same facts. Written as overrides of THIS variant only; the shared
         family text, which the with-Stevia variants use, is never changed. Keys the family does not carry
-        (or no longer says Stevia in) are left alone."""
+        (or no longer says Stevia in) are left alone, and so is every key the variant already overrides."""
         spec, fam = self.doc.get("plain_sachet_text"), row.family
         if not spec:
             return {}
@@ -201,7 +201,8 @@ class Run:
         seo = content.get("seo")
         if isinstance(seo, dict) and "stevia" in (seo.get("description") or "").lower():
             out["seo"] = {**seo, "description": spec["seo_description"]}
-        return out
+        # Text the variant already overrides is the editor's own (production): never rewritten.
+        return {k: v for k, v in out.items() if k not in _set(row)}
 
     def plain_sachets(self):
         doc, catalog = self.doc, self.catalog

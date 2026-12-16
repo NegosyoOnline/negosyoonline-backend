@@ -549,3 +549,31 @@ class ProductionShapeTests(LoaderBase):
         self.assertFalse(hasattr(choco.variants.get(), "display_group_item") and choco.variants.get().display_group_item)
         self.assertFalse(m.ProductDisplayGroupItem.objects.filter(variant=plus).exists())
         self.assertEqual(m.ProductDisplayGroup.objects.get(slug="sante-barley-sachets").pk, group.pk)
+
+    def test_text_the_production_variant_already_overrides_is_kept_byte_for_byte(self):
+        """Production: Coach Ed's own overrides on the plain sachets. Only nutrition.servings and the hidden
+        Stevia ingredient may change; every text key he set stays exactly as it is."""
+        own = {
+            "short_description": "Own short, with a comma, no stevia.", "full_list": "Organic Barley (Hordeum vulgare) Grass Leaf Powder.",
+            "quick_facts": [{"label": "Sweetener", "value": "No added sweetener", "icon": "info", "enabled": True}],
+            "about": {"blocks": [{"type": "p", "text": "Own about."}]}, "seo": {"title": "Own", "description": "Own seo."},
+            "talking_points": [{"text": "Own point.", "enabled": True}],
+            "customer_questions": [{"question": "Own?", "enabled": True, "response": "Own answer."}],
+            "primary_image": "pic/media/own.png",
+            "nutrition": {"serving_size": "3 g", "servings": "67", "rows": []},
+        }
+        self.production_sachets()
+        for code in ("SPHN01002", "SPHN01004"):
+            row = m.ProductVariant.objects.get(product__code=code)
+            row.overrides = {"set": dict(own), "hidden": []}
+            row.save()
+            editorial.publish_now(row, self.user)
+        self.load("--apply")
+        for code, n in (("SPHN01002", 10), ("SPHN01004", 30)):
+            row = m.ProductVariant.objects.get(product__code=code)
+            got = dict(row.overrides["set"])
+            self.assertEqual(got.pop("hidden_ingredients"), ["stevia"])
+            self.assertEqual(got.pop("nutrition"), {"serving_size": "3 g", "servings": str(n), "rows": []})
+            self.assertEqual(got, {k: v for k, v in own.items() if k != "nutrition"})
+            self.assertEqual(row.servings, n)
+        self.assertIn("Wrote: 0 created, 0 updated.", self.load("--apply"))
