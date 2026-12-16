@@ -243,12 +243,24 @@ CONTENT = {
     "customer_questions": rows({"question": text(300, required=True), "response": text(2000),
                                 "enabled": boolean}, 30),
 }
+SKU_RE = re.compile(r"[A-Z0-9]{3,64}")
+
+
+def sku_code(value, field):
+    """An info-only variant's code, or a shop-SKU override: upper-case letters and digits, 3 to 64."""
+    code = text(64, required=True)(value, field).upper()
+    if not SKU_RE.fullmatch(code):
+        raise bad("Use 3 to 64 upper-case letters and digits.", field)
+    return code
+
+
 TOP = {"tagline": text(200), "short_description": text(2000)}
 GALLERY = rows({"key": media_key, "alt": text(120), "kind": choice(("primary", "photo", "video")),
                 "caption": text(1000), "new": boolean}, 12)
 
 # What a variant may override (a value) and what it may only hide.
-SET_KEYS = {**TOP, **CONTENT, "gallery": GALLERY}
+SET_KEYS = {**TOP, **CONTENT, "gallery": GALLERY, "shop_sku": sku_code,
+            "hidden_ingredients": strings(20, 80)}  # shop_sku: the Santé shop code when it differs
 HIDE_ONLY = ("ingredients", "certifications", "health", "faqs", "research")
 OVERRIDE_KEYS = (*SET_KEYS, *HIDE_ONLY)
 

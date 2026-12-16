@@ -1,0 +1,354 @@
+"""PIC-INFO-ONLY (2026-12-16): variants with no catalog product, the Santé / Partner brands tabs,
+the shop link, and the staff editor for them. Existing product-linked output is covered by the
+older tests and must not change."""
+from io import StringIO
+from unittest import mock
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from apps.catalog.models import Catalog
+from apps.catalog.tests.base import make_product
+from apps.education import editorial, order_link, pic
+from apps.education import models as m
+from apps.education.tests.test_pic import CAT, PicBase
+from apps.education.tests.test_staff_pim import PimBase
+
+SHOP = "https://partner.mysante.com/shop/premium/product/storefront-"
+
+
+class ShopUrlTests(PicBase):
+    def test_builder(self):
+        self.assertEqual(order_link.shop_url("SPHO06001"), SHOP + "spho06001")
+        self.assertEqual(order_link.shop_url("sphb02001"), SHOP + "sphb02001")
+        self.assertEqual(order_link.shop_url("SPHV15008"), SHOP + "sphv15008")  # the override value
+        for empty in ("", "  ", None, 5):
+            self.assertIsNone(order_link.shop_url(empty))
+        self.assertNotIn("?", order_link.shop_url("SPHO06001"))
+
+
+class InfoOnlyBase(PicBase):
+    def setUp(self):
+        super().setUp()
+        self.sante = self.category("santebarley")
+        self.partner = self.category("partner-beauty", name="Beauty", tab="partner")
+        self.drinks = self.category("partner-drinks", name="Drinks", tab="partner")
+        sfam = self.family(self.sante, slug="barley")
+        self.linked = self.variant(sfam, code="B-200", slug="canister")
+        pfam = self.family(self.partner, slug="gluta", name="Gluta-White 500")
+        self.info = self.go(m.ProductVariant.objects.create(
+            catalog=self.catalog, family=pfam, slug="gluta-white-500", sku="SPHO06001", packaging="500 mg x 30 caps",
+            image_key="pic/gluta.jpg"))
+        dfam = self.family(self.sante, slug="daily-c-plus", name="Daily-C Plus")
+        self.plus = self.go(m.ProductVariant.objects.create(
+            catalog=self.catalog, family=dfam, slug="daily-c-plus", sku="", packaging="500 mg/10 mg x 100 capsules",
+            overrides={"set": {"shop_sku": "SPHV15008"}, "hidden": []}))
+
+    def cards(self, **kw):
+        return self.post(CAT, token=self.token, **kw).json()
+
+
+class MemberCatalogTests(InfoOnlyBase):
+    def test_default_is_the_sante_tab_and_the_response_adds_tab_and_tabs(self):
+        got = self.cards()
+        self.assertEqual((got["tab"], got["tabs"]), ("sante", {"sante": 2, "partner": 1}))
+        self.assertEqual(sorted(p["slug"] for p in got["products"]), ["canister", "daily-c-plus"])
+        self.assertEqual([c["slug"] for c in got["categories"]], ["all", "santebarley"])
+        self.assertEqual(got["categories"][0]["count"], 2)
+        self.assertEqual(got["selected"], "all")
+
+    def test_partner_tab_covers_only_its_own_categories_banner_search_and_sort(self):
+        got = self.cards(tab="partner")
+        self.assertEqual((got["tab"], got["total"], got["tabs"]), ("partner", 1, {"sante": 2, "partner": 1}))
+        self.assertEqual([c["slug"] for c in got["categories"]], ["all", "partner-beauty"])
+        self.assertEqual(got["products"][0]["slug"], "gluta-white-500")
+        self.assertEqual(self.cards(tab="partner", q="gluta")["total"], 1)
+        self.assertEqual(self.cards(tab="partner", q="barley")["total"], 0)  # a Santé product is not searched here
+        self.assertEqual(self.cards(tab="partner", q="gluta")["tabs"], {"sante": 2, "partner": 1})  # before filters
+        self.assertEqual(self.cards(tab="partner", sort="name_desc")["total"], 1)
+        banner = self.cards(tab="partner", category="partner-beauty")
+        self.assertEqual(banner["banner"]["title"], "Beauty")
+        self.assertEqual(self.post(CAT, token=self.token, tab="partner", category="santebarley").status_code, 404)
+
+    def test_unknown_tab_is_invalid_like_an_unknown_sort(self):
+        response = self.post(CAT, token=self.token, tab="bogus")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "invalid_request")
+        self.assertEqual(self.cards(tab="")["tab"], "sante")
+
+    def test_card_flags_and_shop_urls(self):
+        cards = {p["slug"]: p for p in self.cards()["products"] + self.cards(tab="partner")["products"]}
+        self.assertEqual((cards["canister"]["partner_brand"], cards["canister"]["info_only"],
+                          cards["canister"]["shop_url"]), (False, False, SHOP + "b-200"))
+        self.assertEqual((cards["gluta-white-500"]["partner_brand"], cards["gluta-white-500"]["info_only"],
+                          cards["gluta-white-500"]["shop_url"]), (True, True, SHOP + "spho06001"))
+        plus = cards["daily-c-plus"]  # sku blank: the shop_sku override names the page
+        self.assertEqual((plus["partner_brand"], plus["info_only"], plus["shop_url"]), (False, True, SHOP + "sphv15008"))
+        self.assertEqual(cards["gluta-white-500"]["image"]["url"], "https://media.example.test/pic/gluta.jpg")
+        self.assertIsNone(plus["image"])
+        for key in ("price", "stock", "srp_centavos"):
+            self.assertNotIn(key, cards["gluta-white-500"])
+
+    def test_no_code_no_link(self):
+        self.plus.overrides = {}
+        self.plus.save()
+        self.go(self.plus)
+        card = next(p for p in self.cards()["products"] if p["slug"] == "daily-c-plus")
+        self.assertIsNone(card["shop_url"])
+
+    def test_inactive_product_is_hidden_but_info_only_stays(self):
+        self.linked.product.is_active = False
+        self.linked.product.save()
+        self.assertEqual([p["slug"] for p in self.cards()["products"]], ["daily-c-plus"])
+        self.assertEqual(self.detail("canister").status_code, 404)
+        self.assertEqual(self.detail("gluta-white-500").status_code, 200)
+
+    def test_detail_of_an_info_only_variant(self):
+        got = self.detail("gluta-white-500").json()
+        self.assertEqual((got["partner_brand"], got["info_only"], got["shop_url"]), (True, True, SHOP + "spho06001"))
+        self.assertEqual((got["name"], got["packaging"], got["store_articles"]), ("Gluta-White 500", "500 mg x 30 caps", []))
+        self.assertEqual(got["gallery"], [{"url": "https://media.example.test/pic/gluta.jpg", "alt": "Gluta-White 500",
+                                           "kind": "primary"}])
+        self.assertEqual(got["related"], [])
+        for key in ("price", "stock"):
+            self.assertNotIn(key, got)
+        linked = self.detail("canister").json()
+        self.assertEqual((linked["partner_brand"], linked["info_only"], linked["shop_url"]), (False, False, SHOP + "b-200"))
+        self.assertEqual(self.detail("daily-c-plus").json()["shop_url"], SHOP + "sphv15008")
+
+    def test_related_and_group_work_with_an_info_only_member(self):
+        pfam = self.info.family
+        second = self.go(m.ProductVariant.objects.create(
+            catalog=self.catalog, family=pfam, slug="gluta-100", sku="SPHO06002", variant_label="100", order=2))
+        got = self.detail("gluta-white-500").json()
+        self.assertEqual([r["slug"] for r in got["related"]], ["gluta-100"])
+        group = m.ProductDisplayGroup.objects.create(
+            catalog=self.catalog, category=self.partner, slug="g", title="Gluta",
+            option_groups=[{"key": "p", "label": "Pack", "values": [{"key": "a", "label": "A"}, {"key": "b", "label": "B"}]}])
+        for i, (v, o) in enumerate(((self.info, "a"), (second, "b")), start=1):
+            m.ProductDisplayGroupItem.objects.create(group=group, variant=v, order=i, options={"p": o})
+        group.default_variant = self.info
+        group.save()
+        self.go(group)
+        card = self.cards(tab="partner")["products"][0]
+        self.assertEqual((card["group"]["count"], card["info_only"], card["partner_brand"], card["shop_url"]),
+                         (2, True, True, SHOP + "spho06001"))
+        self.assertEqual(self.detail("gluta-100").json()["group"]["slug"], "g")
+
+
+class SnapshotTests(InfoOnlyBase):
+    def test_snapshot_carries_the_new_fields_and_leaves_product_variants_alone(self):
+        snap = self.info.published_data
+        self.assertEqual((snap["sku"], snap["image_key"]), ("SPHO06001", "pic/gluta.jpg"))
+        self.assertEqual(snap["product"], {"id": None, "name": "Gluta-White 500", "short_description": "",
+                                           "image_keys": ["pic/gluta.jpg"]})
+        self.assertNotIn("sku", self.linked.published_data)
+        self.assertEqual(self.partner.published_data["tab"], "partner")
+        self.assertEqual(self.sante.published_data["tab"], "sante")
+
+    def test_publish_check_allows_no_product(self):
+        fresh = m.ProductVariant.objects.create(catalog=self.catalog, family=self.info.family, slug="x", sku="XYZ1")
+        self.assertEqual(self.go(fresh).status, "published")
+
+
+class InfoOnlyEditorTests(PimBase):
+    def info(self, fam, **kw):
+        body = {"family": fam["id"], "slug": "gluta", "sku": "spho06001", "info_only": True, **kw}
+        return self.api("POST", "variants/", body)
+
+    def setUp(self):
+        super().setUp()
+        self.cat = self.category()
+        self.fam = self.family(self.cat)
+
+    def test_create_edit_read_publish_and_preview(self):
+        row = self.ok(self.info(self.fam, image_key="pic/gluta.jpg", packaging="30 caps"), 201)
+        self.assertEqual((row["sku"], row["info_only"], row["product"], row["image_key"], row["label"]),
+                         ("SPHO06001", True, None, "pic/gluta.jpg", "Barley Stevia"))
+        self.assertEqual(self.ok(self.get(f"variants/{row['id']}/"))["sku"], "SPHO06001")
+        row = self.ok(self.api("PATCH", f"variants/{row['id']}/", {"overrides": {"shop_sku": "sphv15008"}}))
+        self.assertEqual(row["overrides"]["shop_sku"], "SPHV15008")
+        self.assertEqual(row["fields"]["shop_sku"]["value"], "SPHV15008")
+        row = self.ok(self.api("PATCH", f"variants/{row['id']}/", {"sku": "SPHO06009", "image_key": ""}))
+        self.assertEqual((row["sku"], row["image_key"]), ("SPHO06009", ""))
+        self.assertEqual(len(self.ok(self.get("variants/"))["rows"]), 1)
+        preview = self.ok(self.get(f"variants/{row['id']}/preview/"))
+        self.assertEqual((preview["info_only"], preview["shop_url"], preview["name"]),
+                         (True, SHOP + "sphv15008", "Barley Stevia"))
+        for kind, r in (("categories", self.cat), ("families", self.fam)):
+            self.publish(kind, r)
+        pub = self.publish("variants", row)
+        self.assertEqual(pub["status"], "published")
+        self.assertEqual(m.ProductVariant.objects.get(pk=row["id"]).published_data["sku"], "SPHO06009")
+
+    def test_sku_rules(self):
+        self.refused(self.info(self.fam, sku="ab"), 400, "invalid_request", "sku")
+        self.refused(self.info(self.fam, sku="has space"), 400, "invalid_request", "sku")
+        self.ok(self.info(self.fam), 201)
+        self.refused(self.info(self.fam, slug="other"), 409, "sku_taken", "sku")
+        make_product(code="SHOP-1", name="Shop one")
+        self.refused(self.info(self.fam, slug="o2", sku="SHOP-1"), 400, "invalid_request", "sku")  # a catalog code
+        self.refused(self.api("POST", "variants/", {"family": self.fam["id"], "slug": "o3", "sku": "NOPE1234"}),
+                     400, "invalid_request", "sku")  # without info_only, an unknown SKU is still refused
+        blank = self.ok(self.info(self.fam, slug="plus", sku="", overrides={"shop_sku": "SPHV15008"}), 201)
+        self.assertEqual(blank["sku"], "")
+        self.refused(self.info(self.fam, slug="o4", sku="ZZZ9", overrides={"shop_sku": "x"}), 400, "invalid_request")
+
+    def test_photo_only_for_info_only_and_name_is_the_familys(self):
+        linked = self.variant(self.fam)
+        self.refused(self.api("PATCH", f"variants/{linked['id']}/", {"image_key": "pic/a.jpg"}), 400,
+                     "invalid_request", "image_key")
+        self.refused(self.info(self.fam, slug="b", sku="BBB1", image_key="https://x.test/a.jpg"), 400, "invalid_request",
+                     "image_key")
+        row = self.ok(self.info(self.fam, slug="c", sku="CCC1"), 201)
+        self.refused(self.api("PATCH", f"variants/{row['id']}/", {"name": "New"}), 400, "invalid_request", "name")
+        self.refused(self.api("PATCH", f"variants/{linked['id']}/", {"info_only": True}), 409, "field_locked")
+        self.assertEqual(self.ok(self.get(f"variants/{linked['id']}/"))["info_only"], False)
+
+    def test_duplicate_of_an_info_only_variant_is_info_only_without_the_shop_override(self):
+        row = self.ok(self.info(self.fam, overrides={"shop_sku": "SPHV15008"}), 201)
+        copy = self.ok(self.api("POST", f"variants/{row['id']}/duplicate/", {"slug": "copy", "sku": "COPY1"}), 201)
+        self.assertEqual((copy["info_only"], copy["sku"]), (True, "COPY1"))
+        self.assertNotIn("shop_sku", copy["overrides"])
+
+    def test_category_tab(self):
+        cat = self.category("partner-drinks", tab="partner")
+        self.assertEqual(cat["tab"], "partner")
+        self.assertEqual(self.cat["tab"], "sante")
+        self.assertEqual(self.ok(self.api("PATCH", f"categories/{cat['id']}/", {"tab": "sante"}))["tab"], "sante")
+        self.refused(self.api("PATCH", f"categories/{cat['id']}/", {"tab": "x"}), 400, "invalid_request", "tab")
+
+    def test_group_members_list_and_rename_survive_an_info_only_member(self):
+        row = self.ok(self.info(self.fam), 201)
+        group = self.ok(self.api("POST", "groups/", {
+            "category": self.cat["id"], "slug": "g", "title": "G",
+            "option_groups": [{"key": "p", "label": "P", "values": [{"key": "a", "label": "A"}]}],
+            "items": [{"variant_id": row["id"], "options": {"p": "a"}}]}), 201)
+        self.assertEqual(group["items"][0]["sku"], "SPHO06001")
+        self.assertEqual(group["items"][0]["name"], "Barley Stevia")
+        self.assertEqual(self.ok(self.get(f"groups/{group['id']}/"))["items"][0]["sku"], "SPHO06001")
+
+
+class LoaderTests(PimBase):
+    """The pic_load_partner_brands command, on a small Santé tree (Daily-C family and a barley sachet)."""
+
+    def setUp(self):
+        super().setUp()
+        go = lambda row: editorial.publish_now(row, self.user)  # noqa: E731
+        cat = go(m.ProductCategory.objects.create(catalog=self.catalog, code="drinks", slug="drinks", name="Drinks"))
+        self.daily = {"category_id": cat.pk}
+        go(m.ProductFamily.objects.create(catalog=self.catalog, category=cat, slug="daily-c", name="Daily-C"))
+        sachet_cat = go(m.ProductCategory.objects.create(catalog=self.catalog, code="barley", slug="barley", name="Barley"))
+        sfam = {"id": go(m.ProductFamily.objects.create(catalog=self.catalog, category=sachet_cat, slug="powder",
+                                                        name="Powder")).pk}
+        stevia = m.Ingredient.objects.create(catalog=self.catalog, slug="stevia", name="Stevia")
+        editorial.publish_now(stevia, self.user)
+        family = m.ProductFamily.objects.get(pk=sfam["id"])
+        m.FamilyIngredient.objects.create(family=family, ingredient=stevia)
+        go(family)  # published again: its snapshot now lists Stevia
+        self.plain = {}
+        for code, n in (("SPHN01002", 10), ("SPHN01004", 30)):
+            product = make_product(code=code, name=f"Plain {n}")
+            row = m.ProductVariant.objects.create(
+                catalog=self.catalog, family_id=sfam["id"], product=product, slug=f"plain-{n}", servings=67, sachets=n,
+                overrides={"set": {"nutrition": {"serving_size": "3 g", "servings": "67", "rows": []}}, "hidden": []})
+            self.plain[code] = editorial.publish_now(row, self.user)
+
+    def load(self, *args):
+        out = StringIO()
+        call_command("pic_load_partner_brands", *args, stdout=out)
+        return out.getvalue()
+
+    def counts(self):
+        return (m.ProductCategory.objects.count(), m.ProductFamily.objects.count(), m.ProductVariant.objects.count())
+
+    def test_dry_run_writes_nothing_apply_is_idempotent_and_audited(self):
+        before = self.counts()
+        text = self.load()
+        self.assertIn("Dry run, would write: 32 created, 2 updated.", text)
+        self.assertEqual(self.counts(), before)
+        self.assertIn("Specialty Drinks category did not exist: CREATED", text)
+        first = self.load("--apply")
+        self.assertIn("Wrote: 32 created, 2 updated.", first)
+        self.assertEqual(self.counts(), (before[0] + 5, before[1] + 11, before[2] + 16))
+        again = self.load("--apply")
+        self.assertIn("Wrote: 0 created, 0 updated.", again)
+        self.assertIn("Specialty Drinks category exists", again)
+        from apps.operators.models import OperatorAuditEntry
+
+        self.assertEqual(OperatorAuditEntry.objects.filter(action="pic_partner_brands_loaded").count(), 1)
+
+    def test_loaded_content(self):
+        self.load("--apply")
+        tabs = dict(m.ProductCategory.objects.filter(slug__startswith="partner-").values_list("slug", "tab"))
+        self.assertEqual(tabs, {"partner-beauty": "partner", "partner-wellness": "partner",
+                                "partner-baby-food": "partner", "partner-drinks": "partner"})
+        self.assertEqual(m.ProductCategory.objects.get(slug="specialty-drinks").tab, "sante")
+        nutri = m.ProductFamily.objects.get(slug="nutri-del-instant-cereal")
+        self.assertEqual(nutri.variants.count(), 6)
+        self.assertEqual(nutri.short_description, "Rice-based infant cereal, made in the Philippines. HALAL certified, "
+                                                  "FDA registered. No added sugar or salt, no artificial colors or preservatives.")
+        plus = m.ProductVariant.objects.get(slug="daily-c-plus")
+        self.assertEqual((plus.sku, plus.product, plus.overrides["set"]["shop_sku"], plus.family.category_id),
+                         ("", None, "SPHV15008", self.daily["category_id"]))
+        self.assertNotEqual(plus.family_id, m.ProductFamily.objects.get(slug="daily-c").pk)
+        names = " ".join(m.ProductFamily.objects.values_list("name", flat=True)).lower()
+        self.assertNotIn("olifera", names + " oleifera")
+        self.assertEqual(m.ProductFamily.objects.get(slug="salvicare").name, "Salvicare")
+        for n, code in ((10, "SPHN01002"), (30, "SPHN01004")):
+            row = m.ProductVariant.objects.get(product__code=code)
+            self.assertEqual(row.servings, n)
+            self.assertEqual(row.published_data["overrides"]["set"]["hidden_ingredients"], ["stevia"])
+            self.assertEqual(row.published_data["overrides"]["set"]["nutrition"]["servings"], str(n))
+
+    def test_plain_sachets_show_no_stevia_and_the_stevia_variants_are_untouched(self):
+        stevia_product = make_product(code="SPHN01001", name="With stevia")
+        stevia = editorial.publish_now(m.ProductVariant.objects.create(
+            catalog=self.catalog, family=self.plain["SPHN01002"].family, product=stevia_product, slug="with-stevia",
+            servings=10), self.user)
+        stamp = (stevia.overrides, stevia.updated_at, stevia.servings)
+        self.load("--apply")
+        stevia.refresh_from_db()
+        self.assertEqual((stevia.overrides, stevia.updated_at, stevia.servings), stamp)
+        cat = Catalog.objects.get(template_key="sante")
+        pic.load_alts(cat)
+        names = lambda slug: [c["name"] for c in pic._ingredients_out(  # noqa: E731
+            *(lambda r: (r.family.published_data, r.published_data, cat))(pic._lookup(cat, slug)))["cards"]]
+        self.assertEqual(names("plain-10"), [])
+        self.assertEqual(names("with-stevia"), ["Stevia"])
+
+    def test_photos_come_from_files_and_missing_ones_stay_blank(self):
+        import tempfile
+        from pathlib import Path
+
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "SPHO06001.png").write_bytes(png)
+            (Path(folder) / "SPHN01004.png").write_bytes(png)
+            keys = iter(f"pic/stored-{i}.png" for i in range(9))
+            with mock.patch("apps.catalog.media.save", side_effect=lambda *a, **k: next(keys)) as saved, \
+                    mock.patch("apps.catalog.media.configured", return_value=True):
+                text = self.load("--images-dir", folder, "--apply")
+                self.assertEqual(saved.call_count, 2)
+                self.assertIn("Source: https://partner-api.mysante.com/images/uploads/media-1791887835-0f05aa18.jpg", text)
+                self.assertIn("photo SPHO06002: no file, left blank (placeholder)", text)
+                self.load("--images-dir", folder, "--apply")
+                self.assertEqual(saved.call_count, 2)  # re-run stores nothing again
+        self.assertEqual(m.ProductVariant.objects.get(sku="SPHO06001").image_key.startswith("pic/stored-"), True)
+        self.assertEqual(m.ProductVariant.objects.get(sku="SPHO06002").image_key, "")
+        self.assertTrue(m.ProductVariant.objects.get(product__code="SPHN01004").overrides["set"]["primary_image"]
+                        .startswith("pic/stored-"))
+
+    def test_apply_with_photos_needs_the_media_store(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "SPHO06001.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+            with mock.patch("apps.catalog.media.configured", return_value=False), self.assertRaises(CommandError):
+                self.load("--images-dir", folder, "--apply")
+
+    def test_needs_the_existing_daily_c_family(self):
+        m.ProductFamily.objects.filter(slug="daily-c").update(name="Other")
+        with self.assertRaises(CommandError):
+            self.load()

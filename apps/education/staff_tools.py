@@ -105,14 +105,19 @@ def duplicate_body(source, body):
     unknown = [k for k in body if k not in allowed]
     if unknown:
         raise v.bad("Unknown field.", unknown[0])
+    info_only = source.product is None  # a copy of an info-only variant is info-only; shop_sku is per code
+    overrides = {**(source.overrides or {}).get("set", {}),
+                 **{k: {v.HIDDEN: True} for k in (source.overrides or {}).get("hidden", [])}}
+    if info_only:
+        overrides.pop("shop_sku", None)
     return {
+        **({"info_only": True} if info_only else {}),
         "family": body.get("family", source.family_id),
         "slug": body.get("slug"), "sku": body.get("sku"),
         "variant_label": body.get("variant_label", source.variant_label),
         "packaging": body.get("packaging", source.packaging),
         "order": body.get("order", source.order),
-        "overrides": {**(source.overrides or {}).get("set", {}),
-                      **{k: {v.HIDDEN: True} for k in (source.overrides or {}).get("hidden", [])}},
+        "overrides": overrides,
     }
 
 
