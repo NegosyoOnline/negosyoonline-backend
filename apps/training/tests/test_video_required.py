@@ -1,5 +1,6 @@
-"""Fix round 2: a course is shown to members only when every lesson has a ready Stream video; the audit
-and backfill commands. No real Bunny call is made."""
+"""Switching a course, module or lesson on needs no video (ACADEMY-STRUCTURE, 16 Dec 2026: it replaces the
+22 Nov video_required rule; lessons without a video show "coming soon"); needs_video stays the dash
+reminder; the audit and backfill commands. No real Bunny call is made."""
 import io
 from unittest import mock
 
@@ -32,39 +33,17 @@ class RequiredCase(StreamCase):
     def patch_path(self, path, data):
         return self.send("patch", path, data)
 
-    def assert_required(self, response, *lessons):
-        self.assertEqual(response.status_code, 400)
-        body = response.json()
-        self.assertEqual(body["code"], "video_required")
-        self.assertEqual(body["detail"], "Every lesson needs a video before members can see this course.")
-        self.assertEqual(body["lessons"], [{"id": x.public_id, "title": x.title} for x in lessons])
-        self.assertEqual(body["error"]["code"], "video_required")
-
 
 class PublishTests(RequiredCase):
-    def test_turning_a_course_on_is_refused_while_a_lesson_has_no_ready_video(self):
-        r = self.patch_path(self.course_url(), {"active": True})
-        self.assert_required(r, self.bad)
-        self.course.refresh_from_db()
-        self.assertFalse(self.course.active)
-
-    def test_legacy_links_pending_and_failed_videos_do_not_count(self):
-        legacy = make_lesson(self.mod, "Legacy", video_url=YT, order=3)
-        pending = make_lesson(self.mod, "Pending", video_url="", order=4, stream_library_id=LIB,
-                              stream_video_id="g-p", stream_status="processing")
-        failed = make_lesson(self.mod, "Failed", video_url="", order=5, stream_library_id=LIB,
-                             stream_video_id="g-f", stream_status="failed")
-        self.assert_required(self.patch_path(self.course_url(), {"active": True}), self.bad, legacy, pending, failed)
-
-    def test_it_turns_on_when_every_enabled_lesson_has_a_ready_video(self):
-        Lesson.objects.filter(pk=self.bad.pk).update(**ready("g-ready-2"))
+    def test_turning_a_course_on_is_no_longer_refused_without_a_video(self):
         r = self.patch_path(self.course_url(), {"active": True})
         self.assertEqual((r.status_code, r.json()["active"]), (200, True))
+        self.assertEqual(r.json()["needs_video_count"], 1)  # the dash reminder stays
 
-    def test_disabled_lessons_and_modules_are_not_counted(self):
-        Lesson.objects.filter(pk=self.bad.pk).update(active=False)
-        off = make_module(self.course, "Off", active=False)
-        make_lesson(off, "In off module", video_url="")
+    def test_unarchiving_with_active_true_is_not_refused_either(self):
+        from django.utils import timezone
+
+        Course.objects.filter(pk=self.course.pk).update(archived_at=timezone.now())
         self.assertEqual(self.patch_path(self.course_url(), {"active": True}).status_code, 200)
 
     def test_other_edits_and_turning_off_are_never_blocked(self):
@@ -72,33 +51,19 @@ class PublishTests(RequiredCase):
         Course.objects.filter(pk=self.course.pk).update(active=True)
         self.assertEqual(self.patch_path(self.course_url(), {"active": False}).status_code, 200)
 
-    def test_unarchiving_with_active_true_is_checked_too(self):
-        from django.utils import timezone
-
-        Course.objects.filter(pk=self.course.pk).update(archived_at=timezone.now())
-        self.assert_required(self.patch_path(self.course_url(), {"active": True}), self.bad)
-
     def test_a_new_empty_course_can_be_created_on(self):
         r = self.send("post", f"/v1/sites/{self.site_id}/training/courses/", {"title": "Fresh", "active": True})
         self.assertEqual((r.status_code, r.json()["active"]), (201, True))
 
-    def test_turning_a_lesson_or_module_back_on_in_a_published_course_is_checked(self):
+    def test_turning_a_lesson_or_module_on_in_a_published_course_is_not_refused(self):
         Course.objects.filter(pk=self.course.pk).update(active=True)
         Lesson.objects.filter(pk=self.bad.pk).update(active=False)
         r = self.patch_path(f"/v1/sites/{self.site_id}/training/lessons/{self.bad.public_id}/", {"active": True})
-        self.assert_required(r, self.bad)
+        self.assertEqual((r.status_code, r.json()["active"]), (200, True))
         off = make_module(self.course, "Back", active=False)
-        l2 = make_lesson(off, "Needs one", video_url="")
+        make_lesson(off, "Needs one", video_url="")
         r = self.patch_path(f"/v1/sites/{self.site_id}/training/modules/{off.public_id}/", {"active": True})
-        self.assert_required(r, l2)
-        Lesson.objects.filter(pk=l2.pk).update(**ready("g-ready-3"))
-        r = self.patch_path(f"/v1/sites/{self.site_id}/training/modules/{off.public_id}/", {"active": True})
-        self.assertEqual(r.status_code, 200)
-
-    def test_in_an_unpublished_course_lessons_switch_freely(self):
-        Lesson.objects.filter(pk=self.bad.pk).update(active=False)
-        r = self.patch_path(f"/v1/sites/{self.site_id}/training/lessons/{self.bad.public_id}/", {"active": True})
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.status_code, r.json()["active"]), (200, True))
 
     def test_another_stores_course_is_still_a_404(self):
         theirs = make_course(self.ben_site, "Theirs", active=False)
@@ -132,12 +97,6 @@ class PublishedCourseEdgeTests(RequiredCase):
         self.assertTrue(self.course.active)
         self.assertTrue(Lesson.objects.filter(pk=self.good.pk).exists())
 
-    def test_republishing_after_it_was_turned_off_is_checked_again(self):
-        make_lesson(self.mod, "Late", video_url="", order=9)
-        self.patch_path(self.course_url(), {"active": False})
-        late = Lesson.objects.get(title="Late")
-        self.assert_required(self.patch_path(self.course_url(), {"active": True}), late)
-
 
 class NeedsVideoTests(RequiredCase):
     def test_needs_video_is_true_without_a_ready_or_coming_video_and_false_otherwise(self):
@@ -151,12 +110,12 @@ class NeedsVideoTests(RequiredCase):
 
 
 class CopyArrivesOffTests(RequiredCase):
-    def test_a_copy_cannot_be_published_until_every_lesson_has_a_video_and_keeps_its_link(self):
+    def test_a_copy_can_be_published_without_a_video_and_keeps_its_link(self):
         course = make_course(self.site, "Copied", active=False, copied_from="crs_src")
         module = make_module(course, "M")
         linked = make_lesson(module, "Linked", video_url=YT, needs_video=True)
         r = self.patch_path(self.course_url(course), {"active": True})
-        self.assert_required(r, linked)
+        self.assertEqual(r.status_code, 200)
         linked.refresh_from_db()
         self.assertEqual(linked.video_url, YT)
 
