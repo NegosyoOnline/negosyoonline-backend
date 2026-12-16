@@ -258,6 +258,16 @@
    "image_source": "https://partner-api.mysante.com/images/uploads/media-1786605565-0856118d.png"
   }
  ],
+ "plain_sachet_text": {
+  "sweetener_label": "Sweetener",
+  "sweetener_value": "No Added Sweetener",
+  "full_list_remove": " with Stevia (Stevia rebaudiana)",
+  "about_replace": ["Both catalog SKUs are the with-stevia variant.", "Both catalog SKUs are the No Added Sweetener variant."],
+  "short_description": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes.",
+  "talking_points": [{"text": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes.", "enabled": true}],
+  "customer_questions": [{"question": "Do the 10- and 30-sachet boxes differ?", "enabled": true, "response": "Both listed versions have no added sweetener and use 3 g sachets. They differ in the number of sachets."}],
+  "seo_description": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes."
+ },
  "plain_sachet_fallback_photo_from": "SPHN01006",
  "hide_ingredient_name": "Stevia",
  "notes": {

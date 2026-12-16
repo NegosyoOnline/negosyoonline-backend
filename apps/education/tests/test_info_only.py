@@ -229,6 +229,19 @@ class InfoOnlyEditorTests(PimBase):
         self.assertEqual(self.ok(self.get(f"groups/{group['id']}/"))["items"][0]["sku"], "SPHO06001")
 
 
+STEVIA_CONTENT = {
+    "about": {"blocks": [{"type": "p", "text": "Each sachet contains 3 g of mix. Both catalog SKUs are the with-stevia "
+                                              "variant. The box size controls the number of portions."}]},
+    "full_list": "Organic Barley (Hordeum vulgare) Grass Powder with Stevia (Stevia rebaudiana)",
+    "quick_facts": [{"label": "Sweetener", "value": "Stevia", "icon": "info", "enabled": True},
+                    {"label": "Pack options", "value": "10 or 30 x 3 g sachets", "icon": "info", "enabled": True}],
+    "talking_points": [{"text": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes.", "enabled": True}],
+    "customer_questions": [{"question": "Do the 10- and 30-sachet boxes differ?", "enabled": True,
+                            "response": "Both listed versions are with stevia and use 3 g sachets. They differ in the number of sachets."}],
+    "seo": {"title": "Barley | Santé", "description": "A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes."},
+}
+
+
 class LoaderTests(PimBase):
     """The pic_load_partner_brands command, on a small Santé tree (Daily-C family and a barley sachet)."""
 
@@ -239,8 +252,10 @@ class LoaderTests(PimBase):
         self.daily = {"category_id": cat.pk}
         go(m.ProductFamily.objects.create(catalog=self.catalog, category=cat, slug="daily-c", name="Daily-C"))
         sachet_cat = go(m.ProductCategory.objects.create(catalog=self.catalog, code="barley", slug="barley", name="Barley"))
-        sfam = {"id": go(m.ProductFamily.objects.create(catalog=self.catalog, category=sachet_cat, slug="powder",
-                                                        name="Powder")).pk}
+        sfam = {"id": go(m.ProductFamily.objects.create(
+            catalog=self.catalog, category=sachet_cat, slug="powder", name="Powder",
+            short_description="A stevia-sweetened young barley grass powder in 10- and 30-sachet boxes.",
+            content=dict(STEVIA_CONTENT))).pk}
         stevia = m.Ingredient.objects.create(catalog=self.catalog, slug="stevia", name="Stevia")
         editorial.publish_now(stevia, self.user)
         family = m.ProductFamily.objects.get(pk=sfam["id"])
@@ -342,6 +357,46 @@ class LoaderTests(PimBase):
             *(lambda r: (r.family.published_data, r.published_data, cat))(pic._lookup(cat, slug)))["cards"]]
         self.assertEqual(names("plain-10"), [])
         self.assertEqual(names("with-stevia"), ["Stevia"])
+
+    def test_plain_sachet_pages_carry_no_stevia_text_and_stevia_pages_keep_theirs(self):
+        stevia = editorial.publish_now(m.ProductVariant.objects.create(
+            catalog=self.catalog, family=self.plain["SPHN01002"].family, product=make_product(code="SPHN01001", name="S"),
+            slug="with-stevia", servings=10), self.user)
+        self.load("--apply")
+        cat = Catalog.objects.get(template_key="sante")
+        pic.load_alts(cat)
+        flat = lambda x: __import__("json").dumps(x).lower()  # noqa: E731
+        for slug in ("plain-10", "plain-30"):
+            row = pic._lookup(cat, slug)
+            fam, var = row.family.published_data, row.published_data
+            self.assertNotIn("stevia", flat(pic._val(fam, var, "quick_facts")))
+            self.assertIn({"label": "Sweetener", "value": "No Added Sweetener", "icon": "info", "enabled": True},
+                          pic._val(fam, var, "quick_facts"))
+            self.assertIn({"label": "Pack options", "value": "10 or 30 x 3 g sachets", "icon": "info", "enabled": True},
+                          pic._val(fam, var, "quick_facts"))
+            self.assertEqual(pic._val(fam, var, "full_list"), "Organic Barley (Hordeum vulgare) Grass Powder")
+            for key in ("short_description", "about", "talking_points", "customer_questions", "seo"):
+                self.assertNotIn("stevia", flat(pic._val(fam, var, key)), key)
+            self.assertIn("no added sweetener", pic._val(fam, var, "short_description").lower())
+        stevia = pic._lookup(cat, "with-stevia")
+        fam, var = stevia.family.published_data, stevia.published_data
+        self.assertIn("with stevia (stevia rebaudiana)", pic._val(fam, var, "full_list").lower())
+        self.assertIn("stevia", flat(pic._val(fam, var, "quick_facts")))
+        self.assertIn("stevia-sweetened", pic._val(fam, var, "short_description"))
+        self.assertEqual(m.ProductFamily.objects.get(slug="powder").content, STEVIA_CONTENT)  # the shared family text
+
+    def test_nothing_else_is_touched_and_a_rerun_changes_nothing(self):
+        other = editorial.publish_now(m.ProductVariant.objects.create(
+            catalog=self.catalog, family=self.plain["SPHN01002"].family, product=make_product(code="SPHN09999", name="O"),
+            slug="other", servings=7, overrides={"set": {"short_description": "Mine"}, "hidden": []}), self.user)
+        stamp = (other.overrides, other.updated_at, other.servings, other.published_data)
+        self.load("--apply")
+        other.refresh_from_db()
+        self.assertEqual((other.overrides, other.updated_at, other.servings, other.published_data), stamp)
+        fam = m.ProductFamily.objects.get(slug="powder")
+        self.assertEqual(fam.content, STEVIA_CONTENT)
+        self.assertIn("stevia-sweetened", fam.short_description)
+        self.assertIn("Wrote: 0 created, 0 updated.", self.load("--apply"))
 
     def test_photos_come_from_files_and_missing_ones_stay_blank(self):
         import tempfile

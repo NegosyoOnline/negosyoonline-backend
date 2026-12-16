@@ -171,6 +171,38 @@ class Run:
         self.put("groups", row, body, holds, f"display group {spec['title']} ({len(items)} {spec['option_label'].lower()}s)")
 
     # plain sachets -----------------------------------------------------------------------------------
+    def plain_text(self, row):
+        """The variant-level text of a plain (No Added Sweetener) sachet page: the family's with-Stevia wording
+        replaced by neutral wording from the same facts. Written as overrides of THIS variant only; the shared
+        family text, which the with-Stevia variants use, is never changed. Keys the family does not carry
+        (or no longer says Stevia in) are left alone."""
+        spec, fam = self.doc.get("plain_sachet_text"), row.family
+        if not spec:
+            return {}
+        content = fam.content or {}
+        out = {}
+        facts = content.get("quick_facts")
+        if isinstance(facts, list) and any(isinstance(f, dict) and f.get("label") == spec["sweetener_label"] for f in facts):
+            out["quick_facts"] = [{**f, "value": spec["sweetener_value"]} if isinstance(f, dict) and f.get("label") == spec["sweetener_label"]
+                                  else f for f in facts]
+        full = content.get("full_list")
+        if isinstance(full, str) and spec["full_list_remove"] in full:
+            out["full_list"] = full.replace(spec["full_list_remove"], "")
+        about = content.get("about")
+        old, new = spec["about_replace"]
+        if isinstance(about, dict) and old in json.dumps(about, ensure_ascii=False):
+            out["about"] = json.loads(json.dumps(about, ensure_ascii=False).replace(old, new))
+        if "stevia" in (fam.short_description or "").lower():
+            out["short_description"] = spec["short_description"]
+        if "stevia" in json.dumps(content.get("talking_points") or []).lower():
+            out["talking_points"] = spec["talking_points"]
+        if "stevia" in json.dumps(content.get("customer_questions") or []).lower():
+            out["customer_questions"] = spec["customer_questions"]
+        seo = content.get("seo")
+        if isinstance(seo, dict) and "stevia" in (seo.get("description") or "").lower():
+            out["seo"] = {**seo, "description": spec["seo_description"]}
+        return out
+
     def plain_sachets(self):
         doc, catalog = self.doc, self.catalog
         canister = CatalogProduct.objects.filter(catalog=catalog, code=doc["plain_sachet_fallback_photo_from"]).first()
@@ -193,6 +225,8 @@ class Run:
             nutrition = _set(row).get("nutrition")
             if isinstance(nutrition, dict) and nutrition.get("servings") not in (None, "", servings, str(servings)):
                 want["nutrition"] = {**nutrition, "servings": type(nutrition["servings"])(servings)}
+
+            want.update(self.plain_text(row))
 
             def holds(r, want=want, servings=servings):
                 return r.servings == servings and all(_set(r).get(k) == v for k, v in want.items())
