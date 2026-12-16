@@ -419,7 +419,7 @@ class SnsTests(OwnerOrdersCase):
         self.foreign = member(self.site2, 3, "carla", "+639171110003", "Carla Elsewhere")
 
     def test_csv_matches_username_case_insensitively_and_mobile_variants(self):
-        csv_data = b"Name,USERNAME,mobile\nx,ana_reyes,\ny,,09171110002\nz,nobody,\nw,carla,\n,,\nq,,0917\n"
+        csv_data = b"Name,USERNAME,mobile,CV\nx,ana_reyes,,15\ny,,09171110002,15\nz,nobody,,15\nw,carla,,15\n,,,\nq,,0917,20\n"
         r = self.up(csv_data)
         self.assertEqual(r.status_code, 200, r.content)
         body = r.json()
@@ -430,12 +430,56 @@ class SnsTests(OwnerOrdersCase):
         sns_list = SnsList.objects.get(site=self.site)
         self.assertEqual((sns_list.rows, sns_list.unmatched, sns_list.month), (5, 3, last_month()))
 
+    HEADERS = ["No", "Username", "Order ID", "Name", "Receiver Name", "Country", "Sales Details", "Amount", "CV",
+               "Payment", "Order Status", "Payment Status", "Fulfillment Stage", "Date", "Level"]
+
+    def report(self, orders):
+        rows = [self.HEADERS]
+        total = 0
+        for i, (username, cv) in enumerate(orders, start=1):
+            rows.append([i, username, f"ORD-{i}", "Name", "Receiver", "PH", "Item", 1000, cv, "GCash", "Paid", "Paid",
+                         "Shipped", "2026-11-05", "Silver"])
+            total += cv if isinstance(cv, int) else 0
+        rows.append([None, None, None, None, None, None, "Total", 9999, total, None, None, None, None, None, None])
+        return xlsx(rows)
+
+    def test_order_report_sums_cv_per_person_and_keeps_15_plus(self):
+        orders = [("Ana_Reyes", 10), ("bongbong", 5), ("ANA_REYES", 5),      # Ana 15 across two orders; Bong 5 + 9 = 14
+                  ("bongbong", 9), ("stranger", 10), ("Stranger", 5),          # stranger 15, unknown
+                  ("lowcv", 14), ("carla", 30), ("bongbong", None)]            # lowcv under 15 is not "not found"
+        r = self.up(self.report(orders), name="orders.xlsx")
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertEqual((body["matched"], body["not_found"]), (1, 2))
+        self.assertEqual(body["unmatched_rows"], [6, 9])    # stranger's first row, foreign carla
+        self.assertEqual([m.member for m in SnsListMember.objects.all()], [self.a])
+        sns_list = SnsList.objects.get(site=self.site)
+        self.assertEqual((sns_list.rows, sns_list.unmatched), (3, 2))
+
+    def test_order_report_as_csv_blank_cv_and_header_case(self):
+        data = b"No,username,Order ID,cv\n1,ana_reyes,A,\n2,ana_reyes,B,7.0\n3,ana_reyes,C,8\n,,,99\n"
+        body = self.up(data).json()
+        self.assertEqual((body["matched"], body["not_found"], body["unmatched_rows"]), (1, 0, []))
+
+    def test_order_report_mobile_grouping_and_under_15(self):
+        data = b"Mobile,CV\n09171110001,8\n+639171110001,7\n09171110002,14\n"
+        body = self.up(data).json()
+        self.assertEqual((body["matched"], body["not_found"]), (1, 0))
+
+    def test_missing_cv_column_and_bad_cv_are_422(self):
+        r = self.up(b"Username,Amount\nana_reyes,15\n")
+        self.assertEqual((r.status_code, r.json()["error"]["message"]), (422, "The first row needs a CV column."))
+        r = self.up(self.report([("ana_reyes", 10), ("bongbong", "ten")]), name="o.xlsx")
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("Row 3", r.json()["error"]["message"])
+        self.assertEqual(SnsList.objects.count(), 0)
+
     def test_mobile_formats_xlsx_and_replace(self):
-        data = xlsx([["Mobile"], ["9171110001"], ["+639171110002"], ["639171110002"]])
+        data = xlsx([["Mobile", "CV"], ["9171110001", 15], ["+639171110002", 15], ["639171110002", 0]])
         r = self.up(data, name="List.XLSX")
         self.assertEqual((r.status_code, r.json()["matched"], r.json()["not_found"]), (200, 2, 0))
         self.assertEqual(SnsListMember.objects.count(), 2)
-        r = self.up(b"Username\nbongbong\n")                     # replaces the month's list
+        r = self.up(b"Username,CV\nbongbong,15\n")                     # replaces the month's list
         self.assertEqual(r.json()["matched"], 1)
         self.assertEqual(SnsList.objects.filter(site=self.site).count(), 1)
         self.assertEqual(SnsListMember.objects.get().member, self.b)
@@ -444,7 +488,7 @@ class SnsTests(OwnerOrdersCase):
         self.assertEqual(self.listed().json()["items"], [])
         self.assertIsNone(self.listed().json()["uploaded_at"])
         self.assertIsNone(overview.overview_kpis(self.site)["sns_last_month"]["count"])
-        self.up(b"Username\nana_reyes\nbongbong\n")
+        self.up(b"Username,CV\nana_reyes,15\nbongbong,16\n")
         got = self.listed().json()
         self.assertEqual(got["items"], [{"name": "Ana Reyes", "username": "Ana_Reyes"},
                                         {"name": "Bong", "username": "bongbong"}])
@@ -460,24 +504,25 @@ class SnsTests(OwnerOrdersCase):
         self.assertIsNone(overview.overview_kpis(self.site)["sns_last_month"]["count"])
 
     def test_bad_files_are_422_with_no_values_echoed(self):
-        cases = [(b"", "a.csv"), (b"Foo,Bar\n1,2\n", "a.csv"), (b"Username\nx\n", "a.txt"), (b"Username\nx\n", "a"),
-                 (b"PK" + b"x" * 20, "a.xlsx"), (b"Username\nx\n", "a.xlsx"), (b"PK\x03\x04" + b"x" * 20, "a.csv"),
-                 (b"Username\n\xff\xfe\n", "a.csv"), (b"\xd0\xcf\x11\xe0" + b"x" * 20, "a.xlsx"),
-                 (b"Username\n" + b"u\n" * 5001, "a.csv")]
+        cases = [(b"", "a.csv"), (b"Foo,Bar\n1,2\n", "a.csv"), (b"Username,CV\nx,15\n", "a.txt"), (b"Username,CV\nx,15\n", "a"),
+                 (b"PK" + b"x" * 20, "a.xlsx"), (b"Username,CV\nx,15\n", "a.xlsx"), (b"PK\x03\x04" + b"x" * 20, "a.csv"),
+                 (b"Username,CV\n\xff\xfe,1\n", "a.csv"), (b"\xd0\xcf\x11\xe0" + b"x" * 20, "a.xlsx"),
+                 (b"Username,CV\n" + b"u,15\n" * 5001, "a.csv"),
+                 (b"Username\nana_reyes\n", "a.csv"), (b"Username,CV\nana_reyes,abc\n", "a.csv")]
         for data, name in cases:
             r = self.up(data, name=name)
             self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid_file"), (name, data[:12]))
         self.assertEqual(SnsList.objects.count(), 0)
-        self.assertEqual(self.up(b"Username\n" + b"u\n" * 5000).status_code, 200)   # the cap itself is allowed
+        self.assertEqual(self.up(b"Username,CV\n" + b"u,15\n" * 5000).status_code, 200)   # the cap itself is allowed
         r = self.client.post(BASE + "overview/sns/", {"host": HOST, "token": self.token}, secure=True,
                              HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
         self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "invalid_file"))
-        big = b"Username\n" + b"x" * (jnt_import.FILE_MAX_BYTES + 1)
+        big = b"Username,CV\n" + b"x" * (jnt_import.FILE_MAX_BYTES + 1)
         self.assertEqual(self.up(big).status_code, 422)
 
     def test_every_sns_route_is_404_to_everyone_but_the_owner(self):
         ben_token = self.ben_token
-        data = b"Username\nana_reyes\n"
+        data = b"Username,CV\nana_reyes,15\n"
         for token, host in ((self.buyer_token, HOST), ("nope", HOST), ("", HOST), (self.token, "bens-store.negosyotest.com"),
                             (ben_token, HOST), (self.token, "unknown.negosyotest.com")):
             self.assertEqual(self.up(data, token=token, host=host).status_code, 404, (token, host))
@@ -496,7 +541,7 @@ class SnsTests(OwnerOrdersCase):
 
     def test_dash_sns_foreign_missing_anonymous_and_billing(self):
         ben, site = self.ben_client, self.site2
-        self.up(b"Username\nana_reyes\n")
+        self.up(b"Username,CV\nana_reyes,15\n")
         self.assertEqual(self.get(f"/v1/sites/{site.public_id}/overview/sns/").status_code, 404)
         self.assertEqual(self.get(f"/v1/sites/{self.site_id}/overview/sns/", client=ben).status_code, 404)
         self.assertEqual(self.get("/v1/sites/nosuch/overview/sns/").status_code, 404)
@@ -509,11 +554,11 @@ class SnsTests(OwnerOrdersCase):
 
     def test_switch_off_and_billing_only_on_the_member_routes(self):
         with override_settings(PACK_ENABLED=False, SHOP_ENABLED=False):
-            self.assertEqual(self.up(b"Username\nx\n").status_code, 404)
+            self.assertEqual(self.up(b"Username,CV\nx,15\n").status_code, 404)
             self.assertEqual(self.listed().status_code, 404)
         position = mock.Mock(billing_only=True)
         with mock.patch("apps.members.api_owner_orders.billing.position", return_value=position):
-            self.assertEqual(self.up(b"Username\nx\n").json()["error"]["code"], "billing_only")
+            self.assertEqual(self.up(b"Username,CV\nx,15\n").json()["error"]["code"], "billing_only")
             self.assertEqual(self.listed().json()["error"]["code"], "billing_only")
 
 
