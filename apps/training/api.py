@@ -7,7 +7,7 @@ member routes (apps/storefront/api.py mounts this router under /member/):
          -> course + {modules: [{id, title, order, completed_lessons, total_lessons, lessons: [...]}],
                       next_lesson: {id, title} | null}
     POST /storefront/v1/member/training/lessons/{lesson_id}/          {host, token}
-         -> the lesson (409 lesson_locked until the one before it is complete)
+         -> the lesson (409 coming_soon while it has no playable video; 409 lesson_locked until the one before it is complete)
     POST /storefront/v1/member/training/lessons/{lesson_id}/complete/ {host, token}
          -> always 403 complete_by_watching (a lesson completes by watching; the route stays for old clients)
     POST /storefront/v1/member/training/lessons/{lesson_id}/watch/    {host, token, percent}
@@ -52,6 +52,7 @@ class CourseOut(Schema):
     image_url: str | None
     order: int
     coming_soon: bool
+    always_open: bool = False
     module_count: int
     completed_lessons: int
     total_lessons: int
@@ -76,6 +77,7 @@ class LessonRowOut(Schema):
     image_url: str | None
     completed: bool
     locked: bool
+    coming_soon: bool = False
 
 
 class ModuleOut(Schema):
@@ -83,6 +85,7 @@ class ModuleOut(Schema):
     title: str
     order: int
     module_number: int
+    coming_soon: bool = False
     completed_lessons: int
     total_lessons: int
     lessons: list[LessonRowOut]
@@ -99,6 +102,7 @@ class SideLessonOut(Schema):
     duration: str
     completed: bool
     locked: bool
+    coming_soon: bool = False
 
 
 class LessonModuleOut(Schema):
@@ -112,6 +116,7 @@ class ModuleRefOut(Schema):
     title: str
     module_number: int
     first_lesson_id: str
+    coming_soon: bool = False
 
 
 class VideoOut(Schema):

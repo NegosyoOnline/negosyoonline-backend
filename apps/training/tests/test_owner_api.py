@@ -84,7 +84,7 @@ class CourseTests(TrainingOwnerCase):
         self.assertTrue(course["id"].startswith("crs_"))
         self.assertEqual(
             set(course),
-            {"id", "title", "slug", "description", "image_url", "order", "active", "shared", "copied_from",
+            {"id", "title", "slug", "description", "image_url", "order", "active", "shared", "always_open", "copied_from",
              "archived_at", "created_at",
              "updated_at", "module_count", "needs_video_count", "lesson_count", "active_lesson_count"},
         )
@@ -118,6 +118,21 @@ class CourseTests(TrainingOwnerCase):
         self.assertEqual(self.send("delete", self.url(f"lessons/{lesson.public_id}/")).json(), {"status": "deleted"})
         self.assertEqual(self.send("delete", self.url(f"courses/{course.public_id}/")).json(), {"status": "deleted"})
         self.assertFalse(Course.objects.exists() or Module.objects.exists() or Lesson.objects.exists())
+
+    def test_always_open_is_created_updated_and_validated(self):
+        made = self.send("post", self.url("courses/"), {"title": "How to", "always_open": True}).json()
+        self.assertTrue(made["always_open"])
+        plain = self.send("post", self.url("courses/"), {"title": "Plain"}).json()
+        self.assertFalse(plain["always_open"])
+        r = self.send("patch", self.url(f"courses/{plain['id']}/"), {"always_open": True})
+        self.assertEqual((r.status_code, r.json()["always_open"]), (200, True))
+        r = self.send("patch", self.url(f"courses/{plain['id']}/"), {"title": "Plain 2"})
+        self.assertTrue(r.json()["always_open"])  # untouched when not sent
+        r = self.send("patch", self.url(f"courses/{plain['id']}/"), {"always_open": False})
+        self.assertFalse(r.json()["always_open"])
+        bad = self.send("patch", self.url(f"courses/{plain['id']}/"), {"always_open": "maybe"})
+        self.assertIn(bad.status_code, (400, 422))
+        self.assertTrue(Course.objects.get(public_id=made["id"]).always_open)
 
     def test_the_list_holds_inactive_and_archived_courses_too(self):
         make_course(self.site, "A", active=False)
