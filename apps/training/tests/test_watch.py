@@ -262,16 +262,32 @@ class RealTimeGuardTests(WatchCase):
         self.assertTrue(body["completed"])
         self.assertIsNotNone(self.row(self.first).completed_at)
 
+    def test_a_typed_duration_one_and_a_half_times_the_real_length_still_completes_on_a_real_time_watch(self):
+        self.first.duration = "3:30"  # the video really runs 2:20
+        self.first.save()
+        body = None
+        for step in range(1, 11):
+            body = self.post_at(step * 14, step * 10)
+            self.assertEqual(body["percent"], step * 10)
+        self.assertTrue(body["completed"])
+
+    def test_a_jump_to_90_is_still_clamped_with_a_long_typed_duration(self):
+        self.first.duration = "3:30"
+        self.first.save()
+        body = self.post_at(2, 90)
+        self.assertLess(body["percent"], 40)
+        self.assertFalse(body["completed"])
+
     def test_a_single_jump_to_90_does_not_complete_and_is_clamped_not_refused(self):
-        body = self.post_at(2, 90)  # 2 s after opening: 2 + 15 s of room = 13% of 140 s
-        self.assertEqual((body["percent"], body["completed"]), (13, False))
+        body = self.post_at(2, 90)  # 2 s after opening: twice (2 + 15 s) of room = 25% of 140 s
+        self.assertEqual((body["percent"], body["completed"]), (25, False))
         self.assertIsNone(self.row(self.first).completed_at)
         self.assertEqual(self.post_at(3, 100, ended=True)["completed"], False, "ended after a clamp does not complete either")
 
     def test_rapid_posts_do_not_add_the_slack_again_and_again(self):
         for n in range(1, 30):
             body = self.post_at(2 + n * 0.1, 90)
-        self.assertLessEqual(body["percent"], 16)
+        self.assertLessEqual(body["percent"], 30)
         self.assertFalse(body["completed"])
 
     def test_a_pause_is_fine_and_the_percent_never_goes_down(self):

@@ -328,7 +328,8 @@ def complete_lesson(member, lesson_id):
 WATCH_LIMIT, WATCH_WINDOW = 60, 60  # posts per member per minute: about 11 are sent per viewing
 # ACADEMY-PLAYER-NO-SEEK: the real-time guard. The percent a member can reach is capped by the lesson's duration
 # (Lesson.duration, the "6:30" the owner typed) and the wall time since the percent last moved; a post that rises
-# faster is clamped to the cap, not refused. WATCH_SLACK_SECONDS is one allowance for player and network lag.
+# faster than TWICE real time is clamped to the cap, not refused (so a typed duration up to 2x the real length still lets a normal
+# watch complete). WATCH_SLACK_SECONDS is one allowance for player and network lag.
 WATCH_SLACK_SECONDS = 15
 _DURATION = re.compile(r"^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$")
 
@@ -354,11 +355,11 @@ def _guard_percent(progress, lesson, percent, now):
         return percent, False, now
     since = progress.watched_at or progress.started_at
     room = max(0.0, (now - since).total_seconds() + WATCH_SLACK_SECONDS)
-    top = min(100, progress.watched_percent + math.ceil(room / seconds * 100))
+    top = min(100, progress.watched_percent + math.ceil(2 * room / seconds * 100))
     kept = min(percent, top)
     if kept <= progress.watched_percent:
         return kept, kept < percent, since
-    used = timedelta(seconds=(kept - progress.watched_percent) / 100 * seconds)
+    used = timedelta(seconds=(kept - progress.watched_percent) / 100 * seconds / 2)  # at the allowed rate of twice real time
     return kept, kept < percent, max(now, since + used)
 
 

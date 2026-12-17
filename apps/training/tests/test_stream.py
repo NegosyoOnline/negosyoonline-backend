@@ -303,6 +303,18 @@ class RefreshAndRemoveTests(StreamCase):
         })
         self.lesson.refresh_from_db()
         self.assertEqual((self.lesson.stream_status, self.lesson.stream_bytes), ("ready", 4096))
+        self.assertEqual(self.lesson.duration, "0:12")  # a blank duration is filled from Bunny's length (the fake says 12 s)
+
+    def test_a_typed_duration_is_never_overwritten_when_the_video_becomes_ready(self):
+        self.configure()
+        self.lesson.duration = "3:28"
+        self.lesson.save()
+        with self.bunny:
+            guid = self.start()
+            self.bunny.videos[(111, guid)]["status_override"] = 4
+            self.get(self.url())
+        self.lesson.refresh_from_db()
+        self.assertEqual((self.lesson.stream_status, self.lesson.duration), ("ready", "3:28"))
 
     def test_a_ready_video_is_not_asked_about_again(self):
         self.configure()
