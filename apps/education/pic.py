@@ -6,6 +6,7 @@ which store articles are shown. No prices, stock, cart or order controls are eve
 """
 from contextvars import ContextVar
 
+from django.db.models import Q
 from django.http import HttpResponse
 from django.utils.text import slugify
 
@@ -18,10 +19,11 @@ from apps.members.types import is_distributor
 
 from . import models as m
 from . import restricted
-from .order_link import member_ref_code, order_out
+from .order_link import member_ref_code, order_out, shop_url
 
 PAGE_SIZE = 10
 SORTS = ("featured", "name_asc", "name_desc", "recent")
+TABS = ("sante", "partner")
 MODULES = ("qa", "guide", "research", "marketing", "claims")
 SCOPES = {"finished_product", "ingredient", "nutrient", "plant_source", "different_formulation", "general"}
 
@@ -123,7 +125,9 @@ def _highlight(item):
 
 
 def live_variants(catalog):
-    return live(m.ProductVariant.objects.filter(catalog=catalog, product__is_active=True)).filter(
+    # an info-only variant (no catalog product) is always live; a product-linked one needs an active product
+    return live(m.ProductVariant.objects.filter(catalog=catalog).filter(
+        Q(product__isnull=True) | Q(product__is_active=True))).filter(
         family__published_at__isnull=False, family__category__published_at__isnull=False,
     ).exclude(family__status=m.PIC_ARCHIVED).exclude(family__category__status=m.PIC_ARCHIVED).select_related(
         "family", "family__category", "product")
@@ -134,6 +138,20 @@ def _lookup(catalog, slug):
     if row is None:
         raise not_found()
     return row
+
+
+def _code(row):
+    """The variant's code: its catalog product's, or its own `sku` when it is info-only."""
+    return row.product.code if row.product is not None else row.sku
+
+
+def _shop_fields(row):
+    """partner_brand, info_only and shop_url of a card or detail (PIC-INFO-ONLY). The shop link is the
+    official Santé shop page of the code, or of the `shop_sku` override. No price or stock, ever."""
+    override = ((row.published_data.get("overrides") or {}).get("set") or {}).get("shop_sku")
+    code = override if isinstance(override, str) and override.strip() else _code(row)
+    return {"partner_brand": (row.family.category.published_data.get("tab") == "partner"),
+            "info_only": row.product is None, "shop_url": shop_url(code)}
 
 
 def _product_name(variant_snap):
@@ -155,6 +173,7 @@ def _card(row, group=None):
         "short_description": _txt(short), "image": image(first, name),
         "badge": "featured" if var["featured"] else ("new" if var["is_new"] else None),
         "category": cat["slug"], "is_sample": row.is_sample, "group": None,
+        **_shop_fields(group.rep if group is not None else row),
     }
     if group is not None:  # one card for the whole display group, opening on its representative variant
         snap = group.snap
@@ -259,6 +278,7 @@ class _Entry:
         self.position = (first.order, first.pk)
         self.newest = max((r.created_at, r.pk) for r in self.rows)
         self.name = (group.snap["title"] if group else _product_name(row.published_data)).lower()
+        self.tab = self.category.published_data.get("tab") or "sante"
 
     def card(self):
         return _card(self.group.rep, self.group) if self.group else _card(self.row)
@@ -275,14 +295,19 @@ class _Entry:
 
 # 1. catalog ---------------------------------------------------------------------------------
 
-def catalog_out(site, *, category=None, q=None, sort=None):
+def catalog_out(site, *, category=None, q=None, sort=None, tab=None):
     catalog = catalog_of(site)
     if sort not in (None, "") and sort not in SORTS:
         raise ApiError("invalid_request", "Unknown sort.", fields={"sort": ["Unknown sort."]})
+    if tab not in (None, "") and tab not in TABS:
+        raise ApiError("invalid_request", "Unknown tab.", fields={"tab": ["Unknown tab."]})
+    tab = tab or "sante"
     variants = list(live_variants(catalog))
     groups = _groups(catalog, variants)
     claimed = {r.pk for g in groups for r, _ in g.members}
     rows = [_Entry(row=r) for r in variants if r.pk not in claimed] + [_Entry(group=g) for g in groups]
+    tabs = {t: sum(1 for r in rows if r.tab == t) for t in TABS}  # counted before category and search filters
+    rows = [r for r in rows if r.tab == tab]
     cats = {}
     for row in rows:
         cats.setdefault(row.category.pk, [row.category, 0])[1] += 1
@@ -315,7 +340,7 @@ def catalog_out(site, *, category=None, q=None, sort=None):
     else:
         rows.sort(key=lambda r: r.position)
     return {"categories": categories, "selected": selected, "banner": banner,
-            "products": [r.card() for r in rows], "total": len(rows)}
+            "products": [r.card() for r in rows], "total": len(rows), "tab": tab, "tabs": tabs}
 
 
 def _matches(row, needle, ingredient_slugs):
@@ -403,7 +428,9 @@ def _ingredient_card(snap):
 def _ingredients_out(fam, var, catalog):
     if is_hidden(var, "ingredients"):
         return None
-    slugs = fam.get("ingredient_slugs") or []
+    skipped = _val(fam, var, "hidden_ingredients")  # slugs this variant does not list (e.g. a plain pack: no stevia)
+    skipped = {x for x in skipped if isinstance(x, str)} if isinstance(skipped, list) else set()
+    slugs = [s for s in (fam.get("ingredient_slugs") or []) if s not in skipped]
     by_slug = {}
     if slugs:
         by_slug = {r.published_data["slug"]: r.published_data
@@ -668,14 +695,15 @@ def build_detail(catalog, row, *, site, distributor, ref_code=""):
         "gallery": _gallery(fam, var), "highlights": highlights, "advantages": advantages,
         "nutrition_facts_image": image(_txt(_val(fam, var, "nutrition_facts_image")), f"{name} nutrition facts"),
         "quick_facts": _quick_facts(fam, var, cat),
-        "order": order_out(var["order_url"], ref_code, row.product.code), "about": _about(fam, var),
+        "order": order_out(var["order_url"], ref_code, _code(row) if row.product is not None else ""), "about": _about(fam, var),
         "health": _health_out(fam, var, row.family_id),
         "ingredients": _ingredients_out(fam, var, catalog), "usage": _usage_out(fam, var),
         "quality": _quality_out(fam, var, row.family_id, catalog), "research": research,
         "faqs": _faqs_out(var, row.family_id),
         "distributor": _distributor_tiles(row.family_id, catalog, bool(pub_total)) if distributor else None,
         "downloads": _downloads(row.family_id, catalog), "related": _related(row, fam, var, catalog),
-        "store_articles": _store_articles(site, row.product_id) if site is not None else [],
+        "store_articles": _store_articles(site, row.product_id) if site is not None and row.product_id else [],
+        **_shop_fields(row),
         # additive (PIC BE-3)
         "benefits": _benefits_out(fam, var), "videos": _videos_out(fam, var),
         "sachets": var.get("sachets"), "servings": var.get("servings"),

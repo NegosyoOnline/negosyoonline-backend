@@ -103,7 +103,8 @@ def _iso(value):
 
 def _category(row):
     return {"slug": row.slug, "code": row.code, "name": row.name, "icon": row.icon,
-            "banner_key": row.banner_key, "description": row.description, "order": row.order}
+            "banner_key": row.banner_key, "description": row.description, "order": row.order,
+            "tab": row.tab}
 
 
 def _family(row):
@@ -117,15 +118,21 @@ def _family(row):
 
 def _variant(row):
     product = row.product
-    return {"slug": row.slug, "family_id": row.family_id, "variant_label": row.variant_label,
+    snap = {"slug": row.slug, "family_id": row.family_id, "variant_label": row.variant_label,
             "packaging": row.packaging, "order_url": row.order_url, "order": row.order,
             "featured": row.featured, "is_new": row.is_new, "overrides": row.overrides or {},
             "sachets": row.sachets, "servings": row.servings,
-            "created_at": _iso(row.created_at),
-            "product": {"id": product.public_id, "name": product.name,
-                        "short_description": product.short_description,
-                        "image_keys": [k for k in (product.image_key, product.image_key_2, product.image_key_3,
-                                                   product.image_key_4, product.image_key_5) if k]}}
+            "created_at": _iso(row.created_at)}
+    if product is None:  # info-only variant: the family names it, `sku` and `image_key` stand in for the product
+        snap.update(sku=row.sku, image_key=row.image_key,
+                    product={"id": None, "name": row.family.name, "short_description": "",
+                             "image_keys": [row.image_key] if row.image_key else []})
+        return snap
+    snap["product"] = {"id": product.public_id, "name": product.name,
+                       "short_description": product.short_description,
+                       "image_keys": [k for k in (product.image_key, product.image_key_2, product.image_key_3,
+                                                  product.image_key_4, product.image_key_5) if k]}
+    return snap
 
 
 def _display_group(row):
@@ -287,7 +294,7 @@ def _check_parents(row):
     if isinstance(row, m.ProductVariant):
         if not _is_live(row.family):
             raise _invalid("Publish the family first.")
-        if row.product.catalog_id != row.catalog_id or row.family.catalog_id != row.catalog_id:
+        if (row.product is not None and row.product.catalog_id != row.catalog_id) or row.family.catalog_id != row.catalog_id:
             raise _invalid("The product, family and variant must be of the same catalog.")
 
 

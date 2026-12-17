@@ -30,6 +30,7 @@ class CatalogIn(SessionIn):
     category: str | None = None
     q: str | None = None
     sort: str | None = None
+    tab: str | None = None
 
 
 class ResearchIn(SessionIn):
@@ -54,7 +55,7 @@ def _who(body):
 @router.post("/catalog/", response=dict)
 def catalog(request, body: CatalogIn):
     site, _ = _who(body)
-    return pic.catalog_out(site, category=body.category, q=body.q, sort=body.sort)
+    return pic.catalog_out(site, category=body.category, q=body.q, sort=body.sort, tab=body.tab)
 
 
 @router.post("/products/{slug}/", response=dict)

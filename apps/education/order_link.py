@@ -108,3 +108,14 @@ def order_out(variant_url, ref_code="", sku=""):
         return {"url": None, "enabled": False, "note": NOTE_DISABLED, "ref_applied": False}
     code = valid_ref_code(ref_code)
     return {"url": with_ref(base, code, cart), "enabled": True, "note": NOTE_ENABLED, "ref_applied": bool(code)}
+
+
+SHOP_URL = "https://partner.mysante.com/shop/premium/product/storefront-{code}"
+
+
+def shop_url(code):
+    """The official Santé shop page of a product code (PIC-INFO-ONLY, 2026-12-16): an info link where
+    members see price and stock, never the order button. Code lower-cased, no query parameters;
+    None when there is no usable code."""
+    code = code.strip().lower() if isinstance(code, str) else ""
+    return SHOP_URL.format(code=quote(code, safe="-_")) if code else None

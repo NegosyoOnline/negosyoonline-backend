@@ -91,6 +91,8 @@ class ProductCategory(EditorialRow):
     icon = models.CharField(max_length=20, blank=True, default="leaf")
     banner_key = models.CharField(max_length=200, blank=True, default="")
     description = models.CharField(max_length=300, blank=True, default="")
+    tab = models.CharField(max_length=10, choices=[("sante", "Santé products"), ("partner", "Partner brands")],
+                           default="sante")
     order = models.PositiveIntegerField(default=1)
 
     class Meta:
@@ -122,11 +124,15 @@ class ProductFamily(EditorialRow):
 
 class ProductVariant(EditorialRow):
     """One packaging of a family, 1:1 with an existing CatalogProduct (its id, code, images and
-    orders are untouched). `overrides` = {"set": {key: value}, "hidden": [key]}: a key in "hidden"
+    orders are untouched), or with none (info-only: `sku` and `image_key` stand in for the product). `overrides` = {"set": {key: value}, "hidden": [key]}: a key in "hidden"
     is intentionally hidden, a key absent from both is inherited from the family."""
     catalog = models.ForeignKey("catalog.Catalog", on_delete=models.PROTECT, related_name="pic_variants")
     family = models.ForeignKey(ProductFamily, on_delete=models.PROTECT, related_name="variants")
-    product = models.OneToOneField("catalog.CatalogProduct", on_delete=models.PROTECT, related_name="pic_variant")
+    # null = an "info-only" variant (PIC-INFO-ONLY): not in the selling catalog, so no price, stock or order.
+    product = models.OneToOneField("catalog.CatalogProduct", null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name="pic_variant")
+    sku = models.CharField(max_length=64, blank=True, default="")  # the code of an info-only variant
+    image_key = models.CharField(max_length=200, blank=True, default="")  # main photo of an info-only variant
     slug = models.SlugField(max_length=80)
     variant_label = models.CharField(max_length=120, blank=True, default="")
     packaging = models.CharField(max_length=80, blank=True, default="")
