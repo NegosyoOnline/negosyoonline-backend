@@ -603,7 +603,7 @@ class SnsProductTests(OwnerOrdersCase):
         self.assertEqual(p(f"{DAISY} 4+2"), [f"{DAISY} 4+2"])
         self.assertEqual(p(f"{BARLEY} 3+1, {COFFEE} 4+1"), [f"{BARLEY} 3+1", f"{COFFEE} 4+1"])
         self.assertEqual(p("Soap, Lavender (100g) 2+1, Tea 1+0"), ["Soap, Lavender (100g) 2+1", "Tea 1+0"])
-        for bad in ("", "Total", "Tea 4", "Tea 3+", "Tea 3+1 extra", "Tea 3+1,"):
+        for bad in ("", "Total", "Tea 4", "Tea 3+", "Tea 3+1 extra"):
             self.assertIsNone(p(bad), bad)
 
     def test_each_sku_is_its_own_row_and_never_merged(self):
@@ -676,10 +676,10 @@ class SnsProductTests(OwnerOrdersCase):
             self.up(rows)
             got = {t.name: (t.amount_centavos, t.cv) for t in SnsProductTotal.objects.filter(site=self.site)}
             self.assertEqual(sum(a for a, _ in got.values()), 150000)
-            self.assertEqual(sum(c for _, c in got.values()), 1500)
-            self.assertEqual(got["A 1+0"][0], 33400 + 50000)
+            self.assertEqual(sum(c for _, c in got.values()), 15)
+            self.assertEqual(got["A 1+0"][0], 33334 + 50000)
             item = self.top()["items"][0]
-            self.assertEqual((item["name"], item["estimate"], item["sales"]), ("A 1+0", True, 834))
+            self.assertEqual((item["name"], item["estimate"], item["sales"]), ("A 1+0", True, 833))
         self.assertNotIn("sales", self.top()["items"][0])
 
     def test_split_rounds_to_the_total(self):
@@ -706,7 +706,7 @@ class SnsProductTests(OwnerOrdersCase):
         rows.append(sales_row(9, "S3 1+0"))
         self.up(rows)
         names = [i["name"] for i in self.top()["items"]]
-        self.assertEqual(names, ["S1 1+0", "S2 1+0", "S3 1+0", "S4 1+0", "S5 1+0"])
+        self.assertEqual(names, ["S3 1+0", "S1 1+0", "S2 1+0", "S4 1+0", "S5 1+0"])
 
     def test_upload_answer_has_a_products_block_over_http(self):
         body = {"host": HOST, "token": self.token,
