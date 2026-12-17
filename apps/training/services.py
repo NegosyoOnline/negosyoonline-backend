@@ -23,6 +23,7 @@ always_open (16 Dec 2026, how-to videos): a course with this flag has no lock ch
 lesson is open, and it is never coming_soon as a course even with no playable lesson. A lesson with no
 playable video is still coming soon (409 coming_soon); percent and totals stay over playable lessons.
 """
+import math
 import re
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -325,6 +326,40 @@ def complete_lesson(member, lesson_id):
 
 
 WATCH_LIMIT, WATCH_WINDOW = 60, 60  # posts per member per minute: about 11 are sent per viewing
+# ACADEMY-PLAYER-NO-SEEK: the real-time guard. The percent a member can reach is capped by the lesson's duration
+# (Lesson.duration, the "6:30" the owner typed) and the wall time since the percent last moved; a post that rises
+# faster is clamped to the cap, not refused. WATCH_SLACK_SECONDS is one allowance for player and network lag.
+WATCH_SLACK_SECONDS = 15
+_DURATION = re.compile(r"^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$")
+
+
+def lesson_seconds(lesson):
+    """The lesson's length in seconds from its typed duration ("6:30", "1:02:10"), or None when it is blank or
+    not that shape or under 10 s (then the guard cannot compare and does not run)."""
+    found = _DURATION.match((lesson.duration or "").strip())
+    if not found:
+        return None
+    hours, minutes, seconds = int(found.group(1) or 0), int(found.group(2)), int(found.group(3))
+    total = hours * 3600 + minutes * 60 + seconds
+    return total if total >= 10 else None
+
+
+def _guard_percent(progress, lesson, percent, now):
+    """(percent to keep, clamped, when the percent counts from). Where the percent may rise to is the stored percent
+    plus the wall time since it last moved (a row's started_at when it never has) plus one slack, as a share of the
+    lesson's length. The time an accepted rise uses up is moved forward from there (never less than now), so rapid posts
+    cannot add the slack again and again. No known duration, or a lesson already completed: nothing is clamped."""
+    seconds = lesson_seconds(lesson)
+    if seconds is None or progress.completed_at is not None:
+        return percent, False, now
+    since = progress.watched_at or progress.started_at
+    room = max(0.0, (now - since).total_seconds() + WATCH_SLACK_SECONDS)
+    top = min(100, progress.watched_percent + math.ceil(room / seconds * 100))
+    kept = min(percent, top)
+    if kept <= progress.watched_percent:
+        return kept, kept < percent, since
+    used = timedelta(seconds=(kept - progress.watched_percent) / 100 * seconds)
+    return kept, kept < percent, max(now, since + used)
 
 
 def record_watch(member, lesson_id, percent, ended=False):
@@ -349,14 +384,16 @@ def record_watch(member, lesson_id, percent, ended=False):
                 progress, _ = LessonProgress.objects.get_or_create(member=member, lesson=lesson)
         except IntegrityError:  # two posts at once: the other one made the row
             progress = LessonProgress.objects.get(member=member, lesson=lesson)
+        progress = LessonProgress.objects.select_for_update().get(pk=progress.pk)
+        percent, clamped, counts_from = _guard_percent(progress, lesson, percent, timezone.now())
         LessonProgress.objects.filter(pk=progress.pk, watched_percent__lt=percent).update(
-            watched_percent=percent, watched_at=timezone.now()
+            watched_percent=percent, watched_at=counts_from
         )
         progress.refresh_from_db(fields=["watched_percent", "completed_at"])
         if (
             progress.completed_at is None
             and video.completes_by_watching(lesson)
-            and (progress.watched_percent >= COMPLETE_AT or ended is True)
+            and (progress.watched_percent >= COMPLETE_AT or (ended is True and not clamped))
         ):
             LessonProgress.objects.filter(pk=progress.pk, completed_at__isnull=True).update(
                 completed_at=timezone.now()
