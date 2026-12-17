@@ -147,6 +147,9 @@ ACTIONS = {
     # file hash, counts per kind and row ids only: never a value.
     "pim_workbook_loaded": KEPT,
     "pim_workbook_reversed": KEPT,
+    # manage.py pic_load_partner_brands: the partner-brand and info-only products loaded. File hash,
+    # counts and row ids only.
+    "pic_partner_brands_loaded": KEPT,
 }
 SIGN_IN_ACTIONS = ("admin_sign_in_ok", "admin_sign_in_failed", "admin_locked", "admin_sign_out")
 IDENTITY_TARGET = "admin_identity"

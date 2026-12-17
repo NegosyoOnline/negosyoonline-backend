@@ -1,0 +1,275 @@
+{
+ "format": "pic-partner-brands/1",
+ "date": "2026-12-16",
+ "shop_url": "https://partner.mysante.com/shop/premium/product/storefront-<code lower-case>",
+ "partner_categories": [
+  {
+   "code": "partner-beauty",
+   "slug": "partner-beauty",
+   "name": "Beauty",
+   "icon": "sparkle"
+  },
+  {
+   "code": "partner-wellness",
+   "slug": "partner-wellness",
+   "name": "Wellness",
+   "icon": "heart"
+  },
+  {
+   "code": "partner-baby-food",
+   "slug": "partner-baby-food",
+   "name": "Baby food",
+   "icon": "leaf"
+  },
+  {
+   "code": "partner-drinks",
+   "slug": "partner-drinks",
+   "name": "Drinks",
+   "icon": "cup"
+  }
+ ],
+ "families": [
+  {
+   "category": "@code:drinks",
+   "slug": "choco-barley",
+   "name": "Choco Barley",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHB02001",
+     "slug": "choco-barley",
+     "packaging": "15 g x 10 sachets",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/products/Choco-Barley.jpg"
+    }
+   ]
+  },
+  {
+   "category": "@daily-c",
+   "slug": "daily-c-plus",
+   "name": "Daily-C Plus",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "",
+     "slug": "daily-c-plus",
+     "packaging": "500 mg/10 mg x 100 capsules",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1794575184-e6e5b470.png",
+     "shop_sku": "SPHV15008",
+     "image_code": "SPHV15008"
+    }
+   ]
+  },
+  {
+   "category": "partner-beauty",
+   "slug": "gluta-white-500",
+   "name": "Gluta-White 500",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO06001",
+     "slug": "gluta-white-500",
+     "packaging": "L-Glutathione 500 mg, 30 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887835-0f05aa18.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-beauty",
+   "slug": "gluta-white-100-ala",
+   "name": "Gluta-White 100 + ALA",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO06002",
+     "slug": "gluta-white-100-ala",
+     "packaging": "L-Glutathione 100 mg + Alpha Lipoic Acid 25 mg, 100 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887932-c53bde0f.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-beauty",
+   "slug": "kenko-bi-collagen",
+   "name": "Kenko-Bi Collagen",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO06008",
+     "slug": "kenko-bi-collagen",
+     "packaging": "Hydrolyzed collagen 450 mg, 60 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887950-b60df2b4.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-wellness",
+   "slug": "metafit-gls",
+   "name": "Metafit-GLS",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO06004",
+     "slug": "metafit-gls",
+     "packaging": "L-Glutathione 250 mg + ALA 25 mg, 60 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887941-acab9a22.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-wellness",
+   "slug": "dyna-msm",
+   "name": "Dyna MSM",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO06006",
+     "slug": "dyna-msm",
+     "packaging": "MSM 500 mg, 100 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887958-49535808.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-wellness",
+   "slug": "immuno-stem",
+   "name": "Immuno Stem",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO07002",
+     "slug": "immuno-stem",
+     "packaging": "Psyllium husk + rosehips, 500 mg x 60 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887922-69643548.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-wellness",
+   "slug": "salvicare",
+   "name": "Salvicare",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO07001",
+     "slug": "salvicare",
+     "packaging": "Moringa + mangosteen, 400 mg x 60 caps",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791887902-5fa00762.jpg"
+    }
+   ]
+  },
+  {
+   "category": "partner-baby-food",
+   "slug": "nutri-del-instant-cereal",
+   "name": "Nutri-del Instant Cereal",
+   "short_description": "Rice-based infant cereal, made in the Philippines. HALAL certified, FDA registered. No added sugar or salt, no artificial colors or preservatives.",
+   "variants": [
+    {
+     "sku": "SPHO05007",
+     "slug": "nutri-del-apple-banana-carrots",
+     "packaging": "120 g",
+     "variant_label": "Apple, Banana & Carrots",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543828-98d8232d.png",
+     "option_value": "apple-banana-carrots"
+    },
+    {
+     "sku": "SPHO05008",
+     "slug": "nutri-del-apple-squash-malunggay",
+     "packaging": "120 g",
+     "variant_label": "Apple, Squash & Malunggay",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543876-6f4f3a70.png",
+     "option_value": "apple-squash-malunggay"
+    },
+    {
+     "sku": "SPHO05009",
+     "slug": "nutri-del-banana-squash-spinach",
+     "packaging": "120 g",
+     "variant_label": "Banana, Squash, Spinach",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791543960-ad8973a5.png",
+     "option_value": "banana-squash-spinach"
+    },
+    {
+     "sku": "SPHO05010",
+     "slug": "nutri-del-carrots-greenbeans-sweet-potato",
+     "packaging": "120 g",
+     "variant_label": "Carrots, Greenbeans, Sweet potato",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544036-ade794c1.png",
+     "option_value": "carrots-greenbeans-sweet-potato"
+    },
+    {
+     "sku": "SPHO05011",
+     "slug": "nutri-del-squash-carrots",
+     "packaging": "120 g",
+     "variant_label": "Squash, Carrots",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544100-eb5f8755.png",
+     "option_value": "squash-carrots"
+    },
+    {
+     "sku": "SPHO05012",
+     "slug": "nutri-del-squash-monggo-pears",
+     "packaging": "120 g",
+     "variant_label": "Squash, Monggo, Pears",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1791544168-d113a26e.png",
+     "option_value": "squash-monggo-pears"
+    }
+   ],
+   "group": {
+    "slug": "nutri-del-instant-cereal",
+    "title": "Nutri-del Instant Cereal",
+    "option_key": "flavour",
+    "option_label": "Flavour",
+    "default": "SPHO05007"
+   }
+  },
+  {
+   "category": "partner-drinks",
+   "slug": "kingsley-turmeric-ginger-tea",
+   "name": "Kingsley All Natural 13-in-1 Turmeric Ginger Tea",
+   "short_description": "",
+   "variants": [
+    {
+     "sku": "SPHO07005",
+     "slug": "kingsley-turmeric-ginger-tea",
+     "packaging": "",
+     "variant_label": "",
+     "image_source": "https://partner-api.mysante.com/images/uploads/media-1794578140-ce4eb04a.png"
+    }
+   ]
+  }
+ ],
+ "daily_c_family_name": "Daily-C",
+ "plain_sachets": [
+  {
+   "sku": "SPHN01002",
+   "servings": 10,
+   "image_source": null
+  },
+  {
+   "sku": "SPHN01004",
+   "servings": 30,
+   "image_source": "https://partner-api.mysante.com/images/uploads/media-1786605565-0856118d.png"
+  }
+ ],
+ "plain_sachet_text": {
+  "sweetener_label": "Sweetener",
+  "sweetener_value": "No Added Sweetener",
+  "full_list_remove": " with Stevia (Stevia rebaudiana)",
+  "about_replace": ["Both catalog SKUs are the with-stevia variant.", "Both catalog SKUs are the No Added Sweetener variant."],
+  "short_description": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes.",
+  "talking_points": [{"text": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes.", "enabled": true}],
+  "customer_questions": [{"question": "Do the 10- and 30-sachet boxes differ?", "enabled": true, "response": "Both listed versions have no added sweetener and use 3 g sachets. They differ in the number of sachets."}],
+  "seo_description": "A young barley grass powder with no added sweetener, in 10- and 30-sachet boxes."
+ },
+ "hide_ingredient_name": "Stevia",
+ "notes": {
+  "SPHN01002": "shop page 'Failed to load product': no photo, canister photo used when it has one"
+ }
+}

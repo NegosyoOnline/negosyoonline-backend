@@ -578,7 +578,8 @@ class CatalogEndpointTests(PicBase):
     def test_card_shape_and_badges(self):
         cards = {p["slug"]: p for p in self.post(CAT, token=self.token).json()["products"]}
         self.assertEqual(set(cards["b"]), {"slug", "name", "variant_label", "packaging", "short_description", "image",
-                                           "badge", "category", "is_sample", "group"})
+                                           "badge", "category", "is_sample", "group", "partner_brand", "info_only",
+                                           "shop_url"})
         self.assertIsNone(cards["b"]["group"])
         self.assertEqual((cards["a"]["badge"], cards["c"]["badge"], cards["b"]["badge"]), ("featured", "new", None))
         self.assertEqual(cards["b"]["image"], {"url": "https://media.example.test/products/B.png", "alt": "Alpha Barley"})

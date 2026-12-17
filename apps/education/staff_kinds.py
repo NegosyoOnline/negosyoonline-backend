@@ -19,7 +19,7 @@ CATALOG_KEY = "sante"
 CERT_SCOPES = ("product", "facility", "company")
 ROW_READONLY = {"id", "label", "status", "is_sample", "live", "created_at", "updated_at", "reviewed_at",
                 "published_at", "created_by", "updated_by", "reviewed_by", "published_by", "fields",
-                "inherited", "has_unpublished_changes", "product", "sku_label", "topic_id", "research_id", "file_restricted", "preview_restricted",
+                "inherited", "has_unpublished_changes", "product", "info_only", "sku_label", "topic_id", "research_id", "file_restricted", "preview_restricted",
                 "reviewer", "last_reviewed", "variant_count", "family_count", "category_name", "category", "faqs",
                 "distributor_items", "doi_url", "pubmed_url", "families", "item_count", "group"}
 
@@ -119,7 +119,7 @@ lookup = _lookup
 # labels ---------------------------------------------------------------------------------------
 
 def _variant_label(row):
-    name = row.product.name
+    name = row.product.name if row.product is not None else row.family.name
     return f"{name} ({row.variant_label})" if row.variant_label else name
 
 
@@ -184,7 +184,26 @@ def _overrides(row, value, field, attrs):
     return {"overrides": patch}
 
 
+def _info_only(row, value, field, attrs):
+    """`info_only: true` on create makes a variant with no catalog product (PIC-INFO-ONLY): its own `sku`
+    and `image_key`, no price, stock or order. Fixed at create."""
+    if not isinstance(value, bool):
+        raise v.bad("Use true or false.", field)
+    if row is not None and value != (row.product is None):
+        raise v.bad("This cannot be changed after the variant is created.", field, code="field_locked", status=409)
+    return {"_info_only": True} if value else {}
+
+
 def _sku(row, value, field, attrs):
+    if attrs.get("_info_only") or (row is not None and row.product is None):
+        if value in (None, ""):  # blank: the shop link then comes from the shop_sku override
+            return {"sku": ""}
+        code = v.sku_code(value, field)
+        taken = (m.ProductVariant.objects.filter(catalog=catalog(), sku=code).exclude(pk=row.pk if row else None).exists()
+                 or CatalogProduct.objects.filter(catalog=catalog(), code=code).exists())
+        if taken:
+            raise v.bad("That SKU is already used.", field, code="sku_taken", status=409)
+        return {"sku": code}
     code = v.text(64, required=True)(value, field).upper()
     if row is not None:
         if code != row.product.code:
@@ -198,6 +217,14 @@ def _sku(row, value, field, attrs):
     return {"product": product}
 
 
+def _check_variant(state):
+    """Only an info-only variant has its own photo (a product-linked one shows its catalog product's)."""
+    row, attrs = state["row"], state["attrs"]
+    info_only = bool(attrs.get("_info_only")) or (row is not None and row.product is None)
+    if not info_only and attrs.get("image_key"):
+        raise v.bad("Only an info-only variant has its own photo.", "image_key")
+
+
 NAME_MSG = "Use 1 to 120 characters."
 
 
@@ -205,7 +232,7 @@ def _name(row, value, field, attrs):
     """The variant's display name is the linked catalog product's: checked here like the catalog's
     own `name` (trimmed, 1 to 120), written by staff_pim._save to the product. A new variant takes
     the product of its SKU, so it has no name to send."""
-    if row is None:
+    if row is None or row.product is None:  # an info-only variant is named by its family
         raise v.bad("Unknown field.", field)
     if not isinstance(value, str):
         raise v.bad(NAME_MSG, field)
@@ -424,9 +451,10 @@ def _group_extra(data, row, full):
         return
     data["option_groups"] = row.option_groups or []
     data["default_variant_id"] = row.default_variant_id
-    data["items"] = [{"variant_id": i.variant_id, "sku": i.variant.product.code, "name": i.variant.product.name,
+    data["items"] = [{"variant_id": i.variant_id, "sku": i.variant.product.code if i.variant.product else i.variant.sku,
+                      "name": i.variant.product.name if i.variant.product else i.variant.family.name,
                       "variant_label": i.variant.variant_label, "options": i.options or {}, "order": i.order}
-                     for i in row.items.select_related("variant", "variant__product").order_by("order", "pk")]
+                     for i in row.items.select_related("variant", "variant__product", "variant__family").order_by("order", "pk")]
 
 
 # checks and after-save hooks ------------------------------------------------------------------
@@ -466,8 +494,13 @@ def _check_certification(state):
 
 def _variant_extra(data, row, full):
     product = row.product
-    data["sku"] = product.code
-    data["product"] = {"id": product.public_id, "code": product.code, "name": product.name}
+    data["info_only"] = product is None
+    if product is None:
+        data["sku"] = row.sku
+        data["product"] = None
+    else:
+        data["sku"] = product.code
+        data["product"] = {"id": product.public_id, "code": product.code, "name": product.name}
     data["overrides"] = v.overrides_out(row.overrides)
     data["category"] = ref("categories", row.family.category)
     data["category_name"] = row.family.category.name
@@ -620,7 +653,8 @@ def _define():
 
     add("categories", m.ProductCategory, required=("code", "slug", "name"), create_only=("code",),
         plain={"code": v.slug(20), "slug": v.slug(60), "name": text(80, required=True), "icon": v.icon,
-               "banner_key": media, "description": text(300), "order": order},
+               "banner_key": media, "description": text(300), "order": order,
+               "tab": v.choice(("sante", "partner"))},
         unique=(("slug",), ("code",)), search=("name", "slug", "code"), extra=_category_extra,
         annotate={"n_families": Count("families", distinct=True)})
     add("families", m.ProductFamily, required=("category", "slug", "name"),
@@ -637,9 +671,10 @@ def _define():
         filters={"category": "category_id", "ingredient": "ingredient_links__ingredient_id"})
     add("variants", m.ProductVariant, required=("family", "slug", "sku"),
         plain={"slug": v.slug(80), "variant_label": text(120), "packaging": text(80),
-               "order_url": v.order_url, "order": order, "featured": boolean, "is_new": boolean,
+               "order_url": v.order_url, "order": order, "featured": boolean, "is_new": boolean, "image_key": media,
                "sachets": integer(0, 1000, null=True), "servings": integer(0, 1000, null=True)},
-        special={"overrides": _overrides, "sku": _sku, "name": _name}, fks={"family": ("families", True)},
+        special={"overrides": _overrides, "info_only": _info_only, "sku": _sku, "name": _name},
+        fks={"family": ("families", True)}, check=_check_variant,
         locked_fks=("family",), unique=(("slug",),), extra=_variant_extra,
         select=("family", "product", "family__category", "display_group_item__group"),
         search=("slug", "variant_label", "product__name", "product__code",
