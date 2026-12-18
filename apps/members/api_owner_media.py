@@ -16,6 +16,9 @@ apps/media_library/services.py build them, called with the site of the host.
     media/{id}/delete/          -> {status: "deleted"}
     media/{id}/publish/         {published_at?} -> asset      media/{id}/unpublish/ -> asset
     media/{id}/image/           multipart {host, token, kind: file|poster|thumb, file} -> asset (JPEG, PNG or WebP)
+    media/{id}/image/token/     {kind: file|poster, content_type} -> what the browser needs to PUT one JPEG, PNG or WebP
+                                (at most 10 MB) straight to the public store
+    media/{id}/image/attach/    {kind: file|poster, url, width?, height?} -> asset
     media/{id}/image/clear/     -> asset (the thumbnail removed)
     media/{id}/video/token/     -> what the browser needs to PUT one MP4 straight to the public store (it never
                                 passes through the storefronts server or this one)
@@ -97,6 +100,18 @@ class ImageIn(OwnerIn):
     kind: str = "file"
 
 
+class ImageTokenIn(OwnerIn):
+    kind: str = "file"  # file or poster
+    content_type: str | None = None  # image/jpeg, image/png or image/webp (checked by the service)
+
+
+class ImageAttachIn(OwnerIn):
+    kind: str = "file"
+    url: str | None = None
+    width: int | None = None
+    height: int | None = None
+
+
 def _fields(body):
     return body.dict(exclude_unset=True, exclude={"host", "token", "visitor_ip"})
 
@@ -155,6 +170,19 @@ def asset_image_set(request, asset_id: str, body: Form[ImageIn], file: File[Uplo
     g = _gate(body)
     _upload(g)
     return dash._json(svc.owner_out(svc.set_image(g.site, asset_id, body.kind or "file", file)))
+
+
+@router.post("/media/{asset_id}/image/token/")
+def image_token(request, asset_id: str, body: ImageTokenIn):
+    g = _gate(body)
+    _upload(g)
+    return dash._json(svc.image_token(g.site, asset_id, body.kind, body.content_type or ""))
+
+
+@router.post("/media/{asset_id}/image/attach/")
+def image_attach(request, asset_id: str, body: ImageAttachIn):
+    g = _gate(body)
+    return dash._json(svc.owner_out(svc.attach_image(g.site, asset_id, body.kind, body.url, body.width, body.height)))
 
 
 @router.post("/media/{asset_id}/image/clear/")

@@ -161,6 +161,8 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/media/{asset_id}/unpublish/"): 200,
     ("POST", "/sites/{site_id}/media/{asset_id}/image/"): 200,
     ("DELETE", "/sites/{site_id}/media/{asset_id}/image/"): 200,
+    ("POST", "/sites/{site_id}/media/{asset_id}/image/token/"): 200,
+    ("POST", "/sites/{site_id}/media/{asset_id}/image/attach/"): 200,
     ("POST", "/sites/{site_id}/media/{asset_id}/video/token/"): 200,
     ("POST", "/sites/{site_id}/media/{asset_id}/video/attach/"): 200,
     ("DELETE", "/sites/{site_id}/media/{asset_id}/"): 200,
@@ -717,6 +719,14 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return self.send("post", path, {"ids": self.reorder_ids(path)}, client=client)
         if "/media/" in path and path.endswith("/image/") and method == "POST":
             return client.post(path, data={"file": image_file()}, secure=True, HTTP_ORIGIN=ORIGIN)
+        if "/media/" in path and path.endswith("/image/token/"):
+            with override_settings(**RW_SETTINGS):
+                return self.send("post", path, {"kind": "file", "content_type": "image/png"}, client=client)
+        if "/media/" in path and path.endswith("/image/attach/"):
+            site_pid = path.split("/sites/")[1].split("/")[0]
+            asset_pid = path.split("/media/")[1].split("/")[0]
+            with override_settings(**RW_SETTINGS), mock.patch(HEAD, return_value=("image/png", 5 * 1024 * 1024)):
+                return self.send("post", path, {"kind": "file", "url": rw_blob_url(site_pid, asset_pid, "abc.png")}, client=client)
         if "/media/" in path and path.endswith("/video/token/"):
             with override_settings(**RW_SETTINGS):
                 return self.send("post", path, None, client=client)

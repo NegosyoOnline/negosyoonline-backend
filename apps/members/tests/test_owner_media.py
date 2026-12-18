@@ -34,6 +34,8 @@ class GateTests(OwnerMediaCase):
             (f"media/{a}/update/", {"title": "x"}), (f"media/{a}/delete/", {}),
             (f"media/{a}/publish/", {}), (f"media/{a}/unpublish/", {}),
             (f"media/{a}/image/clear/", {}), (f"media/{a}/video/token/", {}),
+            (f"media/{a}/image/token/", {"content_type": "image/png"}),
+            (f"media/{a}/image/attach/", {"url": "https://x.test/y.png"}),
             (f"media/{a}/video/attach/", {"url": "https://x.test/y.mp4"}),
         ]
 
@@ -156,3 +158,29 @@ class FileTests(OwnerMediaCase):
         self.assertEqual(self.o(f"media/{v}/video/attach/", url="https://evil.test/a.mp4").status_code, 400)
         self.assertEqual(self.o(f"media/{v}/video/attach/").status_code, 400)
         self.assertEqual(self.o(f"media/{v}/video/attach/", url="https://evil.test/a.mp4", video_id="abcdefgh12").status_code, 400)
+
+
+class DirectImageTests(OwnerMediaCase):
+    @override_settings(**RW_SETTINGS)
+    def test_image_token_and_attach_through_the_owner_route(self):
+        from unittest import mock
+
+        from apps.media_library.tests.base import HEAD, rw_blob_url
+
+        a = self.o("media/add/", **NEW).json()["id"]
+        r = self.o(f"media/{a}/image/token/", kind="file", content_type="image/png")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual((r.json()["max_bytes"], r.json()["content_type"]), (10 * 1024 * 1024, "image/png"))
+        self.assertEqual(self.o(f"media/{a}/image/token/", content_type="video/mp4").status_code, 400)
+        self.assertEqual(self.o(f"media/{a}/image/token/").status_code, 400)
+        self.assertEqual(self.o(f"media/{a}/image/token/", kind="poster", content_type="image/png").status_code, 400)
+        url = rw_blob_url(self.site.public_id, a, "abc.png")
+        with mock.patch(HEAD, return_value=("image/png", 6 * 1024 * 1024)):
+            r = self.o(f"media/{a}/image/attach/", kind="file", url=url, width=10, height=20)
+        self.assertEqual(r.status_code, 200, r.content)
+        row = MediaAsset.objects.get(public_id=a)
+        self.assertEqual((row.file_size, row.width, row.height), (6 * 1024 * 1024, 10, 20))
+        ben_site, *_ = self.ben()
+        theirs = make_asset(ben_site, "Theirs").public_id
+        self.assertEqual(self.o(f"media/{theirs}/image/token/", content_type="image/png").status_code, 404)
+        self.assertEqual(self.o(f"media/{theirs}/image/attach/", url=url).status_code, 404)
