@@ -439,7 +439,88 @@ def clear_thumb(site, public_id):
     return asset
 
 
-# -- video: the browser uploads straight to the store ---------------------------------------------
+# -- image: the browser uploads straight to the store (as a video does) ---------------------------
+
+DIRECT_KINDS = ("file", "poster")  # a thumb stays on the multipart route
+
+
+def _image_asset(site, public_id, kind, lock=False):
+    asset = get_asset(site, public_id, lock=lock)
+    if kind not in DIRECT_KINDS:
+        raise _invalid({"kind": "Choose file or poster."})
+    if kind == "poster" and asset.asset_type != "video":
+        raise _invalid({"kind": "Only a video has a poster."})
+    if kind == "file" and asset.asset_type == "video":
+        raise _invalid({"kind": VIDEO_FILE_MSG})
+    return asset
+
+
+def image_token(site, public_id, kind, content_type):
+    """What the owner's browser needs to PUT one JPEG, PNG or WebP (at most IMAGE_MAX_BYTES) straight
+    to the store, as the file of an image asset or the poster of a video."""
+    asset = _image_asset(site, public_id, kind)
+    if content_type not in private_files.IMAGE_TYPES:
+        raise _invalid({"content_type": FILE_MESSAGES[private_files.WRONG_TYPE]["image"]})
+    if not client_upload.usable():
+        raise ApiError("image_store_not_configured", STORE_NOT_CONFIGURED_MSG, status=503)
+    return client_upload.upload_instructions(asset, content_type=content_type)
+
+
+def attach_image(site, public_id, kind, url, width=None, height=None):
+    """Record the image the browser stored. The URL must be on our store, under this site's and this
+    asset's prefix; a HEAD of it must show a JPEG, PNG or WebP of at most IMAGE_MAX_BYTES, else the
+    stored object is removed. The replaced image goes after commit. `width` and `height` (optional,
+    0 to 20000) are recorded for a `file`."""
+    asset = _image_asset(site, public_id, kind)
+    if url is None:
+        raise _invalid({"url": "This is required."})
+    sizes = {}
+    for name, value in (("width", width), ("height", height)):
+        if value is not None:
+            number = _whole(value, 0, 20000)
+            if number is None:
+                raise _invalid({name: "Use a whole number."})
+            sizes[name] = number
+    key = client_upload.key_from_url(asset, url, exts=tuple(private_files.EXT.values()))
+    if key is None:
+        raise _invalid({"url": "This is not an image uploaded for this asset."})
+    _require_store()
+    try:
+        content_type, size = client_upload.confirm_object(key)
+    except store.StoreError:
+        raise ApiError("image_not_confirmed", "The uploaded image could not be found. Try again.", status=502) from None
+    problem = None
+    if content_type not in private_files.IMAGE_TYPES or not key.endswith(private_files.EXT[content_type]):
+        problem = FILE_MESSAGES[private_files.WRONG_TYPE]["image"]
+    elif size <= 0 or size > store.IMAGE_MAX_BYTES:
+        problem = FILE_MESSAGES[private_files.TOO_LARGE]["image"]
+    if problem:
+        store.discard(key)
+        raise _invalid({"url": problem})
+    field = KEY_FIELD[kind]
+    try:
+        with transaction.atomic():
+            asset = _image_asset(site, public_id, kind, lock=True)
+            old = getattr(asset, field)
+            setattr(asset, field, key)
+            update = [field, "updated_at"]
+            if kind == "file":
+                asset.file_size = size
+                update.append("file_size")
+                for name, number in sizes.items():
+                    setattr(asset, name, number)
+                    update.append(name)
+            asset.save(update_fields=update)
+            ledger.record(site, asset=asset, role=kind, key=key, content_type=content_type, size=size)
+            if old and old != key:
+                ledger.release_on_commit([old])
+    except BaseException:
+        store.discard(key)
+        raise
+    return asset
+
+
+# -- video: the browser uploads straight to the store --------------------------------------------- ---------------------------------------------
 
 def _video_asset(site, public_id, lock=False):
     asset = get_asset(site, public_id, lock=lock)
