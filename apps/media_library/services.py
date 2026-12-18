@@ -520,7 +520,7 @@ def attach_image(site, public_id, kind, url, width=None, height=None):
     return asset
 
 
-# -- video: the browser uploads straight to the store --------------------------------------------- ---------------------------------------------
+# -- video: the browser uploads straight to the store ---------------------------------------------
 
 def _video_asset(site, public_id, lock=False):
     asset = get_asset(site, public_id, lock=lock)
