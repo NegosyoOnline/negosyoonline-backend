@@ -103,6 +103,18 @@ class AttachIn(StrictSchema):
     video_id: str | None = None
 
 
+class ImageTokenIn(StrictSchema):
+    kind: str = "file"  # file (an image asset's picture) or poster (a video's)
+    content_type: str  # image/jpeg, image/png or image/webp
+
+
+class ImageAttachIn(StrictSchema):
+    kind: str = "file"
+    url: str
+    width: int | None = None
+    height: int | None = None
+
+
 UPLOAD_LIMIT, UPLOAD_WINDOW = 30, 600  # per account: 30 image uploads and video tokens in 10 minutes
 
 
@@ -173,6 +185,18 @@ def asset_image_set(request, site_id: str, asset_id: str):
     _upload_limit(request)
     kind = request.POST.get("kind") or "file"
     row = svc.set_image(request.member_site, asset_id, kind, request.FILES.get("file"))
+    return _json(svc.owner_out(row))
+
+
+@router.post("/sites/{site_id}/media/{asset_id}/image/token/")
+def image_token(request, site_id: str, asset_id: str, payload: ImageTokenIn):
+    _upload_limit(request)
+    return _json(svc.image_token(request.member_site, asset_id, payload.kind, payload.content_type))
+
+
+@router.post("/sites/{site_id}/media/{asset_id}/image/attach/")
+def image_attach(request, site_id: str, asset_id: str, payload: ImageAttachIn):
+    row = svc.attach_image(request.member_site, asset_id, payload.kind, payload.url, payload.width, payload.height)
     return _json(svc.owner_out(row))
 
 

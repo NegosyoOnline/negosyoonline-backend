@@ -28,6 +28,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.catalog import media
+from apps.common import private_files
 
 from . import store
 
@@ -50,15 +51,16 @@ def _sign(payload, secret):
     return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
 
 
-def client_token(pathname, *, now=None):
-    """(token, claims) for one upload of `pathname`. Raises StoreError when it cannot be made."""
+def client_token(pathname, *, now=None, content_type=store.VIDEO_TYPE, max_bytes=store.VIDEO_MAX_BYTES):
+    """(token, claims) for one upload of `pathname` (a video by default; an image passes its own type
+    and size). Raises StoreError when it cannot be made."""
     if not usable():
         raise store.StoreError("The media store is not configured.")
     now = now or timezone.now()
     claims = {
         "pathname": pathname,
-        "maximumSizeInBytes": store.VIDEO_MAX_BYTES,
-        "allowedContentTypes": [store.VIDEO_TYPE],
+        "maximumSizeInBytes": max_bytes,
+        "allowedContentTypes": [content_type],
         "validUntil": int((now + timedelta(minutes=TOKEN_MINUTES)).timestamp() * 1000),
         "addRandomSuffix": False,  # the name is already random
         "allowOverwrite": False,
@@ -69,13 +71,17 @@ def client_token(pathname, *, now=None):
     return token, claims
 
 
-def new_pathname(asset):
-    return f"{asset_prefix(asset)}{secrets.token_hex(16)}.mp4"
+def new_pathname(asset, ext=".mp4"):
+    return f"{asset_prefix(asset)}{secrets.token_hex(16)}{ext}"
 
 
-def upload_instructions(asset, now=None):
-    pathname = new_pathname(asset)
-    token, claims = client_token(pathname, now=now)
+def upload_instructions(asset, now=None, content_type=store.VIDEO_TYPE):
+    """The browser's direct PUT for one video (default) or, with an image `content_type`, one image
+    of at most IMAGE_MAX_BYTES."""
+    image = content_type != store.VIDEO_TYPE
+    max_bytes = store.IMAGE_MAX_BYTES if image else store.VIDEO_MAX_BYTES
+    pathname = new_pathname(asset, private_files.EXT[content_type] if image else ".mp4")
+    token, claims = client_token(pathname, now=now, content_type=content_type, max_bytes=max_bytes)
     return {
         "pathname": pathname,
         "client_token": token,
@@ -84,18 +90,18 @@ def upload_instructions(asset, now=None):
         "headers": {
             "authorization": f"Bearer {token}",
             "x-api-version": API_VERSION,
-            "x-content-type": store.VIDEO_TYPE,
+            "x-content-type": content_type,
         },
-        "max_bytes": store.VIDEO_MAX_BYTES,
-        "content_type": store.VIDEO_TYPE,
+        "max_bytes": max_bytes,
+        "content_type": content_type,
         "expires_at": datetime.fromtimestamp(claims["validUntil"] / 1000, tz=dt_timezone.utc),
         "public_url": store.url_for(pathname),
     }
 
 
-def key_from_url(asset, url):
+def key_from_url(asset, url, exts=(".mp4",)):
     """The store key a URL names, or None unless it is https, on our public store's host, with no
-    port, credentials, query or fragment, and exactly under this asset's prefix as an .mp4."""
+    port, credentials, query or fragment, and exactly under this asset's prefix with one of `exts` (.mp4 by default)."""
     if not isinstance(url, str) or len(url) > 400:
         return None
     try:
@@ -110,7 +116,7 @@ def key_from_url(asset, url):
     key = urllib.parse.unquote(parts.path).lstrip("/")
     prefix = asset_prefix(asset)
     tail = key[len(prefix):]
-    if (not key.startswith(prefix) or not tail.endswith(".mp4") or "/" in tail or ".." in key
+    if (not key.startswith(prefix) or not tail.endswith(tuple(exts)) or "/" in tail or ".." in key
             or media.url_for(key) != url):
         return None
     return key
