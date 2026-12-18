@@ -26,7 +26,7 @@
                                              player, `file_url` is null); 409 video_processing while Bunny is
                                              still encoding: ask again
 
-A video file never passes through this server (50 MB, MP4, a client token of 10 minutes for one
+A video file never passes through this server (no size cap of ours, MP4, a client token of 10 minutes for one
 random path under media-library/<site id>/<asset id>/). An asset is published only when it has its
 file, and a video also its poster.
 

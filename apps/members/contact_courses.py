@@ -16,8 +16,10 @@ from apps.training.models import LessonProgress
 
 
 def courses_for(site):
-    """The site's published courses in the Academy's order, with their visible lessons: [(course, [lesson, ...])]."""
-    courses = list(training.visible_courses(site))
+    """The site's published courses in the Academy's order, with their visible lessons: [(course, [lesson, ...])].
+
+    Always-open courses (how-to videos) have nothing to track, so they get no column (ClickUp z8uq9mwdbu)."""
+    courses = list(training.visible_courses(site).filter(always_open=False))
     lessons = training._course_lessons([c.pk for c in courses])
     return [(c, lessons[c.pk]) for c in courses]
 

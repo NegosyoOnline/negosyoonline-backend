@@ -64,13 +64,13 @@ class TokenTests(VideoTestCase):
         self.assertTrue(claims["pathname"].endswith(".mp4"))
         self.assertEqual(claims["pathname"], body["pathname"])
         self.assertEqual(claims["allowedContentTypes"], ["video/mp4"])
-        self.assertEqual(claims["maximumSizeInBytes"], 50 * MB)
+        self.assertEqual(claims["maximumSizeInBytes"], 5 * 1024 ** 4)
         self.assertFalse(claims["allowOverwrite"])
         self.assertFalse(claims["addRandomSuffix"])
         valid_until = claims["validUntil"] / 1000
         self.assertGreater(valid_until, (before + timedelta(minutes=9)).timestamp())
         self.assertLess(valid_until, (timezone.now() + timedelta(minutes=10, seconds=1)).timestamp())
-        self.assertEqual((body["method"], body["max_bytes"], body["content_type"]), ("PUT", 50 * MB, "video/mp4"))
+        self.assertEqual((body["method"], body["max_bytes"], body["content_type"]), ("PUT", 5 * 1024 ** 4, "video/mp4"))
         self.assertTrue(body["upload_url"].startswith("https://vercel.com/api/blob/?pathname=media-library%2F"))
         self.assertEqual(body["headers"]["authorization"], "Bearer " + body["client_token"])
         self.assertEqual(body["public_url"], f"{BASE_URL}/{claims['pathname']}")
@@ -149,7 +149,7 @@ class AttachTests(VideoTestCase):
         self.assertEqual(self.store.deleted, [])  # nothing of anyone else's is touched
 
     def test_wrong_type_or_too_big_is_refused_and_the_stored_object_is_removed(self):
-        for kind, size in (("video/webm", MB), ("text/html", MB), ("video/mp4", 50 * MB + 1), ("video/mp4", 0)):
+        for kind, size in (("video/webm", MB), ("text/html", MB), ("video/mp4", store.VIDEO_MAX_BYTES + 1), ("video/mp4", 0)):
             before = len(self.store.deleted)
             response, _ = self.attach(self.blob_url(), kind, size)
             self.assertEqual(response.status_code, 400, (kind, size))
