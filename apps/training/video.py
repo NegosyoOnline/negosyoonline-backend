@@ -272,7 +272,7 @@ def refresh(site, lesson_id):
         lesson = _locked_lesson(site, lesson_id)
         if _in_flight(lesson) != target:  # changed meanwhile: answer with what is there now
             return video_out(lesson)
-        _apply(lesson, which, status, answer["storage_size"])
+        _apply(lesson, which, status, answer["storage_size"], answer.get("length", 0))
     return video_out(lesson)
 
 
@@ -288,12 +288,27 @@ def _in_flight(lesson):
     return None
 
 
-def _apply(lesson, which, status, size):
+def duration_text(seconds):
+    """Bunny's length in seconds as the "m:ss" or "h:mm:ss" the owner would type."""
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _fill_duration(lesson, length):
+    """ACADEMY-PLAYER-NO-SEEK: a ready video fills a BLANK Lesson.duration from Bunny's length (the watch guard
+    compares against it); what the owner typed is never overwritten."""
+    if not (lesson.duration or "").strip() and length and length > 0:
+        lesson.duration = duration_text(length)
+
+
+def _apply(lesson, which, status, size, length=0):
     if which == "current":
         lesson.stream_status = status
         if status == READY:
             lesson.stream_bytes = size
             lesson.needs_video = False
+            _fill_duration(lesson, length)
         lesson.save()
         return
     if status != READY:
@@ -309,6 +324,7 @@ def _apply(lesson, which, status, size):
     lesson.stream_pending_video_id = ""
     lesson.stream_pending_status = ""
     lesson.needs_video = False
+    _fill_duration(lesson, length)
     lesson.save()
     discard_pairs_on_commit([old])
 
