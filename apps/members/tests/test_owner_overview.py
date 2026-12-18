@@ -10,7 +10,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, override_settings
 
 from apps.members import overview, sessions
-from apps.members.models import Member, SnsList, SnsListMember
+from apps.members import sns, sns_products
+from apps.members.models import Member, SnsList, SnsListMember, SnsProductTotal
 from apps.pack import jnt_import
 from apps.members.tests.test_owner_link import link
 from apps.members.tests.test_owner_orders import BASE, HOST, OwnerOrdersCase
@@ -32,7 +33,7 @@ KEYS = {
     "needs_action": {"payments_to_review", "member_registrations", "ready_to_book", "unread_messages"},
     "pipeline": {"awaiting_approval", "for_booking", "shipping", "delivered_month", "rejected_rts_month",
                  "month_label", "return_rate_pct"},
-    "daily_sales": {"days", "start", "total"}, "top_products": {"items"}, "funnels": None,
+    "daily_sales": {"days", "start", "total"}, "top_products": {"items", "source"}, "funnels": None,
 }
 REMOVED = ("verified_sales", "orders_placed", "fulfillment_backlog", "member_earnings_owed", "monitoring",
            "money_to_watch", "traffic")
@@ -92,7 +93,7 @@ class ServiceTests(OwnerOrdersCase):
         self.assertEqual(k["pipeline"], {"awaiting_approval": 0, "for_booking": 0, "shipping": 0,
                                          "delivered_month": 0, "rejected_rts_month": 0,
                                          "month_label": "December", "return_rate_pct": None})
-        self.assertEqual(k["top_products"], {"items": []})
+        self.assertEqual(k["top_products"], {"items": [], "source": "orders"})
         self.assertEqual([f["key"] for f in k["funnels"]], ["pack_page"])
         self.assertEqual(k["funnels"][0], {"key": "pack_page", "name": "Preferred Pack", "landing": 0,
                                            "checkout": 0, "purchased": 0, "landing_to_purchased_pct": None,
@@ -564,3 +565,159 @@ class SnsTests(OwnerOrdersCase):
 
 def last_month():
     return overview.sns.last_month_first()
+
+
+DAISY = "Daily-C Plus (500mg/10mg x 100 capsules)"
+BARLEY = "Santé Barley Canister (200g) with Stevia"
+COFFEE = "Boost Coffee (15gms x 10 sachets)"
+REPORT = ["Username", "Order ID", "Sales Details", "Amount", "CV", "Order Status", "Payment Status", "Date"]
+
+
+def sales_row(n, details, amount=1000, cv=10, status="Paid", pay="Paid", when="2026-11-05", order_id=None):
+    return [f"user{n}", order_id or f"ORD-{n}", details, amount, cv, status, pay, when]
+
+
+def products_file(rows):
+    return xlsx([REPORT] + rows)
+
+
+class SnsProductTests(OwnerOrdersCase):
+    def setUp(self):
+        super().setUp()
+        _client, self.site2, *_ = self.other_site()
+
+    def up(self, rows, site=None, now=NOW):
+        return sns.upload(site or self.site, "o.xlsx", products_file(rows), now=now)
+
+    def totals(self, site=None, month=None):
+        qs = SnsProductTotal.objects.filter(site=site or self.site)
+        if month:
+            qs = qs.filter(month=month)
+        return {t.name: (t.units, t.orders) for t in qs}
+
+    def top(self, now=NOW):
+        return overview.overview_kpis(self.site, now=now)["top_products"]
+
+    def test_parse_items(self):
+        p = sns_products.parse_items
+        self.assertEqual(p(f"{DAISY} 4+2"), [f"{DAISY} 4+2"])
+        self.assertEqual(p(f"{BARLEY} 3+1, {COFFEE} 4+1"), [f"{BARLEY} 3+1", f"{COFFEE} 4+1"])
+        self.assertEqual(p("Soap, Lavender (100g) 2+1, Tea 1+0"), ["Soap, Lavender (100g) 2+1", "Tea 1+0"])
+        for bad in ("", "Total", "Tea 4", "Tea 3+", "Tea 3+1 extra"):
+            self.assertIsNone(p(bad), bad)
+
+    def test_each_sku_is_its_own_row_and_never_merged(self):
+        self.up([sales_row(1, f"{BARLEY} 3+1"), sales_row(2, f"{BARLEY} 3+2, {COFFEE} 4+1"),
+                 sales_row(3, f"{BARLEY} 3+1")])
+        self.assertEqual(self.totals(), {f"{BARLEY} 3+1": (2, 2), f"{BARLEY} 3+2": (1, 1), f"{COFFEE} 4+1": (1, 1)})
+
+    def test_same_sku_twice_in_a_cell_is_two_packages_one_order(self):
+        self.up([sales_row(1, f"{COFFEE} 4+1, {COFFEE} 4+1")])
+        self.assertEqual(self.totals(), {f"{COFFEE} 4+1": (2, 1)})
+
+    def test_accent_fold_whitespace_and_first_seen_display(self):
+        self.up([sales_row(1, "Santé  Barley 3+1"), sales_row(2, "SANTE barley 3 + 1")])
+        self.assertEqual(self.totals(), {"Santé Barley 3+1": (2, 2)})
+
+    def test_unreadable_cells_are_counted_not_stored(self):
+        out = self.up([sales_row(1, f"{COFFEE} 4+1"), sales_row(2, "mystery cell"), sales_row(3, "")])
+        self.assertEqual(out["products"], {"months": ["2026-11"], "month_labels": ["November 2026"], "items": 1, "unreadable": 2})
+        self.assertNotIn("mystery", str(out))
+        self.assertEqual(self.totals(), {f"{COFFEE} 4+1": (1, 1)})
+
+    def test_status_skip_and_duplicate_order_id(self):
+        self.up([sales_row(1, "A 1+0", status="Cancelled"), sales_row(2, "A 1+0", pay="Refunded"),
+                 sales_row(3, "A 1+0", pay="Unpaid"), sales_row(4, "A 1+0", status="VOID"),
+                 sales_row(5, "A 1+0", pay="Failed"), sales_row(6, "A 1+0", order_id="DUP"),
+                 sales_row(7, "A 1+0", order_id="DUP"), sales_row(8, "B 2+1")])
+        self.assertEqual(self.totals(), {"A 1+0": (1, 1), "B 2+1": (1, 1)})
+
+    def test_reupload_replaces_never_doubles(self):
+        rows = [sales_row(1, "A 1+0"), sales_row(2, "A 1+0")]
+        self.up(rows)
+        self.up(rows)
+        self.assertEqual(self.totals(), {"A 1+0": (2, 2)})
+        self.up([sales_row(3, "B 1+0")])
+        self.assertEqual(self.totals(), {"B 1+0": (1, 1)})
+
+    def test_month_grouping_blank_date_fallback_and_other_months_kept(self):
+        out = self.up([
+            sales_row(1, "A 1+0", when="2026-10-30"), sales_row(2, "A 1+0", when="12/25/2026 10:00"),
+            sales_row(3, "A 1+0", when=""), sales_row(4, "A 1+0", when="03/04/2026"),      # ambiguous: blank
+            sales_row(5, "A 1+0", when="2026-12-01 08:30:00"), sales_row(6, "A 1+0", when="25/11/2026"),
+            sales_row(7, "A 1+0", when=datetime(2026, 12, 9, 9, 0)), sales_row(8, "A 1+0", when="junk")])
+        self.assertEqual(out["products"]["months"], ["2026-10", "2026-11", "2026-12"])
+        self.assertEqual(out["products"]["month_labels"], ["October 2026", "November 2026", "December 2026"])
+        self.assertEqual(self.totals(month=date(2026, 10, 1)), {"A 1+0": (1, 1)})
+        self.assertEqual(self.totals(month=date(2026, 11, 1)), {"A 1+0": (4, 4)})    # 25/11, blank, ambiguous, junk
+        self.assertEqual(self.totals(month=date(2026, 12, 1)), {"A 1+0": (3, 3)})
+        self.up([sales_row(9, "Z 1+0", when="2026-12-02")])                          # only December is replaced
+        self.assertEqual(self.totals(month=date(2026, 12, 1)), {"Z 1+0": (1, 1)})
+        self.assertEqual(self.totals(month=date(2026, 11, 1)), {"A 1+0": (4, 4)})
+
+    def test_site_isolation(self):
+        self.up([sales_row(1, "A 1+0")])
+        self.assertEqual(self.totals(self.site2), {})
+        self.up([sales_row(2, "B 1+0")], site=self.site2)
+        self.assertEqual(self.totals(), {"A 1+0": (1, 1)})
+        self.assertEqual(self.top()["items"], [{"name": "A 1+0", "units": 1, "orders": 1}])
+        self.assertEqual(overview.overview_kpis(self.site2, now=NOW)["top_products"]["items"][0]["name"], "B 1+0")
+
+    def test_model_holds_aggregates_only(self):
+        fields = {f.name for f in SnsProductTotal._meta.get_fields()}
+        self.assertEqual(fields, {"id", "site", "month", "name", "units", "orders", "amount_centavos", "cv",
+                                  "uploaded_at"})
+
+    def test_peso_estimate_splits_and_sums(self):
+        rows = [sales_row(1, "A 1+0, B 1+0, C 1+0", amount=1000, cv=10), sales_row(2, "A 1+0", amount=500, cv=5)]
+        self.up(rows)
+        self.assertEqual({t.amount_centavos for t in SnsProductTotal.objects.all()}, {0})   # default: none
+        with mock.patch.object(sns_products, "PESO_RULE", "estimate"):
+            self.up(rows)
+            got = {t.name: (t.amount_centavos, t.cv) for t in SnsProductTotal.objects.filter(site=self.site)}
+            self.assertEqual(sum(a for a, _ in got.values()), 150000)
+            self.assertEqual(sum(c for _, c in got.values()), 15)
+            self.assertEqual(got["A 1+0"][0], 33334 + 50000)
+            item = self.top()["items"][0]
+            self.assertEqual((item["name"], item["estimate"], item["sales"]), ("A 1+0", True, 833))
+        self.assertNotIn("sales", self.top()["items"][0])
+
+    def test_split_rounds_to_the_total(self):
+        self.assertEqual(sns_products.split(1000, [1, 1, 1]), [334, 333, 333])
+        self.assertEqual(sum(sns_products.split(1001, [1] * 7)), 1001)
+        self.assertEqual(sns_products.split(0, [1, 1]), [0, 0])
+
+    def test_overview_prefers_this_month_then_last_then_orders(self):
+        self.assertEqual(self.top(), {"items": [], "source": "orders"})
+        self.up([sales_row(1, "A 1+0", when="2026-11-05"), sales_row(2, "A 1+0", when="2026-11-06")])
+        top = self.top()
+        self.assertEqual((top["source"], top["month"], top["month_label"]), ("sns", "2026-11", "November 2026"))
+        self.assertEqual(top["items"], [{"name": "A 1+0", "units": 2, "orders": 2}])
+        self.assertTrue(top["uploaded_at"])
+        self.up([sales_row(3, "B 1+0", when="2026-12-05"), sales_row(4, "B 1+0", when="2026-12-05"),
+                 sales_row(5, "A 1+0", when="2026-11-05")])
+        top = self.top()
+        self.assertEqual((top["month"], top["items"]), ("2026-12", [{"name": "B 1+0", "units": 2, "orders": 2}]))
+        self.assertEqual(self.top(now=datetime(2027, 1, 10, tzinfo=TZ))["month"], "2026-12")
+        self.assertEqual(self.top(now=datetime(2027, 2, 10, tzinfo=TZ)), {"items": [], "source": "orders"})
+
+    def test_top_is_sorted_and_capped(self):
+        rows = [sales_row(i, f"S{i} 1+0, S{i} 1+0" if i < 3 else f"S{i} 1+0") for i in range(1, 8)]
+        rows.append(sales_row(9, "S3 1+0"))
+        self.up(rows)
+        names = [i["name"] for i in self.top()["items"]]
+        self.assertEqual(names, ["S3 1+0", "S1 1+0", "S2 1+0", "S4 1+0", "S5 1+0"])
+
+    def test_upload_answer_has_a_products_block_over_http(self):
+        body = {"host": HOST, "token": self.token,
+                "file": SimpleUploadedFile("o.xlsx", products_file([sales_row(1, f"{COFFEE} 4+1, bad")]))}
+        r = self.client.post(BASE + "overview/sns/", body, secure=True,
+                             HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.201")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["products"], {"months": [], "month_labels": [], "items": 0, "unreadable": 1})
+
+    def test_file_without_sales_details_changes_no_totals(self):
+        self.up([sales_row(1, "A 1+0")])
+        out = sns.upload(self.site, "o.csv", b"Username,CV\nx,1\n", now=NOW)
+        self.assertEqual(out["products"], {"months": [], "month_labels": [], "items": 0, "unreadable": 0})
+        self.assertEqual(self.totals(), {"A 1+0": (1, 1)})

@@ -477,3 +477,25 @@ class SnsListMember(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["sns_list", "member"], name="members_snslistmember_pair")]
+
+
+class SnsProductTotal(models.Model):
+    """One SKU's totals for one month (the full item text, N+M suffix included, e.g. "... with Stevia 3+1"), from the Subscriber's uploaded order report (ClickUp z8uq9mvk4d).
+    Aggregate only: no member, order id, username or row data. A new upload replaces the months it covers.
+    `amount_centavos` and `cv` are estimates (the order's figure split by units share) and 0 unless
+    sns_products.PESO_RULE is "estimate"."""
+
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="sns_product_totals")
+    month = models.DateField()  # the first day of the month
+    name = models.CharField(max_length=200)
+    units = models.PositiveIntegerField(default=0)  # packages sold of this SKU
+    orders = models.PositiveIntegerField(default=0)
+    amount_centavos = models.BigIntegerField(default=0)
+    cv = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    uploaded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "month", "name"], name="members_snsproducttotal_key")]
+
+    def __str__(self):
+        return f"{self.site_id} {self.month:%Y-%m} {self.name}"

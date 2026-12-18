@@ -25,6 +25,7 @@ from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.pack import jnt_import
 
+from . import sns_products
 from .models import Member, SnsList, SnsListMember
 
 MAX_ROWS = 5000
@@ -89,7 +90,10 @@ def _cv(text, number):
 
 def parse(name, data):
     """[(first row number, username, mobile, total CV)], one per person; 422 on a bad file."""
-    grid = _grid(name, data)
+    return _people(_grid(name, data))
+
+
+def _people(grid):
     if not grid:
         raise _bad("That file is empty.")
     header = [str(c).strip().lower() if c is not None else "" for c in grid[0]]
@@ -125,8 +129,9 @@ def _mobile(value):
 
 
 def upload(site, name, data, now=None):
-    """Replace this site's list for last month. Answers {month, month_label, matched, not_found, unmatched_rows}."""
-    people = parse(name, data)
+    """Replace this site's list for last month. Answers {month, month_label, matched, not_found, unmatched_rows, products}."""
+    grid = _grid(name, data)
+    people = _people(grid)
     rows = [p for p in people if p[3] >= SNS_CV]
     first = last_month_first(now)
     members = Member.objects.filter(site=site)
@@ -144,12 +149,17 @@ def upload(site, name, data, now=None):
             missing.append(number)
         else:
             matched.add(found)
+    months, unreadable = sns_products.aggregate(grid, _cell, first)
     with transaction.atomic():
+        distinct = sns_products.store(site, months, now)
         SnsList.objects.filter(site=site, month=first).delete()
         sns = SnsList.objects.create(site=site, month=first, rows=len(rows), unmatched=len(missing))
         SnsListMember.objects.bulk_create([SnsListMember(sns_list=sns, member_id=pk) for pk in sorted(matched)])
     return {**month_fields(first), "matched": len(matched), "not_found": len(missing),
-            "unmatched_rows": missing[:UNMATCHED_SHOWN]}
+            "unmatched_rows": missing[:UNMATCHED_SHOWN],
+            "products": {"months": sorted(m.strftime("%Y-%m") for m in months),
+                         "month_labels": [m.strftime("%B %Y") for m in sorted(months)],
+                         "items": distinct, "unreadable": unreadable}}
 
 
 def current(site, now=None):
