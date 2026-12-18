@@ -163,13 +163,16 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
     return contact_update_out(*result)
 
 
-def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None):
+def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None,
+                   international=False):
     """(member, hold), or None when the member is not this site's. No checklist: who may call it is the caller's
-    gate. The new value is pending until the member verifies it at their next sign-in."""
+    gate. The new value is pending until the member verifies it at their next sign-in. `international` (the Legacy
+    subscribers owner override, z8uq9mw4py) also takes an E.164 overseas mobile; the order-contact callers keep the
+    Philippine-only rule."""
     wanted = {}
     try:
         if (new_mobile or "").strip():
-            wanted["mobile"] = contacts.clean_mobile(new_mobile, "new_mobile")
+            wanted["mobile"] = contacts.clean_mobile(new_mobile, "new_mobile", international=international)
         if (new_email or "").strip():
             wanted["email"] = contacts.clean_email(new_email, "new_email")
     except ApiError as exc:  # an invalid value is a 422 with its field here (the shared cleaner answers 400)

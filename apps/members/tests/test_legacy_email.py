@@ -2,7 +2,7 @@
 row's edit sets or clears it (lowercased, validated, 400 on fields.email); a claimed row keeps its email; the audit holds
 the field name only; the invite's email still prefills the claim's email step."""
 from apps.members import services
-from apps.members.models import DistributorInvite, Member
+from apps.members.models import DistributorInvite, Member, MemberContactAudit
 from apps.members.tests.test_claim import ClaimCase
 from apps.members.tests.test_owner_distributors_add import FULL, AddCase
 from apps.operators.models import OperatorAuditEntry
@@ -62,17 +62,18 @@ class LegacyEmailTests(AddCase):
         invite.refresh_from_db()
         self.assertEqual(invite.email, "keep@example.test")
 
-    def test_a_claimed_row_keeps_its_email(self):
+    def test_a_claimed_row_cannot_clear_its_email_and_its_own_values_change_nothing(self):
         member = Member.objects.create(site=self.site, full_name="Mia", mobile="+639170000009", email="m@x.test", membership_type="distributor")
         invite = DistributorInvite.objects.create(site=self.site, username="mia", mobile="+639170000009", full_name="Mia",
                                                   email="mia@legacy.test", claimed_at=timezone.now(), claimed_member=member)
-        body = self.error(self.patch(self.edit_url(invite), {"email": "other@example.test"}), 400, "invalid_request")
+        body = self.error(self.patch(self.edit_url(invite), {"email": ""}), 400, "invalid_request")
         self.assertEqual(body["fields"]["email"], ["A claimed row keeps its email."])
-        self.error(self.patch(self.edit_url(invite), {"email": ""}), 400, "invalid_request")
         invite.refresh_from_db()
         self.assertEqual(invite.email, "mia@legacy.test")
         self.assertEqual(self.audits("members_distributor_edited"), 0)
-        self.assertEqual(self.patch(self.edit_url(invite), {"email": "mia@legacy.test", "first_name": "Mia", "last_name": "Q"}).status_code, 200)
+        for same in ("mia@legacy.test", "m@x.test"):  # the list entry, the member's (the row shows it)
+            self.assertEqual(self.patch(self.edit_url(invite), {"email": same, "first_name": "Mia", "last_name": "Q"}).status_code, 200)
+        self.assertEqual(MemberContactAudit.objects.count(), 0)
 
 
 class ClaimPrefillStillWorks(ClaimCase):
