@@ -41,13 +41,14 @@ while MEMBERS_ENABLED is off. `rank` is the invite's display rank (a code of `ra
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
 from django.http import JsonResponse
+from django.utils import timezone
 from ninja import Router, Schema
 
 from apps.common.masking import mask_mobile
 
 from .api_owner import member_site
 from . import distributor_import as import_rules, legacy_access, services
-from .models import DistributorInvite
+from .models import DistributorInvite, MemberSecurityHold
 from .types import AFFILIATE
 
 PAGE_SIZE = 20
@@ -90,7 +91,7 @@ class EditIn(Schema):
     rank: str | None = None  # a code of services.RANKS; "" clears
     sponsor_username: str | None = None
     diamond_username: str | None = None
-    email: str | None = None  # an unclaimed row only: "" clears it; a claimed row keeps its email (LEGACY-EMAIL-FIELD)
+    email: str | None = None  # "" clears an unclaimed row's; a claimed row's changes via the audited override (z8uq9mw4py), never clears
     type: str | None = None  # optional (the page sends none): member, distributor or affiliate; Rank Affiliate decides the type
 
 
@@ -111,7 +112,28 @@ def _names(site, invites):
     return dict(found.values_list("low", "full_name"))
 
 
-def _row(invite, names=None, full_mobile=False):
+def _recovery_holds(members):
+    """{member id: ISO end} of each member's open recovery hold (the latest end), one query."""
+    ids = [m.pk for m in members if m is not None]
+    out = {}
+    if ids:
+        now = timezone.now()
+        for member_id, ends_at in MemberSecurityHold.objects.filter(
+                member_id__in=ids, kind="recovery", ends_at__gt=now).order_by("ends_at").values_list("member_id", "ends_at"):
+            out[member_id] = ends_at.isoformat()
+    return out
+
+
+def _hold_until(member, holds_by_member):
+    """ISO end of the claimed member's open recovery hold (a store-side contact change starts it), else None."""
+    if member is None:
+        return None
+    if holds_by_member is None:
+        holds_by_member = _recovery_holds([member])
+    return holds_by_member.get(member.pk)
+
+
+def _row(invite, names=None, full_mobile=False, holds_by_member=None):
     member = invite.claimed_member
     owner_row = member is not None and member.pk == invite.site.owner_member_id  # the store owner is never set inactive
     names = names if names is not None else _names(invite.site, [invite])
@@ -120,7 +142,9 @@ def _row(invite, names=None, full_mobile=False):
         "username": invite.username,
         "name": invite.full_name or (member.full_name if member else ""),
         "mobile_masked": mask_mobile(invite.mobile),
-        "email": invite.email,  # the owner's own list entry (LEGACY-EMAIL-FIELD); the claim step only prefills it
+        "email": services.claimed_email(invite),  # the list entry (LEGACY-EMAIL-FIELD); a claimed row shows the member's email
+        "contact_pending": bool(member and "pending" in (member.mobile_state, member.email_state)),  # z8uq9mw4py
+        "hold_until": _hold_until(member, holds_by_member),
         "membership_type": member.membership_type if member else invite.membership_type,  # an unclaimed row's uploaded Type
         "already_member": bool(member and invite.membership_type == AFFILIATE and member.membership_type != AFFILIATE),
         "claimed_at": invite.claimed_at.isoformat() if invite.claimed_at else None,
@@ -162,8 +186,9 @@ def distributors_page(site, state="all", q="", page=1, full_mobile=False):
     page = max(page, 1)
     window = list(found.order_by(Lower("username"), "pk")[(page - 1) * PAGE_SIZE:page * PAGE_SIZE + 1])
     names = _names(site, window)
+    holds_by_member = _recovery_holds([i.claimed_member for i in window[:PAGE_SIZE]])
     return {"counts": _counts(site), "ranks": ranks_list(),
-            "distributors": [_row(i, names, full_mobile) for i in window[:PAGE_SIZE]],
+            "distributors": [_row(i, names, full_mobile, holds_by_member) for i in window[:PAGE_SIZE]],
             "page": page, "has_more": len(window) > PAGE_SIZE}
 
 
@@ -200,9 +225,10 @@ def rank_response(site, invite_id, rank, full_mobile=False):
     return _no_store(_row(invite, full_mobile=full_mobile))
 
 
-def edit_response(site, invite_id, data, via="", full_mobile=False):
+def edit_response(site, invite_id, data, via="", full_mobile=False, contact_actor=None):
+    """`contact_actor` = (actor_type, actor_ref, actor_label): the audit actor of a claimed row's mobile/email override."""
     legacy_access.require(site)
-    services.edit_distributor(site, invite_id, data, None, via=via)
+    services.edit_distributor(site, invite_id, data, None, via=via, contact_actor=contact_actor)
     invite = DistributorInvite.objects.select_related("claimed_member", "site").get(site=site, public_id=invite_id)
     return _no_store(_row(invite, full_mobile=full_mobile))
 
@@ -229,4 +255,6 @@ def distributor_rank(request, site_id: str, invite_id: str, payload: RankIn):
 
 @router.patch("/sites/{site_id}/members/distributors/{invite_id}/")
 def distributor_edit(request, site_id: str, invite_id: str, payload: EditIn):
-    return edit_response(request.member_site, invite_id, payload.dict(exclude_unset=True))
+    account = request.auth
+    return edit_response(request.member_site, invite_id, payload.dict(exclude_unset=True),
+                         contact_actor=("subscriber", account.pk, account.email))

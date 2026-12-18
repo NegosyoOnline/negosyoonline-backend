@@ -1,6 +1,6 @@
 """The owner's add-one and CSV upload of distributors, sponsor and diamond names (ClickUp z8uq9mn1t8, OWN-1 fix round),
 and the row edit PATCH (LEGACY-DIST-EDIT / TABLE-REWORK / CLAIMED-FIELDS: all seven fields, the username cascade, the
-claimed-row handle move and mobile refusal)."""
+claimed-row handle move)."""
 from unittest import mock
 
 from django.test import override_settings
@@ -257,19 +257,15 @@ class EditTests(AddCase):
                                                   claimed_at=timezone.now(), claimed_member=member)
         return invite, member
 
-    def test_claimed_mobile_is_refused_but_its_own_numbers_pass(self):
+    def test_claimed_mobile_that_is_its_own_number_changes_nothing(self):
         invite, member = self.claimed()
-        body = self.error(self.patch(self.edit_url(invite), {"first_name": "X", "mobile": "09179990001"}), 400, "invalid_request")
-        self.assertEqual(body["fields"]["mobile"], ["This member changes their mobile number in their own Account."])
-        invite.refresh_from_db()
-        self.assertEqual((invite.full_name, invite.mobile), ("Mia", "+639170000009"))
-        self.assertEqual(self.audits("members_distributor_edited"), 0)
         member.mobile = "+639170000010"
         member.save(update_fields=["mobile"])
         for same in ("09170000009", "09170000010", ""):  # the invite's, the member's (the list shows it), blank
             self.assertEqual(self.patch(self.edit_url(invite), {"first_name": "Mia", "mobile": same}).status_code, 200)
         invite.refresh_from_db()
         self.assertEqual(invite.mobile, "+639170000009")
+        self.assertEqual(self.audits("members_distributor_edited"), 0)
 
     def test_claimed_name_rank_sponsor_and_diamond_are_editable_and_rank_refreshes_groups(self):
         invite, member = self.claimed()

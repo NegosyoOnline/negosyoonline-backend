@@ -163,13 +163,17 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
     return contact_update_out(*result)
 
 
-def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None):
+def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None,
+                   international=False, notify_on_commit=False):
     """(member, hold), or None when the member is not this site's. No checklist: who may call it is the caller's
-    gate. The new value is pending until the member verifies it at their next sign-in."""
+    gate. The new value is pending until the member verifies it at their next sign-in. `international` (the Legacy
+    subscribers owner override, z8uq9mw4py) also takes an E.164 overseas mobile; the order-contact callers keep the
+    Philippine-only rule. `notify_on_commit` (a caller inside its own transaction) sends the notice and runs the
+    follow-ups only once the outermost transaction commits, so a rolled-back edit notifies nobody."""
     wanted = {}
     try:
         if (new_mobile or "").strip():
-            wanted["mobile"] = contacts.clean_mobile(new_mobile, "new_mobile")
+            wanted["mobile"] = contacts.clean_mobile(new_mobile, "new_mobile", international=international)
         if (new_email or "").strip():
             wanted["email"] = contacts.clean_email(new_email, "new_email")
     except ApiError as exc:  # an invalid value is a 422 with its field here (the shared cleaner answers 400)
@@ -209,10 +213,16 @@ def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_ty
             for field in wanted]
         hold = holds.start_recovery_hold(m, audits[0], now=now)
         sessions.revoke_sessions(m, "recovery", now=now)
-    messaging.send_contact_notice(site, audits[0], kind="recovery", prior_verified=prior, hold_end=hold.ends_at)
-    for run, _ in list(_follow_ups):
-        try:
-            run(m)
-        except Exception:  # noqa: BLE001 - the update is committed; a later slice's follow-up never fails it
-            logger.exception("member contact update follow-up failed")
+    def after():
+        messaging.send_contact_notice(site, audits[0], kind="recovery", prior_verified=prior, hold_end=hold.ends_at)
+        for run, _ in list(_follow_ups):
+            try:
+                run(m)
+            except Exception:  # noqa: BLE001 - the update is committed; a later slice's follow-up never fails it
+                logger.exception("member contact update follow-up failed")
+
+    if notify_on_commit:
+        transaction.on_commit(after)
+    else:
+        after()
     return m, hold

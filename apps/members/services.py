@@ -5,6 +5,8 @@ contact held on another live site is refused too, by pre-check only, so one pers
 Santé registration twice. A member never marks a contact verified by typing it; neither does a
 Subscriber. There is no public sign-up: the order slice creates the member.
 """
+import re
+
 from django.conf import settings
 from django.db import IntegrityError, transaction
 
@@ -366,6 +368,17 @@ _ADD_FIELD_ERRORS = {  # a refused category of distributor_import.clean, as the 
 }
 
 
+def _refused_field(refused, raw_mobile):
+    """(field, message) of a refused distributor_import.clean category; an invalid mobile that is clearly international
+    ("+CC..." or "00CC...", not +63) is told "Enter a valid mobile number." instead of the Philippine wording."""
+    field, message = _ADD_FIELD_ERRORS[refused]
+    text = re.sub(r"[\s().\-]", "", raw_mobile or "")
+    if refused == "invalid_mobile" and ((text.startswith("+") and not text.startswith("+63"))
+                                        or (text.startswith("00") and not text.startswith("0063"))):
+        message = "Enter a valid mobile number."
+    return field, message
+
+
 def add_distributor(site, data, actor, via=""):
     """Owner adds one distributor to the list. data: username, mobile, first_name, last_name, type, rank,
     sponsor_username, diamond_username (all text; blank type is a distributor). ApiError 400 invalid_request with field
@@ -380,7 +393,7 @@ def add_distributor(site, data, actor, via=""):
            "full_name": " ".join(p for p in (given["first_name"], given["last_name"]) if p)}
     got, refused = di.clean(row)
     if refused:
-        field, message = _ADD_FIELD_ERRORS[refused]
+        field, message = _refused_field(refused, given["mobile"])
         if refused == "invalid_row":  # the first value over its limit
             field = next((f for f, v in (("sponsor_username", given["sponsor_username"]),
                                          ("diamond_username", given["diamond_username"])) if len(v) > 80), "username")
@@ -411,7 +424,7 @@ EDIT_KEYS = ("first_name", "last_name", "mobile", "username", "rank", "sponsor_u
 CLAIMED_MOBILE = "This member changes their mobile number in their own Account."
 
 
-def edit_distributor(site, invite_public_id, data, actor, via=""):
+def edit_distributor(site, invite_public_id, data, actor, via="", contact_actor=None):
     """Owner edits one list row (data keys: first_name, last_name, mobile, username, rank, sponsor_username,
     diamond_username; an OMITTED key keeps the current value, a blank mobile keeps the mobile, rank "" clears the rank,
     a blank username/sponsor/diamond follows Add: username is required, sponsor/diamond blank clears). Same validation
@@ -421,7 +434,10 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
     sponsor_username/diamond_username equal the old username, any case, take the new one). CLAIMED row: name, rank,
     sponsor and diamond are editable; a username change also moves the claimed Member's referral_username through
     referral._change_username (same checks and cascade, field error key `username`), and a mobile that differs from the
-    current one (the invite's or the Member's) answers 400 fields.mobile. A
+    current one is an OWNER OVERRIDE, like a changed email (z8uq9mw4py): it goes through recovery.update_contact
+    (audited, pending until the member verifies it, 24-hour hold, sessions revoked, notice to the previous verified
+    contacts), `contact_actor` = (actor_type, actor_ref, actor_label) is its audit actor (required for that); the invite's
+    mobile/email follow. Its refusals answer 400 fields.mobile / fields.email. A
     rank change goes through set_distributor_rank (audit, claimed member's auto-groups). Raises ApiError 404 not_found
     (missing or another site's invite). A save that changes nothing answers the row and writes no audit entry. Audit
     members_distributor_edited holds the invite public_id, the changed model field names, via, and for a cascade
@@ -466,7 +482,7 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
                "diamond": given.get("diamond_username", invite.diamond_username), "full_name": full_name}
         got, refused = di.clean(row)
         if refused:
-            field, message = _ADD_FIELD_ERRORS[refused]
+            field, message = _refused_field(refused, row["mobile"])
             if refused == "invalid_row":  # the first value over its limit
                 field = next((f for f, v in (("sponsor_username", row["sponsor"]), ("diamond_username", row["diamond"]))
                               if len(v) > 80), "username")
@@ -480,19 +496,34 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
                 if other is not None:
                     taken["username"] = (["Already claimed by the distributor; not changed."] if other.claimed_at is not None
                                          else ["This username is already in your list."])
-        if not keep_mobile and got["mobile"] != invite.mobile:
-            if claimed:
-                if got["mobile"] != getattr(member, "mobile", None):
-                    taken["mobile"] = [CLAIMED_MOBILE]
-            elif DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exclude(pk=invite.pk).exists():
+        contact_change = {}  # a claimed row's owner override: field -> new value (recovery.update_contact)
+        if claimed and member is None:  # a claimed row with no Member to carry the change (legacy data): the old refusals
+            if not keep_mobile and got["mobile"] != invite.mobile:
+                taken["mobile"] = [CLAIMED_MOBILE]
+        elif claimed:
+            if not keep_mobile and got["mobile"] not in (member.mobile, invite.mobile):  # the list entry or the member's: no change
+                contact_change["mobile"] = got["mobile"]
+                if DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exclude(pk=invite.pk).exists():
+                    taken["mobile"] = ["This mobile number is already in your list."]
+        elif not keep_mobile and got["mobile"] != invite.mobile:
+            if DistributorInvite.objects.filter(site=site, mobile=got["mobile"]).exclude(pk=invite.pk).exists():
                 taken["mobile"] = ["This mobile number is already in your list."]
         if claimed and given.get("type") and got["type"] != (member.membership_type if member else invite.membership_type):
             taken["type"] = ["A claimed row keeps its type."]
         new_email = invite.email
         if "email" in given:
             new_email = contacts.clean_email(given["email"]) if given["email"] else ""  # "" clears; a bad one is a 400 on fields.email
-            if claimed and new_email != invite.email:
-                taken["email"] = ["A claimed row keeps its email."]
+            if claimed and member is None:
+                if new_email != invite.email:
+                    taken["email"] = ["A claimed row keeps its email."]
+            elif claimed:
+                shown = claimed_email(invite)  # what the row showed: the member's email, else the list entry
+                if new_email not in (shown, invite.email):
+                    if not new_email:
+                        taken["email"] = ["A claimed row keeps its email."]
+                    else:
+                        contact_change["email"] = new_email
+                new_email = invite.email  # the invite follows the member after update_contact below
         if taken:
             raise ApiError("invalid_request", "Some values are missing or invalid.", fields=taken)
         old_username = invite.username
@@ -531,10 +562,42 @@ def edit_distributor(site, invite_public_id, data, actor, via=""):
             set_distributor_rank(site, invite_public_id, got["rank"], actor)  # audited, refreshes a claimed member's groups
             invite.refresh_from_db(fields=["rank"])
             changed.append("rank")
+        if contact_change:
+            _override_member_contact(site, invite, member, contact_change, contact_actor)
+            changed.extend(f for f in ("mobile", "email") if f in contact_change)
         if changed:
             audit.record(actor, "members_distributor_edited", target_type="site", target_id=site.public_id,
                          detail={"invite": invite.public_id, "fields": changed, **({"via": via} if via else {}), **cascade})
     return invite
+
+
+def claimed_email(invite):
+    """The email a claimed row shows and an edit compares to: the claimed Member's, else the list entry's."""
+    member = invite.claimed_member
+    return (member.email if member is not None and member.email else invite.email) or ""
+
+
+def _override_member_contact(site, invite, member, change, contact_actor):
+    """The owner's override of a claimed row's mobile and/or email (z8uq9mw4py): recovery.update_contact (pending until
+    the member verifies, 24-hour hold, every session revoked, notice to the previous verified contacts, audit row kind
+    subscriber_recovery), then the invite follows the member. Call inside the edit's transaction, after the other writes."""
+    from apps.members import recovery
+
+    keys = {"mobile": "new_mobile", "email": "new_email"}
+    contact_actor = contact_actor or ("system", None, "Legacy subscribers edit")
+    try:
+        recovery.update_contact(site, member.pk, new_mobile=change.get("mobile"), new_email=change.get("email"),
+                                actor_type=contact_actor[0], actor_ref=contact_actor[1], actor_label=contact_actor[2],
+                                international=True, notify_on_commit=True)
+    except ApiError as exc:
+        fields = {f: msgs for k, msgs in (exc.fields or {}).items() for f, key in keys.items() if k == key}
+        if not fields:  # e.g. member_closed: put it on the field(s) being changed
+            fields = {f: [exc.message] for f in change}
+        raise ApiError("invalid_request", "Some values are missing or invalid.", fields=fields) from None
+    member.refresh_from_db(fields=["mobile", "email"])
+    invite.mobile = member.mobile if "mobile" in change else invite.mobile
+    invite.email = member.email if "email" in change else invite.email
+    invite.save(update_fields=["mobile", "email", "updated_at"])
 
 
 def import_distributors(site, text, actor, shown=200, via=""):
