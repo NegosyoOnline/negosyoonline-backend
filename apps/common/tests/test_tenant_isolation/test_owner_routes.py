@@ -22,7 +22,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
 EXPECTED_COUNTS = {
     "sites": 22, "billing": 18, "sante": 2, "catalog": 1, "payments": 7, "shop_settings": 2, "pack_owner": 23,
     "meta_ads": 4, "inquiries": 54, "member_notices": 6,
-    "training": 28, "media": 11, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
+    "training": 28, "media": 13, "shared_content": 2, "domains": 4, "sms_line": 4, "contacts": 13,
     "education": 7, "pim": 3, "email_bulk": 7,
 }
 
@@ -46,7 +46,7 @@ class RegistryGuardTests(TwoOwnersTestCase):
         for _, template in routes:
             counts[app_of(template)] = counts.get(app_of(template), 0) + 1
         self.assertEqual(counts, EXPECTED_COUNTS)
-        self.assertEqual(len(OWNER_ROUTES), 218)
+        self.assertEqual(len(OWNER_ROUTES), 220)
 
 
 class ForeignSiteTests(TwoOwnersTestCase):
@@ -140,6 +140,8 @@ class ForeignChildTests(TwoOwnersTestCase):
             ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reopen/"),
             ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reply/"),
             ("POST", "/sites/{site_id}/media/{asset_id}/image/"),
+            ("POST", "/sites/{site_id}/media/{asset_id}/image/attach/"),
+            ("POST", "/sites/{site_id}/media/{asset_id}/image/token/"),
             ("POST", "/sites/{site_id}/media/{asset_id}/publish/"),
             ("POST", "/sites/{site_id}/media/{asset_id}/unpublish/"),
             ("POST", "/sites/{site_id}/media/{asset_id}/video/attach/"),

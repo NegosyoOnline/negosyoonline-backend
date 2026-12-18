@@ -120,6 +120,8 @@ TURNED_OFF = [
     ("DELETE", "/sites/{site_id}/media/{asset_id}/"),
     ("POST", "/sites/{site_id}/media/{asset_id}/image/"),
     ("DELETE", "/sites/{site_id}/media/{asset_id}/image/"),
+    ("POST", "/sites/{site_id}/media/{asset_id}/image/token/"),
+    ("POST", "/sites/{site_id}/media/{asset_id}/image/attach/"),
     ("POST", "/sites/{site_id}/media/{asset_id}/publish/"),
     ("POST", "/sites/{site_id}/media/{asset_id}/unpublish/"),
     ("POST", "/sites/{site_id}/media/{asset_id}/video/attach/"),
