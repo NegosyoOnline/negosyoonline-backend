@@ -16,7 +16,9 @@ from apps.training import stream
 
 FOLDER = "media-library"
 IMAGE_MAX_BYTES = 10 * 1024 * 1024  # TWCinc ML_MAX_IMAGE_BYTES
-VIDEO_MAX_BYTES = 50 * 1024 * 1024  # browser to store, so TWCinc's proxied 85 MB cap does not bind
+# No cap of our own on a video (Coach Ed, 2026-12-19: the subscriber decides, billing for overage comes later). This is only Vercel Blob's
+# documented hard limit per object (5 TB), the largest maximumSizeInBytes a client token can honestly carry.
+VIDEO_MAX_BYTES = 5 * 1024 ** 4
 VIDEO_TYPE = "video/mp4"
 
 StoreError = media.StoreError
