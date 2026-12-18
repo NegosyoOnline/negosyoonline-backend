@@ -62,7 +62,7 @@ FILE_MESSAGES = {
     },
     private_files.TOO_LARGE: {
         "image": f"The image is too large. The limit is {store.IMAGE_MAX_BYTES // (1024 * 1024)} MB.",
-        "video": f"The video is too large. The limit is {store.VIDEO_MAX_BYTES // (1024 * 1024)} MB.",
+        "video": "The video is too large for the media store.",
     },
 }
 
@@ -621,7 +621,6 @@ def attach_video(site, public_id, url=None, video_id=None):
     return asset
 
 
-BUNNY_TOO_LARGE_MSG = "This video is too large to upload."  # the size is settings.MEDIA_VIDEO_MAX_BYTES
 VIDEO_ID_RE =re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
@@ -657,10 +656,7 @@ def attach_bunny_video(site, public_id, video_id):
         raise _invalid({"video_id": "The video could not be processed. Upload it again."})
     if status != training_video.READY:
         raise ApiError("video_processing", "The video is still being processed. Try again in a moment.", status=409)
-    size = found["storage_size"]
-    if size > settings.MEDIA_VIDEO_MAX_BYTES:
-        ledger.release(key)
-        raise ApiError("video_too_large", BUNNY_TOO_LARGE_MSG, status=400)
+    size = found["storage_size"]  # no size cap of ours (Coach Ed, 2026-12-19)
     with transaction.atomic():
         asset = _video_asset(site, public_id, lock=True)
         old = asset.file_key

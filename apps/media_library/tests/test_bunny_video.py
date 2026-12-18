@@ -261,24 +261,9 @@ class OrphanTests(BunnyVideoCase):
         self.assertIn((LIBRARY, guid), self.bunny.deleted)
         self.assertIsNotNone(MediaObject.objects.get(key=key).removed_at)
 
-    def test_a_video_over_the_size_setting_is_refused_deleted_and_not_attached(self):
+    def test_there_is_no_size_cap_of_ours_on_a_bunny_video(self):
         guid = self.started()
-        with override_settings(MEDIA_VIDEO_MAX_BYTES=4095):
-            response = self.attach({"video_id": guid})
-        self.assertEqual(response.status_code, 400, response.content)
-        error = response.json()["error"]
-        self.assertEqual(error["code"], "video_too_large")
-        self.assertEqual(error["message"], "This video is too large to upload.")
-        self.assertIn((LIBRARY, guid), self.bunny.deleted)
-        self.assertIsNotNone(MediaObject.objects.get(key=self.key(guid)).removed_at)
-        self.assertEqual(MediaAsset.objects.get(pk=self.video.pk).file_key, "")
-
-    def test_a_video_at_the_size_setting_is_accepted_and_the_default_is_the_placeholder(self):
-        from django.conf import settings
-
-        self.assertEqual(settings.MEDIA_VIDEO_MAX_BYTES, 2_000_000_000)
-        guid = self.started()
-        with override_settings(MEDIA_VIDEO_MAX_BYTES=4096):
+        with override_settings(MEDIA_VIDEO_MAX_BYTES=1):  # the setting no longer binds the media library
             self.assertEqual(self.attach({"video_id": guid}).status_code, 200)
 
 
