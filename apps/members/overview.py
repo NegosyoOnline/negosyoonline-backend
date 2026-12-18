@@ -24,7 +24,8 @@ from apps.shop import constants as SC
 from apps.shop.models import ShopOrder, ShopOrderLine
 from apps.shop.owner_visible import owner_visible as shop_visible
 
-from . import sns
+from . import sns, sns_products
+from .models import SnsProductTotal
 
 TOP_MAX = 5
 
@@ -100,7 +101,7 @@ def overview_kpis(site, now=None):
             "month_label": month_first.strftime("%B"), "return_rate_pct": _pct(rejected_rts, placed),
         },
         "daily_sales": _daily_sales(pack_paid, shop_paid, today, tz),
-        "top_products": {"items": _top_products(site, pack, shop, m0, m1)},
+        "top_products": _top_products_block(site, pack, shop, m0, m1, month_first, last_first),
         "funnels": _funnels(site, pack, m0, m1),
     }
 
@@ -162,6 +163,26 @@ def _top_products(site, pack, shop, m0, m1):
     items = [{"name": key[2], "units": u, "sales": pesos(c)} for key, (u, c) in totals.items()]
     items.sort(key=lambda i: (-i["units"], -i["sales"], i["name"]))
     return items[:TOP_MAX]
+
+
+def _top_products_block(site, pack, shop, m0, m1, month_first, last_first):
+    """The uploaded SNS file's SKU totals for the newest of this month and last (this month first), else the
+    verified orders' figures (ClickUp z8uq9mvk4d)."""
+    for first in (month_first, last_first):
+        rows = list(SnsProductTotal.objects.filter(site=site, month=first))
+        if not rows:
+            continue
+        rows.sort(key=lambda r: (-r.units, -r.orders, r.name))
+        estimate = sns_products.PESO_RULE == "estimate"
+        items = []
+        for r in rows[:TOP_MAX]:
+            item = {"name": r.name, "units": r.units, "orders": r.orders}
+            if estimate:
+                item.update(sales=pesos(r.amount_centavos), estimate=True)
+            items.append(item)
+        return {"items": items, "source": "sns", **sns.month_fields(first),
+                "uploaded_at": max(r.uploaded_at for r in rows).isoformat()}
+    return {"items": _top_products(site, pack, shop, m0, m1), "source": "orders"}
 
 
 def payload(site, now=None):

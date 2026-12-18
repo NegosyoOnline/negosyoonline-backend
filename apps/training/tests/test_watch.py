@@ -1,7 +1,11 @@
 """R2: watch progress (member POST, furthest percent only) and the owner's per-course view, plus how
 a lesson reads to a member (Stream embed from the lesson's own library, or a legacy link)."""
+from datetime import timedelta
+from unittest import mock
+
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.members.tests.base import NOT_FOUND, OTHER_HOST, MembersTestCase
 from apps.sites.tests.api_base import SitesApiTestCase
@@ -231,3 +235,83 @@ class WatchCompletionReachesOwnerTests(WatchCase):
         self.watch(lesson, 50)
         rows = services.course_watch(lesson.module.course)["lessons"][0]["members"]
         self.assertEqual([(m["percent"], m["completed"]) for m in rows], [(92, True)])
+
+
+class RealTimeGuardTests(WatchCase):
+    """ACADEMY-PLAYER-NO-SEEK: a post cannot rise faster than real time over the lesson's typed duration (2:20 = 140 s),
+    plus one slack. It is clamped, never refused; with no usable duration nothing changes."""
+
+    def setUp(self):
+        super().setUp()
+        self.first, self.second = self.stream_course()
+        self.first.duration = "2:20"
+        self.first.save()
+        self.opened = timezone.now()
+        LessonProgress.objects.get_or_create(member=self.member, lesson=self.first)
+        LessonProgress.objects.filter(member=self.member, lesson=self.first).update(started_at=self.opened)
+
+    def post_at(self, seconds, percent, **extra):
+        with mock.patch("apps.training.services.timezone.now", return_value=self.opened + timedelta(seconds=seconds)):
+            return self.watch(self.first, percent, **extra).json()
+
+    def test_a_normal_watch_completes(self):
+        body = None
+        for step in range(1, 11):  # a 10% step every 14 s of real viewing, the last at 140 s
+            body = self.post_at(step * 14, step * 10)
+            self.assertEqual(body["percent"], step * 10)
+        self.assertTrue(body["completed"])
+        self.assertIsNotNone(self.row(self.first).completed_at)
+
+    def test_a_typed_duration_one_and_a_half_times_the_real_length_still_completes_on_a_real_time_watch(self):
+        self.first.duration = "3:30"  # the video really runs 2:20
+        self.first.save()
+        body = None
+        for step in range(1, 11):
+            body = self.post_at(step * 14, step * 10)
+            self.assertEqual(body["percent"], step * 10)
+        self.assertTrue(body["completed"])
+
+    def test_a_jump_to_90_is_still_clamped_with_a_long_typed_duration(self):
+        self.first.duration = "3:30"
+        self.first.save()
+        body = self.post_at(2, 90)
+        self.assertLess(body["percent"], 40)
+        self.assertFalse(body["completed"])
+
+    def test_a_single_jump_to_90_does_not_complete_and_is_clamped_not_refused(self):
+        body = self.post_at(2, 90)  # 2 s after opening: twice (2 + 15 s) of room = 25% of 140 s
+        self.assertEqual((body["percent"], body["completed"]), (25, False))
+        self.assertIsNone(self.row(self.first).completed_at)
+        self.assertEqual(self.post_at(3, 100, ended=True)["completed"], False, "ended after a clamp does not complete either")
+
+    def test_rapid_posts_do_not_add_the_slack_again_and_again(self):
+        for n in range(1, 30):
+            body = self.post_at(2 + n * 0.1, 90)
+        self.assertLessEqual(body["percent"], 30)
+        self.assertFalse(body["completed"])
+
+    def test_a_pause_is_fine_and_the_percent_never_goes_down(self):
+        self.assertEqual(self.post_at(14, 10)["percent"], 10)
+        self.assertEqual(self.post_at(600, 20)["percent"], 20)  # ten minutes later
+        self.assertEqual(self.post_at(601, 5)["percent"], 20)
+
+    def test_the_existing_rules_stand_when_the_duration_is_not_known(self):
+        self.first.duration = ""
+        self.first.save()
+        body = self.post_at(1, 90)
+        self.assertEqual((body["percent"], body["completed"]), (90, True))
+        self.first.duration = "soon"
+        self.first.save()
+        self.assertEqual(self.post_at(1, 100, ended=True)["percent"], 100)
+
+    def test_a_member_cannot_move_another_members_progress_or_another_site(self):
+        self.new_member(self.site, email="cy@buyer.test", mobile="09175550121", name="Cy")
+        cy = self.sign_in("cy@buyer.test")
+        with mock.patch("apps.training.services.timezone.now", return_value=self.opened + timedelta(seconds=2)):
+            self.call(f"lessons/{self.first.public_id}/watch/", token=cy, percent=90)
+        self.assertEqual(self.row(self.first).watched_percent, 0)
+        self.new_member(self.other_site, email="ben2@buyer.test", mobile="09175550122", name="Ben")
+        ben = self.sign_in("ben2@buyer.test", host=OTHER_HOST)
+        r = self.call(f"lessons/{self.first.public_id}/watch/", token=ben, host=OTHER_HOST, percent=90)
+        self.assertEqual((r.status_code, r.json()), (404, NOT_FOUND))
+        self.assertEqual(self.row(self.first).watched_percent, 0)

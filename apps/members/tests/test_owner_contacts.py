@@ -462,6 +462,29 @@ class LegacyTabTests(OwnerContactsCase):
         self.assertEqual(again, self.post(self.dash_url("import/"), {"text": LEGACY_CSV}).json())
         self.assertEqual(DistributorInvite.objects.filter(site=self.site).count(), 4)
 
+    def test_owner_route_overseas_and_claimed_override_z8uq9mw4py(self):
+        from apps.members.models import MemberContactAudit, MemberSecurityHold
+
+        invite = DistributorInvite.objects.create(site=self.site, username="ov1", mobile="+639170000711", full_name="Ov One")
+        tail = f"members/distributors/{invite.public_id}/edit/"
+        row = self.o(tail, first_name="Ov", mobile="00966537360213")
+        self.assertEqual((row.status_code, row.json()["mobile"]), (200, "+966537360213"))
+        bad = self.o(tail, first_name="Ov", mobile="+9665")
+        self.assertEqual(bad.json()["error"]["fields"]["mobile"], ["Enter a valid mobile number."])
+        member = Member.objects.create(site=self.site, full_name="Cl", mobile="+639170000712", email="c@x.test",
+                                       membership_type="distributor", mobile_state="verified", email_state="verified")
+        claimed = DistributorInvite.objects.create(site=self.site, username="cl1", mobile="+639170000712", full_name="Cl",
+                                                   claimed_at=timezone.now(), claimed_member=member)
+        done = self.o(f"members/distributors/{claimed.public_id}/edit/", first_name="Cl", mobile="+966537360214", email="n@x.test")
+        self.assertEqual(done.status_code, 200, done.content)
+        body = done.json()
+        self.assertEqual((body["mobile"], body["email"], body["contact_pending"]), ("+966537360214", "n@x.test", True))
+        self.assertIsNotNone(body["hold_until"])
+        audit = MemberContactAudit.objects.filter(member=member).first()
+        self.assertEqual((audit.kind, audit.actor_type, audit.actor_ref), ("subscriber_recovery", "subscriber", self.site.account.pk))
+        self.assertTrue(audit.actor_label.endswith("(Santé Dashboard)"), audit.actor_label)
+        self.assertEqual(MemberSecurityHold.objects.filter(member=member).count(), 1)
+
     def test_edit_route_is_the_dash_answer_and_audits_via_the_dashboard(self):  # LEGACY-DIST-EDIT
         invite = DistributorInvite.objects.create(site=self.site, username="ed1", mobile="+639170000611", full_name="Ed Old",
                                                   rank="director")
@@ -482,7 +505,7 @@ class LegacyTabTests(OwnerContactsCase):
         invite.refresh_from_db()
         invite.claimed_at = timezone.now()
         invite.save()
-        refused = self.o(tail, first_name="Zed", mobile="09170000699")
+        refused = self.o(tail, first_name="Zed", mobile="09170000699")  # claimed, no Member to carry it: refused as before
         self.assertEqual((refused.status_code, refused.json()["error"]["fields"]["mobile"]),
                          (400, ["This member changes their mobile number in their own Account."]))
         invite.refresh_from_db()

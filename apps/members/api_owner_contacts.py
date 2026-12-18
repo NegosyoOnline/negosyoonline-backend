@@ -300,7 +300,8 @@ class LegacyEditBody(OwnerIn, legacy.EditIn):
 def legacy_edit(request, invite_id: str, body: LegacyEditBody):
     g = _legacy_gate(body)
     return legacy.edit_response(g.site, invite_id, body.model_dump(exclude=_OWNER_KEYS, exclude_unset=True),
-                                via=owner_link.AUDIT_LABEL, full_mobile=True)
+                                via=owner_link.AUDIT_LABEL, full_mobile=True,
+                                contact_actor=("subscriber", g.account.pk, g.label))
 
 
 class MemberUsernameBody(OwnerIn):
