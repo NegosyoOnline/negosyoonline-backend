@@ -83,7 +83,7 @@ class ClaimedOverrideTests(ContactCase):
         invite, member = self.claimed()
         sessions.create_session(self.site, member)
         self.assertEqual(MemberSession.objects.filter(member=member, revoked_at__isnull=True).count(), 1)
-        with mock.patch("apps.members.messaging.send_contact_notice") as notice:
+        with mock.patch("apps.members.messaging.send_contact_notice") as notice, self.captureOnCommitCallbacks(execute=True):
             response = self.patch(self.edit_url(invite), {"first_name": "Mia", "mobile": "00966537360213"})
         self.assertEqual(response.status_code, 200, response.content)
         member.refresh_from_db()
@@ -128,7 +128,8 @@ class ClaimedOverrideTests(ContactCase):
 
         invite, _ = self.claimed()
         before = len(mail.outbox)
-        self.assertEqual(self.patch(self.edit_url(invite), {"mobile": SAUDI}).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.patch(self.edit_url(invite), {"mobile": SAUDI}).status_code, 200)
         self.assertGreaterEqual(len(mail.outbox), before)  # delivery depends on the site's mail set-up; the mock test pins the call
 
     def test_clashes_invalid_and_same_values_are_field_errors_and_change_nothing(self):
@@ -157,6 +158,24 @@ class ClaimedOverrideTests(ContactCase):
         self.assertEqual(body["fields"]["mobile"], ["This member's account is closed."])
         invite.refresh_from_db()
         self.assertEqual(invite.mobile, "+639170000009")
+
+    def test_an_edit_that_fails_after_the_override_notifies_nobody_and_changes_nothing(self):
+        invite, member = self.claimed()
+        sessions.create_session(self.site, member)
+        with mock.patch("apps.members.messaging.send_contact_notice") as notice, \
+                mock.patch("apps.members.services.audit.record", side_effect=RuntimeError("boom")), \
+                self.captureOnCommitCallbacks(execute=True):
+            with self.assertRaises(RuntimeError):
+                from apps.members import services
+                services.edit_distributor(self.site, invite.public_id, {"mobile": SAUDI}, None,
+                                          contact_actor=("subscriber", self.site.account.pk, "Owner"))
+        notice.assert_not_called()
+        member.refresh_from_db()
+        invite.refresh_from_db()
+        self.assertEqual((member.mobile, member.mobile_state, invite.mobile), ("+639170000009", "verified", "+639170000009"))
+        self.assertEqual(MemberSecurityHold.objects.count(), 0)
+        self.assertEqual(MemberContactAudit.objects.count(), 0)
+        self.assertEqual(MemberSession.objects.filter(member=member, revoked_at__isnull=True).count(), 1)
 
     def test_a_failed_override_rolls_back_the_other_edits(self):
         invite, member = self.claimed()

@@ -588,7 +588,7 @@ def _override_member_contact(site, invite, member, change, contact_actor):
     try:
         recovery.update_contact(site, member.pk, new_mobile=change.get("mobile"), new_email=change.get("email"),
                                 actor_type=contact_actor[0], actor_ref=contact_actor[1], actor_label=contact_actor[2],
-                                international=True)
+                                international=True, notify_on_commit=True)
     except ApiError as exc:
         fields = {f: msgs for k, msgs in (exc.fields or {}).items() for f, key in keys.items() if k == key}
         if not fields:  # e.g. member_closed: put it on the field(s) being changed
