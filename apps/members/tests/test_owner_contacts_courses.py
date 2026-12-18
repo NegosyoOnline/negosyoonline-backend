@@ -35,6 +35,20 @@ class ContactCoursesTests(OwnerContactsCase):
         a.save()  # unpublishing changes the columns
         self.assertEqual([c["title"] for c in self.rows()["courses"]], ["Meta Marketing Mastery"])
 
+    def test_always_open_courses_get_no_column_and_no_progress_key(self):
+        """ClickUp z8uq9mwdbu: how-to (always-open) courses are not tracked."""
+        tracked, _ = make_course_with_lessons(self.site, (1,), title="TWC Business Mastery")
+        walk, _ = make_course_with_lessons(self.site, (1,), title="TWC & Santé Tech Walkthroughs")
+        walk.always_open = True
+        walk.save()
+        member = new_member(self.site, name="Ida")
+        self.contact(member)
+        out = self.rows()
+        self.assertEqual([c["title"] for c in out["courses"]], ["TWC Business Mastery"])
+        progress = next(r for r in out["results"] if r["mobile"] == member.mobile)["progress"]
+        self.assertEqual(list(progress), [tracked.public_id])
+        self.assertNotIn(walk.public_id, progress)
+
     def test_progress_not_started_percent_completed_and_non_member_null(self):
         course, lessons = make_course_with_lessons(self.site, (2,), title="TWC Business Mastery")
         idle, partway, done = (new_member(self.site, name=n) for n in ("Ida", "Pat", "Dan"))
