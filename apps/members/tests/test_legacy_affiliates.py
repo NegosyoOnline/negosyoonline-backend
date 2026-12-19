@@ -73,10 +73,10 @@ class TypesTests(MembersTestCase):
 
 @override_settings(DISTRIBUTOR_SMS_ENABLED=True, STORE_CONTACTS_ENABLED=True, PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True)
 class GateTests(MembersTestCase):
-    """Every member-only route refuses an affiliate with 403 affiliate_not_allowed; sign-in, Account, username and My
+    """Every member-only route refuses an affiliate with 403 affiliate_not_allowed (product-articles/, pic/ and training/ are open to
+    an affiliate since AFFILIATE-MENU, 2026-12-20; see apps/training/tests/test_affiliate_menu.py); sign-in, Account, username and My
     Orders stay open."""
-    ROUTES = ("partnership/", "account/sante-ref/", "notices/", "sales/", "media/", "product-articles/",
-              "pic/catalog/", "training/courses/", "home/", "pack/", "registration/", "sms/status/", "sms/contacts/")
+    ROUTES = ("partnership/", "account/sante-ref/", "notices/", "sales/", "media/", "home/", "pack/", "registration/", "sms/status/", "sms/contacts/")
 
     def setUp(self):
         super().setUp()

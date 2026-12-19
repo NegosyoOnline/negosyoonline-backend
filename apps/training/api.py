@@ -27,7 +27,6 @@ from ninja import Router, Schema
 from pydantic import StrictBool, StrictInt
 
 from apps.members.api import _session, _site
-from apps.members.types import refuse_affiliate
 
 from . import services
 
@@ -188,7 +187,8 @@ class NextLiveOut(Schema):
 
 
 def _member(body):
-    return refuse_affiliate(_session(_site(body.host), body.token).member)
+    # AFFILIATE-MENU (Coach Ed, 2026-12-20): the Academy is open to an affiliate; progress attaches to their Member row.
+    return _session(_site(body.host), body.token).member
 
 
 @router.post("/training/courses/", response=CoursesOut)
