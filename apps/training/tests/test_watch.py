@@ -144,6 +144,86 @@ class MemberWatchTests(WatchCase):
         self.assertEqual(self.watch(elsewhere, 10).status_code, 404)
 
 
+class CumulativeLockTests(WatchCase):
+    """A lesson opens only when EVERY playable lesson before it is complete (ACADEMY-LESSON-ORDER)."""
+
+    def setUp(self):
+        super().setUp()
+        self.course = make_course(self.site, "Chain")
+        module = make_module(self.course)
+        self.chain = [
+            make_lesson(module, f"C{n}", video_url="", order=n, stream_library_id=816560,
+                        stream_video_id=f"abc-1234567{n}", stream_status="ready")
+            for n in (1, 2, 3, 4)
+        ]
+
+    def finish(self, lesson, member=None):
+        LessonProgress.objects.update_or_create(
+            member=member or self.member, lesson=lesson, defaults={"completed_at": timezone.now(), "watched_percent": 100}
+        )
+
+    def lesson_flags(self):
+        detail = self.call(f"courses/{self.course.public_id}/").json()
+        return [x["locked"] for m in detail["modules"] for x in m["lessons"]], detail
+
+    def test_a_gap_keeps_every_later_lesson_locked_in_detail_list_and_watch(self):
+        self.finish(self.chain[1])  # lesson 2 done, lesson 1 not
+        flags, course = self.lesson_flags()
+        self.assertEqual(flags, [False, True, True, True])
+        self.assertEqual(course["next_lesson"]["id"], self.chain[0].public_id)
+        r = self.call(f"lessons/{self.chain[2].public_id}/")
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "lesson_locked"))
+        r = self.watch(self.chain[2], 100, ended=True)
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "lesson_locked"))
+        self.assertFalse(LessonProgress.objects.filter(member=self.member, lesson=self.chain[2]).exists())
+        # the lesson page of the open lesson lists the same flags
+        lessons = self.call(f"lessons/{self.chain[0].public_id}/").json()["lessons"]
+        self.assertEqual([x["locked"] for x in lessons], [False, True, True, True])
+
+    def test_next_is_locked_and_not_unlocked_while_an_earlier_lesson_is_incomplete(self):
+        self.finish(self.chain[1])
+        self.finish(self.chain[2])  # 1 is the gap
+        # lesson 2 is itself locked, so its detail is refused; the open lesson 1 points at a locked 2
+        detail = self.call(f"lessons/{self.chain[0].public_id}/").json()
+        self.assertTrue(detail["next_lesson_locked"])
+        # finishing lesson 1 by watching opens 2 for real
+        body = self.watch(self.chain[0], 95).json()
+        self.assertEqual((body["completed"], body["next_unlocked"], body["next_lesson_id"]), (True, True, self.chain[1].public_id))
+        self.assertFalse(self.call(f"lessons/{self.chain[1].public_id}/").json()["next_lesson_locked"])
+
+    def test_next_unlocked_is_false_when_a_gap_precedes_the_completed_lesson(self):
+        # Simulate stored data with a gap: lesson 1 incomplete, lesson 3 complete before this change.
+        self.finish(self.chain[2])
+        LessonProgress.objects.create(member=self.member, lesson=self.chain[1], watched_percent=0)
+        # lesson 2 is locked (lesson 1 incomplete), so it cannot be watched
+        self.assertEqual(self.watch(self.chain[1], 100).status_code, 409)
+        # completing lesson 1 leaves lesson 2 as the open next
+        body = self.watch(self.chain[0], 95).json()
+        self.assertTrue(body["next_unlocked"])
+
+    def test_in_order_completion_unlocks_each_next_lesson(self):
+        for n in range(3):
+            body = self.watch(self.chain[n], 90).json()
+            self.assertEqual((body["completed"], body["next_unlocked"], body["next_lesson_id"]), (True, True, self.chain[n + 1].public_id))
+        self.assertEqual(self.lesson_flags()[0], [False, False, False, False])
+
+    def test_always_open_courses_ignore_the_chain(self):
+        self.course.always_open = True
+        self.course.save(update_fields=["always_open"])
+        self.assertEqual(self.lesson_flags()[0], [False, False, False, False])
+        self.assertEqual(self.call(f"lessons/{self.chain[3].public_id}/").status_code, 200)
+        self.assertFalse(self.call(f"lessons/{self.chain[0].public_id}/").json()["next_lesson_locked"])
+        self.assertEqual(self.watch(self.chain[3], 95).status_code, 200)
+
+    def test_another_members_progress_never_counts(self):
+        other = self.new_member(self.site, email="carla@buyer.test", mobile="09175550121", name="Carla")
+        for lesson in self.chain[:3]:
+            self.finish(lesson, other)
+        self.assertEqual(self.lesson_flags()[0], [False, True, True, True])
+        self.assertEqual(self.call(f"lessons/{self.chain[3].public_id}/").status_code, 409)
+        self.assertEqual(self.watch(self.chain[3], 100).status_code, 409)
+
+
 class MemberReadTests(WatchCase):
     def test_a_ready_stream_lesson_reads_the_embed_of_its_own_library_and_no_legacy_link(self):
         lesson = make_lesson(
