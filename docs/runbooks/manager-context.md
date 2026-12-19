@@ -12,7 +12,7 @@ Authorized by Coach Ed, 2026-11-15. Workflow and ruling authority are unchanged;
 
 ## Startup
 
-Apply the Manager brief's visible-message gate before every unsolicited commentary/final reply, including startup, scheduled check-ins and Supervisor/Asst. Manager messages. Only a new owner decision, ready owner test or urgent owner action warrants visible output. Save routine results internally; no file-read narration, takeover announcement, timer confirmation, “nothing needs your action” or final status wrap-up. Send internal acknowledgments normally. Internal handover prompts do not request an owner report. Answer explicit owner questions/requested reports and preserve detailed action packets, approvals, checks and cadence.
+Visible-message gate: the single copy is the "Visible-message gate" paragraph in .claude/briefs/manager.md; apply it before every unsolicited visible reply.
 
 1. Automated resume: acknowledge Asst. Manager “I'm IN” first, repeat once on duplicate. Confirm existing Manager identity/main checkout; safely update main as brief specifies.
 2. Read named pointer, manager-now.md, manager-decisions.md, manager brief and this SOP directly once. Do not follow old state chains or load historical indexes/archives in full.
@@ -34,6 +34,8 @@ Before release/major scope changes compare the local rulings log (and, for an ex
 Record decision ID/topic, settled/open/superseded status, exact words or labelled paraphrase, date/source, affected task/Supervisor, action/environment limits, outstanding execution and supersession. A settled choice can have pending execution; do not ask the choice again. Record a materially changed risk as a new issue referencing the prior decision. One-off approvals never become standing rulings. When source is only a Supervisor report, label it reported. Preserve old evidence before moving closed entries out of the active register.
 
 ## Efficient operations
+
+Apply docs/runbooks/manager-owner-attention.md for visible output and permission escalation. Keep routine reports internal, preserve one pending request per issue across handovers, and retain approval/denial evidence without broadening authority.
 
 Safety envelope approved by Coach Ed, 2026-11-15: reduce repeated output without risking performance or continuity. Keep tools available, required verification, check-in cadence, ownership and the one-minute/30-second/max-60 handover acknowledgement protocol unchanged. No tool disconnection, delegation change or approval reduction is authorized by optimization alone.
 
