@@ -92,3 +92,51 @@ staging. Production needs his go for the production container and the key use. B
 dry run output against the stop rules: 0 rejected, 0 updated, 0 archived, and only the expected creates
 (the counts in step 2 above). Anything else stops the load. A dry run advances database sequences on
 PostgreSQL (the rows are rolled back); that is harmless.
+
+## 2026-12-20 content round (PIC-PRODUCT-CONTENT, ClickUp z8uq9mwhme)
+
+Fills the thin Santé and partner product pages from the audited drafts, with verified content only (Coach Ed,
+2026-12-20, rules 1-5). Text only, no migration, no price, stock or order-button change. Source: the audit drafts
+`product-content-drafts/01..13` (outside the repository) and the `[REF]` keep/drop log of the BILLING Supervisor; a
+value marked `[NEEDS SANTÉ]`, "confirm" or "check pack" is left out (the section stays empty and the page hides it),
+and no Santé shop marketing is carried. The Supervisor's decisions are in the task comment 1100430000982619.
+
+Files: `apps/education/data/pim_workbook_2026-12-20.json` (the 2026-12-06 content plus the additions, same tabs, same
+`pim-workbook/1` format) and `apps/education/data/pic_partner_content_2026-12-20.json` (the reduced partner set).
+`apps/education/tests/test_product_content.py` greps both files for banned copy and checks the Disclaimer rows.
+
+### Order and commands (staging first, one environment at a time)
+
+1. Workbook, on top of the 2026-12-06 load that is already there (same quiet-window container as above):
+   `uv run python manage.py pim_load_workbook apps/education/data/pim_workbook_2026-12-20.json` (dry run), then
+   `... --apply --manifest -` after the stop-rule check below. It matches rows by name, title or SKU like the first
+   load, so the 15 pages are updated in place; a second run reports 0 created, 0 updated, 0 archived.
+2. Partner content, after the partner products exist (`pic_load_partner_brands`, PIC-INFO-ONLY): the same command now
+   adds the content set after the products (`--content-file` defaults to the 2026-12-20 file; `--content-file ""`
+   loads the brands only): `uv run python manage.py pic_load_partner_brands` (dry run), then `--apply`. It only fills
+   what is empty; a short description or precaution a staff member wrote, an existing FAQ and an existing disclaimer are
+   kept and reported as "staff text kept". If the partner products are not loaded yet, this one command loads both.
+   Partner products stay info-only: no catalog product, so no store, affiliate list, quote or sale order.
+
+### What the workbook load removes
+
+Removal takes effect on load (no loader change was needed; covered by `test_removed_links_and_topics_take_effect_on_load`):
+research links, product topics, FAQs and claims items of a family that are no longer in the file are archived (content
+kept, off the member API, before-state in the manifest, undone by `--reverse`). This round archives the Boost Coffee
+tongkat ali erectile-function link, the two Fit N' Trim weight reviews, the Fit N' Trim Weight Management topic and
+its "weight loss" FAQ (3 product-research, 1 product-topics, 1 FAQ). The three studies and the Weight Management health
+topic are no longer in the file; their rows stay in the database unlinked and are shown nowhere.
+
+### Stop rules for this round
+
+Expected dry run on a database that holds the 2026-12-06 content and no staff edits (counts from the local run on the
+seeded catalog): families 11 updated, 4 unchanged; ingredients 6 updated; faqs 19 created, 1 updated, 1 archived;
+product-topics 4 created, 1 archived; product-research 3 archived; distributor-items 11 updated (the 11 new Disclaimer
+rows); research 17 and topics 3 updated (only their order numbers move up after the removed rows); 0 rejected, 0
+created families, variants or certificates. Anything else stops the load.
+
+Staff edits made after the 2026-12-06 load (in the owner editor, or the 2026-12-10 barley round) show up in the dry run's
+before-state as extra "updated" rows: a staff-edited family, ingredient, FAQ or claims item that the file also lists is
+overwritten by the file's text. Compare the dry run's updated rows and the environment's current pages before `--apply`,
+and ask the Supervisor if a row you did not expect appears. Rows the file does not list (a family section with no rows
+in the file) are never cleared.

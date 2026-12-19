@@ -1,0 +1,190 @@
+{
+ "format": "pic-partner-content/1",
+ "date": "2026-12-20",
+ "source": "PIC-PRODUCT-CONTENT (z8uq9mwhme): reduced content set of product-content-drafts/13-partner-brands.md. Only pack-level facts (name and pack size) and the generic wording below; every value not on the pack name stays out.",
+ "precautions": [
+  "Keep out of reach of children. If you are pregnant, breastfeeding, have a long-term condition or take medicines, ask your clinician before use. Follow the directions on your pack."
+ ],
+ "disclaimer": "This is a food supplement and is not intended to diagnose, treat, cure, or prevent any disease. No approved therapeutic claims. Consult your physician before use if you are pregnant, nursing, or taking medication.",
+ "families": [
+  {
+   "slug": "choco-barley",
+   "short_description": "A chocolate and barley drink mix, 10 sachets of 15 g.",
+   "faqs": [
+    {
+     "question": "What is in Choco Barley?",
+     "answer": "A chocolate and barley drink mix, 10 sachets of 15 g. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Choco Barley?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "daily-c-plus",
+   "short_description": "Vitamin C and zinc capsules, 500 mg / 10 mg, 100 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Daily-C Plus?",
+     "answer": "Vitamin C and zinc capsules, 500 mg / 10 mg, 100 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Daily-C Plus?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "gluta-white-500",
+   "short_description": "L-glutathione 500 mg, 30 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Gluta-White 500?",
+     "answer": "L-glutathione 500 mg, 30 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Gluta-White 500?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "gluta-white-100-ala",
+   "short_description": "L-glutathione 100 mg and alpha-lipoic acid 25 mg, 100 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Gluta-White 100 + ALA?",
+     "answer": "L-glutathione 100 mg and alpha-lipoic acid 25 mg, 100 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Gluta-White 100 + ALA?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "kenko-bi-collagen",
+   "short_description": "Hydrolyzed collagen 450 mg, 60 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Kenko-Bi Collagen?",
+     "answer": "Hydrolyzed collagen 450 mg, 60 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Kenko-Bi Collagen?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "metafit-gls",
+   "short_description": "L-glutathione 250 mg and alpha-lipoic acid 25 mg, 60 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Metafit-GLS?",
+     "answer": "L-glutathione 250 mg and alpha-lipoic acid 25 mg, 60 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Metafit-GLS?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "dyna-msm",
+   "short_description": "Methylsulfonylmethane (MSM) 500 mg, 100 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Dyna MSM?",
+     "answer": "Methylsulfonylmethane (MSM) 500 mg, 100 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Dyna MSM?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "immuno-stem",
+   "short_description": "Psyllium husk with rosehips, 500 mg x 60 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Immuno Stem?",
+     "answer": "Psyllium husk with rosehips, 500 mg x 60 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Immuno Stem?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "salvicare",
+   "short_description": "Moringa (Moringa oleifera) with mangosteen (Garcinia mangostana), 400 mg x 60 capsules.",
+   "faqs": [
+    {
+     "question": "What is in Salvicare?",
+     "answer": "Moringa (Moringa oleifera) with mangosteen (Garcinia mangostana), 400 mg x 60 capsules. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Salvicare?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "kingsley-turmeric-ginger-tea",
+   "short_description": "A tea blend with turmeric and ginger, sold as 13-in-1.",
+   "faqs": [
+    {
+     "question": "What is in Kingsley All Natural 13-in-1 Turmeric Ginger Tea?",
+     "answer": "A tea blend with turmeric and ginger, sold as 13-in-1. See the pack for the full ingredient list.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Kingsley All Natural 13-in-1 Turmeric Ginger Tea?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  },
+  {
+   "slug": "nutri-del-instant-cereal",
+   "precautions": [
+    "Complementary food, given in addition to breast milk. Follow your paediatrician's advice on when to start.",
+    "Keep out of reach of children. Follow the directions on your pack."
+   ],
+   "faqs": [
+    {
+     "question": "What is Nutri-del Instant Cereal?",
+     "answer": "A rice-based infant cereal. See the pack for the ingredient list of your flavour.",
+     "group": "Product information"
+    },
+    {
+     "question": "How do I use Nutri-del Instant Cereal?",
+     "answer": "Follow the directions on your pack.",
+     "group": "Product information"
+    }
+   ]
+  }
+ ]
+}
