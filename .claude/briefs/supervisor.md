@@ -52,6 +52,8 @@ After ACCEPTED, archive finished builders and prune only after verifying clean/p
 
 ## 7. Reports and handover
 
+Report operational changes to Manager internally, not Coach Ed. A blocker report names the exact failed tool/operation, session/worktree, refusal and supported recovery attempted; do not assert owner approval is needed without its source. Follow docs/runbooks/manager-owner-attention.md; existing gates and builder ownership remain unchanged.
+
 Supervisor clear recovery follows docs/runbooks/supervisor-clear-recovery.md (Coach Ed, 2026-11-16). After verifying saved state and prompt, Manager may direct supported self-clear if its parent clear is refused. This overrides the normal no-self-clear rule only for that recovery; Manager owns prompt delivery after confirmed clear. Preserve previews and respect tool denials. Do not transfer clear/paste to Coach Ed.
 
 Compact changes to Manager: task/owner, changed result, dated evidence/repo/head/environment/check, failed checks/risks, blocker or none, next action and approval needed or none. Link complete evidence; never omit obligations for brevity. Keep work going when another task is blocked. Coach Ed unsolicited messages only for his decision, ready test or urgent action; with Manager, route through it. Direct requested reports are answered.

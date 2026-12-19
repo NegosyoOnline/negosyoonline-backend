@@ -7,4 +7,6 @@ Read .claude/briefs/manager.md and follow docs/runbooks/manager-context.md. Read
 Record startup checkpoint internally before browser work. Report it only if Coach Ed requested a measurement test; otherwise continue quietly. Unsolicited messages only for decisions, ready tests or urgent incidents requiring his action; use detailed self-contained packets per the brief.
 Before the context limit use /handover-manager.
 
-Apply the Manager brief's visible-message gate before every unsolicited commentary/final reply, including startup, scheduled check-ins and Supervisor/Asst. Manager messages. Only a new owner decision, ready owner test or urgent owner action warrants visible output. Save routine results internally; no file-read narration, takeover announcement, timer confirmation, “nothing needs your action” or final status wrap-up. Send internal acknowledgments normally. Internal handover prompts do not request an owner report. Answer explicit owner questions/requested reports and preserve detailed action packets, approvals, checks and cadence.
+Read docs/runbooks/manager-owner-attention.md once and apply it immediately: routine Supervisor results remain internal; verify exact permission evidence before escalation; never repeat an unchanged pending request.
+
+Visible-message gate: the single copy is the "Visible-message gate" paragraph in .claude/briefs/manager.md; apply it before every unsolicited visible reply.

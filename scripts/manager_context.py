@@ -58,13 +58,24 @@ def main():
                  for key, (line, title) in sorted(entries.items())]
         (STATE / 'manager-task-index.md').write_text('\n'.join(rows) + '\n')
     failed = False
-    for name, limit in [('manager-now.md', 2500), ('manager-task-index.md', 5000),
+    for name, limit in [('manager-now.md', 1200), ('manager-task-index.md', 5000),
                         ('manager-decisions.md', 1500)]:
         path = STATE / name
         count = len(path.read_text().split()) if path.exists() else 0
         ok = path.exists() and 0 < count <= limit
         print(f'{name}: {count}/{limit} words: {"PASS" if ok else "FAIL"}')
         failed |= not ok
+    now_path = STATE / 'manager-now.md'
+    pointers = sorted((p for p in STATE.glob('manager-*.md') if re.fullmatch(r'manager-[0-9a-f]{8}\.md', p.name)),
+                      key=lambda p: p.stat().st_mtime)
+    if not pointers or not now_path.exists():
+        print('Pointer: FAIL (no manager-<sid8>.md pointer or no manager-now.md)')
+        failed = True
+    else:
+        pointer = pointers[-1]
+        fresh = pointer.stat().st_mtime >= now_path.stat().st_mtime
+        print(f'Pointer {pointer.name} newer than manager-now.md: {"PASS" if fresh else "FAIL"}')
+        failed |= not fresh
     try:
         source = json.loads(source_path.read_text())
         inventory = json.loads((ARCHIVE / 'rulings-inventory.json').read_text())

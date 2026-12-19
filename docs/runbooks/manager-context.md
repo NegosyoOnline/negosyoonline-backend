@@ -5,17 +5,17 @@ Authorized by Coach Ed, 2026-11-15. Workflow and ruling authority are unchanged;
 ## Source ownership
 
 - Standing rulings: official local rulings log /Users/edgeronilla/Dev/negosyoonline/negosyoonline-backend/docs/session-state/rulings-log.md (RULINGS-LOCAL, Coach Ed 2026-11-25) and the sources it lists: consolidated v1 (manager-rulings-consolidated.md, mirror of the frozen ClickUp z8uq9med6x description) and the frozen z8uq9med6x comments through 1100430000650178. New rulings go only to the local log.
-- Current work: docs/session-state/manager-now.md, maximum 2,500 words; replace stale facts, do not append an endless log.
+- Current work: docs/session-state/manager-now.md, maximum 1,200 words, rewritten at each save; timestamped history in docs/session-state/manager-log-YYYY-MM-DD.md, never read at startup.
 - Settled/open business decisions: docs/session-state/manager-decisions.md, maximum 1,500 words of active entries; exact evidence and limits.
 - Task locator: manager-task-index.md, maximum 5,000 words; search relevant rows only.
 - History: dated snapshots, manager-task-map.md and docs/runbooks/rulings-archive/ (rulings-source.json, rulings-inventory.json; committed); targeted lookup only, outside ordinary startup.
 
 ## Startup
 
-Apply the Manager brief's visible-message gate before every unsolicited commentary/final reply, including startup, scheduled check-ins and Supervisor/Asst. Manager messages. Only a new owner decision, ready owner test or urgent owner action warrants visible output. Save routine results internally; no file-read narration, takeover announcement, timer confirmation, “nothing needs your action” or final status wrap-up. Send internal acknowledgments normally. Internal handover prompts do not request an owner report. Answer explicit owner questions/requested reports and preserve detailed action packets, approvals, checks and cadence.
+Visible-message gate: the single copy is the "Visible-message gate" paragraph in .claude/briefs/manager.md; apply it before every unsolicited visible reply.
 
 1. Automated resume: acknowledge Asst. Manager “I'm IN” first, repeat once on duplicate. Confirm existing Manager identity/main checkout; safely update main as brief specifies.
-2. Read named pointer, manager-now.md, manager-decisions.md, manager brief and this SOP directly once. Do not follow old state chains or load historical indexes/archives in full.
+2. Read the always-read set in docs/runbooks/manager-resume-prompt.txt (pointer, manager-now.md, manager-decisions.md, manager-owner-attention.md, the brief's visible-message gate and §2). Read the rest of the brief and this SOP when a task needs them. Do not follow old state chains or load historical indexes/archives in full.
 3. Read the local rulings log (bounded per CLAUDE.md (RULINGS-BOUNDED-READ, 2026-12-07); RULINGS-LOCAL, 2026-11-25). Do not read ClickUp z8uq9med6x at startup: it is a frozen archive (consolidated v1 mirrored in manager-rulings-consolidated.md; comments through 1100430000650178). Read it only for an exact-source lookup in a dispute, until its local verbatim copy exists. The 43 comments through 1100430000523941 were explicitly deleted by Coach Ed; IDs refer to local archive, never an online boundary to search for.
 4. Note the newest local log entry ID read. New rulings are appended to the local log only; never post them to ClickUp.
 5. Before asking anything, reconcile current pending items against settled decisions. Use exact source lookup only for a conflict/unclear approval. Mark missing evidence honestly; never widen authority.
@@ -34,6 +34,8 @@ Before release/major scope changes compare the local rulings log (and, for an ex
 Record decision ID/topic, settled/open/superseded status, exact words or labelled paraphrase, date/source, affected task/Supervisor, action/environment limits, outstanding execution and supersession. A settled choice can have pending execution; do not ask the choice again. Record a materially changed risk as a new issue referencing the prior decision. One-off approvals never become standing rulings. When source is only a Supervisor report, label it reported. Preserve old evidence before moving closed entries out of the active register.
 
 ## Efficient operations
+
+Apply docs/runbooks/manager-owner-attention.md for visible output and permission escalation. Keep routine reports internal, preserve one pending request per issue across handovers, and retain approval/denial evidence without broadening authority.
 
 Safety envelope approved by Coach Ed, 2026-11-15: reduce repeated output without risking performance or continuity. Keep tools available, required verification, check-in cadence, ownership and the one-minute/30-second/max-60 handover acknowledgement protocol unchanged. No tool disconnection, delegation change or approval reduction is authorized by optimization alone.
 
