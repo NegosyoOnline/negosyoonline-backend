@@ -454,9 +454,10 @@ class DistributorInvite(models.Model):
 
 
 class SnsList(models.Model):
-    """The members who ordered 15 CV in one calendar month (Manila), as the Subscriber's uploaded file matched them
-    (ClickUp z8uq9muqqw, H69-FIX-1). One list per site and month: a new upload replaces it. The raw file and the
-    values that matched no member are never stored; `rows` and `unmatched` are counts only."""
+    """The people who ordered 15 CV in one calendar month (Manila), as the Subscriber's uploaded file matched them
+    (ClickUp z8uq9muqqw, H69-FIX-1; z8uq9mv645). One list per site and month: a new upload replaces it. A person
+    matches a member of the site, else an active (not deactivated) legacy invite of the site. The raw file and the
+    values that matched neither are never stored; `rows` and `unmatched` are counts only."""
 
     site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="sns_lists")
     month = models.DateField()  # the first day of the month the list is for
@@ -472,11 +473,24 @@ class SnsList(models.Model):
 
 
 class SnsListMember(models.Model):
+    """One person on an SNS list: a site member, or (until the invite is claimed) an unclaimed legacy
+    DistributorInvite with `member` empty. Claiming the invite moves the row to the member (sns.attach_claimed).
+    At most one row per member and per invite on a list."""
+
     sns_list = models.ForeignKey(SnsList, on_delete=models.CASCADE, related_name="members")
-    member = models.ForeignKey(Member, on_delete=models.CASCADE, related_name="sns_entries")
+    member = models.ForeignKey(Member, null=True, blank=True, on_delete=models.CASCADE, related_name="sns_entries")
+    invite = models.ForeignKey(
+        DistributorInvite, null=True, blank=True, on_delete=models.CASCADE, related_name="sns_entries")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["sns_list", "member"], name="members_snslistmember_pair")]
+        constraints = [
+            models.UniqueConstraint(fields=["sns_list", "member"], condition=models.Q(member__isnull=False),
+                                    name="members_snslistmember_pair"),
+            models.UniqueConstraint(fields=["sns_list", "invite"], condition=models.Q(invite__isnull=False),
+                                    name="members_snslistmember_invite_pair"),
+            models.CheckConstraint(condition=models.Q(member__isnull=False) | models.Q(invite__isnull=False),
+                                   name="members_snslistmember_target"),
+        ]
 
 
 class SnsProductTotal(models.Model):

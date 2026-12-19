@@ -424,7 +424,8 @@ class SnsTests(OwnerOrdersCase):
         r = self.up(csv_data)
         self.assertEqual(r.status_code, 200, r.content)
         body = r.json()
-        self.assertEqual((body["matched"], body["not_found"], body["unmatched_rows"]), (2, 3, [4, 5, 7]))
+        self.assertEqual((body["matched"], body["matched_legacy"], body["not_found"], body["unmatched_rows"]),
+                         (2, 0, 3, [4, 5, 7]))
         self.assertEqual((body["month"], body["month_label"]), (f"{last_month():%Y-%m}", f"{last_month():%B %Y}"))
         self.assertNotIn("nobody", r.content.decode())
         self.assertNotIn("Carla", r.content.decode())          # another store's member never matches
@@ -491,8 +492,8 @@ class SnsTests(OwnerOrdersCase):
         self.assertIsNone(overview.overview_kpis(self.site)["sns_last_month"]["count"])
         self.up(b"Username,CV\nana_reyes,15\nbongbong,16\n")
         got = self.listed().json()
-        self.assertEqual(got["items"], [{"name": "Ana Reyes", "username": "Ana_Reyes"},
-                                        {"name": "Bong", "username": "bongbong"}])
+        self.assertEqual(got["items"], [{"name": "Ana Reyes", "username": "Ana_Reyes", "legacy": False},
+                                        {"name": "Bong", "username": "bongbong", "legacy": False}])
         self.assertEqual(set(got), {"month", "month_label", "uploaded_at", "items"})
         self.assertEqual(self.dash_get("overview/sns/").json(), got)
         k = overview.overview_kpis(self.site)["sns_last_month"]
