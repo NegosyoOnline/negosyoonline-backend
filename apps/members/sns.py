@@ -4,7 +4,10 @@ The Subscriber uploads the Santé dashboard order report unedited, as a .xlsx or
 Username (or Mobile) and a CV column (header names are case-insensitive, other columns are ignored). The rows are
 grouped per person (Username, case-insensitive, else Mobile) and their CV is summed (a blank CV counts 0; a CV that is
 not a number is a 422 naming the row). A person is on the SNS list when the total is 15 or more, matched to this
-site's members only (Username, then Mobile). People under 15 are neither listed nor counted as not found. Rows with
+site's members first (Username, then Mobile), else to one of its legacy subscribers, an active DistributorInvite
+(Username, then Mobile). An invite that is already claimed counts as its member; an unclaimed one is stored as a
+legacy row (SnsListMember.invite, no member) until it is claimed, when `attach_claimed` moves the row to the member.
+One row per member and per invite on a list. People under 15 are neither listed nor counted as not found. Rows with
 neither Username nor Mobile (the report's totals row) are skipped.
 
 The raw file and the values that matched nothing are never stored or echoed: the answer carries counts and the
@@ -26,7 +29,7 @@ from apps.common.phones import normalise_ph_mobile
 from apps.pack import jnt_import
 
 from . import sns_products
-from .models import Member, SnsList, SnsListMember
+from .models import DistributorInvite, Member, SnsList, SnsListMember
 
 MAX_ROWS = 5000
 UNMATCHED_SHOWN = 20
@@ -128,34 +131,49 @@ def _mobile(value):
         return None
 
 
+def _find(qs, username, mobile, user_field, mobile_field):
+    """The first row of `qs` whose username (case-insensitive), else whose normalised PH mobile, equals the given."""
+    found = None
+    if username:
+        found = (qs.annotate(low=Lower(user_field)).filter(low=username.lower()).first())
+    if found is None and mobile:
+        e164 = _mobile(mobile)
+        if e164:
+            found = qs.filter(**{mobile_field: e164}).first()
+    return found
+
+
 def upload(site, name, data, now=None):
-    """Replace this site's list for last month. Answers {month, month_label, matched, not_found, unmatched_rows, products}."""
+    """Replace this site's list for last month.
+    Answers {month, month_label, matched, matched_legacy, not_found, unmatched_rows, products}."""
     grid = _grid(name, data)
     people = _people(grid)
     rows = [p for p in people if p[3] >= SNS_CV]
     first = last_month_first(now)
     members = Member.objects.filter(site=site)
-    matched, missing = set(), []
+    invites = DistributorInvite.objects.filter(site=site, deactivated_at__isnull=True)
+    matched, legacy, missing = set(), set(), []
     for number, username, mobile, _cv_total in rows:
-        found = None
-        if username:
-            found = (members.annotate(low=Lower("referral_username"))
-                     .filter(low=username.lower()).values_list("pk", flat=True).first())
-        if found is None and mobile:
-            e164 = _mobile(mobile)
-            if e164:
-                found = members.filter(mobile=e164).values_list("pk", flat=True).first()
-        if found is None:
+        member = _find(members, username, mobile, "referral_username", "mobile")
+        if member is not None:
+            matched.add(member.pk)
+            continue
+        invite = _find(invites, username, mobile, "username", "mobile")
+        if invite is None:
             missing.append(number)
+        elif invite.claimed_member_id:
+            matched.add(invite.claimed_member_id)
         else:
-            matched.add(found)
+            legacy.add(invite.pk)
     months, unreadable = sns_products.aggregate(grid, _cell, first)
     with transaction.atomic():
         distinct = sns_products.store(site, months, now)
         SnsList.objects.filter(site=site, month=first).delete()
         sns = SnsList.objects.create(site=site, month=first, rows=len(rows), unmatched=len(missing))
-        SnsListMember.objects.bulk_create([SnsListMember(sns_list=sns, member_id=pk) for pk in sorted(matched)])
-    return {**month_fields(first), "matched": len(matched), "not_found": len(missing),
+        SnsListMember.objects.bulk_create(
+            [SnsListMember(sns_list=sns, member_id=pk) for pk in sorted(matched)]
+            + [SnsListMember(sns_list=sns, invite_id=pk) for pk in sorted(legacy)])
+    return {**month_fields(first), "matched": len(matched), "matched_legacy": len(legacy), "not_found": len(missing),
             "unmatched_rows": missing[:UNMATCHED_SHOWN],
             "products": {"months": sorted(m.strftime("%Y-%m") for m in months),
                          "month_labels": [m.strftime("%B %Y") for m in sorted(months)],
@@ -175,9 +193,25 @@ def summary(site, now=None):
 
 
 def listing(site, now=None):
+    """Names on the list: members, then unclaimed legacy subscribers ("legacy": true), ordered by name."""
     first, sns = current(site, now)
     items = []
     if sns:
-        items = [{"name": m.full_name, "username": m.referral_username}
-                 for m in Member.objects.filter(sns_entries__sns_list=sns).order_by("full_name", "pk")]
+        items = [{"name": m.full_name, "username": m.referral_username, "legacy": False}
+                 for m in Member.objects.filter(sns_entries__sns_list=sns)]
+        items += [{"name": i.full_name, "username": i.username, "legacy": True}
+                  for i in DistributorInvite.objects.filter(
+                      sns_entries__sns_list=sns, sns_entries__member__isnull=True)]
+        items.sort(key=lambda item: (item["name"].lower(), item["username"].lower()))
     return {**month_fields(first), "uploaded_at": sns.uploaded_at.isoformat() if sns else None, "items": items}
+
+
+def attach_claimed(invite, member):
+    """An invite was just claimed by `member`: its unclaimed SNS rows move to the member. Where the member is already
+    on that list the invite's row is deleted instead (no duplicate). Call inside the claim's transaction."""
+    for entry in SnsListMember.objects.filter(invite=invite, member__isnull=True):
+        if SnsListMember.objects.filter(sns_list_id=entry.sns_list_id, member=member).exists():
+            entry.delete()
+        else:
+            entry.member = member
+            entry.save(update_fields=["member"])
