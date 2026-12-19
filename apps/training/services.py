@@ -153,12 +153,13 @@ def _percent(done, total):
 
 
 def _open_flags(lessons, done, always_open=False):
-    """{lesson pk: locked?} - a lesson is open when the one before it is complete. An always_open
-    course (how-to videos) has no chain: every playable lesson is open."""
-    flags, previous_done = {}, True
+    """{lesson pk: locked?} - a lesson is open only when EVERY playable lesson before it is complete
+    (a gap earlier in the course keeps all later lessons locked). An always_open course (how-to
+    videos) has no chain: every playable lesson is open."""
+    flags, all_before_done = {}, True
     for lesson in lessons:
-        flags[lesson.pk] = not previous_done and not always_open
-        previous_done = lesson.pk in done
+        flags[lesson.pk] = not all_before_done and not always_open
+        all_before_done = all_before_done and lesson.pk in done
     return flags
 
 
@@ -309,7 +310,7 @@ def lesson_detail(member, lesson_id):
         ],
         "previous_lesson": _lesson_ref(lessons[index - 1] if index > 0 else None),
         "next_lesson": _lesson_ref(nxt),
-        "next_lesson_locked": nxt is not None and lesson.pk not in done and not course.always_open,
+        "next_lesson_locked": nxt is not None and locked[nxt.pk],
         "previous_module": previous_module, "next_module": next_module,
     }
 
@@ -403,7 +404,10 @@ def record_watch(member, lesson_id, percent, ended=False):
     completed = progress.completed_at is not None
     index = lessons.index(lesson)
     nxt = lessons[index + 1] if index + 1 < len(lessons) else None
-    unlocked = completed and nxt is not None
+    unlocked = False
+    if completed and nxt is not None:
+        done = _completed_ids(member, lessons)
+        unlocked = not _open_flags(lessons, done, course.always_open)[nxt.pk]
     return {
         "percent": progress.watched_percent, "completed": completed,
         "next_unlocked": unlocked, "next_lesson_id": nxt.public_id if unlocked else None,
