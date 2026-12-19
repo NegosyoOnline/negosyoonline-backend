@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.members import referral, services
+from apps.members import referral, services, sns
 from apps.members.models import DistributorInvite, Member
 from apps.operators import audit
 from apps.operators.models import OperatorAuditEntry
@@ -112,6 +112,7 @@ class Command(BaseCommand):
                 return None
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
+            sns.attach_claimed(invite, member)  # SNS rows of the legacy invite move to the member (z8uq9mv645)
             new_values = {}
             if as_claim and member_changes:
                 for field, (_, new) in member_changes.items():
