@@ -378,7 +378,7 @@ class LoaderTests(LoaderBase):
             self.assertEqual(fam.status, "published")
             self.assertEqual(fam.faqs.filter(status="published").count(), 2)
             claims = fam.distributor_items.get(kind="claims")
-            self.assertEqual(claims.data, {"disclaimers": [spec["disclaimer"]]})
+            self.assertEqual(claims.data, {"disclaimers": [entry.get("disclaimer") or spec["disclaimer"]]})
             self.assertTrue(claims.published_data["data"]["disclaimers"])
             self.assertTrue(all(v.product_id is None for v in fam.variants.all()))
         gluta = m.ProductFamily.objects.get(slug="gluta-white-500")

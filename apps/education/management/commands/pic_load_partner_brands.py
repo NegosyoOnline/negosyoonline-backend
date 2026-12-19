@@ -255,7 +255,7 @@ class Run:
             self.family_content(row, entry, spec)
             for faq in entry["faqs"]:
                 self.faq(row, faq)
-            self.disclaimer(row, spec["disclaimer"])
+            self.disclaimer(row, entry.get("disclaimer") or spec["disclaimer"])
 
     def family_content(self, row, entry, spec):
         """Short description and precautions, only where the family has none; a staff edit is kept."""

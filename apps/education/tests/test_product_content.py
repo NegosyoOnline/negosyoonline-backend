@@ -144,8 +144,13 @@ class DisclaimerTests(SimpleTestCase):
         self.assertEqual(sorted(f["slug"] for f in content["families"]), sorted(f["slug"] for f in brands["families"]))
         for family in content["families"]:
             self.assertEqual(len(family["faqs"]), 2, family["slug"])
+            if family["slug"] != "nutri-del-instant-cereal":
+                self.assertNotIn("disclaimer", family)
         nutri = next(f for f in content["families"] if f["slug"] == "nutri-del-instant-cereal")
         self.assertIn("breast milk", nutri["precautions"][0])
+        # an infant cereal is not a food supplement: its own wording
+        self.assertEqual(nutri["disclaimer"], "This is a food product and is not intended to diagnose, treat, cure, "
+                                              "or prevent any disease. No approved therapeutic claims.")
 
 
 class LoadOverTheOldWorkbookTests(LoadBase):
@@ -223,8 +228,9 @@ class LoadOverTheOldWorkbookTests(LoadBase):
                 if phrase == "carnitine":
                     continue
                 self.assertNotIn(phrase, page, f"{slug}: {phrase}")
-        fit = self.detail("fit-n-trim").json()
-        self.assertNotIn("weight management", json.dumps(fit).lower())
+        fit = json.dumps(self.detail("fit-n-trim").json()).lower()
+        self.assertNotIn("weight management", fit)
+        self.assertNotIn("immun", fit)  # no immune wording on a product that had none
 
     def test_new_pages_carry_the_fixed_disclaimer_and_no_unconfirmed_value(self):
         """The fixed storefront disclaimer is loaded; a value Santé has not confirmed (the Capsules storage line)
