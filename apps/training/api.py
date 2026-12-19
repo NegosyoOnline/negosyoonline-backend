@@ -7,7 +7,7 @@ member routes (apps/storefront/api.py mounts this router under /member/):
          -> course + {modules: [{id, title, order, completed_lessons, total_lessons, lessons: [...]}],
                       next_lesson: {id, title} | null}
     POST /storefront/v1/member/training/lessons/{lesson_id}/          {host, token}
-         -> the lesson (409 coming_soon while it has no playable video; 409 lesson_locked until the one before it is complete)
+         -> the lesson (409 coming_soon while it has no playable video; 409 lesson_locked until every lesson before it is complete)
     POST /storefront/v1/member/training/lessons/{lesson_id}/complete/ {host, token}
          -> always 403 complete_by_watching (a lesson completes by watching; the route stays for old clients)
     POST /storefront/v1/member/training/lessons/{lesson_id}/watch/    {host, token, percent}
