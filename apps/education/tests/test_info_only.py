@@ -313,11 +313,11 @@ class LoaderTests(LoaderBase):
     def test_dry_run_writes_nothing_apply_is_idempotent_and_audited(self):
         before = self.counts()
         text = self.load()
-        self.assertIn("Dry run, would write: 32 created, 2 updated.", text)
+        self.assertIn("Dry run, would write: 65 created, 13 updated.", text)
         self.assertEqual(self.counts(), before)
         self.assertIn("Santé category Drinks (code drinks) used", text)
         first = self.load("--apply")
-        self.assertIn("Wrote: 32 created, 2 updated.", first)
+        self.assertIn("Wrote: 65 created, 13 updated.", first)
         self.assertEqual(self.counts(), (before[0] + 4, before[1] + 11, before[2] + 16))
         again = self.load("--apply")
         self.assertIn("Wrote: 0 created, 0 updated.", again)
@@ -358,6 +358,66 @@ class LoaderTests(LoaderBase):
             self.assertEqual(row.servings, n)
             self.assertEqual(row.published_data["overrides"]["set"]["hidden_ingredients"], ["stevia"])
             self.assertEqual(row.published_data["overrides"]["set"]["nutrition"]["servings"], str(n))
+
+    def test_partner_content_set_is_filled_by_the_editor_rules_and_stays_info_only(self):
+        """PIC-PRODUCT-CONTENT: short description by ingredient names, a precaution paragraph, two FAQs and the
+        Claims Guide Disclaimer row for every partner family; the Nutri-del precaution is the WHO-backed line.
+        Nothing becomes a catalog product, so nothing reaches the store, quote or order."""
+        import json
+
+        from apps.catalog.models import CatalogProduct
+        from apps.education.management.commands.pic_load_partner_brands import DEFAULT_CONTENT
+
+        spec = json.loads(DEFAULT_CONTENT.read_text(encoding="utf-8"))
+        products_before = CatalogProduct.objects.count()
+        self.load("--apply")
+        self.assertEqual(CatalogProduct.objects.count(), products_before)
+        self.assertFalse(m.ProductVariant.objects.filter(slug="gluta-white-500", product__isnull=False).exists())
+        for entry in spec["families"]:
+            fam = m.ProductFamily.objects.get(slug=entry["slug"])
+            self.assertEqual(fam.status, "published")
+            self.assertEqual(fam.faqs.filter(status="published").count(), 2)
+            claims = fam.distributor_items.get(kind="claims")
+            self.assertEqual(claims.data, {"disclaimers": [entry.get("disclaimer") or spec["disclaimer"]]})
+            self.assertTrue(claims.published_data["data"]["disclaimers"])
+            self.assertTrue(all(v.product_id is None for v in fam.variants.all()))
+        gluta = m.ProductFamily.objects.get(slug="gluta-white-500")
+        self.assertEqual(gluta.short_description, "L-glutathione 500 mg, 30 capsules.")
+        self.assertEqual(gluta.content["usage"]["precautions"], spec["precautions"])
+        nutri = m.ProductFamily.objects.get(slug="nutri-del-instant-cereal")
+        self.assertEqual(nutri.content["usage"]["precautions"][0],
+                         "Complementary food, given in addition to breast milk. Follow your paediatrician's advice on when to start.")
+        self.assertTrue(nutri.short_description.startswith("Rice-based infant cereal"))  # the existing text stays
+        text = " ".join(m.ProductFamily.objects.exclude(slug__in=("powder", "daily-c")).values_list("short_description", flat=True)).lower()
+        for banned in ("whiten", "lightening", "immune", "skin"):
+            self.assertNotIn(banned, text)
+        # what members read is the published snapshot, which carries the new text
+        self.assertEqual(gluta.published_data["short_description"], "L-glutathione 500 mg, 30 capsules.")
+        self.assertEqual(gluta.published_data["content"]["usage"]["precautions"], spec["precautions"])
+
+    def test_partner_content_never_overwrites_staff_text_and_is_idempotent(self):
+        self.load("--apply")
+        fam = m.ProductFamily.objects.get(slug="gluta-white-500")
+        fam.short_description = "Staff text."
+        fam.content = {"usage": {"precautions": ["Staff precaution."]}}
+        fam.save()
+        editorial.publish_now(fam, self.user)
+        faq = fam.faqs.get(question__startswith="What is in")
+        faq.answer_blocks = [{"type": "p", "text": "Staff answer."}]
+        faq.save()
+        editorial.publish_now(faq, self.user)
+        text = self.load("--apply")
+        self.assertIn("Wrote: 0 created, 0 updated.", text)
+        self.assertIn("staff text kept: short description, precautions", text)
+        fam.refresh_from_db()
+        faq.refresh_from_db()
+        self.assertEqual((fam.short_description, fam.content["usage"]["precautions"]), ("Staff text.", ["Staff precaution."]))
+        self.assertEqual(faq.answer_blocks[0]["text"], "Staff answer.")
+
+    def test_no_content_file_loads_the_brands_only(self):
+        text = self.load("--apply", "--content-file", "")
+        self.assertIn("Wrote: 32 created, 2 updated.", text)
+        self.assertFalse(m.ProductFaq.objects.exists())
 
     def test_the_six_flavours_are_one_partner_card(self):
         self.load("--apply")

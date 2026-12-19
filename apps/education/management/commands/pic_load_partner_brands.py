@@ -3,12 +3,19 @@
     manage.py pic_load_partner_brands                                  # dry run: rolled back, writes nothing
     manage.py pic_load_partner_brands --images-dir DIR                 # dry run, also checks the photo files
     manage.py pic_load_partner_brands --apply [--images-dir DIR] [--operator USER]
+    manage.py pic_load_partner_brands --content-file ""                # brands only, no content set
 
 PIC-INFO-ONLY (Manager, 2026-12-16): the partner categories (tab "partner"), the new products as info-only
 variants (name, pack size, code, shop link, photo; no ingredients, nutrition, directions or claims), and the
 plain barley sachet fix (servings, no Stevia card, main photo). Content is apps/education/data/
 pic_partner_brands_2026-12-16.json. The run goes through the editor's own rules (staff_pim._save) and publishes
 what it writes; it is idempotent (a second run changes nothing) and records one OperatorAuditEntry.
+
+PIC-PRODUCT-CONTENT (z8uq9mwhme): after the products, the reduced content set of apps/education/data/
+pic_partner_content_2026-12-20.json is added to each partner family (short description by ingredient names, precaution
+paragraph, two FAQs, the Claims Guide Disclaimer row). It only fills what is empty: a text or precaution a staff member
+already wrote, and an existing FAQ or disclaimer, are kept as they are and reported. Same editor rules, one run, one audit
+entry. Partner products stay info-only: this adds no catalog product, price, stock or order button.
 
 `--images-dir` is a folder of `<CODE>.jpg|png|webp` files taken from each product's public Santé shop page; each
 photo is stored through the public media store (apps/catalog/media.py) and added to the PIC media library. A code
@@ -33,6 +40,7 @@ from apps.education.staff_tools import MEDIA_FOLDER
 from apps.operators import audit
 
 DEFAULT_FILE = Path(__file__).resolve().parents[2] / "data" / "pic_partner_brands_2026-12-16.json"
+DEFAULT_CONTENT = Path(__file__).resolve().parents[2] / "data" / "pic_partner_content_2026-12-20.json"
 ACTOR = editorial.SystemActor()
 KINDS = staff_kinds.KINDS
 
@@ -42,8 +50,8 @@ def _set(row):
 
 
 class Run:
-    def __init__(self, doc, images, apply, say):
-        self.doc, self.images, self.apply, self.say = doc, images, apply, say
+    def __init__(self, doc, images, apply, say, content=None):
+        self.doc, self.images, self.apply, self.say, self.content_doc = doc, images, apply, say, content
         self.catalog = staff_kinds.catalog()
         self.changes = []  # [(kind, id, outcome)]
         self.created_media = []  # keys stored in the public store (removed again if the run fails)
@@ -237,6 +245,59 @@ class Run:
                      f"plain sachet {sku}: servings {servings}, {'no Stevia card' if stevia else 'no Stevia ingredient here'}, "
                      f"{'photo as it was' if owns else ('main photo set' if want.get('primary_image') else 'no photo available')}")
 
+    # the reduced content set (PIC-PRODUCT-CONTENT) -----------------------------------------------------
+    def partner_content(self):
+        spec = self.content_doc
+        for entry in spec["families"]:
+            row = m.ProductFamily.objects.filter(catalog=self.catalog, slug=entry["slug"]).first()
+            if row is None:
+                raise CommandError(f"The partner family '{entry['slug']}' is not here: load the products first.")
+            self.family_content(row, entry, spec)
+            for faq in entry["faqs"]:
+                self.faq(row, faq)
+            self.disclaimer(row, entry.get("disclaimer") or spec["disclaimer"])
+
+    def family_content(self, row, entry, spec):
+        """Short description and precautions, only where the family has none; a staff edit is kept."""
+        body, keep = {}, []
+        text = entry.get("short_description") or ""
+        if text and not row.short_description:
+            body["short_description"] = text
+        elif text and row.short_description != text:
+            keep.append("short description")
+        want = entry.get("precautions") or spec["precautions"]
+        usage = (row.content or {}).get("usage") or {}
+        current = usage.get("precautions") or []
+        if not current:
+            body["content"] = {"usage": {**usage, "precautions": want}}
+        elif current != want:
+            keep.append("precautions")
+        note = f" (staff text kept: {', '.join(keep)})" if keep else ""
+        if not body:
+            self.say(f"  unchanged  content {row.name}{note}")
+            return row
+        return self.put("families", row, body, lambda r: False, f"content {row.name}{note}")
+
+    def faq(self, family, spec):
+        row = m.ProductFaq.objects.filter(family=family, question=spec["question"], is_sample=False).first()
+        body = {"family": family.pk, "question": spec["question"], "category": spec["group"],
+                "answer_blocks": [{"type": "p", "text": spec["answer"]}]}
+        if row is None:
+            body["order"] = self.next_order(m.ProductFaq, family=family)
+        return self.put("faqs", row, body, lambda r: True, f"FAQ {family.name}: {spec['question']}")
+
+    def disclaimer(self, family, text):
+        """The Claims Guide Disclaimer row. An existing claims item keeps its other rows and any disclaimer."""
+        items = list(m.DistributorItem.objects.filter(family=family, kind=m.DistributorItem.CLAIMS, is_sample=False)
+                     .order_by("order", "pk"))
+        row = items[0] if items else None
+        data = dict(row.data or {}) if row is not None else {}
+        body = {"data": {**data, "disclaimers": data.get("disclaimers") or [text]}}
+        if row is None:
+            body.update(family=family.pk, kind=m.DistributorItem.CLAIMS, order=1)
+        return self.put("distributor-items", row, body, lambda r: bool((r.data or {}).get("disclaimers")),
+                        f"Claims Guide disclaimer {family.name}")
+
     # the run -----------------------------------------------------------------------------------------
     def run(self):
         doc, say = self.doc, self.say
@@ -260,6 +321,9 @@ class Run:
                 self.group(spec["group"], category, spec["variants"], rows)
         say("Plain No Added Sweetener sachets")
         self.plain_sachets()
+        if self.content_doc:
+            say("Partner content set")
+            self.partner_content()
         return self
 
 
@@ -268,6 +332,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--file", default=str(DEFAULT_FILE), help="the content JSON")
+        parser.add_argument("--content-file", default=str(DEFAULT_CONTENT),
+                            help="the partner content set JSON; an empty value loads the brands only")
         parser.add_argument("--images-dir", default="", help="folder of <CODE>.jpg|png|webp shop photos")
         parser.add_argument("--apply", action="store_true", help="write; without it, a dry run")
         parser.add_argument("--operator", default="", help="username of an active staff user, for the audit entry")
@@ -279,6 +345,14 @@ class Command(BaseCommand):
         except (OSError, ValueError):
             raise CommandError("The content file could not be read.") from None
         sha = hashlib.sha256(raw).hexdigest()
+        content, content_sha = None, ""
+        if options["content_file"]:
+            try:
+                content_raw = Path(options["content_file"]).read_bytes()
+                content = json.loads(content_raw.decode("utf-8"))
+            except (OSError, ValueError):
+                raise CommandError("The content set file could not be read.") from None
+            content_sha = hashlib.sha256(content_raw).hexdigest()
         operator = None
         if options["operator"]:
             operator = get_user_model().objects.filter(username=options["operator"], is_active=True,
@@ -289,18 +363,21 @@ class Command(BaseCommand):
         apply = options["apply"]
         if apply and images and not media.configured():
             raise CommandError("--apply with photos needs the media store: it is not configured.")
-        self.stdout.write(f"Content file sha256: {sha}\nMode: {'APPLY' if apply else 'dry run (nothing is written)'}")
+        self.stdout.write(f"Content file sha256: {sha}")
+        if content_sha:
+            self.stdout.write(f"Partner content set sha256: {content_sha}")
+        self.stdout.write(f"Mode: {'APPLY' if apply else 'dry run (nothing is written)'}")
         run = None
         try:
             with transaction.atomic():
-                run = Run(doc, images, apply, self.stdout.write)
+                run = Run(doc, images, apply, self.stdout.write, content)
                 run.run()
                 created = sum(1 for _, _, outcome in run.changes if outcome == "created")
                 updated = len(run.changes) - created
                 if apply and run.changes:  # the audit row stands or falls with the writes
                     audit.record(operator, "pic_partner_brands_loaded", target_type="pic_partner_brands",
                                  target_id=sha[:32], detail={
-                                     "file_sha256": sha, "created": created, "updated": updated,
+                                     "file_sha256": sha, "content_file_sha256": content_sha, "created": created, "updated": updated,
                                      "rows": [{"kind": k, "id": i, "outcome": o} for k, i, o in run.changes]})
                 if not apply:
                     transaction.set_rollback(True)
