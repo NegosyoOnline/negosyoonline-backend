@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.common import throttle
 from apps.common.phones import is_ph_mobile
-from apps.members import activation, contacts, messaging, otp, referral, services, sessions, signin
+from apps.members import activation, contacts, messaging, otp, referral, services, sessions, signin, sns
 from apps.members.models import (
     DISTRIBUTOR_TYPE, PENDING, VERIFIED, DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge,
 )
@@ -232,6 +232,7 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
                 member.save(update_fields=["email_state", "email_verified_at", "updated_at"])
             invite.claimed_at, invite.claimed_member = now, member
             invite.save(update_fields=["claimed_at", "claimed_member", "updated_at"])
+            sns.attach_claimed(invite, member)  # SNS rows of the legacy invite move to the member (z8uq9mv645)
             if invite.membership_type == AFFILIATE:
                 # No username step for an affiliate (AFF-MORNING-ROUND1-FEEDBACK): any typed value is ignored and the
                 # referral handle is assigned from the invite, never shown. Someone who kept their own type keeps
