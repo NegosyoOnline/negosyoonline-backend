@@ -200,7 +200,8 @@ def listing(site, now=None):
         items = [{"name": m.full_name, "username": m.referral_username, "legacy": False}
                  for m in Member.objects.filter(sns_entries__sns_list=sns)]
         items += [{"name": i.full_name, "username": i.username, "legacy": True}
-                  for i in DistributorInvite.objects.filter(sns_entries__sns_list=sns)]
+                  for i in DistributorInvite.objects.filter(
+                      sns_entries__sns_list=sns, sns_entries__member__isnull=True)]
         items.sort(key=lambda item: (item["name"].lower(), item["username"].lower()))
     return {**month_fields(first), "uploaded_at": sns.uploaded_at.isoformat() if sns else None, "items": items}
 

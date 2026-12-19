@@ -122,6 +122,24 @@ class ClaimAttachTests(ClaimCase):
         self.assertEqual(sns.summary(self.site)["count"], 1)
         self.assertEqual(sns.listing(self.site)["items"][0]["legacy"], False)
 
+    def test_listing_and_count_after_claim_show_the_person_once(self):
+        before = sns.summary(self.site)["count"]
+        done = self.finish(self.to_ticket()["ticket"])
+        self.assertEqual(done.status_code, 200, done.content)
+        items = sns.listing(self.site)["items"]
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]["legacy"])
+        self.assertEqual(sns.summary(self.site)["count"], before)
+
+    def test_attach_claimed_directly_lists_the_person_once(self):
+        person = self.new_member(email="d@buyer.test", mobile="09170000055", name="Direct")
+        sns.attach_claimed(self.invite, person)
+        items = sns.listing(self.site)["items"]
+        self.assertEqual([(i["name"], i["legacy"]) for i in items], [("Direct", False)])
+        self.assertEqual(sns.summary(self.site)["count"], 1)
+        self.entry.refresh_from_db()
+        self.assertEqual(self.entry.invite_id, self.invite.pk)  # the origin is kept
+
     def test_claim_by_a_member_already_on_the_list_drops_the_invite_row(self):
         existing = self.new_member(email="old@buyer.test", mobile=TYPED, name="Old Name")
         SnsListMember.objects.create(sns_list=self.sns_list, member=existing)
