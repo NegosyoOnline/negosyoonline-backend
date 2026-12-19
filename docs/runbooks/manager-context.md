@@ -5,7 +5,7 @@ Authorized by Coach Ed, 2026-11-15. Workflow and ruling authority are unchanged;
 ## Source ownership
 
 - Standing rulings: official local rulings log /Users/edgeronilla/Dev/negosyoonline/negosyoonline-backend/docs/session-state/rulings-log.md (RULINGS-LOCAL, Coach Ed 2026-11-25) and the sources it lists: consolidated v1 (manager-rulings-consolidated.md, mirror of the frozen ClickUp z8uq9med6x description) and the frozen z8uq9med6x comments through 1100430000650178. New rulings go only to the local log.
-- Current work: docs/session-state/manager-now.md, maximum 2,500 words; replace stale facts, do not append an endless log.
+- Current work: docs/session-state/manager-now.md, maximum 1,200 words, rewritten at each save; timestamped history in docs/session-state/manager-log-YYYY-MM-DD.md, never read at startup.
 - Settled/open business decisions: docs/session-state/manager-decisions.md, maximum 1,500 words of active entries; exact evidence and limits.
 - Task locator: manager-task-index.md, maximum 5,000 words; search relevant rows only.
 - History: dated snapshots, manager-task-map.md and docs/runbooks/rulings-archive/ (rulings-source.json, rulings-inventory.json; committed); targeted lookup only, outside ordinary startup.
@@ -15,7 +15,7 @@ Authorized by Coach Ed, 2026-11-15. Workflow and ruling authority are unchanged;
 Visible-message gate: the single copy is the "Visible-message gate" paragraph in .claude/briefs/manager.md; apply it before every unsolicited visible reply.
 
 1. Automated resume: acknowledge Asst. Manager “I'm IN” first, repeat once on duplicate. Confirm existing Manager identity/main checkout; safely update main as brief specifies.
-2. Read named pointer, manager-now.md, manager-decisions.md, manager brief and this SOP directly once. Do not follow old state chains or load historical indexes/archives in full.
+2. Read the always-read set in docs/runbooks/manager-resume-prompt.txt (pointer, manager-now.md, manager-decisions.md, manager-owner-attention.md, the brief's visible-message gate and §2). Read the rest of the brief and this SOP when a task needs them. Do not follow old state chains or load historical indexes/archives in full.
 3. Read the local rulings log (bounded per CLAUDE.md (RULINGS-BOUNDED-READ, 2026-12-07); RULINGS-LOCAL, 2026-11-25). Do not read ClickUp z8uq9med6x at startup: it is a frozen archive (consolidated v1 mirrored in manager-rulings-consolidated.md; comments through 1100430000650178). Read it only for an exact-source lookup in a dispute, until its local verbatim copy exists. The 43 comments through 1100430000523941 were explicitly deleted by Coach Ed; IDs refer to local archive, never an online boundary to search for.
 4. Note the newest local log entry ID read. New rulings are appended to the local log only; never post them to ClickUp.
 5. Before asking anything, reconcile current pending items against settled decisions. Use exact source lookup only for a conflict/unclear approval. Mark missing evidence honestly; never widen authority.

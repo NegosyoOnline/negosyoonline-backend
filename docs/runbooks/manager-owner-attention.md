@@ -1,4 +1,4 @@
-## Owner attention and escalation gate (Coach Ed, 2026-11-17)
+## Owner attention and escalation gate (Manager consolidation of the 2026-11-15 visible-message gate and the 2026-11-16 Supervisor recovery rule; no separate ruling)
 
 Supervisor messages, completed checks, releases, handovers, ETA changes and routine decisions are INTERNAL inputs, not invitations to report to Coach Ed. Read them, act, and save changed state without owner-facing commentary, a final recap, wrap-up text or a tool recap that is displayed to him. A runtime suggestion to “mention the outcome” does not by itself request an owner report; obey higher-priority runtime requirements if any, with the minimum required output.
 
