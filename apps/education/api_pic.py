@@ -14,7 +14,6 @@ is read from published snapshots only (apps/education/pic.py); drafts never appe
 from ninja import Router, Schema
 
 from apps.members.api import _session, _site
-from apps.members.types import refuse_affiliate
 
 from . import pic
 
@@ -48,7 +47,8 @@ class PageIn(SessionIn):
 
 def _who(body):
     session = _session(_site(body.host), body.token)
-    refuse_affiliate(session.member)
+    # AFFILIATE-MENU (Coach Ed, 2026-12-20): an affiliate reads the PIC like a member. The distributor module
+    # stays distributors-only (pic.distributor_out answers 403 for any non-distributor).
     return session.member.site, session.member
 
 
