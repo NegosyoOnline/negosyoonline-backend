@@ -302,6 +302,7 @@ class ShopRecipient(models.Model):
     member = models.ForeignKey("members.Member", on_delete=models.PROTECT, related_name="shop_recipients")
     name = models.CharField(max_length=C.RECEIVER_NAME_MAX)
     mobile = models.CharField(max_length=13)
+    email = models.EmailField(max_length=254, blank=True)  # optional: where order updates go for orders placed with this receiver
     address = models.JSONField(default=dict)
     archived_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)

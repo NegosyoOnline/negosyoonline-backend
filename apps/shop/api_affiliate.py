@@ -5,12 +5,12 @@ mounted under /storefront/v1/member/shop/ by one line in apps/storefront/api.py.
     POST payment/         {host, token, visitor_ip}                          -> {methods, accounts}  (the seam: transfer + proof only)
     POST quote/           {host, token, visitor_ip, lines, address?}         -> the priced cart
     POST orders/place/    multipart: host, token, visitor_ip, lines (JSON), address (JSON), receiver_name,
-                          receiver_mobile, contact_email, fingerprint, submit_key
+                          receiver_mobile, contact_email, recipient_id?, fingerprint, submit_key
                                                                              -> {order_id, order_number, replay, invoice_url}
                           Payment is Xendit only: the client redirects to invoice_url; a proof is refused (422).
     POST orders/{order}/pay/  {host, token, visitor_ip}                     -> {invoice_url}  (Try again for an invoice-less order)
     POST recipients/      {host, token, visitor_ip}                          -> {recipients}
-    POST recipients/add/  {..., name, mobile, address}                       -> the recipient
+    POST recipients/add/  {..., name, mobile, email?, address}               -> the recipient
     POST recipients/{id}/archive/  {host, token, visitor_ip}                 -> {archived}
     POST orders/          {host, token, visitor_ip}                          -> {orders}  (the affiliate's own)
     POST orders/{order}/  {host, token, visitor_ip}                          -> the order
@@ -120,6 +120,7 @@ class PlaceIn(ShopIn):
     receiver_name: str = ""
     receiver_mobile: str = ""
     contact_email: str = ""
+    recipient_id: str = ""  # the saved receiver used: its email, when set, takes the order-update emails
     fingerprint: str = ""
     submit_key: str = ""
 
@@ -136,7 +137,7 @@ def _json(raw, kind):
 
 @router.post("/shop/orders/place/")
 def place(request, body: Form[PlaceIn], proof: File[UploadedFile] = None):
-    site, _member = context(body)
+    site, member = context(body)
     ip = _ip(body.visitor_ip)
     hit(C.PLACE_IP_LIMIT[0], ip or "none", limit=C.PLACE_IP_LIMIT[1], window=C.PLACE_IP_LIMIT[2])
     placed = placement.place(
@@ -144,7 +145,7 @@ def place(request, body: Form[PlaceIn], proof: File[UploadedFile] = None):
         address=_json(body.address, dict), fingerprint=body.fingerprint, submit_key=body.submit_key,
         receiver={
             "receiver_name": body.receiver_name, "receiver_mobile": body.receiver_mobile,
-            "contact_email": body.contact_email,
+            "contact_email": recipients.email_for(site, member, body.recipient_id) or body.contact_email,
         },
         data={}, upload=proof, ip=ip,
     )
@@ -235,6 +236,7 @@ def order_detail(request, order_id: str, body: ShopIn):
 class RecipientIn(ShopIn):
     name: str = ""
     mobile: str = ""
+    email: str = ""
     address: dict = {}
 
 
@@ -248,7 +250,7 @@ def recipients_list(request, body: ShopIn):
 def recipients_add(request, body: RecipientIn):
     site, member = context(body)
     hit(C.RECIPIENT_LIMIT[0], member.pk, limit=C.RECIPIENT_LIMIT[1], window=C.RECIPIENT_LIMIT[2])
-    return recipients.row(recipients.add(site, member, body.name, body.mobile, body.address))
+    return recipients.row(recipients.add(site, member, body.name, body.mobile, body.address, body.email))
 
 
 @router.post("/shop/recipients/{recipient_id}/archive/")
