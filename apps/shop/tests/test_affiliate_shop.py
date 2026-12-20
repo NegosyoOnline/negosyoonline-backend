@@ -10,7 +10,7 @@ from apps.members.models import Member
 from apps.payments import fake_xendit
 from apps.payments.models import XenditEvent
 from apps.pack.tests.xendit_base import FERNET_KEY, give_key, post_webhook
-from apps.shop import affiliate, constants as C, xendit
+from apps.shop import affiliate, constants as C, recipients, xendit
 from apps.shop.models import ShopOrder, ShopRecipient, ShopSettings
 from apps.shop.tests.base import HOST, MANILA_ADDRESS, NOT_FOUND, PNG, ShopTestCase
 
@@ -31,7 +31,7 @@ class AffiliateShopTests(ShopTestCase):
     def call(self, path, member, **fields):
         return self.post(f"member/shop/{path}", token=self.token(member), **fields)
 
-    def place_as(self, member, key="k1", lines=None, token=None, proof=False):
+    def place_as(self, member, key="k1", lines=None, token=None, proof=False, **extra):
         token = token or self.token(member)
         lines = lines or self.cart(2, 0)
         priced = self.post("member/shop/quote/", token=token, lines=lines, address=MANILA_ADDRESS).json()
@@ -42,6 +42,7 @@ class AffiliateShopTests(ShopTestCase):
             "contact_email": "lola@example.test",
             "fingerprint": priced.get("fingerprint", ""), "submit_key": key,
         }
+        body.update(extra)
         if proof:
             body["proof"] = SimpleUploadedFile("p.png", PNG, content_type="image/png")
         with self.captureOnCommitCallbacks(execute=True):
@@ -232,6 +233,65 @@ class AffiliateShopTests(ShopTestCase):
         self.assertEqual(ShopRecipient.objects.count(), 1)  # archived, never deleted
         bad = self.call("recipients/add/", mine, name="", mobile="1", address={})
         self.assertEqual(bad.status_code, 422)
+
+    def add_recipient(self, member, **extra):
+        fields = {"name": "Lola", "mobile": "09171112222", "address": MANILA_ADDRESS, **extra}
+        return self.call("recipients/add/", member, **fields)
+
+    def test_recipient_email_blank_is_fine_and_returned_empty(self):
+        mine = self.affiliate_member()
+        for extra in ({}, {"email": ""}, {"email": "   "}):
+            added = self.add_recipient(mine, **extra)
+            self.assertEqual((added.status_code, added.json()["email"]), (200, ""), extra)
+        self.assertEqual({r["email"] for r in self.call("recipients/", mine).json()["recipients"]}, {""})
+
+    def test_recipient_email_saved_trimmed_and_listed(self):
+        mine = self.affiliate_member()
+        added = self.add_recipient(mine, email="  Lola@Example.TEST ")
+        self.assertEqual(added.status_code, 200, added.content)
+        self.assertEqual(added.json()["email"], "lola@example.test")
+        self.assertEqual(self.call("recipients/", mine).json()["recipients"][0]["email"], "lola@example.test")
+        self.assertEqual(ShopRecipient.objects.get().email, "lola@example.test")
+
+    def test_recipient_email_invalid_is_refused(self):
+        mine = self.affiliate_member()
+        for bad in ("lola", "lola@", "lola@example", "a b@c.test"):
+            response = self.add_recipient(mine, email=bad)
+            self.assertEqual(response.status_code, 422, bad)
+            self.assertIn("email", response.json()["error"]["fields"], bad)
+        self.assertEqual(ShopRecipient.objects.count(), 0)
+
+    def test_another_member_cannot_read_or_use_the_recipient_email(self):
+        mine, other = self.affiliate_member(), self.affiliate_member("aff2@example.test", "09191234567")
+        rid = self.add_recipient(mine, email="lola@example.test").json()["id"]
+        self.assertEqual(self.call("recipients/", other).json(), {"recipients": []})
+        self.assertEqual(recipients.email_for(self.site, other, rid), "")
+        self.assertEqual(recipients.email_for(self.site, mine, rid), "lola@example.test")
+        # the other member's order naming my recipient does not pick up its email: it keeps today's address
+        _, order = self.placed(other, key="x", contact_email="", recipient_id=rid)
+        self.assertEqual(order.contact_email, "")
+
+    def test_order_updates_go_to_the_recipient_email_when_set(self):
+        mine = self.affiliate_member()
+        rid = self.add_recipient(mine, email="Lola@Example.test").json()["id"]
+        _, order = self.placed(mine, key="r1", contact_email="", recipient_id=rid)
+        self.assertEqual(order.contact_email, "lola@example.test")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.webhook(order)
+        self.assertTrue(any(m.to == ["lola@example.test"] for m in mail.outbox))
+        self.assertFalse(any(m.to == [mine.email] for m in mail.outbox))
+
+    def test_order_updates_keep_todays_address_when_the_recipient_email_is_blank(self):
+        mine = self.affiliate_member()
+        rid = self.add_recipient(mine).json()["id"]
+        _, order = self.placed(mine, key="r2", contact_email="", recipient_id=rid)
+        self.assertEqual(order.contact_email, "")  # the notices then use the account's email, as before
+        with self.captureOnCommitCallbacks(execute=True):
+            self.webhook(order)
+        self.assertTrue(any(m.to == [mine.email] for m in mail.outbox))
+        # no recipient_id at all: the posted contact_email still wins, exactly as before
+        _, plain = self.placed(mine, key="r3")
+        self.assertEqual(plain.contact_email, "lola@example.test")
 
     # -- own orders only
     def test_own_orders_isolated(self):
