@@ -199,5 +199,7 @@ class MigrationTests(TransactionTestCase):
         SnsListMember.objects.create(sns_list=sns_list, member=a)
         self.migrate([("members", "0021_sns_product_total")])
         self.migrate([("members", "0022_sns_legacy_invites")])
+        # The models read the newest schema, so go forward to the latest migration before reading them.
+        self.migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
         row = SnsListMember.objects.get()
         self.assertEqual((row.member, row.invite_id), (a, None))
