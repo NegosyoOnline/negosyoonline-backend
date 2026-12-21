@@ -24,7 +24,9 @@ from ninja import Router, Schema
 
 from apps.common.errors import ApiError
 from django.conf import settings
+from django.utils import timezone
 
+from apps.members.models import Member
 from apps.members import claim, legacy_access, owner_link, promo, referral, services, sessions, signin, types
 from apps.storefront.services import served_sante_site
 
@@ -62,6 +64,7 @@ class MemberOut(Schema):
     avatar_v: str = ""
     capabilities: dict
     registration_required: bool = False  # a paid pack order whose Santé form is not done (z8uq9mt9yx)
+    sante_app_prompt: bool = False  # show the Santé Mobile App install prompt (z8uq9mwyub)
 
 
 def capabilities(member):
@@ -88,6 +91,7 @@ def _registration_required(member):
 
 
 def _member_out(member):
+    caps = capabilities(member)
     return {
         "id": member.public_id,
         "full_name": member.full_name,
@@ -101,8 +105,10 @@ def _member_out(member):
         "username_step": referral.username_step(member),
         "has_avatar": bool(member.avatar_key),
         "avatar_v": _avatar_version(member),
-        "capabilities": capabilities(member),
+        "capabilities": caps,
         "registration_required": _registration_required(member),
+        # The app prompt is for a member or distributor who is not the store owner and has not confirmed the app.
+        "sante_app_prompt": not types.is_affiliate(member) and not caps["store_owner"] and member.sante_app_confirmed_at is None,
     }
 
 
@@ -366,6 +372,17 @@ def _session(site, token):
 @router.post("/me/", response=MeOut)
 def me(request, body: SessionIn):
     return {"member": _member_out(_session(_site(body.host), body.token).member)}
+
+
+@router.post("/sante-app/confirm/", response=MeOut)
+def sante_app_confirm(request, body: SessionIn):
+    """The member's "I already have the app" (z8uq9mwyub). Stamps sante_app_confirmed_at once: a second call keeps
+    the first time. Same session rule as me/; the answer is the member as me/ gives it."""
+    session = _session(_site(body.host), body.token)
+    member = session.member
+    Member.objects.filter(pk=member.pk, sante_app_confirmed_at__isnull=True).update(sante_app_confirmed_at=timezone.now())
+    member.refresh_from_db()
+    return {"member": _member_out(member)}
 
 
 @router.post("/signout/", response=StatusOut)
