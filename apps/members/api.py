@@ -65,6 +65,7 @@ class MemberOut(Schema):
     capabilities: dict
     registration_required: bool = False  # a paid pack order whose Santé form is not done (z8uq9mt9yx)
     sante_app_prompt: bool = False  # show the Santé Mobile App install prompt (z8uq9mwyub)
+    twc_home_prompt: bool = False  # show the TWC Home Screen prompt (z8uq9mwzz3)
 
 
 def capabilities(member):
@@ -109,6 +110,8 @@ def _member_out(member):
         "registration_required": _registration_required(member),
         # The app prompt is for a member or distributor who is not the store owner and has not confirmed the app.
         "sante_app_prompt": not types.is_affiliate(member) and not caps["store_owner"] and member.sante_app_confirmed_at is None,
+        # The Home Screen prompt is for any dashboard member (member, distributor, affiliate) who is not the store owner.
+        "twc_home_prompt": not caps["store_owner"] and member.twc_home_confirmed_at is None,
     }
 
 
@@ -381,6 +384,17 @@ def sante_app_confirm(request, body: SessionIn):
     session = _session(_site(body.host), body.token)
     member = session.member
     Member.objects.filter(pk=member.pk, sante_app_confirmed_at__isnull=True).update(sante_app_confirmed_at=timezone.now())
+    member.refresh_from_db()
+    return {"member": _member_out(member)}
+
+
+@router.post("/twc-home/confirm/", response=MeOut)
+def twc_home_confirm(request, body: SessionIn):
+    """The member's "Done" on the TWC Home Screen prompt (z8uq9mwzz3). Stamps twc_home_confirmed_at once: a second call
+    keeps the first time. Same session rule as me/; the answer is the member as me/ gives it."""
+    session = _session(_site(body.host), body.token)
+    member = session.member
+    Member.objects.filter(pk=member.pk, twc_home_confirmed_at__isnull=True).update(twc_home_confirmed_at=timezone.now())
     member.refresh_from_db()
     return {"member": _member_out(member)}
 
