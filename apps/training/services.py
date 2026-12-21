@@ -513,14 +513,23 @@ def _next_order(queryset):
     return (queryset.aggregate(top=Max("order"))["top"] or 0) + 1
 
 
-def course_owner_out(course):
+def _progress_lesson_ids(**lesson_filter):
+    """The ids of the lessons (matching the filter) that any member has a progress row for, in one query."""
+    rows = LessonProgress.objects.filter(**{f"lesson__{k}": v for k, v in lesson_filter.items()})
+    return set(rows.values_list("lesson_id", flat=True).distinct())
+
+
+def course_owner_out(course, progress_ids=None):
     lessons = Lesson.objects.filter(module__course=course)
+    if progress_ids is None:
+        progress_ids = _progress_lesson_ids(module__course=course)
     return {
         "id": course.public_id, "title": course.title,
         "slug": course.slug, "description": course.description,
         "image_url": media.url_for(course.image_key), "order": course.order, "active": course.active,
         "shared": course.shared, "always_open": course.always_open, "copied_from": course.copied_from or None,
         "archived_at": course.archived_at, "created_at": course.created_at, "updated_at": course.updated_at,
+        "has_progress": bool(progress_ids),
         "module_count": course.modules.count(),
         "needs_video_count": len(video.lessons_missing_video(course=course)),
         "lesson_count": lessons.count(), "active_lesson_count": lessons.filter(
@@ -529,21 +538,28 @@ def course_owner_out(course):
     }
 
 
-def module_owner_out(module):
+def module_owner_out(module, progress_ids=None):
+    if progress_ids is None:
+        progress_ids = _progress_lesson_ids(module=module)
+    lessons = [lesson_owner_out(lesson, progress_ids) for lesson in module.lessons.all()]
     return {
         "id": module.public_id, "course_id": module.course.public_id, "title": module.title,
         "order": module.order, "active": module.active,
-        "lessons": [lesson_owner_out(lesson) for lesson in module.lessons.all()],
+        "has_progress": any(lesson["has_progress"] for lesson in lessons),
+        "lessons": lessons,
     }
 
 
-def lesson_owner_out(lesson):
+def lesson_owner_out(lesson, progress_ids=None):
+    if progress_ids is None:
+        progress_ids = _progress_lesson_ids(pk=lesson.pk)
     return {
         "id": lesson.public_id, "module_id": lesson.module.public_id, "title": lesson.title,
         "duration": lesson.duration, "description": lesson.description,
         "video_url": lesson.video_url or None, "video": video.video_out(lesson),
         "image_url": media.url_for(lesson.image_key),
         "order": lesson.order, "active": lesson.active, "needs_video": video.needs_video(lesson),
+        "has_progress": lesson.pk in progress_ids,
     }
 
 
@@ -552,9 +568,10 @@ def live_owner_out(live):
 
 
 def course_tree(course):
+    progress_ids = _progress_lesson_ids(module__course=course)
     return {
-        **course_owner_out(course),
-        "modules": [module_owner_out(m) for m in course.modules.prefetch_related("lessons")],
+        **course_owner_out(course, progress_ids),
+        "modules": [module_owner_out(m, progress_ids) for m in course.modules.prefetch_related("lessons")],
     }
 
 
