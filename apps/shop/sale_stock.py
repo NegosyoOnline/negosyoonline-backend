@@ -1,4 +1,4 @@
-"""Sale campaign component and gift stock (12.12 and Christmas Gift): lock, deduct at placement, give back once for an unpaid order.
+"""Sale campaign component and gift stock (12.12, Christmas Gift, Year-End): lock, deduct at placement, give back once for an unpaid order.
 
 Callers hold the order row lock (`select_for_update`) when they release or reclaim, so the event guard
 cannot race. The guard is the order's own events: the latest of `stock_released` / `stock_reclaimed`

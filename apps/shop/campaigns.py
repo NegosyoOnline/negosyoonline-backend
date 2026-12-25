@@ -1,6 +1,6 @@
 """The sale campaign registry (Coach Ed, 2026-12-15, XMAS-GIFT): one description per campaign, read by
-sale_order, sale_stock, xendit, the API routers and `shop_sale_stock`. 12.12 (SALE-1212-BUILD) and the
-Christmas Wellness Gift Sale are entries; both share the site list and the test clock settings
+sale_order, sale_stock, xendit, the API routers and `shop_sale_stock`. 12.12 (SALE-1212-BUILD), the
+Christmas Wellness Gift Sale and the Year-End Mega Clearance Sale (YEAR-END-CLEARANCE-BUILD) are entries; all share the site list and the test clock settings
 (SALE_1212_SITE_PUBLIC_IDS, SALE_1212_TEST_NOW, SALE_1212_ALLOW_TEST_NOW). Code, not catalog rows."""
 from dataclasses import dataclass
 from datetime import datetime
@@ -116,7 +116,24 @@ XMAS_GIFT_2026 = Campaign(
     ),
 )
 
-ALL = (SALE_1212, XMAS_GIFT_2026)
+YEAR_END_2026 = Campaign(
+    key="year_end_2026", slug="sale-year-end", title="Year-End Mega Clearance Sale",
+    starts_at=datetime(2026, 12, 26, 0, 0, 0, tzinfo=TZ),
+    ends_at=datetime(2027, 1, 1, 0, 0, 0, tzinfo=TZ),  # shown as Dec 31, 11:59 PM
+    invoice_seconds=2 * 3600, return_path=C.YEAR_END_RETURN_PATH,
+    msg_not_started="The Year-End Mega Clearance Sale starts on December 26.",
+    msg_ended="Year-End Clearance Sale Has Ended.",
+    bundles=(
+        Bundle("YE-A", "Bundle A", "Barley 10's Stock-Up Pack", "4 Boxes of SB 10's",
+               ((BOX, 4),), 296000, 74000),
+        Bundle("YE-B", "Bundle B", "Barley Combo Pack", "1 SB Canister + 2 Boxes of SB 10's",
+               ((CANISTER, 1), (BOX, 2)), 428000, 107000),
+        Bundle("YE-C", "Bundle C", "Canister Duo Pack", "2 SB Canisters",
+               ((CANISTER, 2),), 560000, 140000),
+    ),
+)
+
+ALL = (SALE_1212, XMAS_GIFT_2026, YEAR_END_2026)
 BY_KEY = {c.key: c for c in ALL}
 BY_SLUG = {c.slug: c for c in ALL}
 
