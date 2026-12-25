@@ -166,6 +166,15 @@ def kinds_for(site, mobiles):
     return {m: (_kind_of(have[m]) if m in have else PROSPECT) for m in mobiles}
 
 
+def label_for(site, mobile, team):
+    """CONTACT-PANEL-GROUP (z8uq9mxvz6): the main group label a distributor's Inbox panel says for one of her contacts, or None
+    while the screen is off. Only a number in `team` (her own referrals) is looked up: anyone else reads as Prospect, as in her
+    Kind filter, so she learns nothing of the store's other members."""
+    if not _on(site):
+        return None
+    return dict(WRITABLE)[kinds_for(site, [mobile] if mobile in team else []).get(mobile, PROSPECT)]
+
+
 def prospect_mobiles(site, mobiles):
     """The subset of `mobiles` whose derived main group is Prospect (no Affiliate, Member or Distributor record): behind a
     distributor's and the owner's `can_delete` and their delete (PROSPECT-CONTACT-OWNER-AND-DELETE). A store with no main-group

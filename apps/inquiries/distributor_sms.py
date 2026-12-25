@@ -112,11 +112,17 @@ def _name_of(member, mobile):
 
 def _contact_link(member, mobile):
     """The panel's link to this distributor's OWN saved contact with this number (never anyone else's): `contact_id`
-    (null: the panel offers "Save as contact") and the name to pre-fill. Same keys as the store owner's `contact`."""
+    (null: the panel offers "Save as contact") and the name to pre-fill. A saved contact also carries its `groups` and
+    `main_group_label` for the panel (CONTACT-PANEL-GROUP); not `main_group`, which would add one to her editor."""
+    from apps.inbox import contact_main_group, member_team
+
     contact = _contact_of(member, mobile)
+    groups = sorted(contact.groups.all(), key=lambda group: group.name.lower()) if contact else []
+    label = contact_main_group.label_for(member.site, mobile, member_team.mobiles(member)) if contact else None
     return {
         "contacts_available": True, "contact_id": contact.public_id if contact else None, "member_id": None,
         "first_name": contact.first_name if contact else "", "last_name": contact.last_name if contact else "",
+        "groups": [{"id": group.public_id, "name": group.name} for group in groups], "main_group_label": label,
     }
 
 
