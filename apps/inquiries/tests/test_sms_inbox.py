@@ -234,6 +234,22 @@ class ThreadAndReplyTests(SmsOwnerCase):
             self.assertEqual(link["main_group"], cmg.block_for_site(self.site, MOBILE))  # the Contacts editor's block
         self.assertIsNone(self.thread(self.ref).json()["contact"]["main_group"])  # the members screen is off
 
+    @override_settings(STORE_CONTACTS_ENABLED=True)
+    def test_the_threads_contact_panel_says_the_main_group_and_groups_of_a_saved_contact(self):  # CONTACT-PANEL-GROUP
+        from apps.inbox.models import Contact, ContactGroup
+        from apps.members.models import DistributorInvite
+
+        saved = Contact.objects.create(
+            owner_kind="site", site=self.site, first_name="Maria", mobile=MOBILE, created_by_account=self.site.account)
+        saved.groups.add(ContactGroup.objects.create(owner_kind="site", site=self.site, name="VIP"))
+        DistributorInvite.objects.create(site=self.site, username="mariainvite", mobile=MOBILE, rank="director")
+        with mock.patch("apps.inbox.contact_main_group._on", return_value=True):
+            link = self.thread(self.ref).json()["contact"]
+        self.assertEqual((link["contact_id"], link["main_group"]["kind_label"]), (saved.public_id, "Distributor"))
+        self.assertEqual([g["name"] for g in link["groups"]], ["VIP"])
+        # another account never reaches the thread, so never its groups
+        self.error(self.thread(self.ref, base=self.ben_base, client=self.ben), 404, "not_found")
+
     def test_the_list_shows_the_name_not_the_number(self):
         items = self.get(self.base + "conversations/").json()["items"]
         item = next(i for i in items if i["channel"] == "sms")

@@ -1438,6 +1438,50 @@ class MyTeamExactCopyTests(DistCase):
         self.assertNotIn("referral", by["Zed"])
         self.assertNotIn("read_only", by["Zed"])
 
+    def thread_contact(self, mobile, number):
+        conv = InquiryConversation.objects.create(
+            site=self.site, member=self.alice, provider=InquiryConversation.SMS, external_id="sm_" + f"{number:024x}",
+            stores_history=True, display_name="", contact_mobile=mobile, unread=True, last_message_at=timezone.now())
+        response = self.a(f"conversations/{conv.external_id}/")
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["contact"]
+
+    def test_her_threads_contact_says_the_main_group_and_groups_of_her_saved_contact(self):  # CONTACT-PANEL-GROUP
+        from apps.inbox import contact_main_group
+
+        ranked = self.referred(self.alice, "Dina Director", "09175550307", dist=True)
+        DistributorInvite.objects.create(
+            site=self.site, username="dinainvite", mobile=ranked.mobile, rank="director", claimed_member=ranked,
+            claimed_at=timezone.now())
+        self.groups()
+        vip = self.group(self.alice, "VIP")
+        Contact.objects.get(member=self.alice, mobile=self.zed.mobile).groups.add(vip)
+        self.contact(self.alice, n(100), "Mine")
+        # someone else's member, saved by her: the store's status is not hers to see (as in her Kind filter)
+        self.contact(self.alice, self.store.mobile, "Sam")
+        self.contact(self.bob, self.zed.mobile, "Bobs", group=self.group(self.bob, "Bob only"))
+        with mock.patch.object(contact_main_group, "_on", return_value=True):
+            seen = {name: self.thread_contact(mobile, i) for i, (name, mobile) in enumerate((
+                ("Zed", self.zed.mobile), ("Amy", self.amy.mobile), ("Abe", self.aff.mobile), ("Dina", ranked.mobile),
+                ("Mine", n(100)), ("Sam", self.store.mobile), ("unsaved", n(555))), 1)}
+        self.assertEqual({k: v["main_group_label"] for k, v in seen.items()}, {
+            "Zed": "Member", "Amy": "Distributor", "Abe": "Affiliate", "Dina": "Distributor", "Mine": "Prospect",
+            "Sam": "Prospect", "unsaved": None})
+        self.assertEqual([g["name"] for g in seen["Zed"]["groups"]], ["Members", "VIP"])
+        self.assertEqual(seen["Mine"]["groups"], [])
+        self.assertEqual((seen["unsaved"]["contact_id"], seen["unsaved"]["groups"]), (None, []))
+        self.assertNotIn("Bob only", json.dumps(seen))
+        self.assertNotIn("main_group", seen["Zed"])  # her editor keeps having no main group
+
+    def test_her_thread_has_no_main_group_while_the_members_screen_is_off(self):
+        from apps.inbox import contact_main_group
+
+        self.groups()
+        with mock.patch.object(contact_main_group, "_on", return_value=False):
+            link = self.thread_contact(self.zed.mobile, 1)
+        self.assertIsNone(link["main_group_label"])
+        self.assertEqual([g["name"] for g in link["groups"]], ["Members"])
+
     def test_the_status_answer_counts_her_contacts_and_referrals(self):
         self.contact(self.alice, n(100), "Mine")
         body = self.a("contacts/status/").json()
