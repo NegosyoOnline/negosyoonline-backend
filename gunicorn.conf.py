@@ -6,7 +6,8 @@ from config.access_log import MaskingLogger
 
 logger_class = MaskingLogger
 
-# More than one worker: with one, every sync view queued behind slow outbound calls.
+# Two processes by default (WEB_CONCURRENCY overrides): more CPU and GIL headroom, and one
+# process's limits or crash no longer take down the whole API.
 workers = int(os.environ.get("WEB_CONCURRENCY", "2"))
 timeout = 60
 graceful_timeout = 30
