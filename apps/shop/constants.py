@@ -30,6 +30,7 @@ RECIPIENTS_MAX = 50
 RETURN_PATH = "/dashboard/shop/return/"  # the page Xendit sends the affiliate back to; ?order=<id> is added
 SALE_RETURN_PATH = "/dashboard/sale-1212/return/"  # the 12.12 sale orders' return page; ?order=<id> is added
 XMAS_RETURN_PATH = "/dashboard/sale-xmas/return/"  # the Christmas Gift sale orders' return page; ?order=<id> is added
+YEAR_END_RETURN_PATH = "/dashboard/sale-year-end/return/"  # the Year-End sale orders' return page; ?order=<id> is added
 
 # buyer_kind and ship_mode. A signed-in member without benefits buys as a guest at SRP
 # (buyer_kind "member" so the order shows in My Orders, ship_mode "guest").

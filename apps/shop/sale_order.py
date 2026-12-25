@@ -1,4 +1,4 @@
-"""The sale campaigns (12.12, Christmas Gift; apps/shop/campaigns.py): eligibility, state, quote and placement (adapted from apps/shop/quote.py and placement.py).
+"""The sale campaigns (12.12, Christmas Gift, Year-End; apps/shop/campaigns.py): eligibility, state, quote and placement (adapted from apps/shop/quote.py and placement.py).
 
 The server alone prices: the browser sends bundle ids and quantities. Quote and placement both check the
 campaign state, the buyer, the bundle ids and the aggregate component stock across the whole cart.

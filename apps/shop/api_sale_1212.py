@@ -1,6 +1,7 @@
 """The sale campaign routes (apps/shop/campaigns.py), one router per campaign: 12.12 under
 /storefront/v1/sale-1212/ (Coach Ed, 2026-12-08, SALE-1212-BUILD), Christmas Gift under /storefront/v1/sale-xmas/
-(Coach Ed, 2026-12-15, XMAS-GIFT). The routes below are the same for each.
+(Coach Ed, 2026-12-15, XMAS-GIFT), Year-End Clearance under /storefront/v1/sale-year-end/
+(Coach Ed, 2026-12-26, YEAR-END-CLEARANCE-BUILD). The routes below are the same for each.
 
     POST state/           {host, token?, visitor_ip}                  -> the campaign, buyer eligibility, bundles
     POST quote/           {host, token, visitor_ip, lines}            -> the priced cart
@@ -11,7 +12,7 @@
     POST orders/          {host, token, visitor_ip}                   -> {orders}  (the member's own sale orders)
     POST orders/{order}/  {host, token, visitor_ip}                   -> the order (also after the sale has ended)
 
-The gate: SHOP_ENABLED, the site from the host, the site in SALE_1212_SITE_PUBLIC_IDS (shared by both campaigns); anything else is the plain 404.
+The gate: SHOP_ENABLED, the site from the host, the site in SALE_1212_SITE_PUBLIC_IDS (shared by all campaigns); anything else is the plain 404.
 Adapted from apps/shop/api_affiliate.py (see docs/branch-notes/sale-1212-be.md)."""
 from django.conf import settings
 from ninja import Form, Router
@@ -135,3 +136,4 @@ def make_router(cp):
 
 router = make_router(campaigns.SALE_1212)
 xmas_router = make_router(campaigns.XMAS_GIFT_2026)
+year_end_router = make_router(campaigns.YEAR_END_2026)
