@@ -36,7 +36,11 @@ from apps.members.api_account import router as member_account_router
 from apps.members.api_content import router as member_content_router
 from apps.members.api_member_sales import router as member_sales_router
 from apps.shop.api_affiliate import router as shop_affiliate_router
-from apps.shop.api_sale_1212 import router as sale_1212_router, xmas_router as sale_xmas_router
+from apps.shop.api_sale_1212 import (
+    router as sale_1212_router,
+    xmas_router as sale_xmas_router,
+    year_end_router as sale_year_end_router,
+)
 from apps.members.api_owner_store import router as member_owner_router
 from apps.members.api_owner_orders import router as member_owner_orders_router
 from apps.members.api_owner_prospects import router as member_owner_prospects_router
@@ -77,6 +81,7 @@ api.add_router("/member/", member_sales_router)  # a member's own closed sales, 
 api.add_router("/member/", shop_affiliate_router)  # the Affiliate Shop (apps/shop/api_affiliate.py)
 api.add_router("/sale-1212/", sale_1212_router)  # the 12.12 Mega Sale (apps/shop/api_sale_1212.py)
 api.add_router("/sale-xmas/", sale_xmas_router)  # the Christmas Wellness Gift Sale (same module, apps/shop/campaigns.py)
+api.add_router("/sale-year-end/", sale_year_end_router)  # the Year-End Mega Clearance Sale (same module)
 api.add_router("/member/owner/", member_owner_router)  # the store owner's Santé Dashboard (apps/members/api_owner_store.py)
 api.add_router("/member/owner/", member_owner_orders_router)  # the owner's Orders there (apps/members/api_owner_orders.py)
 api.add_router("/member/owner/", member_owner_prospects_router)  # the owner's Store Prospect List there (apps/members/api_owner_prospects.py)
