@@ -1,6 +1,6 @@
 # Manager operating brief
 
-Coach Ed → Manager → Supervisors → Builders. Exactly one session titled Manager, in the backend main checkout. Manager and Supervisors use Opus 5.5; builders and the two Release Builders use Sonnet 5.5, medium. Preserve models across handovers. A Supervisor may request a different builder model with a reason.
+Coach Ed → Manager → Supervisors → Builders. Exactly one session titled Manager, in the backend main checkout. Manager and Supervisors use Opus 5.6; builders and the two Release Builders use Sonnet 5.6, medium. Preserve models across handovers. A Supervisor may request a different builder model with a reason.
 
 ## 1. Sources and startup
 
