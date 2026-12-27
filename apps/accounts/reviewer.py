@@ -1,0 +1,185 @@
+"""Sign-in for one designated mobile number, without a code (z8uq9myu18, ruling
+META-REVIEWER-MOBILE-NO-OTP). Staging and local runs only, off by default, and every doubt fails
+closed to the normal behaviour. See docs/runbooks/meta-reviewer-signin.md.
+
+A session made here is marked in `Session.device_label` and, on every request, is checked again
+(`session_valid`) and held to a default-deny list of writes (`request_allowed`). The number is never
+written to a log, an audit row, an answer or a URL.
+"""
+import hmac
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from apps.accounts.models import Account, Session
+from apps.accounts.sessions import client_ip, start_session
+from apps.common import throttle
+from apps.common.errors import ApiError
+from apps.common.phones import normalise_ph_mobile
+
+logger = logging.getLogger(__name__)
+
+# sessions.device_label() only ever builds "<fixed browser> on <fixed system>", so no user agent can make this.
+MARKER = "Review sign-in: "
+LABEL_MAX = 80  # Session.device_label max_length
+IP_LIMIT = 10  # phone-shaped attempts per IP per hour
+SUCCESS_LIMIT = 20  # successful sign-ins per hour
+WINDOW = 3600
+PHONE_SHAPED = re.compile(r"^[0-9+\s\-().]{7,20}$")
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+_SITE = r"v1/sites/<site_id>/inquiries/"
+# (method, resolved route): the only writes a reviewer session may make.
+ALLOWED_WRITES = frozenset({
+    ("POST", _SITE + "messenger/connect/"),
+    ("DELETE", _SITE + "messenger/connection/"),
+    ("POST", _SITE + "conversations/<ref>/reply/"),
+    ("POST", _SITE + "conversations/<ref>/read/"),
+    ("POST", _SITE + "conversations/<ref>/close/"),
+    ("POST", _SITE + "conversations/<ref>/reopen/"),
+    ("POST", "v1/auth/logout/"),
+})
+# A GET that reads a video host and writes the answer: not part of the Messenger walk.
+REFUSED_READS = frozenset({"v1/sites/<site_id>/training/lessons/<lesson_id>/video/"})
+MESSENGER_REF_PREFIX = "fm_"  # a Messenger conversation's ref (InquiryConversation.REF_PREFIX)
+
+
+@dataclass(frozen=True)
+class Config:
+    number: str  # +639XXXXXXXXX
+    account_id: str
+    site_id: str
+    expires_at: datetime
+    refusal: str  # "" when it may be used, else one word: off, expired or environment
+
+
+def config():
+    """The settings as one value, or None when the number or an id is missing or malformed, or the
+    expiry is not a date-time with a time zone. `refusal` says why a readable one may not be used."""
+    try:
+        number = normalise_ph_mobile(settings.META_REVIEWER_MOBILE_SECRET)
+        number.encode("ascii")
+        account_id = settings.META_REVIEWER_ACCOUNT_ID
+        site_id = settings.META_REVIEWER_SITE_ID
+        expires_at = datetime.fromisoformat(settings.META_REVIEWER_EXPIRES_AT)
+    except (ValueError, TypeError):
+        return None
+    if not account_id or not site_id or expires_at.utcoffset() is None:
+        return None
+    name = settings.APP_ENVIRONMENT
+    if not settings.META_REVIEWER_SIGNIN_ENABLED:
+        refusal = "off"
+    elif not (name == "staging" or (settings.DEBUG and name in ("", "local"))):
+        refusal = "environment"
+    elif expires_at <= timezone.now():
+        refusal = "expired"
+    else:
+        refusal = ""
+    return Config(number, account_id, site_id, expires_at, refusal)
+
+
+def account_refusal(account, cfg):
+    """One word saying why this account may not be used, or "" when it may."""
+    # Lazy: these apps are later layers than accounts.
+    from apps.members.models import DistributorInvite, Member
+    from apps.operators.models import AdminIdentity, User
+    from apps.sites.models import Site
+
+    if account.closed_at is not None:
+        return "closed"
+    owned = Site.objects.filter(account=account, deleted_at__isnull=True)
+    if list(owned.values_list("public_id", flat=True)) != [cfg.site_id]:
+        return "site"
+    email = account.email
+    if User.objects.filter(email__iexact=email).exists() or AdminIdentity.objects.filter(email__iexact=email).exists():
+        return "staff"
+    if (
+        Member.objects.filter(email__iexact=email).exists()
+        or Member.objects.filter(alt_email__iexact=email).exists()
+        or DistributorInvite.objects.filter(email__iexact=email).exists()
+        or Site.objects.filter(account=account, owner_member__isnull=False).exists()
+    ):
+        return "member"
+    return ""
+
+
+def try_sign_in(value, request):
+    """A session token when `value` is the designated number and every check passes, else None.
+    None means: carry on exactly as if this did not exist."""
+    try:
+        return _sign_in(value, request)
+    except Exception as error:  # noqa: BLE001 - fail closed; only the class name, never the values
+        logger.warning("Number sign-in unavailable (%s)", type(error).__name__)
+        return None
+
+
+def _within(scope, key, limit):
+    try:
+        throttle.hit(scope, key, limit=limit, window=WINDOW)
+    except ApiError:
+        return False
+    return True
+
+
+def _sign_in(value, request):
+    cfg = config()
+    if cfg is None or not PHONE_SHAPED.match(value.strip()):
+        return None
+    within = _within("reviewer-ip", client_ip(request) or "unknown", IP_LIMIT)
+    try:
+        typed = normalise_ph_mobile(value)
+    except ValueError:
+        return None
+    if not hmac.compare_digest(typed.encode(), cfg.number.encode()):
+        return None
+    account = Account.objects.filter(public_id=cfg.account_id).first()
+    if account is None:
+        return None
+    reason = cfg.refusal or ("" if within else "rate_limited") or account_refusal(account, cfg)
+    if not reason and not _within("reviewer-success", "all", SUCCESS_LIMIT):
+        reason = "rate_limited"
+    from apps.accounts.services import record_event  # services imports sessions, which looks here
+
+    if reason:
+        record_event(account, "reviewer_refused", reason=reason)
+        return None
+    with transaction.atomic():
+        session, token = start_session(account, request)
+        session.device_label = (MARKER + session.device_label)[:LABEL_MAX]
+        session.expires_at = min(session.expires_at, cfg.expires_at)
+        session.save(update_fields=["device_label", "expires_at"])
+        record_event(account, "reviewer_signin", session=session.public_id)
+    return token
+
+
+def is_reviewer_session(session: Session):
+    return session.device_label.startswith(MARKER)
+
+
+def session_valid(session, cfg):
+    """Whether a marked session still counts. Asked on every request it makes."""
+    return (
+        cfg is not None
+        and not cfg.refusal
+        and session.account.public_id == cfg.account_id
+        and not account_refusal(session.account, cfg)
+    )
+
+
+def request_allowed(request, cfg):
+    """Default deny: reads, and the listed writes on the configured store's Messenger inbox."""
+    match = getattr(request, "resolver_match", None)
+    if match is None:
+        return False
+    if request.method in SAFE_METHODS:
+        return match.route not in REFUSED_READS
+    if (request.method, match.route) not in ALLOWED_WRITES:
+        return False
+    if match.kwargs.get("site_id", cfg.site_id) != cfg.site_id:
+        return False
+    return str(match.kwargs.get("ref", MESSENGER_REF_PREFIX)).startswith(MESSENGER_REF_PREFIX)

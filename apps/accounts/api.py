@@ -3,11 +3,11 @@ import secrets
 from datetime import datetime
 
 from django.conf import settings
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from ninja import Field, Query, Router, Schema
 
-from apps.accounts import google, mobile, services
+from apps.accounts import google, mobile, reviewer, services
 from apps.accounts.auth import SessionCookieAuth
 from apps.accounts.flow import (
     clear_flow_cookie,
@@ -212,6 +212,12 @@ def settings_out(request):
 @router.post("/auth/email-code/request/", response={204: None})
 def email_code_request(request, payload: EmailIn):
     require_allowed_origin(request)
+    token = reviewer.try_sign_in(payload.email, request)
+    if token:  # returned as is, so the published API keeps its one declared answer
+        response = JsonResponse({"signed_in": True})
+        expire_root_session_cookie(response)
+        set_session_cookie(response, token)
+        return response
     services.request_signin_code(payload.email, client_ip(request))
     return 204, None
 
@@ -353,6 +359,7 @@ def finish_connect(request, started, provider, state, code, error, fetch_user_id
     session = find_request_session(request)
     if (
         session is None
+        or reviewer.is_reviewer_session(session)  # it may never link a sign-in
         or session.public_id != started.get("session")
         or session.account.public_id != started.get("account")
     ):
