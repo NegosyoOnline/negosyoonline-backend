@@ -77,6 +77,7 @@ META_REVIEWER_SIGNIN_ENABLED = os.environ.get("META_REVIEWER_SIGNIN_ENABLED", ""
 META_REVIEWER_MOBILE_SECRET = os.environ.get("META_REVIEWER_MOBILE", "").strip()
 META_REVIEWER_ACCOUNT_ID = os.environ.get("META_REVIEWER_ACCOUNT_ID", "").strip()
 META_REVIEWER_SITE_ID = os.environ.get("META_REVIEWER_SITE_ID", "").strip()
+META_REVIEWER_MEMBER_ID = os.environ.get("META_REVIEWER_MEMBER_ID", "").strip()
 META_REVIEWER_EXPIRES_AT = os.environ.get("META_REVIEWER_EXPIRES_AT", "").strip()
 # Subscriber sign-in. The cookie is host-only on the API host and scoped to /v1/.
 ACCOUNT_SESSION_COOKIE = "no_session"

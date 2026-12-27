@@ -48,6 +48,11 @@ class ReviewerCase(ApiTestCase):
         super().setUp()
         self.account = Account.objects.create(email=EMAIL, name="Reviewer", email_verified_at=timezone.now())
         self.site = Site.objects.create(account=self.account, template=templates.SANTE, display_name="Test Store")
+        self.member = Member.objects.create(
+            site=self.site, full_name="Review Member", mobile="+639000000200", email="member@example.test",
+            email_state="verified", mobile_state="verified",
+        )
+        Site.objects.filter(pk=self.site.pk).update(owner_member=self.member)
         self.configure()
 
     def configure(self, **changes):
@@ -56,6 +61,7 @@ class ReviewerCase(ApiTestCase):
             "META_REVIEWER_MOBILE_SECRET": NUMBER,
             "META_REVIEWER_ACCOUNT_ID": self.account.public_id,
             "META_REVIEWER_SITE_ID": self.site.public_id,
+            "META_REVIEWER_MEMBER_ID": self.member.public_id,
             "META_REVIEWER_EXPIRES_AT": stamp(days=7),
             **changes,
         }
@@ -218,6 +224,9 @@ class AccountCheckTests(ReviewerCase):
             Member.objects.filter(pk=member.pk).update(site=self.site)
             Site.objects.filter(pk=self.site.pk).update(owner_member=member)
 
+        def no_owner_link():
+            Site.objects.filter(pk=self.site.pk).update(owner_member=None)
+
         def invite():
             member = self._member()
             DistributorInvite.objects.create(site=member.site, username="u", mobile="+639000000002", email=EMAIL)
@@ -232,6 +241,7 @@ class AccountCheckTests(ReviewerCase):
             "member": (lambda: self._member(email=EMAIL), "member"),
             "member_alt": (lambda: self._member(alt_email=EMAIL), "member"),
             "owner_link": (owner_link, "member"),
+            "no_owner_link": (no_owner_link, "member"),
             "invite": (invite, "member"),
         }
 

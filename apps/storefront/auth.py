@@ -16,6 +16,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from apps.accounts.sessions import client_ip
 from apps.common.errors import error_body
+from apps.members import route_context
 
 SECRET_MIN_LENGTH = 32
 FAILED_TRIES = 10  # bad credentials from one IP address ...
@@ -76,7 +77,10 @@ def server_only(view):
     @csrf_exempt
     @wraps(view)
     def wrapped(request, *args, **kwargs):
-        response = refusal(request) or view(request, *args, **kwargs)
+        response = refusal(request)
+        if response is None:
+            with route_context.serving(request):
+                response = view(request, *args, **kwargs)
         response["Cache-Control"] = "no-store"
         return response
 

@@ -2,7 +2,10 @@
 META-REVIEWER-MOBILE-NO-OTP). Staging and local runs only, off by default, and every doubt fails
 closed to the normal behaviour. See docs/runbooks/meta-reviewer-signin.md.
 
-A session made here is marked in `Session.device_label` and, on every request, is checked again
+The same number also signs the configured member in on the configured test store's own sign-in
+(apps/members/reviewer.py).
+
+An owner session made here is marked in `Session.device_label` and, on every request, is checked again
 (`session_valid`) and held to a default-deny list of writes (`request_allowed`). The number is never
 written to a log, an audit row, an answer or a URL.
 """
@@ -54,6 +57,7 @@ class Config:
     number: str  # +639XXXXXXXXX
     account_id: str
     site_id: str
+    member_id: str  # the one member of that site who may be linked to the account
     expires_at: datetime
     refusal: str  # "" when it may be used, else one word: off, expired or environment
 
@@ -66,10 +70,11 @@ def config():
         number.encode("ascii")
         account_id = settings.META_REVIEWER_ACCOUNT_ID
         site_id = settings.META_REVIEWER_SITE_ID
+        member_id = settings.META_REVIEWER_MEMBER_ID
         expires_at = datetime.fromisoformat(settings.META_REVIEWER_EXPIRES_AT)
     except (ValueError, TypeError):
         return None
-    if not account_id or not site_id or expires_at.utcoffset() is None:
+    if not account_id or not site_id or not member_id or expires_at.utcoffset() is None:
         return None
     name = settings.APP_ENVIRONMENT
     if not settings.META_REVIEWER_SIGNIN_ENABLED:
@@ -80,7 +85,7 @@ def config():
         refusal = "expired"
     else:
         refusal = ""
-    return Config(number, account_id, site_id, expires_at, refusal)
+    return Config(number, account_id, site_id, member_id, expires_at, refusal)
 
 
 def account_refusal(account, cfg):
@@ -98,21 +103,27 @@ def account_refusal(account, cfg):
     email = account.email
     if User.objects.filter(email__iexact=email).exists() or AdminIdentity.objects.filter(email__iexact=email).exists():
         return "staff"
+    site = owned.get()
+    member = Member.objects.filter(public_id=cfg.member_id, site=site, deactivated_at__isnull=True).first()
+    if member is None or site.owner_member_id != member.pk:
+        return "member"
+    others = Member.objects.exclude(pk=member.pk)
     if (
-        Member.objects.filter(email__iexact=email).exists()
-        or Member.objects.filter(alt_email__iexact=email).exists()
+        others.filter(email__iexact=email).exists()
+        or others.filter(alt_email__iexact=email).exists()
         or DistributorInvite.objects.filter(email__iexact=email).exists()
-        or Site.objects.filter(account=account, owner_member__isnull=False).exists()
+        or Site.objects.filter(account=account, owner_member__isnull=False).exclude(pk=site.pk).exists()
     ):
         return "member"
     return ""
 
 
 def try_sign_in(value, request):
-    """A session token when `value` is the designated number and every check passes, else None.
+    """An owner session token when `value` is the designated number and every check passes, else None.
     None means: carry on exactly as if this did not exist."""
     try:
-        return _sign_in(value, request)
+        found = match(value, client_ip(request), where="owner")
+        return None if found is None else _start(request, *found)
     except Exception as error:  # noqa: BLE001 - fail closed; only the class name, never the values
         logger.warning("Number sign-in unavailable (%s)", type(error).__name__)
         return None
@@ -126,11 +137,14 @@ def _within(scope, key, limit):
     return True
 
 
-def _sign_in(value, request):
+def match(value, ip, *, where, site_id=None):
+    """(settings, account) when `value` is the designated number and it may sign in now, else None. Both
+    sign-ins come through here, so they share the limits and the audit words. `site_id` is the store whose
+    member sign-in is asking: any other store gets None before anything is counted or recorded."""
     cfg = config()
-    if cfg is None or not PHONE_SHAPED.match(value.strip()):
+    if cfg is None or (site_id is not None and site_id != cfg.site_id) or not PHONE_SHAPED.match(value.strip()):
         return None
-    within = _within("reviewer-ip", client_ip(request) or "unknown", IP_LIMIT)
+    within = _within("reviewer-ip", ip or "unknown", IP_LIMIT)
     try:
         typed = normalise_ph_mobile(value)
     except ValueError:
@@ -143,17 +157,23 @@ def _sign_in(value, request):
     reason = cfg.refusal or ("" if within else "rate_limited") or account_refusal(account, cfg)
     if not reason and not _within("reviewer-success", "all", SUCCESS_LIMIT):
         reason = "rate_limited"
-    from apps.accounts.services import record_event  # services imports sessions, which looks here
-
     if reason:
-        record_event(account, "reviewer_refused", reason=reason)
+        from apps.accounts.services import record_event  # services imports sessions, which looks here
+
+        record_event(account, "reviewer_refused", reason=reason, where=where)
         return None
+    return cfg, account
+
+
+def _start(request, cfg, account):
+    from apps.accounts.services import record_event
+
     with transaction.atomic():
         session, token = start_session(account, request)
         session.device_label = (MARKER + session.device_label)[:LABEL_MAX]
         session.expires_at = min(session.expires_at, cfg.expires_at)
         session.save(update_fields=["device_label", "expires_at"])
-        record_event(account, "reviewer_signin", session=session.public_id)
+        record_event(account, "reviewer_signin", where="owner", session=session.public_id)
     return token
 
 
