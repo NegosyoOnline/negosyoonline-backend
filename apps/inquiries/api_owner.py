@@ -212,9 +212,12 @@ def _stored_on():
 def _channel(value, site, messenger_only=False):
     """`channel` (`sms`, `nosms` or `email`; missing or empty is every channel) -> None or the word, else 422.
     `messenger` is accepted only where the Messenger tab is open (switch.messenger_tab_open). A reviewer's
-    session (`messenger_only`) sees Messenger alone: no channel means messenger, another one is a 403."""
+    session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are
+    narrowed to messenger; `sms` and `email` are a 403."""
+    if messenger_only and value in (None, "", "nosms"):
+        return "messenger"
     if value in (None, ""):
-        return "messenger" if messenger_only else None
+        return None
     if value == "messenger" and messenger_tab_open(site):
         return value
     if value not in ("sms", "nosms", "email"):

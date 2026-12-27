@@ -165,9 +165,21 @@ class OtherStoreTests(TabCase):
 
 
 class ReviewerOwnerSessionTests(TabCase):
+    def test_an_invalid_channel_stays_the_old_422(self):
+        client = self.reviewer_owner()
+        response = self.v1(client, "conversations/?channel=bogus")
+        self.assertEqual((response.status_code, response.json()), (422, OLD_REFUSAL))
+
+    def test_nosms_brings_no_sms_email_or_webchat_row_or_count(self):
+        client = self.reviewer_owner()
+        listed = self.v1(client, "conversations/?channel=nosms&status=open").json()
+        self.assertEqual([item["ref"] for item in listed["items"]], [self.refs[MESSENGER]])
+        self.assertEqual(listed["unread_total"], 1)
+        self.assertEqual(self.v1(client, "unread/?channel=nosms").json(), {"count": 1})
+
     def test_lists_and_counts_are_messenger_only(self):
         client = self.reviewer_owner()
-        for query in ("", "?channel=", "?channel=messenger"):
+        for query in ("", "?channel=", "?channel=messenger", "?channel=nosms"):
             with self.subTest(query=query):
                 response = self.v1(client, "conversations/" + query)
                 self.assertEqual(self.refs_of(response), [self.refs[MESSENGER]])
@@ -176,7 +188,7 @@ class ReviewerOwnerSessionTests(TabCase):
 
     def test_another_channel_is_refused(self):
         client = self.reviewer_owner()
-        for channel in ("sms", "nosms", "email"):
+        for channel in ("sms", "email"):
             for path in ("conversations/", "unread/"):
                 with self.subTest(path=path, channel=channel):
                     self.assertEqual(self.v1(client, f"{path}?channel={channel}").status_code, 403)
@@ -207,9 +219,21 @@ class ReviewerOwnerSessionTests(TabCase):
 
 
 class ReviewerMemberSessionTests(TabCase):
+    def test_an_invalid_channel_stays_the_old_422(self):
+        token = self.token()
+        response = self.sf(token, "conversations/", channel="bogus")
+        self.assertEqual((response.status_code, response.json()), (422, OLD_REFUSAL))
+
+    def test_nosms_brings_no_sms_email_or_webchat_row_or_count(self):
+        token = self.token()
+        listed = self.sf(token, "conversations/", channel="nosms", status="open").json()
+        self.assertEqual([item["ref"] for item in listed["items"]], [self.refs[MESSENGER]])
+        self.assertEqual(listed["unread_total"], 1)
+        self.assertEqual(self.sf(token, "unread/", channel="nosms").json(), {"count": 1})
+
     def test_lists_and_counts_are_messenger_only(self):
         token = self.token()
-        for fields in ({}, {"channel": ""}, {"channel": "messenger"}):
+        for fields in ({}, {"channel": ""}, {"channel": "messenger"}, {"channel": "nosms"}):
             with self.subTest(fields=fields):
                 response = self.sf(token, "conversations/", **fields)
                 self.assertEqual(self.refs_of(response), [self.refs[MESSENGER]])
@@ -218,7 +242,7 @@ class ReviewerMemberSessionTests(TabCase):
 
     def test_another_channel_is_refused(self):
         token = self.token()
-        for channel in ("sms", "nosms", "email"):
+        for channel in ("sms", "email"):
             for path in ("conversations/", "unread/"):
                 with self.subTest(path=path, channel=channel):
                     self.assertEqual(self.sf(token, path, channel=channel).status_code, 403)

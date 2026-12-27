@@ -87,8 +87,8 @@ returns no data. Routes with a site in the path answer only for the test store.
 | `.../inquiries/conversations/{ref}/` | `fm_` (Messenger) refs only |
 
 Writes: connect and disconnect a Facebook Page; reply to, mark read, close and reopen a Messenger
-conversation; sign out. In the list and unread answers no channel means Messenger, and `sms`, `nosms`
-and `email` are a 403.
+conversation; sign out. In the list and unread answers no channel and `nosms` (which the dash Inbox asks
+for) both mean Messenger, rows and totals; `sms` and `email` are a 403.
 
 So contacts, the Prospect list, orders, members, billing, referrals, SMS, email, Facebook comments,
 bulk sends, the live feed (`inquiries/stream/`), Account Settings, linking Google or Facebook, and
