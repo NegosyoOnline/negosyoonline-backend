@@ -1,131 +1,171 @@
-# Reviewer sign-in by one designated number (staging and local only)
+# Reviewer sign-in by one designated email address
 
-Ruling META-REVIEWER-MOBILE-NO-OTP (Coach Ed, 2026-12-27), task z8uq9myu18. One designated mobile
-number, typed in the "Email address" box of the store owner sign-in (`/?signin=1`), signs straight
-in to one reviewer account with no code. The same number, on the member sign-in page of the one test
-store (`/dashboard/sign-in/`), signs in the one configured member with no code. It works only on staging or a local DEBUG run. It is
-refused in production and on a non-DEBUG run with no environment name. There is no migration.
+Rulings META-REVIEWER-EMAIL-NO-OTP and META-REVIEWER-NEGOSYOONLINE-ONLY (Coach Ed, 2026-12-27), task
+z8uq9myu18. One designated email address, typed in the "Email address" box of the NegosyoOnline store
+owner sign-in (`/?signin=1`), signs straight in to one reviewer account with no code. It is the only
+reviewer login: there is none on any store's member sign-in. There is no migration.
 
-Code: `apps/accounts/reviewer.py` (settings, checks, limits, owner sign-in) and
-`apps/members/reviewer.py` (member sign-in and its route list).
-
-## Messenger tab (test store only)
-
-The store Inbox (`/dashboard/partnership/store-inbox/`) has a Messenger tab, and the list and unread
-routes accept `channel=messenger`, **only** on the configured test store while this feature is on, not
-expired, and Messenger itself is on (`INQUIRY_MESSENGER_ENABLED`). The channels read then says
-`messenger_available: true`. Every other store answers as before: no tab, no such key, and
-`channel=messenger` gets the ordinary 422. Opening the tab to all stores is a later decision.
-
-Also on that one store only, a signed-out visitor to the Inbox is sent to the sign-in page and back
-(`?next=store-inbox`). The storefronts learn this from the key `inbox_signin` in Django's site
-answer, which never reaches the browser. The storefronts reuse a site answer for 30 seconds (up to
-60 while the API cannot be reached), so after switching off or expiry that redirect can last that
-much longer. Signing in, sessions and the Messenger tab are decided by Django on every request.
+Code: `apps/accounts/reviewer.py` (settings, checks, limits, sign-in).
 
 ## Settings (all from the environment; no values are kept in this repository)
 
+Set on the API. The storefronts and the worker need none of these.
+
 | Name | Holds |
 |---|---|
-| `META_REVIEWER_SIGNIN_ENABLED` | `1` is on. Anything else is off. |
-| `META_REVIEWER_MOBILE` | The one Philippine mobile number. |
+| `META_REVIEWER_SIGNIN_ENABLED` | The main switch. `1` is on. Anything else is off. |
+| `META_REVIEWER_PRODUCTION_ENABLED` | The second switch, needed on `APP_ENVIRONMENT=production` only. Exactly `1`. It has no effect anywhere else. |
+| `META_REVIEWER_EMAIL` | The one email address: plain ASCII, at most 254 characters. Matched after trimming and ignoring capitals; dots and `+` parts count. |
 | `META_REVIEWER_ACCOUNT_ID` | Public id of the reviewer account (`acc_...`). |
 | `META_REVIEWER_SITE_ID` | Public id of its one test store (`site_...`). |
-| `META_REVIEWER_MEMBER_ID` | Public id of the one member of that store (`mem_...`). |
 | `META_REVIEWER_EXPIRES_AT` | ISO date and time with a time zone, for example `YYYY-MM-DDTHH:MM:SS+08:00`. |
 
-Any one missing, malformed or past means off. It is off by default. Never write the number in code,
-a ticket title, a log or a URL.
+| Where | Works when |
+|---|---|
+| staging | main switch on |
+| local run with `DEBUG` (no environment name, or `local`) | main switch on |
+| production | main switch on **and** `META_REVIEWER_PRODUCTION_ENABLED=1` |
+| anything else, including a non-`DEBUG` run with no environment name | never |
 
-## The sample member (copy this exactly)
-
-One member of the test store:
-
-- linked as that store's owner (Account Settings on the dash), so the owner screens open;
-- not deactivated, membership type `member`, source not a Legacy import;
-- a full name, a made-up mobile with state `verified`, and an `@example.test` email with state
-  `verified` (an unverified email stops at the confirm-email page);
-- no Membership Pack or Upgrade Sale order (a paid one stops at the registration form);
-- no distributor invite.
-
-The store's owner is never asked for a username step or the app and Home Screen popups. The store
-must be served (a running trial or paid subscription).
+Any one value missing, malformed or past means off. It is off by default. Never write the address in
+code, a ticket title, a log or a URL. Pick an address that cannot be guessed (random letters and
+digits before the `@`), not a name or a role such as `review` or `meta`.
 
 ## Switching on
 
 1. Use a dedicated account that owns exactly one live store, the test store, with sample data only.
-   Its email belongs to no staff or HQ user, to no other member or alternate email and to no invite on
-   any store, and no other member is linked to the account. Set up the sample member above.
-2. Set the six values, on the API only, and restart it. The storefronts need no setting.
-3. Owner: type the number on the dash sign-in page. Member: on the test store's sign-in page, type it
-   in the mobile number box. The dash card's link to the store Inbox leads to that page and back.
+   Neither the account's email nor the designated address may belong to a staff or HQ user, to any
+   member (email or alternate email) or distributor invite on any store, or to another account. No site
+   of the account may have a linked owner member (the dash owns its Inbox; nothing is linked).
+2. Set the values above and restart the API.
+3. Type the address in the "Email address" box of the store owner sign-in. The dash shows its own Inbox
+   for the test store (`GET /v1/sites/` says `inbox_here: true`, to this session only), not the "Moved
+   to your Santé Dashboard" card.
 
-Ordinary email-code sign-in is not affected, including for this account.
+Ordinary sign-in of every other address is not affected. If the designated address is the reviewer
+account's own email, typing it gives the limited reviewer session and no code while the feature is on,
+so switch off to sign in to that account fully. If it is not the account's email, an email-code sign-in
+with it while the feature is off would create a new account for it, and the no-code sign-in is then
+refused (`account`).
 
 ## Switching off and ending access
 
-Do any one of: set `META_REVIEWER_SIGNIN_ENABLED` to anything but `1`, set a past
-`META_REVIEWER_EXPIRES_AT`, or change the account, store or member id; then restart the API. Open
-reviewer sessions, owner and member, end on their next request. A reviewer session never lasts past the expiry. Closing the
-account, or a change that fails an account check, ends them too. An ordinary email-code sign-in on
-the reviewer account signs out all its sessions, reviewer sessions included.
+Do any one of: set `META_REVIEWER_SIGNIN_ENABLED` to anything but `1` (on production, also enough:
+`META_REVIEWER_PRODUCTION_ENABLED`), set a past `META_REVIEWER_EXPIRES_AT`, or change the account or
+store id; then restart the API. Open reviewer sessions end on their next request. A reviewer session
+never lasts past the expiry. Closing the account, or a change that fails an account check, ends them
+too. An ordinary email-code sign-in on the reviewer account signs out all its sessions, reviewer
+sessions included. Changing only `META_REVIEWER_EMAIL` stops new sign-ins with the old address but does
+not end open sessions.
 
-## What an owner reviewer session may do
+## What a reviewer session may do
 
-Default deny. Only the requests below answer; every other request of an owner session is a 403
-(`HEAD` included, and any route added later). `OPTIONS` passes so the browser's preflight works; it
-returns no data. Routes with a site in the path answer only for the test store.
+Default deny. Only the requests below answer; every other request of the session is a 403 (`HEAD`
+included, and any route added later). `OPTIONS` passes so the browser's preflight works; it returns no
+data. Routes with a site in the path answer only for the test store.
 
 | Read (`GET`, under `/v1/`) | Why |
 |---|---|
 | `me/` | who is signed in |
-| `sites/` | the dash shell and the "Moved to your Santé Dashboard" card |
+| `sites/` | the dash shell and the Inbox (`inbox_here`) |
 | `account/setup/` | the dash home |
-| `sites/{site}/inquiries/channels/` | Inbox Settings |
+| `sites/{site}/inquiries/channels/` | the Inbox and Inbox Settings |
 | `.../messenger/start/`, `pages/`, `connection/`, and `inquiries/messenger/callback/` | Messenger connect, page choice, return and status |
 | `.../inquiries/conversations/`, `unread/` | Messenger conversations only, totals too |
 | `.../inquiries/conversations/{ref}/` | `fm_` (Messenger) refs only |
 
 Writes: connect and disconnect a Facebook Page; reply to, mark read, close and reopen a Messenger
 conversation; sign out. In the list and unread answers no channel and `nosms` (which the dash Inbox asks
-for) both mean Messenger, rows and totals; `sms` and `email` are a 403.
-
-So contacts, the Prospect list, orders, members, billing, referrals, SMS, email, Facebook comments,
-bulk sends, the live feed (`inquiries/stream/`), Account Settings, linking Google or Facebook, and
-every change to the account or the store are refused. The dash home shows no figures or referral
-card, pages outside the list do not load, and the dash's own channel badges stay empty.
-
-## What a member reviewer session may do
-
-Only these storefront routes (all under `/storefront/v1/member/`); everything else is a 403,
-including every route added later:
-
-| Route | Why |
-|---|---|
-| `me/` | every member page asks who is signed in |
-| `owner/ping/` | the owner check of the Inbox page |
-| `owner/inquiries/channels/`, `email/status/` | the Inbox page asks which tabs to show (texts are reported not available and email status is a 404, so only Messenger is offered) |
-| `owner/inquiries/unread/` | the unread bubble, Messenger only |
-| `owner/inquiries/conversations/` | the conversation list, Messenger only |
-| `owner/inquiries/conversations/{ref}/` and `read/`, `reply/`, `close/`, `reopen/` | `fm_` (Messenger) refs only |
-| `signout/` | sign out |
-
-So the dashboard Home, Account, orders, contacts, SMS, email and the bell do not work for this session.
-The token starts with `rv.`, a mark the storefronts cookie accepts and that cannot be removed: only
-the hash of the whole token is stored. The list and unread routes are narrowed to Messenger as
-above. The test store must hold sample data only.
+for) both mean Messenger, rows and totals; `sms` and `email` are a 403. The live feed
+(`inquiries/stream/`) and Facebook comments are refused, so the dash Inbox refreshes by polling and its
+comment reads find nothing.
 
 ## What is refused at sign-in
 
-A refused number gets the same answer as any other text that is not an email address (on the member
-page: the ordinary code step). On every other store the number behaves as any number does. Attempts are
-limited to 10 phone-shaped values per IP per hour and 20 successful sign-ins per hour, shared by the two
-sign-ins; other stores are not counted. Email-code
-limits are unchanged.
+When the address is refused (off, expired, wrong environment, over a limit, or a failed account check)
+it is treated as any other address: a sign-in code is emailed to it. A value with non-ASCII characters
+never matches.
+
+Attempts are limited to 10 email-shaped values (with an `@`) per IP per hour and 20 successful sign-ins
+per hour. Every owner email typed counts, matching or not; nothing is counted while the feature is off,
+expired or not configured. Going over a limit only stops the no-code sign-in; ordinary sign-in is never
+slowed or blocked by it. A Redis failure in this feature also leaves ordinary sign-in to run as usual.
+Email-code limits are unchanged.
+
+## If a stranger types the address
+
+Anyone who knows or guesses the address is signed in with no code. They can:
+
+- see the reviewer account's id, email, name and creation date; the test store's name, addresses,
+  business name, public contact email, mobile and social links, and its setup state;
+- see the Inbox channel settings, the connected Facebook Page's id and name, and every Messenger
+  conversation of the test store: customer names, pictures and messages (and search them);
+- reply to customers as the Page (a real Messenger message), mark read, close and reopen;
+- disconnect the Page, and connect a Page of their own through their own Facebook login. Messages to
+  their Page are then stored on the test store, and the earlier conversations stay listed;
+- while a Facebook Page choice is pending on the account (someone is in the middle of connecting), see
+  those Page names and connect one of them;
+- use up the 20 sign-ins an hour, and the account's hourly Inbox request limits, locking the reviewer
+  out for a while; sign out their own session.
+
+They cannot see or change contacts, prospects, orders, members, billing, referrals, SMS or email
+conversations, Facebook comments, bulk sends, Account Settings (devices and account mobile included),
+the live feed, or anything on another store, and cannot link a sign-in or change the account or store.
+
+Mitigations: an address that cannot be guessed; a short expiry; switching off as soon as the review is
+done (this ends open sessions); and only a test Page and sample data on the account. If the address may
+be known, switch off (changing the address alone leaves open sessions running), then set a new one.
+On production the Page and the messages are real Facebook ones, so use a Page made only for the review.
 
 ## Audit
 
-Every use and every refused use of the designated number is an `AccountAuditEvent` on the reviewer
-account: `reviewer_signin` or `reviewer_refused` with `where` (`owner` or `store`); a refusal has one
-reason word (`off`, `environment`, `expired`, `rate_limited`, `closed`, `site`, `staff`, `member`). A blocked
-request (read or write) by a reviewer session is one line in the `security` log. The number is never recorded.
+Every use and every refused use of the designated address is an `AccountAuditEvent` on the reviewer
+account: `reviewer_signin` or `reviewer_refused` with `where` (`owner`); a refusal has one reason word
+(`off`, `environment`, `expired`, `rate_limited`, `closed`, `site`, `staff`, `account`, `member`). A
+blocked request (read or write) by a reviewer session is one line in the `security` log. The address is
+never recorded.
+
+## What production needs before Meta can review there
+
+Findings from the code and runbooks only. No live environment was read. Nothing here switches anything
+on: each step is a production change that needs Coach Ed's approval.
+
+Shown by the repository:
+
+- **API variables.** `APP_ENVIRONMENT=production`, `INQUIRIES_ENABLED=1`, `INQUIRY_MESSENGER_ENABLED=1`,
+  `META_MESSENGER_APP_ID`, `META_MESSENGER_APP_SECRET`, `MESSENGER_VERIFY_TOKEN`, optional
+  `META_MESSENGER_CONFIG_ID`, a valid `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` (`inquiries.E001`),
+  `DASHBOARD_URL` (where the Facebook connect returns), and the reviewer values above. `check --deploy`
+  reports `inquiries.E004`/`E005` when Messenger is incomplete.
+- **Worker variables.** The `worker` needs the same `META_MESSENGER_APP_ID` and
+  `META_MESSENGER_APP_SECRET`, or customer names and pictures are silently not fetched
+  (`inquiries.md`, Messenger).
+- **Migrations.** The stored Inbox needs the `inquiries` migrations, `0004_messenger` and
+  `0005_message_seen_state` among them. `inquiries.md` records `0002` as not run on production.
+- **Addresses on the production API host.** `monitoring.md` names `https://api.negosyoonline.com`
+  (two "o"; staging is `api-staging.negosyonline.com`, one "o"):
+  - OAuth redirect URI `https://api.negosyoonline.com/v1/inquiries/messenger/callback/` (the code builds
+    it from the host of the request);
+  - webhook callback `https://api.negosyoonline.com/v1/webhooks/messenger/` with the verify token,
+    object `Page`, fields `messages`, `messaging_postbacks`, `message_echoes`, `message_deliveries`,
+    `message_reads`;
+  - deauthorize `https://api.negosyoonline.com/v1/webhooks/messenger/deauthorize/`;
+  - data deletion `https://api.negosyoonline.com/v1/webhooks/messenger/data-deletion/`.
+- **Account and data.** A dedicated production account with one live test store, sample data only.
+- **Frontend.** The dash release that honours `inbox_here` must be on production.
+
+To verify (the repository does not prove any of these):
+
+- That the variables, migrations and the frontend release above are or are not already on production.
+- **Effect on staging.** Staging and production would use the same Meta app. The repository configures
+  the app for staging only. As we understand Meta, an app has **one** webhook callback URL for the
+  `Page` object, and one deauthorize and one data-deletion address. If so, pointing them at production
+  stops staging receiving Messenger messages (and comments) until they are pointed back, and staging
+  deauthorize and deletion requests would go to production. Check in the Meta app dashboard before
+  changing anything. A second Meta app for one environment would avoid it, but has its own review.
+- That the app accepts both environments' OAuth redirect URIs at once, so staging connect keeps working.
+- That one Page connected on both environments is safe: `disconnect` removes the app's subscription
+  from the Page (`DELETE /{page-id}/subscribed_apps`), which would likely stop the other environment's
+  messages for that Page too. Use a different test Page for each.
+- That production Redis and the worker are running, and that the access log there masks the verify token
+  and the OAuth `code` and `state` as described in `inquiries.md`.

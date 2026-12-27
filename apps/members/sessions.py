@@ -10,22 +10,19 @@ from django.utils import timezone
 from apps.members.models import CONTACT_CHANGE, SIGN_OUT, Member, MemberSession
 
 SESSION_LIFETIME = timedelta(days=30)
-# A token that starts with this is a reviewer's (apps/members/reviewer.py). "." is never in token_urlsafe().
-REVIEW_PREFIX = "rv."
 
 
 def token_hash(raw):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def create_session(site, member, *, ip="", now=None, prefix="", not_after=None):
+def create_session(site, member, *, ip="", now=None):
     """(session, raw token). Call it inside the transaction that holds the member row lock."""
     now = now or timezone.now()
-    raw = prefix + secrets.token_urlsafe(32)
-    expires_at = now + SESSION_LIFETIME
+    raw = secrets.token_urlsafe(32)
     session = MemberSession.objects.create(
         site=site, member=member, token_hash=token_hash(raw), created_at=now,
-        expires_at=min(expires_at, not_after) if not_after else expires_at, ip_advisory=(ip or "")[:45],
+        expires_at=now + SESSION_LIFETIME, ip_advisory=(ip or "")[:45],
     )
     # First sign-in stamp: only while null, so a later session never moves it.
     Member.objects.filter(pk=member.pk, first_signed_in_at__isnull=True).update(first_signed_in_at=session.created_at)
@@ -57,7 +54,7 @@ def find_session(site, raw):
     """The live session of this site for this token, or None. The member row is read with it."""
     if not raw or len(raw) > 200:
         return None
-    session = (
+    return (
         MemberSession.objects.select_related("member")
         .filter(
             token_hash=token_hash(raw), site_id=site.pk, member__site_id=site.pk,
@@ -65,10 +62,6 @@ def find_session(site, raw):
         )
         .first()
     )
-    if session is not None and raw.startswith(REVIEW_PREFIX):
-        from apps.members import reviewer  # it imports this module
-        return reviewer.guard(session)
-    return session
 
 
 def revoke_session(session, reason=SIGN_OUT, *, now=None):

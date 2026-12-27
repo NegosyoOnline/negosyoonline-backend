@@ -1,10 +1,12 @@
-"""The designated-number sign-in for a reviewer (z8uq9myu18, ruling META-REVIEWER-MOBILE-NO-OTP).
+"""The designated-address sign-in for a reviewer (z8uq9myu18, rulings META-REVIEWER-EMAIL-NO-OTP
+and META-REVIEWER-NEGOSYOONLINE-ONLY).
 
-Every number here is made up. Each test names the acceptance point it proves (AC1 to AC13).
+Every address here is made up. Each test names the acceptance point it proves (AC1 to AC13).
 """
 import json
 import re
 import subprocess
+import sys
 from datetime import timedelta
 from unittest import mock
 
@@ -27,9 +29,10 @@ from apps.sites import templates
 from apps.sites.models import Site, SiteBusinessProfile
 from config.api import api
 
-NUMBER = "09000000123"
-FORMS = ("09000000123", "639000000123", "+639000000123", "0900 000 0123", "0900-000-0123", " +63 900-000 0123 ")
-LOOKALIKE = "09000000124"
+DESIGNATED = "kit.review@example.test"
+SECRET_PART = "kit.review"  # must appear in no log, row or description
+FORMS = (DESIGNATED, DESIGNATED.upper(), f"  {DESIGNATED.title()}  ")
+LOOKALIKE = "kit.reviews@example.test"
 REQUEST = "/v1/auth/email-code/request/"
 EMAIL = "reviewer@example.test"
 BAD = {"error": {"code": "invalid_request", "message": "Some values are missing or invalid.",
@@ -49,20 +52,14 @@ class ReviewerCase(ApiTestCase):
         super().setUp()
         self.account = Account.objects.create(email=EMAIL, name="Reviewer", email_verified_at=timezone.now())
         self.site = Site.objects.create(account=self.account, template=templates.SANTE, display_name="Test Store")
-        self.member = Member.objects.create(
-            site=self.site, full_name="Review Member", mobile="+639000000200", email="member@example.test",
-            email_state="verified", mobile_state="verified",
-        )
-        Site.objects.filter(pk=self.site.pk).update(owner_member=self.member)
         self.configure()
 
     def configure(self, **changes):
         values = {
             "META_REVIEWER_SIGNIN_ENABLED": True,
-            "META_REVIEWER_MOBILE_SECRET": NUMBER,
+            "META_REVIEWER_EMAIL_SECRET": DESIGNATED,
             "META_REVIEWER_ACCOUNT_ID": self.account.public_id,
             "META_REVIEWER_SITE_ID": self.site.public_id,
-            "META_REVIEWER_MEMBER_ID": self.member.public_id,
             "META_REVIEWER_EXPIRES_AT": stamp(days=7),
             **changes,
         }
@@ -70,11 +67,12 @@ class ReviewerCase(ApiTestCase):
         patch.enable()
         self.addCleanup(patch.disable)
 
-    def request_code(self, value=NUMBER, client=None, **extra):
+    def request_code(self, value=DESIGNATED, client=None, **extra):
         return self.post(REQUEST, {"email": value}, client=client, **extra)
 
     def assert_refused(self, response):
-        self.assertEqual((response.status_code, response.json()), (400, BAD))
+        """The ordinary answer: a code is emailed and nothing is signed in."""
+        self.assertEqual(response.status_code, 204, response.content)
         self.assertNotIn("no_session", response.cookies)
 
     def signed_in_client(self):
@@ -89,7 +87,7 @@ class ReviewerCase(ApiTestCase):
 
 
 class SignInTests(ReviewerCase):
-    def test_ac3_every_form_of_the_number_signs_in_and_reaches_the_account(self):
+    def test_ac3_every_spelling_of_the_address_signs_in_and_reaches_the_account(self):
         for form in FORMS:
             cache.clear()
             client = self.client_class()
@@ -112,8 +110,13 @@ class SignInTests(ReviewerCase):
             self.assert_refused(self.request_code())
         compare.assert_called()
 
-    def test_ac4_other_numbers_answer_byte_for_byte_the_same_on_and_off(self):
-        values = (LOOKALIKE, "09171234000", "+639000000122", "12345", "090000001234", "abc", "0900000012a", "")
+    def test_ac4_other_values_answer_byte_for_byte_the_same_on_and_off(self):
+        values = (
+            LOOKALIKE, "kit.review+meta@example.test", "kitreview@example.test", "xkit.review@example.test",
+            "kit.review@example.tests", "kit.review@sub.example.test", f"a {DESIGNATED}", f"<{DESIGNATED}>",
+            f"mailto:{DESIGNATED}", f"{DESIGNATED},other@example.test", "\u212ait.review@example.test",
+            "09000000123", "+639000000123", "abc", "",
+        )
         for value in values:
             seen = []
             for on in (True, False):
@@ -122,11 +125,18 @@ class SignInTests(ReviewerCase):
                     r = self.request_code(value, client=self.client_class())
                 seen.append((r.status_code, r.content, sorted(r.headers.items()), sorted(r.cookies.keys())))
             self.assertEqual(seen[0], seen[1], value)
-            self.assertEqual(seen[0][0], 400, value)
+            self.assertIn(seen[0][0], (204, 400), value)
+        self.assertEqual(Session.objects.count(), 0)
+        self.assertEqual(AccountAuditEvent.objects.count(), 0)
 
-    def test_ac4_a_look_alike_number_is_not_signed_in_and_not_recorded(self):
+    def test_ac4_a_look_alike_address_is_not_signed_in_and_not_recorded(self):
         self.assert_refused(self.request_code(LOOKALIKE))
         self.assertEqual(AccountAuditEvent.objects.count(), 0)
+
+    def test_ac3_the_address_may_be_the_accounts_own(self):
+        with override_settings(META_REVIEWER_EMAIL_SECRET=EMAIL):
+            self.assertEqual(self.request_code(EMAIL).json(), {"signed_in": True})
+        self.assertEqual(mail.outbox, [])
 
     def test_ac4_a_disallowed_origin_is_still_refused_first(self):
         response = self.request_code(HTTP_ORIGIN="https://evil.example")
@@ -141,9 +151,11 @@ class SignInTests(ReviewerCase):
 class SettingsTests(ReviewerCase):
     BROKEN = (
         {"META_REVIEWER_SIGNIN_ENABLED": False},
-        {"META_REVIEWER_MOBILE_SECRET": ""},
-        {"META_REVIEWER_MOBILE_SECRET": "not-a-number"},
-        {"META_REVIEWER_MOBILE_SECRET": "\u0660\u0669"},
+        {"META_REVIEWER_EMAIL_SECRET": ""},
+        {"META_REVIEWER_EMAIL_SECRET": "not-an-address"},
+        {"META_REVIEWER_EMAIL_SECRET": f"{DESIGNATED},other@example.test"},
+        {"META_REVIEWER_EMAIL_SECRET": "\u212ait.review@example.test"},
+        {"META_REVIEWER_EMAIL_SECRET": "a" * 250 + "@example.test"},
         {"META_REVIEWER_ACCOUNT_ID": ""},
         {"META_REVIEWER_ACCOUNT_ID": "acc_nothing"},
         {"META_REVIEWER_SITE_ID": ""},
@@ -164,10 +176,9 @@ class SettingsTests(ReviewerCase):
 
     def test_ac1_off_by_default_and_the_environment_is_read_without_crashing(self):
         env = {"PATH": "/usr/bin:/bin", "DJANGO_DEBUG": "true", "DJANGO_SECRET_KEY": "x" * 50,
-               "META_REVIEWER_EXPIRES_AT": "junk", "META_REVIEWER_MOBILE": "junk"}
+               "META_REVIEWER_EXPIRES_AT": "junk", "META_REVIEWER_EMAIL": "junk"}
         code = ("import django; django.setup(); from django.conf import settings; "
                 "from apps.accounts import reviewer; print(settings.META_REVIEWER_SIGNIN_ENABLED, reviewer.config())")
-        import sys
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**env, "DJANGO_SETTINGS_MODULE": "config.settings"})
         self.assertEqual(out.stdout.strip(), "False None", out.stderr)
@@ -187,9 +198,41 @@ class SettingsTests(ReviewerCase):
             cache.clear()
             with override_settings(DEBUG=debug, APP_ENVIRONMENT=name):
                 response = self.request_code(client=self.client_class())
-            self.assertEqual(response.status_code, 200 if allowed else 400, (debug, name))
+            self.assertEqual(response.status_code, 200 if allowed else 204, (debug, name))
             if not allowed:
                 self.assert_refused(response)
+
+
+    def test_ac2_production_needs_both_switches_and_the_second_does_nothing_elsewhere(self):
+        for name in ("staging", "production", "local", "", "preview"):
+            for debug in (False, True):
+                for main in (False, True):
+                    for second in (False, True):
+                        usable = main and (
+                            name == "staging" or (name == "production" and second) or (debug and name in ("", "local"))
+                        )
+                        with self.subTest(name=name, debug=debug, main=main, second=second), override_settings(
+                            APP_ENVIRONMENT=name, DEBUG=debug, META_REVIEWER_SIGNIN_ENABLED=main,
+                            META_REVIEWER_PRODUCTION_ENABLED=second,
+                        ):
+                            self.assertEqual(not reviewer.config().refusal, usable)
+
+    def test_ac2_on_production_it_signs_in_and_ends_when_the_second_switch_goes_off(self):
+        with override_settings(APP_ENVIRONMENT="production", META_REVIEWER_PRODUCTION_ENABLED=True):
+            client = self.signed_in_client()
+            self.assertEqual(self.get("/v1/me/", client).status_code, 200)
+        with override_settings(APP_ENVIRONMENT="production"):
+            self.assertEqual(self.get("/v1/me/", client).status_code, 401)
+
+    def test_ac2_the_second_switch_is_exactly_1_and_off_by_default(self):
+        code = ("import django; django.setup(); from django.conf import settings; "
+                "print(settings.META_REVIEWER_PRODUCTION_ENABLED)")
+        env = {"PATH": "/usr/bin:/bin", "DJANGO_DEBUG": "true", "DJANGO_SECRET_KEY": "x" * 50,
+               "DJANGO_SETTINGS_MODULE": "config.settings"}
+        for value, expected in ((None, "False"), ("", "False"), ("true", "False"), (" 1", "False"), ("1", "True")):
+            extra = {} if value is None else {"META_REVIEWER_PRODUCTION_ENABLED": value}
+            out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**env, **extra})
+            self.assertEqual(out.stdout.strip(), expected, (value, out.stderr))
 
 
 class AccountCheckTests(ReviewerCase):
@@ -199,7 +242,7 @@ class AccountCheckTests(ReviewerCase):
         values = {"site": site, "full_name": "M", "mobile": "+639000000001", "email": "m@example.test", **fields}
         return Member.objects.create(**values)
 
-    def cases(self):
+    def cases(self, address):
         def closed():
             Account.objects.filter(pk=self.account.pk).update(closed_at=timezone.now())
 
@@ -214,23 +257,25 @@ class AccountCheckTests(ReviewerCase):
             Site.objects.filter(pk=self.site.pk).update(account=other)
 
         def staff_user():
-            User.objects.create_user(username="s", email=EMAIL.upper(), password="x")
+            User.objects.create_user(username="s", email=address.upper(), password="x")
 
         def admin_identity():
             user = User.objects.create_user(username="h", email="h@example.test", password="x")
-            AdminIdentity.objects.create(user=user, email=EMAIL)
+            AdminIdentity.objects.create(user=user, email=address)
 
         def owner_link():
             member = self._member()
             Member.objects.filter(pk=member.pk).update(site=self.site)
             Site.objects.filter(pk=self.site.pk).update(owner_member=member)
 
-        def no_owner_link():
-            Site.objects.filter(pk=self.site.pk).update(owner_member=None)
+        def owner_link_on_a_removed_site():
+            site = Site.objects.create(account=self.account, template=templates.SANTE, display_name="Old",
+                                       deleted_at=timezone.now())
+            Site.objects.filter(pk=site.pk).update(owner_member=self._member())
 
         def invite():
             member = self._member()
-            DistributorInvite.objects.create(site=member.site, username="u", mobile="+639000000002", email=EMAIL)
+            DistributorInvite.objects.create(site=member.site, username="u", mobile="+639000000002", email=address)
 
         return {
             "closed": (closed, "closed"),
@@ -239,25 +284,35 @@ class AccountCheckTests(ReviewerCase):
             "other_site_only": (other_site_only, "site"),
             "staff_user": (staff_user, "staff"),
             "admin_identity": (admin_identity, "staff"),
-            "member": (lambda: self._member(email=EMAIL), "member"),
-            "member_alt": (lambda: self._member(alt_email=EMAIL), "member"),
+            "member": (lambda: self._member(email=address), "member"),
+            "member_alt": (lambda: self._member(alt_email=address), "member"),
             "owner_link": (owner_link, "member"),
-            "no_owner_link": (no_owner_link, "member"),
+            "owner_link_on_a_removed_site": (owner_link_on_a_removed_site, "member"),
             "invite": (invite, "member"),
+            "other_account": (lambda: Account.objects.create(email=DESIGNATED), "account"),
         }
 
     def test_ac5_each_account_check_refuses_sign_in_and_ends_an_open_session(self):
         from django.db import transaction
-        for name in self.cases():
-            with self.subTest(name), transaction.atomic():
+        for name, address in ((n, a) for a in (EMAIL, DESIGNATED) for n in self.cases(a)):
+            with self.subTest(name, address=address), transaction.atomic():
                 cache.clear()
                 client = self.signed_in_client()
-                change, reason = self.cases()[name]
+                change, reason = self.cases(address)[name]
                 change()
                 self.assertEqual(self.get("/v1/me/", client).status_code, 401)
                 self.assert_refused(self.request_code(client=self.client_class()))
                 self.assertEqual(self.reasons()[-1], reason)
                 transaction.set_rollback(True)
+
+    def test_ac5_the_reviewer_account_may_use_the_designated_address(self):
+        Account.objects.filter(pk=self.account.pk).update(email=DESIGNATED)
+        self.signed_in_client()
+
+    def test_ac5_the_account_checks_stay_at_seven_queries(self):
+        account, cfg = self.account, reviewer.config()
+        with self.assertNumQueries(7):
+            self.assertEqual(reviewer.account_refusal(account, cfg), "")
 
 
 class SessionRuleTests(ReviewerCase):
@@ -268,7 +323,7 @@ class SessionRuleTests(ReviewerCase):
             {"META_REVIEWER_EXPIRES_AT": stamp(seconds=-1)},
             {"META_REVIEWER_ACCOUNT_ID": "acc_00000000000000000000"},
             {"META_REVIEWER_SITE_ID": "site_00000000000000000000"},
-            {"META_REVIEWER_MOBILE_SECRET": ""},
+            {"META_REVIEWER_EMAIL_SECRET": ""},
             {"APP_ENVIRONMENT": "production"},
         ):
             with override_settings(**broken):
@@ -382,6 +437,69 @@ class MessengerAllowlistTests(ReviewerCase):
         response = self.send("delete", "/v1/sites/site_other/inquiries/messenger/connection/", client=self.client_r)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(InquiryConnection.objects.count(), 0)
+
+
+@override_settings(SMS_GATEWAY_ENABLED=True, INQUIRY_SMS_ENABLED=True, EMAIL_MARKETING_ENABLED=True,
+                   INQUIRY_WEBCHAT_ENABLED=True, INQUIRY_CONTACT_INBOX_ENABLED=True)
+class DashInboxTests(ReviewerCase):
+    """The dash Inbox of a reviewer session: the site list says it is here, and it holds Messenger alone."""
+
+    def setUp(self):
+        super().setUp()
+        SiteBusinessProfile.objects.create(site=self.site, business_name="Test Store")
+        self.refs = {}
+        now = timezone.now()
+        for provider in (InquiryConversation.MESSENGER, InquiryConversation.SMS, InquiryConversation.EMAIL,
+                         InquiryConversation.WEBCHAT):
+            ref = self.refs[provider] = InquiryConversation.REF_PREFIX[provider] + "0123456789abcdef01234567"
+            InquiryConversation.objects.create(
+                site=self.site, provider=provider, external_id=ref, stores_history=True, display_name="Sample",
+                status="open", unread=True, last_message_at=now, last_inbound_at=now,
+            )
+
+    def ordinary_client(self):
+        client = self.client_class()
+        self.sign_in(EMAIL, client=client)
+        return client
+
+    def inbox(self, client, path):
+        return self.get(f"/v1/sites/{self.site.public_id}/inquiries/{path}", client)
+
+    def listed(self, client, query):
+        response = self.inbox(client, "conversations/" + query)
+        self.assertEqual(response.status_code, 200, response.content)
+        return sorted(item["ref"] for item in response.json()["items"])
+
+    def site_items(self, client):
+        return self.get("/v1/sites/", client).json()["items"]
+
+    def test_only_a_reviewer_session_is_told_the_inbox_is_here(self):
+        ordinary = self.ordinary_client()
+        before = self.get("/v1/sites/", ordinary).content
+        self.assertNotIn(b"inbox_here", before)
+        cache.clear()
+        item, = self.site_items(self.signed_in_client())
+        self.assertIs(item.pop("inbox_here"), True)
+        self.assertEqual([item], self.site_items(ordinary))
+        with override_settings(META_REVIEWER_SIGNIN_ENABLED=False):
+            self.assertEqual(self.get("/v1/sites/", ordinary).content, before)
+
+    def test_the_reviewer_lists_and_counts_messenger_only(self):
+        client = self.signed_in_client()
+        for query in ("", "?channel=", "?channel=nosms"):
+            with self.subTest(query=query):
+                self.assertEqual(self.listed(client, query), [self.refs[InquiryConversation.MESSENGER]])
+                self.assertEqual(self.inbox(client, "unread/" + query).json(), {"count": 1})
+        for channel, status in (("sms", 403), ("email", 403), ("messenger", 422), ("bogus", 422)):
+            for path in ("conversations/", "unread/"):
+                with self.subTest(path=path, channel=channel):
+                    self.assertEqual(self.inbox(client, f"{path}?channel={channel}").status_code, status)
+
+    def test_an_ordinary_owner_session_keeps_every_channel(self):
+        client = self.ordinary_client()
+        self.assertEqual(self.listed(client, ""), sorted(self.refs.values()))
+        self.assertEqual(self.inbox(client, "unread/").json(), {"count": 4})
+        self.assertEqual(self.inbox(client, "conversations/?channel=messenger").status_code, 422)
 
 
 def registered_operations():
@@ -627,21 +745,24 @@ class AuditAndLimitTests(ReviewerCase):
         self.signed_in_client()
         with override_settings(META_REVIEWER_EXPIRES_AT=stamp(days=-1)):
             self.assert_refused(self.request_code(client=self.client_class()))
+        cache.clear()
         with override_settings(META_REVIEWER_SIGNIN_ENABLED=False):
             self.assert_refused(self.request_code(client=self.client_class()))
+        cache.clear()
         with override_settings(APP_ENVIRONMENT="production"):
             self.assert_refused(self.request_code(client=self.client_class()))
         events = list(AccountAuditEvent.objects.filter(account=self.account).values_list("event", "detail"))
         self.assertEqual([e for e, _ in events], ["reviewer_signin"] + ["reviewer_refused"] * 3)
         self.assertEqual(self.reasons(), ["expired", "off", "environment"])
-        self.assertNotIn("9000000123", json.dumps(events))
+        self.assertNotIn(SECRET_PART, json.dumps(events))
 
     def test_ac10_attempts_are_limited_per_ip_with_the_same_answer(self):
-        for _ in range(reviewer.IP_LIMIT):
-            self.assert_refused(self.request_code(LOOKALIKE, client=self.client_class(), HTTP_X_REAL_IP="192.0.2.1"))
+        for n in range(reviewer.IP_LIMIT):
+            self.assert_refused(self.request_code(f"x{n}@example.test", client=self.client_class(),
+                                                  HTTP_X_REAL_IP="192.0.2.1"))
         self.assert_refused(self.request_code(client=self.client_class(), HTTP_X_REAL_IP="192.0.2.1"))
         self.assertEqual(self.reasons(), ["rate_limited"])
-        # wrong numbers from one address never lock the reviewer out from another
+        # wrong addresses from one IP never lock the reviewer out from another
         response = self.request_code(client=self.client_class(), HTTP_X_REAL_IP="192.0.2.2")
         self.assertEqual(response.status_code, 200)
 
@@ -652,24 +773,46 @@ class AuditAndLimitTests(ReviewerCase):
             self.assert_refused(self.request_code(client=self.client_class()))
         self.assertEqual(self.reasons(), ["rate_limited"])
 
-    def test_ac10_email_code_limits_are_untouched(self):
+    def test_ac10_going_over_the_limit_leaves_ordinary_sign_in_alone(self):
         for _ in range(reviewer.IP_LIMIT + 5):
+            cache.delete_many([f"account-code:cooldown:signin:{DESIGNATED}"])
             self.request_code(client=self.client_class())
         self.assertEqual(self.request_code("someone@example.test").status_code, 204)
 
-    def test_ac11_the_number_is_in_no_log_response_cookie_session_or_openapi(self):
+    def test_ac10_only_email_shaped_values_count_and_only_while_usable(self):
+        def many(value):
+            for n in range(reviewer.IP_LIMIT + 2):
+                self.request_code(value.format(n), client=self.client_class())
+
+        many("abc{}")
+        for broken in ({"META_REVIEWER_SIGNIN_ENABLED": False}, {"META_REVIEWER_EXPIRES_AT": stamp(seconds=-1)},
+                       {"APP_ENVIRONMENT": "production"}, {"META_REVIEWER_EMAIL_SECRET": ""}):
+            cache.delete_many(["account-code:ip-hour:any:127.0.0.1"])
+            with override_settings(**broken):
+                many("y{}@example.test")
+        self.assertEqual(self.request_code(client=self.client_class()).status_code, 200)
+
+    def test_ac10_a_redis_failure_leaves_ordinary_sign_in_alone(self):
+        with mock.patch("apps.accounts.reviewer.throttle") as broken:
+            broken.hit.side_effect = ConnectionError("down")
+            self.assert_refused(self.request_code("someone@example.test", client=self.client_class()))
+            self.assert_refused(self.request_code(client=self.client_class()))
+        self.assertEqual([m.to for m in mail.outbox], [["someone@example.test"], [DESIGNATED]])
+        self.assertEqual(Session.objects.count(), 0)
+
+    def test_ac11_the_address_is_in_no_log_response_cookie_session_or_openapi(self):
         with self.assertLogs(level="DEBUG") as logs:
             import logging
             logging.getLogger("security").warning("marker")
             client = self.signed_in_client()
             self.send("patch", "/v1/account/", {"name": "x"}, client=client)
-            with mock.patch("apps.accounts.reviewer.start_session", side_effect=RuntimeError(NUMBER)):
+            with mock.patch("apps.accounts.reviewer.start_session", side_effect=RuntimeError(DESIGNATED)):
                 response = self.request_code(client=self.client_class())
         stored = list(Session.objects.values()) + list(AccountAuditEvent.objects.values())
         for text in ("\n".join(logs.output), response.content.decode(), str(stored),
                      self.get("/v1/account/", client).content.decode(),
                      self.get("/v1/openapi.json").content.decode(), str(client.cookies)):
-            self.assertNotIn("9000000123", text)
+            self.assertNotIn(SECRET_PART, text)
 
     def test_ac13_no_migration_is_pending(self):
         from django.core.management import call_command

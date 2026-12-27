@@ -64,8 +64,7 @@ from apps.common.throttle import hit
 from apps.inquiries import email_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
-    contact_inbox_on, email_marketing_ready, inquiries_on, messenger_tab_open, quick_reply_table_exists, sms_ready, store_bulk_ready,
-    stored_tables_exist, tables_exist,
+    contact_inbox_on, email_marketing_ready, inquiries_on, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
@@ -209,17 +208,14 @@ def _stored_on():
     return stored_tables_exist()
 
 
-def _channel(value, site, messenger_only=False):
-    """`channel` (`sms`, `nosms` or `email`; missing or empty is every channel) -> None or the word, else 422.
-    `messenger` is accepted only where the Messenger tab is open (switch.messenger_tab_open). A reviewer's
-    session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are
-    narrowed to messenger; `sms` and `email` are a 403."""
+def _channel(value, messenger_only=False):
+    """`channel` (`sms` or `nosms`; missing or empty is every channel) -> None, "sms" or "nosms", else 422.
+    A reviewer's session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks
+    for it), are narrowed to "messenger", which nobody can ask for by name; `sms` and `email` are a 403."""
     if messenger_only and value in (None, "", "nosms"):
         return "messenger"
     if value in (None, ""):
         return None
-    if value == "messenger" and messenger_tab_open(site):
-        return value
     if value not in ("sms", "nosms", "email"):
         message = "Channel must be sms, nosms or email."
         raise ApiError("invalid_channel", message, status=422, fields={"channel": [message]})
@@ -299,7 +295,7 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
     if answered not in (None, "", "all", "answered", "unanswered"):
         message = "Answered must be all, answered or unanswered."
         raise ApiError("invalid_answered", message, status=422, fields={"answered": [message]})
-    channel = _channel(channel, site, messenger_only)
+    channel = _channel(channel, messenger_only)
     mobile, email = _contact_filters(contact_mobile, contact_email)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
@@ -312,7 +308,7 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
 
 
 def unread_out(site, channel, messenger_only=False):
-    channel = _channel(channel, site, messenger_only)
+    channel = _channel(channel, messenger_only)
     return {"count": stored.unread_count(site, channel=channel) if _stored_on() else 0}
 
 
@@ -716,16 +712,9 @@ def channels_detail(request, site_id: str):
     return channels_read(request.inquiry_site)
 
 
-def channels_read(site, messenger_only=False):
-    """`messenger_available` is there only where the Messenger tab is open. A reviewer's member session
-    (`messenger_only`) is told texts are not available, so it is offered no tab it may not read."""
+def channels_read(site):
     _need_stored()
-    data = _channels_out(site)
-    if messenger_tab_open(site):
-        data["messenger_available"] = True
-    if messenger_only:
-        data.update(sms_available=False, sms_enabled=False)
-    return data
+    return _channels_out(site)
 
 
 @router.put("/sites/{site_id}/inquiries/channels/")

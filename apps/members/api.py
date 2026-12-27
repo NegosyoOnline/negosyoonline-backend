@@ -20,7 +20,6 @@ foreign or non-Santé host, every route answers the same 404 before any member t
 import hashlib
 import ipaddress
 
-from django.http import JsonResponse
 from ninja import Router, Schema
 
 from apps.common.errors import ApiError
@@ -28,7 +27,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.members.models import Member
-from apps.members import claim, legacy_access, owner_link, promo, referral, reviewer, services, sessions, signin, types
+from apps.members import claim, legacy_access, owner_link, promo, referral, services, sessions, signin, types
 from apps.storefront.services import served_sante_site
 
 router = Router()
@@ -149,11 +148,11 @@ def _binding(value):
     return value
 
 
-def _paced(call, *, member=False, started=None):
+def _paced(call, *, member=False):
     """Run a sign-in step. The code email is held until the challenge rows are written, sent, and
     only then is the response time padded to the floor, so neither the answer nor the time says
     whether a contact is a member and the mail provider never sets the request time."""
-    started = signin.clock() if started is None else started
+    started = signin.clock()
     deferred = []
     try:
         answer = call(deferred.append)
@@ -174,13 +173,8 @@ class RequestIn(Schema):
 @router.post("/signin/request/", response=MemberAnswerOut)
 def signin_request(request, body: RequestIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    started = signin.clock()
-    token = reviewer.try_sign_in(site, body.contact, ip=ip)
-    if token:  # the storefronts server puts it in its own cookie; the published API does not have this answer
-        signin.pad(started)
-        return JsonResponse({"token": token})
     return _paced(lambda defer: signin.request_code(site, body.contact, binding_raw=binding, ip=ip, defer=defer,
-                                                        member_flow=True), member=True, started=started)
+                                                        member_flow=True), member=True)
 
 
 class BindingIn(Schema):

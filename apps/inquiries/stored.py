@@ -153,7 +153,7 @@ def _matching(rows, text, site=None):
 
 def by_channel(rows, channel):
     """`channel` "sms" keeps only text conversations, "nosms" every other channel, "email" or "messenger"
-    that one channel, None all."""
+    that one channel ("messenger" is set by the server for a reviewer's session only), None all."""
     if channel == "sms":
         return rows.filter(provider=InquiryConversation.SMS)
     if channel == "nosms":

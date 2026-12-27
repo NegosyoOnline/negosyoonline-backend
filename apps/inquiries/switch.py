@@ -31,15 +31,6 @@ def messenger_on():
     return bool(settings.INQUIRY_MESSENGER_ENABLED and settings.INQUIRIES_ENABLED)
 
 
-def messenger_tab_open(site):
-    """The store Inbox's Messenger tab (and `channel=messenger`) is open for this site: only the configured
-    reviewer test store, while that feature is on and not expired, and Messenger itself is on (z8uq9myu18).
-    Every other site is as before; opening it to all stores is a later decision. Fails closed."""
-    from apps.accounts import reviewer
-
-    return messenger_on() and reviewer.open_for(site.public_id)
-
-
 def comments_on():
     """INQUIRY_COMMENTS_ENABLED: Facebook Page comments. Only while the Messenger inbox is on too."""
     return bool(settings.INQUIRY_COMMENTS_ENABLED and messenger_on())
