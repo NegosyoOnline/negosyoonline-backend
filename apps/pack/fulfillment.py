@@ -133,7 +133,7 @@ def confirm_delivery(account, site, order_id, *, state_version, delivered_on=Non
             C.EVENT_DELIVERED, new={"delivered_on": str(day), "source": source},
             actor_type=kind, actor_ref=ref, actor_label=label,
         )
-        notices.after_commit(notices.order_delivered, order.pk)
+        notices.queue_delivered(order.pk)
     return order
 
 
