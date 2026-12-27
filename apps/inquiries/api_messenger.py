@@ -33,7 +33,7 @@ from django.http import HttpResponse, HttpResponseRedirect
 from ninja import Router, Schema
 from pydantic import ConfigDict
 
-from apps.accounts import facebook
+from apps.accounts import facebook, reviewer
 from apps.accounts.api import signed_in
 from apps.accounts.models import Account
 from apps.common.errors import ApiError
@@ -82,6 +82,11 @@ def _redirect_uri(request):
     return request.build_absolute_uri(CALLBACK_PATH)
 
 
+def _comments_allowed(request):
+    """A reviewer's session never turns on comment collection, whatever Facebook has granted."""
+    return comments_on() and not reviewer.is_reviewer_session(request.account_session)
+
+
 def _nonce_key(nonce):
     return f"inq:fm:nonce:{nonce}"
 
@@ -91,11 +96,11 @@ def _nonce_key(nonce):
 @owner.get("/sites/{site_id}/inquiries/messenger/start/", response={302: None})
 def start(request, site_id: str, comments: str = ""):
     """`?comments=1` asks for the two comments permissions too (the reconnect that turns comments on);
-    it counts only while the comments switch is on."""
+    it counts only while the comments switch is on, and never for a reviewer's session."""
     hit("inq-write", request.account.pk, limit=api_owner.WRITE_LIMIT, window=api_owner.WINDOW)
     nonce = secrets.token_urlsafe(16)
     cache.set(_nonce_key(nonce), 1, STATE_SECONDS)
-    want = comments == "1" and comments_on()
+    want = comments == "1" and _comments_allowed(request)
     payload = {"s": request.inquiry_site.pk, "a": request.account.pk, "n": nonce}
     if want:
         payload["c"] = 1
@@ -151,7 +156,7 @@ def connect(request, site_id: str, payload: ConnectIn):
         encrypted = crypto.encrypt(token)
     except crypto.TokenKeyError:
         raise ApiError("provider_down", "Facebook could not be reached. Try again.", status=502) from None
-    with_comments = bool(pick.get("comments_ok")) and comments_on() and comment_tables_exist()
+    with_comments = bool(pick.get("comments_ok")) and _comments_allowed(request) and comment_tables_exist()
     result = messenger.subscribe_page(page["id"], token, comments=with_comments)
     if not result.ok:
         raise ApiError("provider_down", "Facebook could not be reached. Try again.", status=502)
@@ -221,7 +226,7 @@ def callback(request, code: str = "", state: str = "", error: str = ""):
         account = Account.objects.get(pk=data["a"])
         site = Site.objects.get(pk=data["s"])
         nonce = data["n"]
-        wants_comments = bool(data.get("c")) and comments_on()
+        wants_comments = bool(data.get("c")) and _comments_allowed(request)
     except (signing.BadSignature, Account.DoesNotExist, Site.DoesNotExist, KeyError, TypeError):
         return _reply("state_invalid", "bad_state")
     if not cache.delete(_nonce_key(nonce)):  # one use
@@ -255,7 +260,7 @@ def callback(request, code: str = "", state: str = "", error: str = ""):
         return _reply("provider_down")
     cache.set(messenger_inbox.pick_key(site, account), {
         "pages": kept, "user_id": who.value,
-        "comments_ok": comments_on() and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
+        "comments_ok": _comments_allowed(request) and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
     }, messenger_inbox.PICK_SECONDS)
     return _reply("pick")
 

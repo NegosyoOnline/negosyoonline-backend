@@ -9,6 +9,7 @@ import subprocess
 import sys
 from datetime import timedelta
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from django.core import mail
 from django.core.cache import cache
@@ -22,7 +23,9 @@ from apps.accounts.models import Account, AccountAuditEvent, ExternalIdentity, S
 from apps.accounts.sessions import device_label
 from apps.accounts.tests.base import ORIGIN, ApiTestCase
 from apps.common.errors import ApiError
-from apps.inquiries.models import InquiryConnection, InquiryConversation, InquiryMessage
+from apps.inquiries import messenger
+from apps.inquiries.models import InquiryCommentSettings, InquiryConnection, InquiryConversation, InquiryMessage
+from apps.inquiries.tests.test_messenger import PAGE_A, FakeMeta, messenger_on, switched_on
 from apps.members.models import DistributorInvite, Member
 from apps.operators.models import AdminIdentity, User
 from apps.sites import templates
@@ -500,6 +503,83 @@ class DashInboxTests(ReviewerCase):
         self.assertEqual(self.listed(client, ""), sorted(self.refs.values()))
         self.assertEqual(self.inbox(client, "unread/").json(), {"count": 4})
         self.assertEqual(self.inbox(client, "conversations/?channel=messenger").status_code, 422)
+
+
+@switched_on
+@messenger_on
+@override_settings(INQUIRY_COMMENTS_ENABLED=True, META_COMMENTS_CONFIG_ID="")
+class NoCommentsForReviewerTests(ReviewerCase):
+    """A reviewer's Page connect never turns on Facebook comment collection."""
+
+    def setUp(self):
+        super().setUp()
+        self.meta = FakeMeta()
+        self.meta.permissions += list(messenger.COMMENT_PERMISSIONS)  # granted earlier
+        patch = mock.patch.object(messenger, "_transport", self.meta)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.base = f"/v1/sites/{self.site.public_id}/inquiries/messenger/"
+
+    def ordinary_client(self):
+        client = self.client_class()
+        self.sign_in(EMAIL, client=client)
+        return client
+
+    def start(self, client):
+        response = self.get(self.base + "start/?comments=1", client)
+        self.assertEqual(response.status_code, 302, response.content)
+        return parse_qs(urlparse(response["Location"]).query)
+
+    def callback(self, client, state):
+        response = self.get(f"/v1/inquiries/messenger/callback/?code=c&state={state}", client)
+        self.assertEqual(response["Location"].split("?")[1], "messenger=pick")
+
+    def connect(self, client):
+        response = self.send("post", self.base + "connect/", {"page_id": PAGE_A}, client=client)
+        self.assertEqual(response.status_code, 200, response.content)
+        form, = [f for m, p, _, f, _ in self.meta.calls if m == "POST" and p.endswith("/subscribed_apps")]
+        return form["subscribed_fields"].split(",")
+
+    def test_start_does_not_ask_a_reviewer_for_the_comment_permissions(self):
+        query = self.start(self.signed_in_client())
+        for permission in messenger.COMMENT_PERMISSIONS:
+            self.assertNotIn(permission, query["scope"][0])
+
+    def test_a_reviewer_missing_the_comment_permissions_still_gets_a_pick_list(self):
+        client = self.signed_in_client()
+        self.meta.permissions = [p for p in self.meta.permissions if p not in messenger.COMMENT_PERMISSIONS]
+        self.callback(client, self.start(client)["state"][0])
+
+    def test_a_reviewer_connects_without_comments_though_the_permissions_are_granted(self):
+        client = self.signed_in_client()
+        self.callback(client, self.start(client)["state"][0])
+        self.assertNotIn(messenger.FEED_FIELD, self.connect(client))
+        self.assertEqual(InquiryCommentSettings.objects.count(), 0)
+
+    def test_a_reviewer_gets_no_comments_from_a_pick_list_the_owner_made(self):
+        owner = self.ordinary_client()
+        self.callback(owner, self.start(owner)["state"][0])  # the pick list is kept per account and site
+        reviewing = self.signed_in_client()
+        self.assertNotIn(messenger.FEED_FIELD, self.connect(reviewing))
+        self.assertEqual(InquiryCommentSettings.objects.count(), 0)
+
+    def test_a_reviewers_connect_marks_an_existing_comment_setting_not_subscribed(self):
+        InquiryCommentSettings.objects.create(
+            site=self.site, feed_subscribed=True, page_id=PAGE_A, subscribed_at=timezone.now())
+        client = self.signed_in_client()
+        self.callback(client, self.start(client)["state"][0])
+        self.assertNotIn(messenger.FEED_FIELD, self.connect(client))
+        row = InquiryCommentSettings.objects.get()
+        self.assertEqual((row.site, row.feed_subscribed, row.page_id), (self.site, False, ""))
+
+    def test_an_ordinary_owner_still_gets_comments(self):
+        client = self.ordinary_client()
+        query = self.start(client)
+        for permission in messenger.COMMENT_PERMISSIONS:
+            self.assertIn(permission, query["scope"][0])
+        self.callback(client, query["state"][0])
+        self.assertIn(messenger.FEED_FIELD, self.connect(client))
+        self.assertIs(InquiryCommentSettings.objects.get(site=self.site).feed_subscribed, True)
 
 
 def registered_operations():

@@ -28,12 +28,14 @@ Set on the API. The storefronts and the worker need none of these.
 | anything else, including a non-`DEBUG` run with no environment name | never |
 
 Any one value missing, malformed or past means off. It is off by default. Never write the address in
-code, a ticket title, a log or a URL. Pick an address that cannot be guessed (random letters and
-digits before the `@`), not a name or a role such as `review` or `meta`.
+code, a ticket title, a log or a URL.
 
 ## Switching on
 
 1. Use a dedicated account that owns exactly one live store, the test store, with sample data only.
+   The store must use the Santé template, or every Inbox route answers 404. The account's onboarding
+   must be finished (store name, business name, public contact email and mobile saved), or the dash
+   home opens a setup popup whose saves a reviewer session is refused.
    Neither the account's email nor the designated address may belong to a staff or HQ user, to any
    member (email or alternate email) or distributor invite on any store, or to another account. No site
    of the account may have a linked owner member (the dash owns its Inbox; nothing is linked).
@@ -78,7 +80,10 @@ Writes: connect and disconnect a Facebook Page; reply to, mark read, close and r
 conversation; sign out. In the list and unread answers no channel and `nosms` (which the dash Inbox asks
 for) both mean Messenger, rows and totals; `sms` and `email` are a 403. The live feed
 (`inquiries/stream/`) and Facebook comments are refused, so the dash Inbox refreshes by polling and its
-comment reads find nothing.
+comment reads find nothing. A reviewer's Page connect never turns on comments: the comment permissions
+are not asked for, the Page is subscribed without them and no comment settings are created or turned on,
+even when Facebook had granted those permissions earlier. A setting the store already had is marked not
+subscribed.
 
 ## What is refused at sign-in
 
@@ -112,7 +117,7 @@ They cannot see or change contacts, prospects, orders, members, billing, referra
 conversations, Facebook comments, bulk sends, Account Settings (devices and account mobile included),
 the live feed, or anything on another store, and cannot link a sign-in or change the account or store.
 
-Mitigations: an address that cannot be guessed; a short expiry; switching off as soon as the review is
+Mitigations: a short expiry; switching off as soon as the review is
 done (this ends open sessions); and only a test Page and sample data on the account. If the address may
 be known, switch off (changing the address alone leaves open sessions running), then set a new one.
 On production the Page and the messages are real Facebook ones, so use a Page made only for the review.
@@ -122,8 +127,8 @@ On production the Page and the messages are real Facebook ones, so use a Page ma
 Every use and every refused use of the designated address is an `AccountAuditEvent` on the reviewer
 account: `reviewer_signin` or `reviewer_refused` with `where` (`owner`); a refusal has one reason word
 (`off`, `environment`, `expired`, `rate_limited`, `closed`, `site`, `staff`, `account`, `member`). A
-blocked request (read or write) by a reviewer session is one line in the `security` log. The address is
-never recorded.
+blocked request (read or write) by a reviewer session is one line in the `security` log, except on the
+live feed (`inquiries/stream/`), which answers 403 without one. The address is never recorded.
 
 ## What production needs before Meta can review there
 
