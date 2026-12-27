@@ -51,6 +51,20 @@ REVIEW = (
 )
 
 
+def queue_delivered(order_pk):
+    """Queue the buyer's "delivered" email for the worker, once, when the delivery commits (nothing on rollback). If
+    the queue cannot take it, the email is sent here after commit, as before, so it is never lost."""
+    def enqueue():
+        from apps.notifications import tasks
+        try:
+            tasks.order_delivered_notice.delay("shop", order_pk)
+        except Exception:  # noqa: BLE001 - broker down: fall back to the inline send
+            logger.exception("shop delivered notice not queued; sending inline")
+            order_delivered(order_pk)
+
+    transaction.on_commit(enqueue, robust=True)
+
+
 def after_commit(fn, *args, **kwargs):
     """Runs after commit, and never fails or undoes the committed change."""
     def run():

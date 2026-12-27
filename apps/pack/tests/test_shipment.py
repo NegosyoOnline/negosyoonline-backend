@@ -9,6 +9,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.accounts.tests.base import ORIGIN
+from apps.common.testing import eager_tasks
 from apps.pack import constants as C, dashboard, fulfillment
 from apps.pack.models import PackOrder, PackOrderEvent
 from apps.pack.tests.owner_base import OwnerTestCase, registered_order as make_order
@@ -137,6 +138,7 @@ class CorrectTests(ShipCase):
         self.error(r, 409, "delivered_final")
 
 
+@eager_tasks
 class DeliveryTests(ShipCase):
     def deliver(self, order, **body):
         return self.post(self.ship_url(order, "delivery/"), {"state_version": order.state_version, **body})

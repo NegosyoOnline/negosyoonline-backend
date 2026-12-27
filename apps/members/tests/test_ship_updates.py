@@ -7,6 +7,7 @@ from django.core import mail
 from django.test import override_settings
 from openpyxl import Workbook
 
+from apps.common.testing import eager_tasks
 from apps.members.tests.test_owner_jnt_import import make_xlsx
 from apps.members.tests.test_owner_jnt_status import make_file
 from apps.members.tests.test_owner_orders import OwnerOrdersCase
@@ -45,6 +46,7 @@ class ShipUpdateCase(OwnerOrdersCase):
         )
 
 
+@eager_tasks
 class ManualPathTests(ShipUpdateCase):
     def test_pack_ship_once_with_jnt_link_and_correction_sends_nothing(self):
         order, _ = pack_order(self.site, status=PC.VERIFIED)
@@ -142,6 +144,7 @@ class JntImportPathTests(ShipUpdateCase):
         self.assertEqual(mail.outbox, [])
 
 
+@eager_tasks
 class JntStatusPathTests(ShipUpdateCase):
     def process(self, rows, apply=True):
         with self.captureOnCommitCallbacks(execute=True):
