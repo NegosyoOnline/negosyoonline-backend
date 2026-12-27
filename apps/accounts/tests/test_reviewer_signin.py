@@ -572,6 +572,19 @@ class NoCommentsForReviewerTests(ReviewerCase):
         row = InquiryCommentSettings.objects.get()
         self.assertEqual((row.site, row.feed_subscribed, row.page_id), (self.site, False, ""))
 
+    def test_a_reviewers_callback_does_not_take_comments_from_the_owners_later_connect(self):
+        owner = self.ordinary_client()
+        self.callback(owner, self.start(owner)["state"][0])
+        reviewing = self.signed_in_client()
+        self.callback(reviewing, self.start(reviewing)["state"][0])  # replaces the shared pick list
+        self.assertIn(messenger.FEED_FIELD, self.connect(owner))
+        self.assertIs(InquiryCommentSettings.objects.get(site=self.site).feed_subscribed, True)
+
+    def test_a_reviewer_finishing_the_owners_comments_start_is_not_asked_for_the_permissions(self):
+        state = self.start(self.ordinary_client())["state"][0]
+        self.meta.permissions = [p for p in self.meta.permissions if p not in messenger.COMMENT_PERMISSIONS]
+        self.callback(self.signed_in_client(), state)
+
     def test_an_ordinary_owner_still_gets_comments(self):
         client = self.ordinary_client()
         query = self.start(client)
