@@ -17,6 +17,9 @@
     POST   .../conversations/{ref}/reply/       {text, idempotency_key} -> {state, error_code, created_at}
     GET    .../channels/                        -> {webchat_enabled, email_enabled, paused_until, chat_limit_reached, webchat_available,
                                                  contact_inbox_available}
+                                                 (while the Messenger tab is open, switch.messenger_tab_open, this answer and
+                                                 every `unread/` answer also carry `messenger_available: true`, and `channel`
+                                                 also takes `messenger`)
     PUT    .../channels/                        {webchat_enabled?, email_enabled?, paused_until?}  (null clears the pause)
     POST   .../conversations/{ref}/close/       -> {ref, status, unread}
     POST   .../conversations/{ref}/reopen/      -> {ref, status, unread}
@@ -64,7 +67,8 @@ from apps.common.throttle import hit
 from apps.inquiries import email_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
-    contact_inbox_on, email_marketing_ready, inquiries_on, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
+    contact_inbox_on, email_marketing_ready, inquiries_on, messenger_tab_open, quick_reply_table_exists, sms_ready, store_bulk_ready,
+    stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
@@ -209,13 +213,15 @@ def _stored_on():
 
 
 def _channel(value, messenger_only=False):
-    """`channel` (`sms` or `nosms`; missing or empty is every channel) -> None, "sms" or "nosms", else 422.
-    A reviewer's session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks
-    for it), are narrowed to "messenger", which nobody can ask for by name; `sms` and `email` are a 403."""
+    """`channel` (`sms`, `nosms` or `email`; missing or empty is every channel) -> None or the word, else 422.
+    `messenger` is a word too, only while the Messenger tab is open (switch.messenger_tab_open). A reviewer's
+    session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are narrowed to "messenger"; `sms` and `email` are a 403."""
     if messenger_only and value in (None, "", "nosms"):
         return "messenger"
     if value in (None, ""):
         return None
+    if value == "messenger" and messenger_tab_open():
+        return value
     if value not in ("sms", "nosms", "email"):
         message = "Channel must be sms, nosms or email."
         raise ApiError("invalid_channel", message, status=422, fields={"channel": [message]})
@@ -309,7 +315,14 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
 
 def unread_out(site, channel, messenger_only=False):
     channel = _channel(channel, messenger_only)
-    return {"count": stored.unread_count(site, channel=channel) if _stored_on() else 0}
+    return _with_tab({"count": stored.unread_count(site, channel=channel) if _stored_on() else 0})
+
+
+def _with_tab(data):
+    """`messenger_available` is there only while the Messenger tab is open; otherwise the answer has no such key."""
+    if messenger_tab_open():
+        data["messenger_available"] = True
+    return data
 
 
 def thread_out(site, ref):
@@ -714,7 +727,7 @@ def channels_detail(request, site_id: str):
 
 def channels_read(site):
     _need_stored()
-    return _channels_out(site)
+    return _with_tab(_channels_out(site))
 
 
 @router.put("/sites/{site_id}/inquiries/channels/")

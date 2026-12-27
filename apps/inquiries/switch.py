@@ -31,6 +31,12 @@ def messenger_on():
     return bool(settings.INQUIRY_MESSENGER_ENABLED and settings.INQUIRIES_ENABLED)
 
 
+def messenger_tab_open():
+    """INQUIRY_MESSENGER_TAB_ENABLED: the Messenger tab of every store's Inbox (`messenger_available` and
+    `channel=messenger`). Only while the Messenger inbox is on too."""
+    return bool(settings.INQUIRY_MESSENGER_TAB_ENABLED and messenger_on())
+
+
 def comments_on():
     """INQUIRY_COMMENTS_ENABLED: Facebook Page comments. Only while the Messenger inbox is on too."""
     return bool(settings.INQUIRY_COMMENTS_ENABLED and messenger_on())

@@ -4,7 +4,8 @@
 Each route is a working route of the dash Inbox (apps/inquiries/api_owner.py, api_comments.py and the member
 search of apps/members/api_owner.py) with the `sites/{site_id}/` part left out, called with POST because the member
 session token travels in the body: the dash query parameters and JSON fields are body fields next to
-{host, token, visitor_ip}. The answers are the dash's own (the same functions build them).
+{host, token, visitor_ip}. The answers are the dash's own (the same functions build them),
+`messenger_available` and `channel=messenger` of the Messenger tab included.
 
     inquiries/conversations/                  {stored_cursor?, q?, status?, unread?, answered?, channel?}
     inquiries/unread/                         {channel?}

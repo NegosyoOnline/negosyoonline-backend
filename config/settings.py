@@ -435,6 +435,9 @@ MESSENGER_VERIFY_TOKEN = os.environ.get("MESSENGER_VERIFY_TOKEN", "").strip()
 # Optional: the Facebook Login for Business configuration id. When set, the login dialog sends
 # config_id instead of scope (Meta's docs: config_id replaces scope).
 META_MESSENGER_CONFIG_ID = os.environ.get("META_MESSENGER_CONFIG_ID", "").strip()
+# The Messenger tab of every store's Inbox (switch.messenger_tab_open; docs/runbooks/messenger-tab.md).
+# "1" turns it on; it counts only while the Messenger inbox is on too. Off, no answer changes.
+INQUIRY_MESSENGER_TAB_ENABLED = os.environ.get("INQUIRY_MESSENGER_TAB_ENABLED", "").strip() == "1"
 # Facebook Page comments in the Inbox (apps/inquiries/comments.py). "1" turns it on, and only
 # together with INQUIRY_MESSENGER_ENABLED (`check --deploy` reports inquiries.E006 otherwise). Off,
 # the comments routes answer 404, feed webhook events are dropped and nothing is sent to Meta.
