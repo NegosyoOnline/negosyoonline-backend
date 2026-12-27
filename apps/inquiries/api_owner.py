@@ -754,7 +754,7 @@ def _messenger_state(site, account):
             out = {"messenger_connection": status}
             base = (settings.DASHBOARD_URL or "").strip().rstrip("/")
             if status != "active" and base and _may_connect(site, account):
-                out["messenger_connect_url"] = base + CONNECT_PATH
+                out["messenger_connect_url"] = f"{base}{CONNECT_PATH}?site={site.public_id}"  # else the dash picks the oldest
     except Exception as error:  # noqa: BLE001 - only the class name, never the values
         logger.warning("Messenger state unavailable (%s)", type(error).__name__)
         return {}

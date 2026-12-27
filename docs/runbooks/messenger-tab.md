@@ -26,7 +26,10 @@ dash owner API and the Santé Dashboard owner routes (`/storefront/v1/member/own
 - On, `channels/` also says `messenger_connection` (`unset`, `active` or `invalid`) and, while it is not `active`,
   `messenger_connect_url` (`DASHBOARD_URL` + `/inbox/settings/`) for a store account that may connect a Page. No
   token, Page or error detail. Neither key for a reviewer's session or when the connection cannot be read; no
-  address when `DASHBOARD_URL` is empty or the Meta app id or secret is not set.
+  address when `DASHBOARD_URL` is empty or the Meta app id or secret is not set. The address ends `?site=<store id>`,
+  and so does the Facebook return while the tab is on, so an account with several stores connects the right one.
+- `DASHBOARD_URL` must be set in the environment: unset, it falls back to a localhost address, which would be sent
+  in the connect address and the Facebook return.
 - `sms` and `email` counts never include Messenger conversations. No channel and `nosms` include them, on or off,
   as before (while Messenger is on).
 - The dash's own answers carry the key too (one builder serves both). The dash pages do not read it.
@@ -44,5 +47,5 @@ its reviewer values and reviewer account are not needed for this tab. For the ta
 - The storefront release that draws the tab is deployed. The reviewer section names only the dash release.
 - The Meta app may message through Pages of people who hold no role on the app: we understand this needs App Review
   approval (advanced access) for the Messenger permissions. Check in the Meta app dashboard.
-- `DASHBOARD_URL` is set on the production `api`; unset, the code's default is a local address.
+- `DASHBOARD_URL` is set on the production `api` (see above).
 - Store owners can sign in to the dash with their store's Account, to connect a Page.

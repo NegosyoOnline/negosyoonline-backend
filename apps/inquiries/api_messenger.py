@@ -40,7 +40,9 @@ from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.inquiries import api_owner, comments as comment_logic, crypto, messenger, messenger_inbox, outcomes
 from apps.inquiries.models import InquiryConnection
-from apps.inquiries.switch import comment_tables_exist, comments_on, messenger_on, stored_tables_exist
+from apps.inquiries.switch import (
+    comment_tables_exist, comments_on, messenger_on, messenger_tab_open, stored_tables_exist,
+)
 from apps.sites import templates
 from apps.sites.models import Site
 from apps.sites.services import site_for
@@ -187,8 +189,10 @@ def connect(request, site_id: str, payload: ConnectIn):
 
 # -- the OAuth callback -----------------------------------------------------------------------
 
-def _back(code=None):
+def _back(code=None, site=None):
     query = "?messenger=pick" if code is None else f"?messenger=error&code={code}"
+    if site is not None:
+        query += f"&site={site.public_id}"
     return HttpResponseRedirect(f"{settings.DASHBOARD_URL}{DONE_PATH}{query}")
 
 
@@ -200,10 +204,11 @@ def _log(outcome, detail=""):
     (logger.info if outcome == "pick" else logger.warning)("Messenger callback: %s", text)
 
 
-def _reply(outcome, detail=""):
-    """Log, then redirect. `pick` is the success outcome (no error code in the URL)."""
+def _reply(outcome, detail="", site=None):
+    """Log, then redirect. `pick` is the success outcome (no error code in the URL). `site` names the store
+    in the address; it is only ever the one of the verified state."""
     _log(outcome, detail)
-    return _back(None if outcome == "pick" else outcome)
+    return _back(None if outcome == "pick" else outcome, site)
 
 
 def _crawler(request):
@@ -236,33 +241,34 @@ def callback(request, code: str = "", state: str = "", error: str = ""):
         site_for(account, site.public_id, template=templates.SANTE)
     except ApiError:
         return _reply("state_invalid", "site")
+    named = site if messenger_tab_open() else None  # the dash opens the oldest store without it
     if error or not code:
-        return _reply("cancelled")
+        return _reply("cancelled", site=named)
     token = messenger.exchange_code(code, _redirect_uri(request))
     if not token.ok:
-        return _reply("provider_down")
+        return _reply("provider_down", site=named)
     granted = messenger.granted_permissions(token.value)
     if not granted.ok:
-        return _reply("provider_down")
+        return _reply("provider_down", site=named)
     needed = messenger.REQUIRED_PERMISSIONS + (messenger.COMMENT_PERMISSIONS if wants_comments else ())
     missing = sorted(set(needed) - set(granted.value))
     if missing:
-        return _reply("permission_missing", "missing: " + ", ".join(missing))
+        return _reply("permission_missing", "missing: " + ", ".join(missing), site=named)
     who = messenger.user_id(token.value)
     pages = messenger.list_pages(token.value)
     if not who.ok or not pages.ok:
-        return _reply("provider_down")
+        return _reply("provider_down", site=named)
     if not pages.value:
-        return _reply("no_pages")
+        return _reply("no_pages", site=named)
     try:
         kept = [{"id": p["id"], "name": p["name"], "token": crypto.encrypt(p["access_token"])} for p in pages.value]
     except crypto.TokenKeyError:
-        return _reply("provider_down")
+        return _reply("provider_down", site=named)
     cache.set(messenger_inbox.pick_key(site, account), {
         "pages": kept, "user_id": who.value,
         "comments_ok": comments_on() and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
     }, messenger_inbox.PICK_SECONDS)
-    return _reply("pick")
+    return _reply("pick", site=named)
 
 
 # -- the webhook ------------------------------------------------------------------------------
