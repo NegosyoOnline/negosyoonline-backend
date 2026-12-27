@@ -49,7 +49,7 @@ def deduct(rows, need):
 def order_need(order, campaign):
     """Units an order holds: counted from its bundle lines only; its 0-price gift lines are not counted again."""
     need = {}
-    by_id = campaign.by_id
+    by_id = campaign.held_by_id  # an order placed before a bundle was retired keeps its old contents
     for line in order.lines.all():
         bundle = by_id.get(line.code)
         if bundle is None:
