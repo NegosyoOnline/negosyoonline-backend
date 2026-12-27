@@ -355,18 +355,18 @@ class SaleYearEndTests(ShopTestCase):
         self.assertEqual([b["id"] for b in self.call("state/", self.buyer).json()["bundles"]], [A, B, CC])
 
     def test_retired_ids_are_refused_at_quote_and_place_and_nothing_is_written(self):
-        for cart, retired in (
-            ([{"id": OLD_A, "qty": 1}], [OLD_A]),
-            ([{"id": OLD_B, "qty": 2}], [OLD_B]),
-            ([{"id": CC, "qty": 1}, {"id": OLD_B, "qty": 1}, {"id": OLD_A, "qty": 1}], [OLD_B, OLD_A]),
+        for cart in (
+            [{"id": OLD_A, "qty": 1}],
+            [{"id": OLD_B, "qty": 2}],
+            [{"id": CC, "qty": 1}, {"id": OLD_B, "qty": 1}, {"id": OLD_A, "qty": 1}],
         ):
             for response in (self.call("quote/", self.buyer, lines=cart),
                              self.place_as(self.buyer, cart, fingerprint="x")):
-                error = response.json()["error"]
-                self.assertEqual((response.status_code, error["code"]), (409, "bundle_updated"), cart)
-                self.assertEqual(error["message"],
-                                 "This bundle has been updated. Refresh the page to see the new bundle.")
-                self.assertEqual(error["fields"], {"bundles": retired})
+                # the whole answer: no `fields` for an old page script to iterate and hide the message behind
+                self.assertEqual((response.status_code, response.json()), (409, {"error": {
+                    "code": "bundle_updated",
+                    "message": "This bundle has been updated. Refresh the page to see the new bundle.",
+                }}), cart)
         self.assertEqual(ShopOrder.objects.count(), 0)
         self.assertEqual(self.left(), {BOX: 100, CAN: 100})
 

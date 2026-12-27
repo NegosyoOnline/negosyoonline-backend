@@ -74,12 +74,12 @@ def _require_eligible(site, token):
 
 def _bundles(cp, raw_lines):
     """[(Bundle, qty)] for the posted lines; only the ids of bundles on sale are accepted. A retired id (an
-    open page or cart from before the change) is refused by name, never swapped."""
+    open page or cart from before the change) is refused, never swapped."""
     wanted = quote.clean_lines(raw_lines)
     gone = {b.id for b in cp.retired}
-    retired = [bundle_id for bundle_id, _ in wanted if bundle_id in gone]
-    if retired:
-        raise ApiError("bundle_updated", MSG_BUNDLE_UPDATED, status=409, fields={"bundles": retired})
+    if any(bundle_id in gone for bundle_id, _ in wanted):
+        # No `fields`: the old page script would treat them as shown (and mark the bundle sold out), hiding the message.
+        raise ApiError("bundle_updated", MSG_BUNDLE_UPDATED, status=409)
     out = []
     for bundle_id, qty in wanted:
         bundle = cp.by_id.get(bundle_id)
