@@ -108,6 +108,8 @@ Anyone who knows or guesses the address is signed in with no code. They can:
 - reply to customers as the Page (a real Messenger message), mark read, close and reopen;
 - disconnect the Page, and connect a Page of their own through their own Facebook login. Messages to
   their Page are then stored on the test store, and the earlier conversations stay listed;
+- by connecting or disconnecting a Page, stop the store's existing comment collection until an ordinary
+  owner reconnects;
 - while a Facebook Page choice is pending on the account (someone is in the middle of connecting), see
   those Page names and connect one of them;
 - use up the 20 sign-ins an hour, and the account's hourly Inbox request limits, locking the reviewer

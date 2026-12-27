@@ -260,7 +260,7 @@ def callback(request, code: str = "", state: str = "", error: str = ""):
         return _reply("provider_down")
     cache.set(messenger_inbox.pick_key(site, account), {
         "pages": kept, "user_id": who.value,
-        "comments_ok": _comments_allowed(request) and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
+        "comments_ok": comments_on() and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
     }, messenger_inbox.PICK_SECONDS)
     return _reply("pick")
 
