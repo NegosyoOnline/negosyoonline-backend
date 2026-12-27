@@ -26,6 +26,7 @@ from apps.shop.models import ShopOrder, ShopOrderLine
 from apps.sites.models import Site
 
 MSG_NOT_ELIGIBLE = "This promotion is exclusive to eligible Santé members and distributors."
+MSG_BUNDLE_UPDATED = "This bundle has been updated. Refresh the page to see the new bundle."
 MSG_SOLD_OUT = "Some bundles in your cart are sold out or short on stock. Review your cart."
 
 
@@ -72,8 +73,13 @@ def _require_eligible(site, token):
 
 
 def _bundles(cp, raw_lines):
-    """[(Bundle, qty)] for the posted lines; only bundle ids are accepted."""
+    """[(Bundle, qty)] for the posted lines; only the ids of bundles on sale are accepted. A retired id (an
+    open page or cart from before the change) is refused, never swapped."""
     wanted = quote.clean_lines(raw_lines)
+    gone = {b.id for b in cp.retired}
+    if any(bundle_id in gone for bundle_id, _ in wanted):
+        # No `fields`: the old page script would treat them as shown (and mark the bundle sold out), hiding the message.
+        raise ApiError("bundle_updated", MSG_BUNDLE_UPDATED, status=409)
     out = []
     for bundle_id, qty in wanted:
         bundle = cp.by_id.get(bundle_id)
@@ -208,7 +214,7 @@ def place(cp, site, *, lines, token, address, receiver, fingerprint, submit_key,
         for bundle, qty in wanted:
             position += 1
             ShopOrderLine.objects.create(
-                order=order, position=position, product_id=bundle.id, code=bundle.id, name=bundle.name,
+                order=order, position=position, product_id=bundle.id, code=bundle.id, name=bundle.order_line_name,
                 revision=1, srp_centavos=bundle.retail_centavos, earnings_rate=Decimal("0"), quantity=qty,
                 line_srp_total_centavos=bundle.retail_centavos * qty, line_earnings_centavos=0,
                 line_members_total_centavos=bundle.price_centavos * qty,

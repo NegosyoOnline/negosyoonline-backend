@@ -1,6 +1,7 @@
 """The Year-End Mega Clearance Sale (apps/shop/campaigns.py YEAR_END_2026, route sale-year-end/): the same rules as
 12.12, 75% off, no gifts. All Xendit traffic is the fake."""
 import json
+from dataclasses import replace
 from datetime import timedelta
 from io import StringIO
 from unittest import skipUnless
@@ -16,18 +17,24 @@ from apps.billing.tests.base import make_live_subscription
 from apps.members import services as members, sessions
 from apps.members.models import Member
 from apps.members.tests.test_concurrency import run_together
+from apps.pack import jnt_export
 from apps.pack.tests.xendit_base import FERNET_KEY, TOKEN, give_key, post_webhook
 from apps.payments import fake_xendit
-from apps.shop import campaigns, constants as C, placement, sale_order, sale_stock, xendit
+from apps.shop import api_owner, campaigns, constants as C, placement, sale_order, sale_stock, xendit
 from apps.shop.models import ShopCampaignStock, ShopOrder
 from apps.shop.tests.base import HOST, MANILA_ADDRESS, NOT_FOUND, ShopTestCase
 from apps.sites.models import Site
 
-A, B, CC = "YE-A", "YE-B", "YE-C"
+A, B, CC = "YE-A6", "YE-B3", "YE-C"
+OLD_A, OLD_B = "YE-A", "YE-B"  # sold until 2026-12-28; only existing orders hold them
 CAN, BOX = "SPHN01005", "SPHN01001"
 DURING = "2026-12-28T10:00:00+08:00"
 AFTER = "2027-01-01T00:00:00+08:00"
 YE = campaigns.YEAR_END_2026
+# The campaign as it sold before the change: places an order exactly as the old code did.
+OLD_YE = replace(YE, bundles=YE.retired, retired=())
+A_NAME = "Barley 10's Stock-Up Pack (6 Boxes of SB 10's)"
+B_NAME = "Barley Combo Pack (1 SB Canister + 3 Boxes of SB 10's)"
 
 
 def lines(a=0, b=0, c=0):
@@ -87,6 +94,17 @@ class SaleYearEndTests(ShopTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json(), ShopOrder.objects.get(public_id=response.json()["order_id"])
 
+    def placed_old(self, member, cart, key="old"):
+        """An order for the retired bundles, as the code before the change wrote it."""
+        token = self.token(member)
+        with self.captureOnCommitCallbacks(execute=True):
+            result = sale_order.place(
+                OLD_YE, self.site, lines=cart, token=token, address=MANILA_ADDRESS,
+                receiver={"receiver_name": "Lola Receiver", "receiver_mobile": "09171112222",
+                          "contact_email": "lola@example.test"},
+                fingerprint=sale_order.quote_cart(OLD_YE, self.site, cart, token)["fingerprint"], submit_key=key)
+        return ShopOrder.objects.get(pk=result.order.pk)
+
     def webhook(self, order, status):
         doc = dict(fake_xendit.get(order.xendit_invoice_id))
         doc["status"] = status
@@ -99,7 +117,7 @@ class SaleYearEndTests(ShopTestCase):
     # -- prices and totals
     def test_campaign_prices_are_a_quarter_of_srp(self):
         self.assertEqual([(b.id, b.retail_centavos, b.price_centavos) for b in YE.bundles],
-                         [(A, 296000, 74000), (B, 428000, 107000), (CC, 560000, 140000)])
+                         [(A, 444000, 111000), (B, 502000, 125500), (CC, 560000, 140000)])
         for b in YE.bundles:
             self.assertEqual(b.price_centavos * 4, b.retail_centavos, b.id)
             self.assertEqual(b.gifts, ())
@@ -107,11 +125,11 @@ class SaleYearEndTests(ShopTestCase):
 
     def test_each_bundle_price_stock_need_and_free_shipping(self):
         for cart, total, retail, need in (
-            (lines(a=1), 74000, 296000, {BOX: 4}),
-            (lines(b=1), 107000, 428000, {CAN: 1, BOX: 2}),
+            (lines(a=1), 111000, 444000, {BOX: 6}),
+            (lines(b=1), 125500, 502000, {CAN: 1, BOX: 3}),
             (lines(c=1), 140000, 560000, {CAN: 2}),
-            (lines(2, 3, 4), 2 * 74000 + 3 * 107000 + 4 * 140000, 2 * 296000 + 3 * 428000 + 4 * 560000,
-             {BOX: 14, CAN: 11}),
+            (lines(2, 3, 4), 2 * 111000 + 3 * 125500 + 4 * 140000, 2 * 444000 + 3 * 502000 + 4 * 560000,
+             {BOX: 21, CAN: 11}),
         ):
             body = self.call("quote/", self.buyer, lines=cart).json()
             self.assertEqual((body["subtotal_centavos"], body["total_centavos"]), (total, total), cart)
@@ -129,11 +147,11 @@ class SaleYearEndTests(ShopTestCase):
         self.assertEqual((body["starts_at"], body["ends_at"]), ("2026-12-26T00:00:00+08:00", AFTER))
         self.assertEqual([(b["id"], b["label"], b["name"], b["description"], b["savings_centavos"], b["gifts"])
                           for b in body["bundles"]], [
-            (A, "Bundle A", "Barley 10's Stock-Up Pack", "4 Boxes of SB 10's", 222000, []),
-            (B, "Bundle B", "Barley Combo Pack", "1 SB Canister + 2 Boxes of SB 10's", 321000, []),
+            (A, "Bundle A", "Barley 10's Stock-Up Pack", "6 Boxes of SB 10's", 333000, []),
+            (B, "Bundle B", "Barley Combo Pack", "1 SB Canister + 3 Boxes of SB 10's", 376500, []),
             (CC, "Bundle C", "Canister Duo Pack", "2 SB Canisters", 420000, []),
         ])
-        self.assertEqual([(x["code"], x["qty"]) for x in body["bundles"][1]["components"]], [(CAN, 1), (BOX, 2)])
+        self.assertEqual([(x["code"], x["qty"]) for x in body["bundles"][1]["components"]], [(CAN, 1), (BOX, 3)])
         self.assertNotIn("units_left", json.dumps(body))
 
     def test_only_its_own_bundle_ids(self):
@@ -146,7 +164,7 @@ class SaleYearEndTests(ShopTestCase):
         _, order = self.placed(self.buyer, lines(a=1), payment_method="cod", discount_centavos="50000",
                                total_centavos="1")
         self.assertEqual((order.payment_method, order.payment_status), ("xendit", "awaiting_xendit"))
-        self.assertEqual(order.total_centavos, 74000)
+        self.assertEqual(order.total_centavos, 111000)
 
     # -- schedule, server side
     def test_schedule_before_during_after(self):
@@ -185,7 +203,7 @@ class SaleYearEndTests(ShopTestCase):
             self.webhook(order, "PAID")
         order.refresh_from_db()
         self.assertEqual(order.payment_status, "verified")
-        self.assertEqual(self.left(), {BOX: 98, CAN: 99})
+        self.assertEqual(self.left(), {BOX: 97, CAN: 99})
 
     def test_earlier_campaigns_refuse_purchases_now(self):
         self.set_stock({CAN: 10, BOX: 10}, campaign="sale_1212")
@@ -207,14 +225,14 @@ class SaleYearEndTests(ShopTestCase):
         self.assertEqual((order.buyer_kind, order.ship_mode, order.campaign), ("member", "guest", "year_end_2026"))
         self.assertEqual((order.payment_method, order.payment_status), ("xendit", "awaiting_xendit"))
         self.assertEqual((order.shipping_policy, order.shipping_charged_centavos), ("zero", 0))
-        total = 2 * 74000 + 140000
+        total = 2 * 111000 + 140000
         self.assertEqual((order.subtotal_centavos, order.total_centavos), (total, total))
         self.assertEqual(fake_xendit.get(order.xendit_invoice_id)["amount"], total // 100)
         self.assertLess(order.xendit_expires_at - timezone.now(), timedelta(hours=2, minutes=1))
         rows = [(l.position, l.code, l.name, l.quantity, l.srp_centavos, l.line_charged_centavos,
                  l.line_earnings_centavos, l.earnings_rate) for l in order.lines.order_by("position")]
         self.assertEqual(rows, [
-            (1, A, "Barley 10's Stock-Up Pack", 2, 296000, 148000, 0, 0),
+            (1, A, A_NAME, 2, 444000, 222000, 0, 0),
             (2, CC, "Canister Duo Pack", 1, 560000, 140000, 0, 0),
         ])
         self.assertEqual(body["invoice_url"], order.xendit_invoice_url)
@@ -235,8 +253,8 @@ class SaleYearEndTests(ShopTestCase):
         second = self.place_as(self.buyer, lines(a=2, b=1, c=1), key="same").json()
         self.assertTrue(second["replay"])
         self.assertEqual(ShopOrder.objects.count(), 1)
-        self.assertEqual(self.left(), {BOX: 90, CAN: 97})
-        self.assertEqual(sale_stock.order_need(ShopOrder.objects.get(), YE), {BOX: 10, CAN: 3})
+        self.assertEqual(self.left(), {BOX: 85, CAN: 97})
+        self.assertEqual(sale_stock.order_need(ShopOrder.objects.get(), YE), {BOX: 15, CAN: 3})
         self.assertEqual(sale_stock.units_left(self.site), {CAN: 50, BOX: 50})
         xmas = sale_stock.units_left(self.site, campaigns.XMAS_GIFT_2026)
         self.assertEqual((xmas[CAN], xmas[BOX]), (60, 60))
@@ -267,7 +285,7 @@ class SaleYearEndTests(ShopTestCase):
 
     def test_expiry_releases_once_and_late_payment_holds_again(self):
         _, order = self.placed(self.buyer, lines(b=1, c=1))
-        self.assertEqual(self.left(), {BOX: 98, CAN: 97})
+        self.assertEqual(self.left(), {BOX: 97, CAN: 97})
         self.webhook(order, "EXPIRED")
         order.refresh_from_db()
         self.assertEqual(order.payment_status, "xendit_expired")
@@ -278,7 +296,7 @@ class SaleYearEndTests(ShopTestCase):
         self.webhook(order, "PAID")
         order.refresh_from_db()
         self.assertEqual(order.payment_status, "verified")
-        self.assertEqual(self.left(), {BOX: 98, CAN: 97})
+        self.assertEqual(self.left(), {BOX: 97, CAN: 97})
         self.assertEqual(order.events.filter(kind="stock_reclaimed").count(), 1)
 
     # -- eligibility, gate, own orders
@@ -319,7 +337,7 @@ class SaleYearEndTests(ShopTestCase):
         self.assertEqual([r["id"] for r in self.call("orders/", self.buyer).json()["orders"]], [mine.public_id])
         detail = self.call(f"orders/{mine.public_id}/", self.buyer).json()
         self.assertEqual([(l["code"], l["quantity"], l["line_charged_centavos"]) for l in detail["lines"]],
-                         [(A, 1, 74000)])
+                         [(A, 1, 111000)])
         self.assertEqual(self.call(f"orders/{theirs.public_id}/", self.buyer).status_code, 404)
         self.assertEqual(self.call(f"orders/{mine.public_id}/pay/", self.buyer).json()["invoice_url"],
                          mine.xendit_invoice_url)
@@ -327,6 +345,99 @@ class SaleYearEndTests(ShopTestCase):
         for route in ("sale-1212", "sale-xmas"):
             self.assertEqual(self.call("orders/", self.buyer, route=route).json()["orders"], [])
             self.assertEqual(self.call(f"orders/{mine.public_id}/", self.buyer, route=route).status_code, 404)
+
+    # -- the retired bundles (YEAR-END-BUNDLES-AB-UPDATE, Coach Ed, 2026-12-28)
+    def test_retired_bundles_keep_their_old_definitions_and_are_not_listed(self):
+        self.assertEqual([(b.id, b.components, b.retail_centavos, b.price_centavos) for b in YE.retired],
+                         [(OLD_A, ((BOX, 4),), 296000, 74000), (OLD_B, ((CAN, 1), (BOX, 2)), 428000, 107000)])
+        self.assertEqual([b.id for b in YE.bundles], [A, B, CC])
+        self.assertEqual(set(YE.by_id), {A, B, CC})
+        self.assertEqual([b["id"] for b in self.call("state/", self.buyer).json()["bundles"]], [A, B, CC])
+
+    def test_retired_ids_are_refused_at_quote_and_place_and_nothing_is_written(self):
+        for cart in (
+            [{"id": OLD_A, "qty": 1}],
+            [{"id": OLD_B, "qty": 2}],
+            [{"id": CC, "qty": 1}, {"id": OLD_B, "qty": 1}, {"id": OLD_A, "qty": 1}],
+        ):
+            for response in (self.call("quote/", self.buyer, lines=cart),
+                             self.place_as(self.buyer, cart, fingerprint="x")):
+                # the whole answer: no `fields` for an old page script to iterate and hide the message behind
+                self.assertEqual((response.status_code, response.json()), (409, {"error": {
+                    "code": "bundle_updated",
+                    "message": "This bundle has been updated. Refresh the page to see the new bundle.",
+                }}), cart)
+        self.assertEqual(ShopOrder.objects.count(), 0)
+        self.assertEqual(self.left(), {BOX: 100, CAN: 100})
+
+    def test_after_the_end_a_retired_id_answers_sale_ended(self):
+        with override_settings(SALE_1212_TEST_NOW=AFTER):
+            response = self.call("quote/", self.buyer, lines=[{"id": OLD_A, "qty": 1}])
+        self.assertEqual(response.json()["error"]["code"], "sale_ended")
+
+    def test_unknown_id_stays_invalid_line(self):
+        response = self.call("quote/", self.buyer, lines=[{"id": "YE-Z", "qty": 1}])
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (422, "invalid_line"))
+
+    def test_replay_of_an_old_order_still_answers(self):
+        order = self.placed_old(self.buyer, [{"id": OLD_A, "qty": 1}], key="same")
+        response = self.place_as(self.buyer, [{"id": OLD_A, "qty": 1}], key="same", fingerprint="x")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()["replay"], response.json()["order_id"]), (True, order.public_id))
+        self.assertEqual((ShopOrder.objects.count(), self.left()[BOX]), (1, 96))
+
+    def test_unpaid_old_orders_release_and_reclaim_the_old_quantities_once(self):
+        for bundle_id, need, held in (
+            (OLD_A, {BOX: 4}, {BOX: 96, CAN: 100}),
+            (OLD_B, {CAN: 1, BOX: 2}, {BOX: 98, CAN: 99}),
+        ):
+            self.set_stock({CAN: 100, BOX: 100})
+            order = self.placed_old(self.buyer, [{"id": bundle_id, "qty": 1}], key=bundle_id)
+            self.assertEqual(self.left(), held)
+            self.assertEqual(sale_stock.order_need(order, YE), need)
+            self.webhook(order, "EXPIRED")
+            order.refresh_from_db()
+            self.assertFalse(sale_stock.release(order))
+            self.assertEqual(self.left(), {BOX: 100, CAN: 100})
+            self.webhook(order, "PAID")
+            self.webhook(order, "PAID")
+            order.refresh_from_db()
+            self.assertEqual(order.payment_status, "verified")
+            self.assertEqual(self.left(), held)
+            self.assertEqual(order.events.filter(kind="stock_released").count(), 1)
+            self.assertEqual(order.events.filter(kind="stock_reclaimed").count(), 1)
+
+    def test_old_and_new_orders_are_told_apart_and_each_holds_its_own_stock(self):
+        old = self.placed_old(self.buyer, [{"id": OLD_A, "qty": 1}, {"id": OLD_B, "qty": 1}])
+        _, new = self.placed(self.buyer, lines(a=1, b=1), key="new")
+        self.assertEqual(self.left(), {BOX: 85, CAN: 98})
+        self.assertEqual(sale_stock.order_need(old, YE), {BOX: 6, CAN: 1})
+        self.assertEqual(sale_stock.order_need(new, YE), {BOX: 9, CAN: 1})
+        for order in (old, new):
+            self.webhook(order, "PAID")
+        old, new = (ShopOrder.objects.get(pk=o.pk) for o in (old, new))
+        old_names = ["Barley 10's Stock-Up Pack", "Barley Combo Pack"]
+        for order, names in ((old, old_names), (new, [A_NAME, B_NAME])):
+            self.assertEqual([l["name"] for l in api_owner.list_row(order)["lines"]], names)
+            self.assertEqual([l["name"] for l in api_owner.detail(order)["lines"]], names)
+        remarks = [cell for row in jnt_export.shop_rows(self.site) for cell in row
+                   if str(cell).startswith((old.order_number, new.order_number))]
+        self.assertEqual(remarks, [f"{old.order_number} - {', '.join(old_names)}",
+                                   f"{new.order_number} - {A_NAME}, {B_NAME}"])
+        detail = self.call(f"orders/{new.public_id}/", self.buyer).json()
+        self.assertEqual([l["name"] for l in detail["lines"]], [A_NAME, B_NAME])
+
+    def test_only_the_changed_bundles_have_their_own_line_name(self):
+        self.assertEqual([b.order_line_name for b in YE.bundles], [A_NAME, B_NAME, "Canister Duo Pack"])
+        for campaign in (campaigns.SALE_1212, campaigns.XMAS_GIFT_2026):
+            self.assertEqual(campaign.retired, ())
+            for b in campaign.bundles:
+                self.assertEqual(b.order_line_name, b.name, b.id)
+        for b in YE.retired:
+            self.assertEqual(b.order_line_name, b.name, b.id)
+        quote = self.call("quote/", self.buyer, lines=lines(a=1)).json()["lines"][0]
+        self.assertEqual((quote["name"], quote["description"]),
+                         ("Barley 10's Stock-Up Pack", "6 Boxes of SB 10's"))
 
     # -- the stock command
     def test_stock_command(self):
