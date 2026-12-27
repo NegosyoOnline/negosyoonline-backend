@@ -3,14 +3,18 @@ dash owner routes and the Santé Dashboard owner routes. Every address here is m
 from unittest import mock
 
 from django.conf import settings
+from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
 
 from apps.accounts import reviewer
+from apps.accounts.models import Account
 from apps.accounts.tests.test_reviewer_signin import ReviewerCase, stamp
-from apps.inquiries.models import InquiryConversation, InquiryMessage
+from apps.inquiries import api_owner
+from apps.inquiries.models import InquiryConnection, InquiryConversation, InquiryMessage
 from apps.inquiries.switch import messenger_tab_open
 from apps.inquiries.tests.base import make_stored
+from apps.members.tests.base import NOT_FOUND
 from apps.members.tests.test_owner_inbox import BEN_HOST, OwnerInboxCase
 
 OLD_REFUSAL = {"error": {"code": "invalid_channel", "message": "Channel must be sms, nosms or email.",
@@ -18,6 +22,10 @@ OLD_REFUSAL = {"error": {"code": "invalid_channel", "message": "Channel must be 
 CHANNELS_KEYS = {"webchat_enabled", "email_enabled", "paused_until", "chat_limit_reached", "webchat_available",
                  "contact_inbox_available", "sms_available", "sms_enabled"}
 CHANNELS = (None, "", "sms", "nosms", "email", "messenger")
+DASH = "https://dash.example.test"
+CONNECT_URL = DASH + "/inbox/settings/"
+CONFIGURED = {"DASHBOARD_URL": DASH, "META_MESSENGER_APP_ID": "123", "META_MESSENGER_APP_SECRET": "test-app-secret"}
+TAB_KEYS = CHANNELS_KEYS | {"messenger_available", "messenger_connection"}
 MESSENGER, SMS, EMAIL = InquiryConversation.MESSENGER, InquiryConversation.SMS, InquiryConversation.EMAIL
 TAB_ON = override_settings(INQUIRY_MESSENGER_TAB_ENABLED=True)
 TAB_OFF = override_settings(INQUIRY_MESSENGER_TAB_ENABLED=False)
@@ -90,7 +98,8 @@ class OffTests(TabCase):
         for state in CLOSED_STATES:
             for way in ("dash", "member"):
                 with self.subTest(way=way, state=state), override_settings(**state):
-                    self.assertEqual(set(self.ask(way, "channels/").json()), CHANNELS_KEYS)
+                    with override_settings(**CONFIGURED):  # nothing about a connection either
+                        self.assertEqual(set(self.ask(way, "channels/").json()), CHANNELS_KEYS)
                     for tail in ("conversations/", "unread/"):
                         response = self.ask(way, tail, channel="messenger")
                         self.assertEqual((response.status_code, response.json()), (422, OLD_REFUSAL), tail)
@@ -98,7 +107,7 @@ class OffTests(TabCase):
                         self.assertEqual(set(self.unread(way, channel).json()), {"count"}, channel)
                     self.assertNotIn("messenger_available", self.ask(way, "conversations/").json())
 
-    def test_switching_the_tab_on_adds_only_the_one_key(self):
+    def test_switching_the_tab_on_adds_only_the_tab_keys(self):
         def answers():
             seen = {}
             for way in ("dash", "member"):
@@ -110,12 +119,16 @@ class OffTests(TabCase):
                 seen[way, "thread"] = self.ask(way, f"conversations/{self.em}/").json()
             return seen
 
-        off = answers()
-        with TAB_ON:
-            on = answers()
+        with override_settings(**CONFIGURED):
+            off = answers()
+            with TAB_ON:
+                on = answers()
         for key, value in on.items():
             added = value.pop("messenger_available", None)
             self.assertIs(added, True if key[1] in ("channels", "unread") else None, key)
+            if key[1] == "channels":
+                self.assertEqual(value.pop("messenger_connection"), "unset")
+                self.assertEqual(value.pop("messenger_connect_url"), CONNECT_URL)
         self.assertEqual(on, off)
 
 
@@ -198,6 +211,86 @@ class NotTheOwnerTests(TabCase):
         self.assertEqual(on, off)
 
 
+@TAB_ON
+@override_settings(**CONFIGURED)
+class ConnectionTests(TabCase):
+    def connect_row(self, site, status, page="1000000000001"):
+        InquiryConnection.objects.filter(site=site).delete()
+        if status is not None:
+            InquiryConnection.objects.create(site=site, provider=MESSENGER, status=status, external_page_id=page,
+                                             label="Secret Page Name", token_encrypted="secret-token")
+
+    def both(self):
+        for way in ("dash", "member"):
+            response = self.ask(way, "channels/")
+            self.assertEqual(response.status_code, 200, response.content)
+            yield way, response
+
+    def test_each_state_and_the_exact_keys(self):
+        for stored, state in ((None, "unset"), ("unset", "unset"), ("active", "active"), ("invalid", "invalid")):
+            self.connect_row(self.site, stored)
+            for way, response in self.both():
+                with self.subTest(way=way, stored=stored):
+                    data = response.json()
+                    linked = state != "active"
+                    self.assertEqual(set(data), TAB_KEYS | ({"messenger_connect_url"} if linked else set()))
+                    self.assertEqual(data["messenger_connection"], state)
+                    self.assertEqual(data.get("messenger_connect_url"), CONNECT_URL if linked else None)
+                    for secret in (b"secret-token", b"Secret Page Name", b"1000000000001"):
+                        self.assertNotIn(secret, response.content)
+
+    def test_it_is_the_dash_connection_routes_state(self):
+        for stored in (None, "active", "invalid"):
+            self.connect_row(self.site, stored)
+            route = self.dash_get("inquiries/messenger/connection/").json()
+            self.assertEqual(self.ask("member", "channels/").json()["messenger_connection"], route["status"])
+
+    def test_another_stores_connection_is_never_read(self):
+        self.connect_row(self.ben_site, "active", page="1000000000002")
+        for way, response in self.both():
+            self.assertEqual(response.json()["messenger_connection"], "unset", way)
+        ben = self.o("inquiries/channels/", token=self.ben_token, host=BEN_HOST).json()
+        self.assertEqual(ben["messenger_connection"], "active")
+        self.assertNotIn("messenger_connect_url", ben)
+
+    def test_no_address_without_a_dashboard_origin_or_a_configured_meta_app(self):
+        for changes in ({"DASHBOARD_URL": ""}, {"DASHBOARD_URL": None}, {"META_MESSENGER_APP_ID": ""},
+                        {"META_MESSENGER_APP_SECRET": ""}):
+            with override_settings(**changes):
+                for way, response in self.both():
+                    with self.subTest(way=way, changes=changes):
+                        self.assertEqual(set(response.json()), TAB_KEYS)
+
+    def test_the_address_follows_the_setting(self):
+        with override_settings(DASHBOARD_URL="https://dash-two.example.test/"):
+            self.assertEqual(self.ask("member", "channels/").json()["messenger_connect_url"],
+                             "https://dash-two.example.test/inbox/settings/")
+
+    def test_a_closed_store_account_is_offered_no_address(self):
+        # the owner's member session outlives the closed Account, which can no longer sign in to connect
+        Account.objects.filter(pk=self.site.account_id).update(closed_at=timezone.now())
+        data = self.ask("member", "channels/").json()
+        self.assertEqual((set(data), data["messenger_connection"]), (TAB_KEYS, "unset"))
+
+    def test_the_permission_is_the_accounts_own_site(self):
+        self.assertTrue(api_owner._may_connect(self.site, self.site.account))
+        self.assertFalse(api_owner._may_connect(self.site, self.ben_site.account))
+        self.assertFalse(api_owner._may_connect(self.ben_site, self.site.account))
+
+    def test_a_member_who_is_not_the_owner_learns_nothing(self):
+        for token in ("", self.buyer_token, self.ben_token):
+            response = self.o("inquiries/channels/", token=token)
+            self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
+
+    def test_a_failed_read_leaves_both_keys_out(self):
+        for name in ("connection_of", "status_of"):
+            with mock.patch(f"apps.inquiries.messenger_inbox.{name}", side_effect=DatabaseError("secret detail")), \
+                    self.assertLogs("apps.inquiries.api_owner", "WARNING") as logs:
+                for way, response in self.both():
+                    self.assertEqual(set(response.json()), CHANNELS_KEYS | {"messenger_available"}, way)
+            self.assertNotIn("secret detail", "".join(logs.output))
+
+
 class ReviewerOwnerSessionTests(ReviewerCase):
     """The reviewer's owner session keeps its default-deny lists and Messenger-only narrowing, tab on or off."""
 
@@ -237,7 +330,8 @@ class ReviewerOwnerSessionTests(ReviewerCase):
             self.assertEqual([i["ref"] for i in listed["items"]], [self.fm])
             self.assertEqual(self.inbox("unread/?channel=messenger").json(),
                              {"count": 1, "messenger_available": True})
-            self.assertIs(self.inbox("channels/").json()["messenger_available"], True)
+            channels = self.inbox("channels/").json()
+            self.assertEqual(set(channels), CHANNELS_KEYS | {"messenger_available"})  # no state, no address
         with TAB_OFF:
             for tail in ("conversations/?channel=messenger", "unread/?channel=messenger"):
                 response = self.inbox(tail)

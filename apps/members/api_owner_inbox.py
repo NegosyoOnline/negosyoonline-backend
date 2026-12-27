@@ -156,7 +156,7 @@ def conversation_read(request, ref: str, body: OwnerIn):
 def channels(request, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.channels_read(g.site)
+    return inbox.channels_read(g.site, g.account)
 
 
 class ChannelsUpdateIn(OwnerIn):

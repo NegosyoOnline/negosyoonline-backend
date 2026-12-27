@@ -36,9 +36,14 @@ def pick_key(site, account):
     return f"inq:fm:pick:{site.pk}:{account.pk}"
 
 
+def status_of(row):
+    """"unset", "active" or "invalid" for the site's connection row (None when there is none)."""
+    return row.status if row and row.status in (InquiryConnection.ACTIVE, InquiryConnection.INVALID) else "unset"
+
+
 def connection_out(site, account):
     row = connection_of(site)
-    status = row.status if row and row.status in (InquiryConnection.ACTIVE, InquiryConnection.INVALID) else "unset"
+    status = status_of(row)
     shown = status != "unset"
     return {
         "status": status,

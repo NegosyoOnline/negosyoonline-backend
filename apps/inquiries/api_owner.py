@@ -19,7 +19,10 @@
                                                  contact_inbox_available}
                                                  (while the Messenger tab is open, switch.messenger_tab_open, this answer and
                                                  every `unread/` answer also carry `messenger_available: true`, and `channel`
-                                                 also takes `messenger`)
+                                                 also takes `messenger`. This answer then also carries
+                                                 `messenger_connection` (`unset`, `active` or `invalid`) and, only for an account
+                                                 that may connect a Page while the state is not `active`,
+                                                 `messenger_connect_url`; neither for a reviewer's session)
     PUT    .../channels/                        {webchat_enabled?, email_enabled?, paused_until?}  (null clears the pause)
     POST   .../conversations/{ref}/close/       -> {ref, status, unread}
     POST   .../conversations/{ref}/reopen/      -> {ref, status, unread}
@@ -49,12 +52,15 @@ not. The site is found in the router's sign-in step through site_for(account, si
 template=SANTE), so a missing, removed, foreign or non-Santé site answers 404 before any body is
 read; then the Billing-only rule (403 `billing_only`).
 """
+import logging
 import re
 from datetime import datetime, timezone as dt_timezone
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db import transaction
 from django.utils import timezone
 from ninja import Router, Schema
 from pydantic import ConfigDict
@@ -64,7 +70,9 @@ from apps.accounts.api import signed_in
 from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
-from apps.inquiries import email_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored
+from apps.inquiries import (
+    email_inbox, messenger, messenger_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored,
+)
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
     contact_inbox_on, email_marketing_ready, inquiries_on, messenger_tab_open, quick_reply_table_exists, sms_ready, store_bulk_ready,
@@ -183,6 +191,9 @@ class ChannelsIn(Schema):
 
 
 BULK_CLOSE_MAX = 100
+CONNECT_PATH = "/inbox/settings/"  # the dashboard page that connects a Facebook Page
+
+logger = logging.getLogger(__name__)
 
 
 class QuickReplyIn(Schema):
@@ -722,12 +733,45 @@ def _need_stored():
 @router.get("/sites/{site_id}/inquiries/channels/")
 def channels_detail(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
-    return channels_read(request.inquiry_site)
+    return channels_read(request.inquiry_site, request.account, reviewer_session=_messenger_only(request))
 
 
-def channels_read(site):
+def channels_read(site, account, reviewer_session=False):
+    """The channels answer for `account`: the signed-in one on the dash, the store's own on the Santé Dashboard."""
     _need_stored()
-    return _with_tab(_channels_out(site))
+    data = _with_tab(_channels_out(site))
+    if messenger_tab_open() and not reviewer_session:
+        data.update(_messenger_state(site, account))
+    return data
+
+
+def _messenger_state(site, account):
+    """`messenger_connection` and, for an account that may connect while it is not active, `messenger_connect_url`.
+    Neither when a read fails: the channels answer is given without them."""
+    try:
+        with transaction.atomic():  # a failed query must not spoil the request's transaction
+            status = messenger_inbox.status_of(messenger_inbox.connection_of(site))
+            out = {"messenger_connection": status}
+            base = (settings.DASHBOARD_URL or "").strip().rstrip("/")
+            if status != "active" and base and _may_connect(site, account):
+                out["messenger_connect_url"] = base + CONNECT_PATH
+    except Exception as error:  # noqa: BLE001 - only the class name, never the values
+        logger.warning("Messenger state unavailable (%s)", type(error).__name__)
+        return {}
+    return out
+
+
+def _may_connect(site, account):
+    """The checks of the dash connect route (api_messenger.messenger_site) on this account and store: Messenger
+    configured, the account open (no session is found for a closed one), its own Santé site, not Billing-only."""
+    if not messenger.configured() or account.closed_at is not None:
+        return False
+    try:
+        site_for(account, site.public_id, template=templates.SANTE)
+        _owner_site(SimpleNamespace(account=account), site.public_id)
+    except ApiError:
+        return False
+    return True
 
 
 @router.put("/sites/{site_id}/inquiries/channels/")
