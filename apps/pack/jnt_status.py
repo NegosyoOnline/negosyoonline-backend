@@ -211,6 +211,23 @@ def _date_reason(order, is_pack, day):
     return None
 
 
+def _orders_by_number(site, grid, cols):
+    """({number: PackOrder}, {number: ShopOrder}) for every order number the file's filled-in rows name: two queries in
+    chunks instead of two per row. The first order per number by id, as the per-row `.first()` was."""
+    numbers = set()
+    for row in grid[1:]:
+        if not _blank(_cell(row, cols["status"])):
+            number = jnt_import.order_number_of(_cell(row, cols["order"]))
+            if number is not None:
+                numbers.add(number)
+    found = ({}, {})
+    for chunk in (list(numbers)[i:i + 500] for i in range(0, len(numbers), 500)):
+        for table, model, visible in ((found[0], PackOrder, pack_visible), (found[1], ShopOrder, shop_visible)):
+            for order in visible(model.objects.all()).filter(site=site, order_number__in=chunk).order_by("pk"):
+                table.setdefault(order.order_number, order)
+    return found
+
+
 def process(site, account, label, data, *, apply, pack_on=True, shop_on=True):
     """{applied, delivered, returned, unchanged, skipped, counts} for one uploaded file. With `apply` false nothing is
     written; with it true each row is applied on its own. `pack_on` / `shop_on` are the owner routes' own switches."""
@@ -218,6 +235,7 @@ def process(site, account, label, data, *, apply, pack_on=True, shop_on=True):
     cols = _columns(grid)
     delivered, returned, unchanged, skipped, seen = [], [], [], [], set()
     blank = 0
+    packs, shops = _orders_by_number(site, grid, cols)
 
     def skip(row, order, reason):
         skipped.append({"row": row, "order": order, "reason": reason})
@@ -243,8 +261,7 @@ def process(site, account, label, data, *, apply, pack_on=True, shop_on=True):
         if action is None:
             skip(number_row, number, MSG_STATUS)
             continue
-        pack_order = pack_visible(PackOrder.objects.all()).filter(site=site, order_number=number).first()
-        shop_order = shop_visible(ShopOrder.objects.all()).filter(site=site, order_number=number).first()
+        pack_order, shop_order = packs.get(number), shops.get(number)
         if pack_order is not None and shop_order is not None:
             skip(number_row, number, "Order number matches more than one order.")
             continue

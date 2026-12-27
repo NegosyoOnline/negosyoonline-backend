@@ -120,7 +120,7 @@ class QueueSetupTests(SimpleTestCase):
                 "inquiries.fetch_comment_avatar", "inquiries.fetch_messenger_profile", "inquiries.fetch_post_text",
                 "inquiries.send_comment_auto_reply", "inquiries.store_bulk_start_due", "invoices.daily_alert",
                 "invoices.ensure_items", "lifecycle.due_reminder", "lifecycle.run_approved", "media_library.ledger_audit", "meta_ads.send_order_event", "meta_ads.send_page_event", "meta_ads.sweep",
-                "notifications.email_bulk_drain", "notifications.email_bulk_tick",
+                "notifications.email_bulk_drain", "notifications.email_bulk_tick", "notifications.order_delivered_notice",
                 "pack.buyer_notice", "pack.purge", "pack.registered_notice", "payments.xendit_reconcile", "retention.run", "sante.copy_content", "sante.poll_video_copy", "statements.deliver", "statements.ensure",
                 "training.video_meter",
             ],

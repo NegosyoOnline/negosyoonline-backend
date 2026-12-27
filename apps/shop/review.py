@@ -186,5 +186,5 @@ def deliver(account, site, order_id, *, state_version, delivered_on=None, actor_
         order.delivered_on = delivered_on
         _save(order, ["delivered_on"])
         order.add_event(C.EVENT_DELIVERED, actor_type=kind, actor_ref=ref, actor_label=label)
-        notices.after_commit(notices.order_delivered, order.pk)
+        notices.queue_delivered(order.pk)
     return order
