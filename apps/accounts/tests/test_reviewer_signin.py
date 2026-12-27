@@ -10,20 +10,21 @@ from unittest import mock
 
 from django.core import mail
 from django.core.cache import cache
-from django.test import override_settings
-from django.urls import resolve
+from django.test import RequestFactory, override_settings
+from django.urls import URLResolver, get_resolver, resolve
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.accounts import reviewer
 from apps.accounts.models import Account, AccountAuditEvent, ExternalIdentity, Session
 from apps.accounts.sessions import device_label
-from apps.accounts.tests.base import ApiTestCase
+from apps.accounts.tests.base import ORIGIN, ApiTestCase
+from apps.common.errors import ApiError
 from apps.inquiries.models import InquiryConnection, InquiryConversation, InquiryMessage
 from apps.members.models import DistributorInvite, Member
 from apps.operators.models import AdminIdentity, User
 from apps.sites import templates
-from apps.sites.models import Site
+from apps.sites.models import Site, SiteBusinessProfile
 from config.api import api
 
 NUMBER = "09000000123"
@@ -314,12 +315,11 @@ class SessionRuleTests(ReviewerCase):
         self.assertEqual(response.json()["error"]["code"], "forbidden")
         self.account.refresh_from_db()
         self.assertEqual(self.account.name, "Reviewer")
-        self.assertEqual(self.get("/v1/account/", client).status_code, 200)
+        self.assertEqual(self.get("/v1/account/", client).status_code, 403)
         self.assertEqual(self.send("post", "/v1/auth/logout/", client=client).status_code, 204)
         self.assertEqual(self.get("/v1/me/", client).status_code, 401)
 
     def test_ac6_a_reviewer_session_cannot_finish_linking_a_sign_in(self):
-        from django.test import RequestFactory
 
         from apps.accounts.api import finish_connect
         client = self.signed_in_client()
@@ -329,9 +329,9 @@ class SessionRuleTests(ReviewerCase):
         request.resolver_match = resolve("/v1/auth/google/callback/")
         fetch = mock.Mock(return_value="provider-user")
         started = {"state": "s", "session": session.public_id, "account": self.account.public_id}
-        response = finish_connect(request, started, "google", "s", "code", "", fetch)
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("failed", response["Location"])
+        with self.assertRaises(ApiError) as refused:  # the callback is not on its list
+            finish_connect(request, started, "google", "s", "code", "", fetch)
+        self.assertEqual(refused.exception.status, 403)
         fetch.assert_not_called()
         self.assertEqual(ExternalIdentity.objects.count(), 0)
 
@@ -443,7 +443,6 @@ class RouteWalkTests(ReviewerCase):
         self.assertEqual(public - PUBLIC_WRITES, set())
 
     def test_ac6_the_gate_lets_only_the_allowlisted_writes_through(self):
-        from django.test import RequestFactory
         writes = self.writes()
         self.assertGreater(len(writes), 100)
         passed = set()
@@ -481,6 +480,146 @@ class RouteWalkTests(ReviewerCase):
             self.assertIn(response.status_code, (403, 404), (method, path, response.content))
         self.assertEqual(ran, [])
         self.assertGreater(len(statuses[403]), 130)
+
+
+_V1 = "sites/{site_id}/inquiries/"
+# Every read a reviewer's owner session may make. Anything else is a 403.
+ALLOWED_READS = {
+    "me/", "sites/", "account/setup/", "inquiries/messenger/callback/",
+    _V1 + "channels/", _V1 + "messenger/start/", _V1 + "messenger/pages/", _V1 + "messenger/connection/",
+    _V1 + "conversations/", _V1 + "unread/", _V1 + "conversations/{ref}/",
+}
+# Reads with no session sign-in: anyone may make them. A new one must be added here on purpose.
+PUBLIC_READS = {
+    "referrals/{code}/", "auth/google/start/", "auth/google/callback/", "auth/facebook/start/",
+    "auth/facebook/callback/", "webhooks/facebook/data-deletion/{code}/", "plan/", "public/sites/by-host/",
+    "email/unsubscribe/{token}/", "webhooks/messenger/", "webhooks/messenger/data-deletion/{code}/",
+}
+STREAM = "v1/sites/<str:site_id>/inquiries/stream/"
+# The /v1/ routes that are plain Django views, not API operations: the live feed, the API's own
+# description and the not-found catch-all.
+PLAIN_ROUTES = {STREAM, "v1/openapi.json", "v1/docs", "v1/", "^v1/"}
+EVERY_SWITCH = dict(
+    BILLING_ENABLED=True, BILLING_BANK_TRANSFER_ENABLED=True, BILLING_REFERRALS_ENABLED=True,
+    PAYMENT_METHODS_ENABLED=True, XENDIT_ENABLED=True, SANTE_SETTINGS_ENABLED=True, MEMBERS_ENABLED=True,
+    PACK_ENABLED=True, SANTE_CATALOG_ENABLED=True, SANTE_AGREEMENT_ENABLED=True, INQUIRY_COMMENTS_ENABLED=True,
+    INQUIRY_COMMENT_AUTOMATION_ENABLED=True, INQUIRY_SMS_ENABLED=True, SMS_GATEWAY_ENABLED=True,
+    SMS_SITE_LINES_ENABLED=True, STORE_BULK_SMS_ENABLED=True, STORE_CONTACTS_ENABLED=True,
+    SMS_CONTACTS_ENABLED=True, EMAIL_MARKETING_ENABLED=True,
+)
+
+
+def url_routes(patterns=None, prefix=""):
+    """Every route in the URL configuration, as `resolver_match.route` names it."""
+    for pattern in get_resolver().url_patterns if patterns is None else patterns:
+        route = prefix + str(pattern.pattern)
+        if isinstance(pattern, URLResolver):
+            yield from url_routes(pattern.url_patterns, route)
+        else:
+            yield route
+
+
+def api_route(path):
+    return "v1/" + path.replace("{", "<").replace("}", ">")
+
+
+class ReadWalkTests(ReviewerCase):
+    """AC6 for reads: default deny. Every owner route is walked, so a route added later is refused."""
+
+    def reads(self):
+        return [(path, op) for method, path, op in registered_operations() if method == "GET"]
+
+    def test_ac6_the_configuration_has_no_unknown_route(self):
+        operations = {api_route(path) for _m, path, _op in registered_operations()}
+        plain = {r for r in url_routes() if r.lstrip("^").startswith("v1/")
+                 and re.sub(r"<(?:\w+:)?(\w+)>", r"<\1>", r) not in operations}
+        plain |= {r for r in url_routes() if r.startswith("v1/") and "<str:" in r}
+        self.assertEqual(plain - PLAIN_ROUTES, set())  # v1/docs exists only with DEBUG
+        self.assertIn(STREAM, plain)
+
+    def test_ac6_every_public_read_is_listed(self):
+        public = {path for path, op in self.reads() if not op.auth_callbacks}
+        # The Messenger callback has no sign-in step of its own but asks who is signed in.
+        self.assertEqual(public - {"inquiries/messenger/callback/"} - PUBLIC_READS, set())
+
+    def test_ac6_the_gate_lets_only_the_allowlisted_reads_through(self):
+        paths = {path for _m, path, _op in registered_operations()}
+        self.assertGreater(len(paths), 150)
+        urls = {path: concrete(path, self.site.public_id) for path in paths}
+        urls["stream"] = f"/v1/sites/{self.site.public_id}/inquiries/stream/"
+        for method, expected in (("GET", ALLOWED_READS), ("HEAD", set())):
+            passed = set()
+            for path, url in urls.items():
+                request = RequestFactory().generic(method, url)
+                request.resolver_match = resolve(url)
+                if reviewer.request_allowed(request, reviewer.config()):
+                    passed.add(path)
+            self.assertEqual(passed, expected, method)
+
+    @override_settings(**EVERY_SWITCH)
+    def test_ac6_no_refused_read_handler_runs_over_http(self):
+        client = self.signed_in_client()
+        ran, refused = [], 0
+        for path, op in self.reads():
+            if not op.auth_callbacks or path in ALLOWED_READS:
+                continue
+
+            def spy(*args, _path=path, **kwargs):
+                ran.append(_path)
+                raise AssertionError("handler ran")
+
+            with mock.patch.object(op, "view_func", spy):
+                response = self.get(concrete(path, self.site.public_id), client)
+            # 403 from the gate, or 404 from a route whose switch is off and answers before sign-in.
+            self.assertIn(response.status_code, (403, 404), (path, response.content))
+            refused += response.status_code == 403
+        self.assertEqual(ran, [])
+        self.assertGreater(refused, 60)
+
+    @override_settings(**EVERY_SWITCH, REDIS_URL="")
+    def test_ac6_contacts_orders_members_billing_bulk_comments_and_the_live_feed_are_refused(self):
+        client = self.signed_in_client()
+        base = f"/v1/sites/{self.site.public_id}"
+        for path in (
+            "/contacts/", "/contacts/status/", "/pack/journey/prospects/", "/inquiries/sms/bulk/batches/",
+            "/inquiries/sms/bulk/scheduled/", "/email/bulk/", "/inquiries/comments/", "/inquiries/comments/status/",
+            "/pack/orders/", "/members/", "/members/distributors/", "/billing/", "/billing/payments/",
+            "/inquiries/stream/",
+        ):
+            with self.subTest(path=path):
+                response = self.get(base + path, client)
+                self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "forbidden"))
+
+    def test_ac6_another_site_id_cannot_be_read(self):
+        client = self.signed_in_client()
+        base = "/v1/sites/site_other/inquiries/"
+        for path in ("channels/", "messenger/connection/", "messenger/pages/", "messenger/start/", "conversations/",
+                     "unread/", "conversations/fm_0123456789abcdef01234567/", "stream/"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(base + path, client).status_code, 403)
+
+    def test_ac6_the_allowlisted_reads_answer_and_preflight_still_works(self):
+        SiteBusinessProfile.objects.create(site=self.site, business_name="Test Store")  # every real Site has one
+        client = self.signed_in_client()
+        base = f"/v1/sites/{self.site.public_id}/inquiries/"
+        for url in ("/v1/me/", "/v1/sites/", "/v1/account/setup/", base + "channels/", base + "conversations/",
+                    base + "unread/", base + "messenger/connection/"):
+            with self.subTest(url=url):
+                self.assertEqual(self.get(url, client).status_code, 200)
+        preflight = client.options("/v1/me/", secure=True, HTTP_ORIGIN=ORIGIN,
+                                   HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET")
+        self.assertLess(preflight.status_code, 300)
+
+    @override_settings(**EVERY_SWITCH, REDIS_URL="")
+    def test_ac6_an_ordinary_owner_session_reads_as_before(self):
+        client = self.client_class()
+        self.sign_in(EMAIL, client=client)
+        base = f"/v1/sites/{self.site.public_id}"
+        for path in ("/contacts/status/", "/pack/journey/prospects/", "/billing/", "/members/"):
+            with self.subTest(path=path):
+                self.assertNotEqual(self.get(base + path, client).status_code, 403)
+        stream = self.get(base + "/inquiries/stream/", client)
+        self.assertEqual((stream.status_code, stream.json()["error"]["code"]), (503, "stream_unavailable"))
 
 
 class AuditAndLimitTests(ReviewerCase):

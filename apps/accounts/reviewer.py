@@ -6,7 +6,7 @@ The same number also signs the configured member in on the configured test store
 (apps/members/reviewer.py).
 
 An owner session made here is marked in `Session.device_label` and, on every request, is checked again
-(`session_valid`) and held to a default-deny list of writes (`request_allowed`). The number is never
+(`session_valid`) and held to a default-deny list of reads and writes (`request_allowed`). The number is never
 written to a log, an audit row, an answer or a URL.
 """
 import hmac
@@ -34,7 +34,6 @@ IP_LIMIT = 10  # phone-shaped attempts per IP per hour
 SUCCESS_LIMIT = 20  # successful sign-ins per hour
 WINDOW = 3600
 PHONE_SHAPED = re.compile(r"^[0-9+\s\-().]{7,20}$")
-SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 _SITE = r"v1/sites/<site_id>/inquiries/"
 # (method, resolved route): the only writes a reviewer session may make.
@@ -47,8 +46,20 @@ ALLOWED_WRITES = frozenset({
     ("POST", _SITE + "conversations/<ref>/reopen/"),
     ("POST", "v1/auth/logout/"),
 })
-# A GET that reads a video host and writes the answer: not part of the Messenger walk.
-REFUSED_READS = frozenset({"v1/sites/<site_id>/training/lessons/<lesson_id>/video/"})
+# (method, resolved route): the only reads. Any other GET or HEAD is a 403, a route added later too.
+ALLOWED_READS = frozenset({
+    ("GET", "v1/me/"),  # dash sign-in and every page: who is signed in
+    ("GET", "v1/sites/"),  # dash shell, and the "Moved to your Santé Dashboard" card
+    ("GET", "v1/account/setup/"),  # dash home: without it, "We couldn't load your setup"
+    ("GET", _SITE + "channels/"),  # Inbox Settings
+    ("GET", _SITE + "messenger/start/"),  # Messenger connect
+    ("GET", "v1/inquiries/messenger/callback/"),  # ... back from Facebook (no site in the path)
+    ("GET", _SITE + "messenger/pages/"),  # ... page choice
+    ("GET", _SITE + "messenger/connection/"),  # ... status
+    ("GET", _SITE + "conversations/"),  # Messenger conversations only (apps/inquiries/api_owner.py)
+    ("GET", _SITE + "unread/"),  # Messenger only
+    ("GET", _SITE + "conversations/<ref>/"),  # fm_ refs only
+})
 MESSENGER_REF_PREFIX = "fm_"  # a Messenger conversation's ref (InquiryConversation.REF_PREFIX)
 
 
@@ -86,6 +97,16 @@ def config():
     else:
         refusal = ""
     return Config(number, account_id, site_id, member_id, expires_at, refusal)
+
+
+def open_for(site_public_id):
+    """Whether the feature is on (configured, right environment, not expired) for this site. Fails closed."""
+    try:
+        cfg = config()
+        return cfg is not None and not cfg.refusal and cfg.site_id == site_public_id
+    except Exception as error:  # noqa: BLE001 - fail closed; only the class name, never the values
+        logger.warning("Number sign-in unavailable (%s)", type(error).__name__)
+        return False
 
 
 def account_refusal(account, cfg):
@@ -192,13 +213,15 @@ def session_valid(session, cfg):
 
 
 def request_allowed(request, cfg):
-    """Default deny: reads, and the listed writes on the configured store's Messenger inbox."""
+    """Default deny: only the listed reads and writes, on the configured store and Messenger refs.
+    OPTIONS passes: it runs no handler and returns no data."""
     match = getattr(request, "resolver_match", None)
     if match is None:
         return False
-    if request.method in SAFE_METHODS:
-        return match.route not in REFUSED_READS
-    if (request.method, match.route) not in ALLOWED_WRITES:
+    if request.method == "OPTIONS":
+        return True
+    key = (request.method, match.route)
+    if key not in ALLOWED_READS and key not in ALLOWED_WRITES:
         return False
     if match.kwargs.get("site_id", cfg.site_id) != cfg.site_id:
         return False

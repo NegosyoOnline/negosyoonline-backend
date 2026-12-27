@@ -26,7 +26,9 @@ credential check, so a route added later cannot be reached without it.
 from django.http import HttpResponse, JsonResponse
 from django.urls import URLPattern, re_path
 from ninja import NinjaAPI, Schema
+from pydantic import model_serializer
 
+from apps.accounts import reviewer
 from apps.common.errors import ApiError, error_body, register_error_handlers
 from apps.domains.storefront_api import router as domains_storefront_router
 from apps.inquiries.api_member_sms import router as member_sms_router
@@ -140,6 +142,16 @@ class SiteOut(Schema):
     meta_pixel_id: str = ""
     owner_username: str = ""
     custom_host: str = ""
+    # Present (true) only on the one configured test store while its number sign-in is on: its signed-out
+    # store-inbox link goes to sign-in (z8uq9myu18). Every other answer has no such key.
+    inbox_signin: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_unset_flag(self, handler):
+        data = handler(self)
+        if data.get("inbox_signin") is None:
+            data.pop("inbox_signin", None)
+        return data
 
 
 def _site(host):
@@ -155,6 +167,7 @@ def site(request, host: str = ""):
     return {
         **services.site_chrome(found),
         "custom_host": custom_hosts.custom_host_if_asked(found, host),
+        **({"inbox_signin": True} if reviewer.open_for(found.public_id) else {}),
     }
 
 

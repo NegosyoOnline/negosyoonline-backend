@@ -9,9 +9,19 @@ refused in production and on a non-DEBUG run with no environment name. There is 
 Code: `apps/accounts/reviewer.py` (settings, checks, limits, owner sign-in) and
 `apps/members/reviewer.py` (member sign-in and its route list).
 
-**Known gap:** the Santé Dashboard Inbox page shows only SMS and Email. It has no Messenger tab, and
-the list route refuses `channel=messenger`, so a reviewer cannot yet see a Messenger conversation
-on `/dashboard/partnership/store-inbox/`.
+## Messenger tab (test store only)
+
+The store Inbox (`/dashboard/partnership/store-inbox/`) has a Messenger tab, and the list and unread
+routes accept `channel=messenger`, **only** on the configured test store while this feature is on, not
+expired, and Messenger itself is on (`INQUIRY_MESSENGER_ENABLED`). The channels read then says
+`messenger_available: true`. Every other store answers as before: no tab, no such key, and
+`channel=messenger` gets the ordinary 422. Opening the tab to all stores is a later decision.
+
+Also on that one store only, a signed-out visitor to the Inbox is sent to the sign-in page and back
+(`?next=store-inbox`). The storefronts learn this from the key `inbox_signin` in Django's site
+answer, which never reaches the browser. The storefronts reuse a site answer for 30 seconds (up to
+60 while the API cannot be reached), so after switching off or expiry that redirect can last that
+much longer. Signing in, sessions and the Messenger tab are decided by Django on every request.
 
 ## Settings (all from the environment; no values are kept in this repository)
 
@@ -62,10 +72,28 @@ the reviewer account signs out all its sessions, reviewer sessions included.
 
 ## What an owner reviewer session may do
 
-Read; connect and disconnect a Facebook Page; read, reply to, close and reopen Messenger
-conversations; sign out. Everything else is a 403: payments and Xendit, billing, domains, linking
-Google or Facebook, email, mobile and name changes, SMS and email sending, site changes, comments,
-and any route added later. Refreshing a training video's status (a read that writes) is refused too.
+Default deny. Only the requests below answer; every other request of an owner session is a 403
+(`HEAD` included, and any route added later). `OPTIONS` passes so the browser's preflight works; it
+returns no data. Routes with a site in the path answer only for the test store.
+
+| Read (`GET`, under `/v1/`) | Why |
+|---|---|
+| `me/` | who is signed in |
+| `sites/` | the dash shell and the "Moved to your Santé Dashboard" card |
+| `account/setup/` | the dash home |
+| `sites/{site}/inquiries/channels/` | Inbox Settings |
+| `.../messenger/start/`, `pages/`, `connection/`, and `inquiries/messenger/callback/` | Messenger connect, page choice, return and status |
+| `.../inquiries/conversations/`, `unread/` | Messenger conversations only, totals too |
+| `.../inquiries/conversations/{ref}/` | `fm_` (Messenger) refs only |
+
+Writes: connect and disconnect a Facebook Page; reply to, mark read, close and reopen a Messenger
+conversation; sign out. In the list and unread answers no channel means Messenger, and `sms`, `nosms`
+and `email` are a 403.
+
+So contacts, the Prospect list, orders, members, billing, referrals, SMS, email, Facebook comments,
+bulk sends, the live feed (`inquiries/stream/`), Account Settings, linking Google or Facebook, and
+every change to the account or the store are refused. The dash home shows no figures or referral
+card, pages outside the list do not load, and the dash's own channel badges stay empty.
 
 ## What a member reviewer session may do
 
@@ -76,16 +104,16 @@ including every route added later:
 |---|---|
 | `me/` | every member page asks who is signed in |
 | `owner/ping/` | the owner check of the Inbox page |
-| `owner/inquiries/channels/`, `email/status/` | the Inbox page asks which tabs to show |
-| `owner/inquiries/unread/` | the unread bubble |
-| `owner/inquiries/conversations/` | the conversation list |
+| `owner/inquiries/channels/`, `email/status/` | the Inbox page asks which tabs to show (texts are reported not available and email status is a 404, so only Messenger is offered) |
+| `owner/inquiries/unread/` | the unread bubble, Messenger only |
+| `owner/inquiries/conversations/` | the conversation list, Messenger only |
 | `owner/inquiries/conversations/{ref}/` and `read/`, `reply/`, `close/`, `reopen/` | `fm_` (Messenger) refs only |
 | `signout/` | sign out |
 
 So the dashboard Home, Account, orders, contacts, SMS, email and the bell do not work for this session.
 The token starts with `rv.`, a mark the storefronts cookie accepts and that cannot be removed: only
-the hash of the whole token is stored. The list route also returns other channels' rows when asked
-for them, so the test store must hold sample data only.
+the hash of the whole token is stored. The list and unread routes are narrowed to Messenger as
+above. The test store must hold sample data only.
 
 ## What is refused at sign-in
 
@@ -100,4 +128,4 @@ limits are unchanged.
 Every use and every refused use of the designated number is an `AccountAuditEvent` on the reviewer
 account: `reviewer_signin` or `reviewer_refused` with `where` (`owner` or `store`); a refusal has one
 reason word (`off`, `environment`, `expired`, `rate_limited`, `closed`, `site`, `staff`, `member`). A blocked
-write by a reviewer session is one line in the `security` log. The number is never recorded.
+request (read or write) by a reviewer session is one line in the `security` log. The number is never recorded.

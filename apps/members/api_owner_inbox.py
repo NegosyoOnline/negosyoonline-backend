@@ -41,7 +41,7 @@ from apps.common.throttle import hit
 from apps.inquiries import api_comments as comment_routes, api_owner as inbox, messenger
 from apps.inquiries.switch import comment_tables_exist, comments_on, inquiries_on, tables_exist
 
-from . import api_owner as member_routes, owner_link
+from . import api_owner as member_routes, owner_link, sessions
 from .api_owner_orders import Gate, need
 from .api_owner_store import OwnerIn
 
@@ -58,6 +58,11 @@ def _comments_on():
 
 def _members_on():
     return settings.MEMBERS_ENABLED
+
+
+def _messenger_only(body):
+    """A reviewer's member session (the gate has already re-checked it)."""
+    return body.token.startswith(sessions.REVIEW_PREFIX)
 
 
 def _throttle(g, scope, limit):
@@ -93,7 +98,7 @@ def conversations(request, body: ListIn):
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return inbox.conversations_out(
         g.site, body.stored_cursor, body.q, body.status, body.unread, body.answered, body.channel,
-        body.contact_mobile, body.contact_email,
+        body.contact_mobile, body.contact_email, messenger_only=_messenger_only(body),
     )
 
 
@@ -101,7 +106,7 @@ def conversations(request, body: ListIn):
 def unread(request, body: UnreadIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.unread_out(g.site, body.channel)
+    return inbox.unread_out(g.site, body.channel, messenger_only=_messenger_only(body))
 
 
 @router.post("/inquiries/conversations/{ref}/")
@@ -155,7 +160,7 @@ def conversation_read(request, ref: str, body: OwnerIn):
 def channels(request, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.channels_read(g.site)
+    return inbox.channels_read(g.site, messenger_only=_messenger_only(body))
 
 
 class ChannelsUpdateIn(OwnerIn):
@@ -244,6 +249,8 @@ class EmailComposeIn(OwnerIn):
 def email_status(request, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
+    if _messenger_only(body):  # as with email switched off
+        raise ApiError("not_found", "Not found.", status=404)
     return inbox.email_status_out(g.site)
 
 
