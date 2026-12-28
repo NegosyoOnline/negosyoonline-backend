@@ -34,8 +34,8 @@ code, a ticket title, a log or a URL.
 
 1. Use a dedicated account that owns exactly one live store, the test store, with sample data only.
    The store must use the Santé template, or every Inbox route answers 404. The account's onboarding
-   must be finished (store name, business name, public contact email and mobile saved), or the dash
-   home opens a setup popup whose saves a reviewer session is refused.
+   must be finished (store name, business name, public contact email and mobile saved): a reviewer
+   session cannot finish it (the dash shows it no setup popup).
    Neither the account's email nor the designated address may belong to a staff or HQ user, to any
    member (email or alternate email) or distributor invite on any store, or to another account. No site
    of the account may have a linked owner member (the dash owns its Inbox; nothing is linked).
@@ -84,6 +84,26 @@ comment reads find nothing. A reviewer's Page connect never turns on comments: t
 are not asked for, the Page is subscribed without them and no comment settings are created or turned on,
 even when Facebook had granted those permissions earlier. A setting the store already had is marked not
 subscribed.
+
+## What the reviewer sees on the dash
+
+`GET /v1/me/` says `inbox_only: true` to a reviewer session only (the key is absent otherwise), and the
+dash then offers only what the session can use (ruling META-REVIEWER-SETTINGS-ERRORS, 2026-12-29):
+
+- **Pages:** Overview (`/`), the Inbox (`/inbox/`, Messenger only) and the Inbox's own Settings
+  (`/inbox/settings/`, the Facebook Messenger card, also where the Facebook connect returns). Every other
+  address, typed, bookmarked, reached by back or forward, or added later, goes to `/inbox/`; a `?site=`
+  is kept.
+- **Kept around them:** Sign out, the theme toggle, the legal links, the notification bell (it only says
+  there is nothing yet) and the store menu.
+- **Not offered:** every Settings page, Account Settings (its writes are refused), Help Center (its
+  articles describe the removed pages), quick search, the phone's More button and its sheet, the
+  Overview's Orders cards, the referral card, the setup popup and notice, and the website-chat pause
+  notice in the Inbox.
+- **Not asked for:** billing, overview figures, referrals, notices, training, media, domain, Meta Pixel,
+  contacts and the other menu probes, and the live feed (the Inbox refreshes by polling).
+
+This only hides things. What the session may do is still decided by the server (above).
 
 ## What is refused at sign-in
 
@@ -159,7 +179,7 @@ Shown by the repository:
   - deauthorize `https://api.negosyoonline.com/v1/webhooks/messenger/deauthorize/`;
   - data deletion `https://api.negosyoonline.com/v1/webhooks/messenger/data-deletion/`.
 - **Account and data.** A dedicated production account with one live test store, sample data only.
-- **Frontend.** The dash release that honours `inbox_here` must be on production.
+- **Frontend.** The dash release that honours `inbox_here` and `inbox_only` must be on production.
 
 To verify (the repository does not prove any of these):
 
