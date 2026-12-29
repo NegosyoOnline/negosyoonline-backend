@@ -323,11 +323,19 @@ class TicketTests(StoreConnectCase):
         self.assertEqual(won, [1])
 
     def test_it_ends_after_ten_minutes(self):
-        ticket = self.ticket()
-        with mock.patch("time.time", return_value=time.time() + 599):
-            self.assertIsNotNone(cache.get(messenger_store.ticket_key(ticket)))
-        with mock.patch("time.time", return_value=time.time() + 601):
-            self.assert_code(self.finish(ticket), 409, "ticket_expired")
+        # the cache keeps its own clock (Redis ignores a patched time.time), so the life asked for is checked
+        with mock.patch.object(messenger_store.cache, "set", wraps=messenger_store.cache.set) as kept:
+            ticket = self.ticket()
+        key = messenger_store.ticket_key(ticket)
+        self.assertEqual([call.args[2] for call in kept.call_args_list if call.args[0] == key], [600])
+
+    def test_a_ticket_past_its_life_is_refused(self):
+        with mock.patch.object(messenger_store, "TICKET_SECONDS", 1):
+            ticket = self.ticket()
+        self.assertIsNotNone(cache.get(messenger_store.ticket_key(ticket)))
+        time.sleep(1.1)  # a real wait: the life has to run out on the cache's own clock
+        self.assert_code(self.finish(ticket), 409, "ticket_expired")
+        self.nothing_picked()
 
     def test_another_session_of_the_same_owner_is_refused_and_the_ticket_is_spent(self):
         ticket = self.ticket()
