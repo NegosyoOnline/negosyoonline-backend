@@ -45,6 +45,15 @@ class UncertainTextTests(Replies):
         self.assertEqual(InquiryReply.objects.get().error_code, "provider_down")
         self.assertEqual(InquiryMessage.objects.get(direction="out").error_code, "provider_down")
 
+    def test_a_picture_with_neither_an_id_nor_an_error_is_provider_down_and_never_sent_again(self):
+        self.meta.script = [NO_ID]
+        first = self.send_picture().json()
+        self.assertEqual((first["state"], first["error_code"]), ("failed", "provider_down"))
+        self.assertEqual(self.send_picture().json(), first)
+        self.assertEqual(len(self.meta.sends), 1)
+        self.assertEqual(InquiryReply.objects.get().error_code, "provider_down")
+        self.assertEqual(InquiryMessage.objects.get(direction="out").error_code, "provider_down")
+
     def test_a_clear_refusal_keeps_its_code(self):
         self.meta.script = [UNKNOWN_ERROR]
         self.assertEqual(self.text().json()["error_code"], "bad_response")
