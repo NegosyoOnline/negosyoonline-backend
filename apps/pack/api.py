@@ -13,9 +13,11 @@ apps/storefront/api.py):
         -> {order_number, replay, pay_url}
         `pay_method` is "direct" (the default; the proof fields and file are required) or "xendit"
         (no proof; `pay_url` is the Xendit hosted invoice, null when it could not be created yet).
-    POST /storefront/v1/checkout/payment-status/  {host, visitor_ip, token, retry?}
-        -> {payment_status, order_number, pay_url}: what the return page shows; the browser never
-        marks an order paid.
+    POST /storefront/v1/checkout/payment-status/  {host, visitor_ip, token, retry?, order_ref?, recheck?}
+        -> {payment_status, order_number, pay_url, package, via, retry_ok}: what the return page shows;
+        the browser never marks an order paid. `order_ref` is the signed `o` of the return address: with no
+        live token, or one for another order, it answers `via` "ref" with payment_status and package only.
+        `recheck` asks Xendit now; `retry_ok` true means the invoice is confirmed gone unpaid.
 
 Every call carries the storefronts server's credential (the surface checks it). The token travels
 as data: Django sets no cookie. While PACK_ENABLED is off, and for an unknown, foreign or non-Santé
@@ -36,7 +38,7 @@ from apps.common import private_files, throttle
 from apps.common.errors import ApiError
 from apps.pack import (
     access, address_zip, checkout, visits, constants as C, dashboard, interfaces, notices, onboarding, panels, placement, policies, portal, records,
-    onboarding_resume, registration, registration_rules, review, xendit,
+    onboarding_resume, registration, registration_rules, return_ref, review, xendit,
 )
 from apps.members import promo, referral, sessions, types
 from apps.pack.models import PackOrder, PackProofSubmission, SanteRegistration
@@ -210,12 +212,17 @@ class PaymentStatusIn(Schema):
     visitor_ip: str = ""
     token: str = ""
     retry: bool = False
+    order_ref: str = ""  # the signed `o` of the return address; never logged
+    recheck: bool = False
 
 
 class PaymentStatusOut(Schema):
     payment_status: str
     order_number: str
     pay_url: str | None = None
+    package: str = ""  # "" only when the token has no order
+    via: str = "token"  # "token" | "ref"
+    retry_ok: bool = False
 
 
 STATUS_NAMES = {
@@ -233,18 +240,26 @@ def status_name(order):
 
 @router.post("/checkout/payment-status/", response=PaymentStatusOut)
 def checkout_payment_status(request, body: PaymentStatusIn):
-    """The return page asks this. Reads the order the checkout token placed; a waiting Xendit order
-    may get ONE server-side read of its invoice at Xendit (at most one per ~5 s), applied through the
-    same verified handler as the webhook. `retry` tries to create a missing invoice (5 per hour per
-    order). Nothing in the request can mark an order paid."""
+    """The return page asks this. Reads the order the checkout token placed, or the one the return
+    address's signed reference names; a waiting Xendit order may get ONE server-side read of its invoice at
+    Xendit (at most one per ~5 s), applied through the same verified handler as the webhook. `recheck` makes
+    that read a confirmation (xendit.recheck). `retry` (token only) tries to create a missing invoice (5 per
+    hour per order). Nothing in the request can mark an order paid."""
     site = _site(body.host)
-    token = checkout.current(site, body.token)
+    token = checkout.current(site, body.token, slide=False)
+    named = return_ref.read(site, body.order_ref)
+    if body.order_ref and (token is None or (named is not None and named.pk != token.order_ref)):
+        return _status_by_reference(body, named)
     if token is None:
         raise _expired()
+    checkout.current(site, body.token)  # the token answers: this use slides it
     order = PackOrder.objects.select_related("site", "member").filter(site=site, pk=token.order_ref).first() if token.order_ref else None  # member is None until a Xendit order is paid
     if order is None:
         return {"payment_status": "none", "order_number": "", "pay_url": None}
-    if body.retry and order.payment_status == C.AWAITING_XENDIT and not order.xendit_invoice_url:
+    retry_ok = False
+    if body.recheck:
+        order, retry_ok = xendit.recheck(order)
+    elif body.retry and order.payment_status == C.AWAITING_XENDIT and not order.xendit_invoice_url:
         try:
             order = xendit.retry_invoice(order)
         except ApiError as exc:
@@ -255,7 +270,27 @@ def checkout_payment_status(request, body: PaymentStatusIn):
         order = xendit.read_once(order)
     return {
         "payment_status": status_name(order), "order_number": order.order_number,
-        "pay_url": xendit.continue_url(order),
+        "pay_url": xendit.continue_url(order), "package": order.package, "retry_ok": retry_ok,
+    }
+
+
+def _status_by_reference(body, order):
+    """Payment status and package, nothing else: no order number, pay link, name, contact, session or
+    retry, and the checkout token is neither slid nor made. Every unusable reference answers alike."""
+    ip = _ip(body.visitor_ip)
+    if ip:
+        scope, limit, window = C.RETURN_REF_IP_LIMIT
+        throttle.hit(scope, ip, limit=limit, window=window)
+    if order is None:
+        raise _expired()
+    retry_ok = False
+    if body.recheck:
+        order, retry_ok = xendit.recheck(order)
+    else:
+        order = xendit.read_once(order)
+    return {
+        "payment_status": status_name(order), "order_number": "", "pay_url": None,
+        "package": order.package, "via": "ref", "retry_ok": retry_ok,
     }
 
 

@@ -1,0 +1,465 @@
+"""PACK-SUCCESS-THEN-LOGIN (z8uq9n1fhf): the Xendit return address carries a signed reference to one
+order, and payment-status/ answers that order's status and package for it, and nothing else.
+`recheck` is the server's final word before the storefront offers a new checkout."""
+import json
+import logging
+from datetime import timedelta
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+from django.core import signing
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+
+from apps.members.models import MemberSession
+from apps.pack import constants as C, return_ref, xendit
+from apps.pack.models import CheckoutToken, PackOrder
+from apps.pack.tests.base import BASE, EMAIL, HOST, MOBILE, NAME, OTHER_HOST, SECRET, VISITOR
+from apps.pack.tests.test_affiliate_upgrade import AffiliateCase
+from apps.pack.tests.test_upgrade_sale import AMOUNT, INSIDE, PRICE, at
+from apps.pack.tests.xendit_base import API_KEY, XenditPackCase, fake_xendit, give_key
+from apps.payments import reconcile, xendit_client
+from apps.payments.models import SitePaymentSettings
+
+PACKAGES = ("sale_a", "sale_b", "regular")
+EXPIRED_BODY = {"error": {"code": "checkout_expired", "message": C.MSG_CHECKOUT_EXPIRED}}
+
+
+class Case(XenditPackCase):
+    def order_of(self, package="regular", **contact):
+        """A Xendit order of this package: (raw token, order)."""
+        token = self.start(**contact)
+        with at(INSIDE), self.captureOnCommitCallbacks(execute=True):
+            response = self.place_xendit(token, package=package)
+        self.assertEqual(response.status_code, 200, response.content)
+        return token, PackOrder.objects.get(order_number=response.json()["order_number"])
+
+    def second_order(self):
+        return self.order_of(full_name="Juan Cruz", mobile="09181234567", email="juan@buyer.test")
+
+    def ref_of(self, order):
+        """The reference as Xendit sends it back: out of the invoice's success address."""
+        order.refresh_from_db()
+        url = fake_xendit.get(order.xendit_invoice_id)["success_redirect_url"]
+        return parse_qs(urlsplit(url).query)["o"][0]
+
+    def ask(self, ref="", token="", host=HOST, **fields):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.post("payment-status/", host=host, token=token, order_ref=ref, **fields)
+
+    def by_ref(self, payment_status, package="regular", retry_ok=False):
+        return {"payment_status": payment_status, "package": package, "order_number": "", "pay_url": None,
+                "via": "ref", "retry_ok": retry_ok}
+
+    def assert_answer(self, response, expected):
+        self.assertEqual((response.status_code, response.json()), (200, expected))
+
+    def assert_expired(self, response):
+        self.assertEqual((response.status_code, response.json()), (409, EXPIRED_BODY))
+
+    def expire_token(self, raw):
+        CheckoutToken.objects.filter(pk=self.token_row(raw).pk).update(expires_at=timezone.now() - timedelta(seconds=1))
+
+    def pay(self, order):
+        self.pay_in_fake(order)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.webhook(order).status_code, 200)
+
+    def set_status(self, order, value):
+        PackOrder.objects.filter(pk=order.pk).update(payment_status=value)
+
+
+class ReturnAddressTests(Case):
+    def test_both_addresses_carry_the_reference_on_the_sites_public_host(self):
+        _, order = self.order_of()
+        doc = self.invoice_of(order)
+        ref = self.ref_of(order)
+        base = f"https://{HOST}{C.RETURN_PATH}?o={ref}"
+        self.assertEqual(doc["success_redirect_url"], base)
+        self.assertEqual(doc["failure_redirect_url"], base + "&r=failed")
+        self.assertRegex(ref, r"^[A-Za-z0-9_.:-]+$")  # needs no escaping in a query string
+        self.assertLess(len(doc["failure_redirect_url"]), 255)
+
+    def test_the_reference_names_only_the_order_and_site(self):
+        _, order = self.order_of()
+        data = signing.loads(self.ref_of(order), salt=return_ref.SALT)
+        self.assertEqual(data, {"o": order.public_id, "s": self.site.pk})
+
+    def test_the_host_never_comes_from_the_request(self):
+        token = self.start()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                BASE + "place/", {"host": HOST, "visitor_ip": VISITOR, "token": token, "submit_key": "k",
+                                  "pay_method": "xendit", "source_url": "https://evil.example/"},
+                secure=True, HTTP_X_FORWARDED_HOST="evil.example", HTTP_AUTHORIZATION=f"Bearer {SECRET}",
+            )
+        order = PackOrder.objects.get(order_number=response.json()["order_number"])
+        self.assertEqual(urlsplit(self.invoice_of(order)["success_redirect_url"]).netloc, HOST)
+
+    def test_no_public_host_means_no_address(self):
+        _, order = self.order_of()
+        with mock.patch("apps.sites.custom_hosts.public_base_url", return_value=""):
+            self.assertEqual(xendit.return_url(order), "")
+
+
+class ByReferenceTests(Case):
+    def test_each_package_waiting_then_paid(self):
+        for index, package in enumerate(PACKAGES):
+            with self.subTest(package=package):
+                _, order = self.order_of(
+                    package, full_name=f"Buyer {index}", mobile=f"0917000000{index}", email=f"b{index}@buyer.test")
+                self.assertEqual(order.price_centavos, PRICE[package])
+                ref = self.ref_of(order)
+                self.assert_answer(self.ask(ref), self.by_ref("waiting", package))
+                self.pay(order)
+                self.assert_answer(self.ask(ref), self.by_ref("paid", package))
+
+    def test_each_other_status(self):
+        for index, (status, word) in enumerate((
+            (C.XENDIT_EXPIRED, "expired"), (C.XENDIT_MISMATCH, "mismatch"), (C.XENDIT_CLOSED, "not_accepted"),
+            (C.PENDING_REVIEW, "under_review"), (C.REJECTED, "needs_attention"),
+        )):
+            with self.subTest(status=status):
+                _, order = self.order_of(mobile=f"0917000001{index}", email=f"s{index}@buyer.test")
+                self.set_status(order, status)
+                self.assert_answer(self.ask(self.ref_of(order)), self.by_ref(word))
+
+    def test_no_invoice_has_no_pay_link_and_retry_is_ignored(self):
+        _, order = self.order_of()
+        ref = self.ref_of(order)
+        PackOrder.objects.filter(pk=order.pk).update(xendit_invoice_id="", xendit_invoice_url="")
+        calls = len(fake_xendit.calls)
+        self.assert_answer(self.ask(ref, retry=True), self.by_ref("no_invoice"))
+        self.assertEqual(len(fake_xendit.calls), calls)
+
+    def test_a_waiting_order_is_read_at_xendit_once_per_window(self):
+        _, order = self.order_of()
+        ref = self.ref_of(order)
+        self.pay_in_fake(order)  # no webhook
+        self.assert_answer(self.ask(ref), self.by_ref("paid"))
+        _, other = self.second_order()
+        calls = len(fake_xendit.calls)
+        for _ in range(3):
+            self.ask(self.ref_of(other))
+        self.assertEqual(len(fake_xendit.calls), calls + 1)
+
+    def test_it_works_after_the_token_expired_or_with_no_token(self):
+        token, order = self.order_of("sale_a")
+        self.expire_token(token)
+        for raw in (token, "", "junk"):
+            self.assert_answer(self.ask(self.ref_of(order), token=raw), self.by_ref("waiting", "sale_a"))
+        self.assertEqual(CheckoutToken.objects.count(), 1)  # nothing made
+
+    def test_it_holds_no_personal_data(self):
+        _, order = self.order_of()
+        self.pay(order)
+        body = self.ask(self.ref_of(order)).content.decode()
+        order.refresh_from_db()
+        for secret in (NAME, "Maria", MOBILE, "9171234567", EMAIL, order.order_number, order.public_id, "1488"):
+            self.assertNotIn(secret, body)
+
+    def test_every_bad_reference_gives_the_one_expired_answer(self):
+        _, order = self.order_of()
+        ref = self.ref_of(order)
+        calls = len(fake_xendit.calls)
+        payload = {"o": order.public_id, "s": self.site.pk}
+        bad = {
+            "tampered": ref[:-1] + ("A" if ref[-1] != "A" else "B"),
+            "junk": "nonsense",
+            "non-ascii": "é:é:é",
+            "very long": "a" * 5000,
+            "other salt": signing.dumps(payload, salt="other"),
+            "unknown order": signing.dumps({**payload, "o": "pko_missing"}, salt=return_ref.SALT),
+            "other site payload": signing.dumps({**payload, "s": self.other_site.pk}, salt=return_ref.SALT),
+            "not a dict": signing.dumps([1], salt=return_ref.SALT),
+        }
+        for label, value in bad.items():
+            with self.subTest(label):
+                self.assert_expired(self.ask(value))
+                self.assert_expired(self.ask(value, recheck=True))
+        self.assert_expired(self.ask(ref, host=OTHER_HOST))
+        self.assertEqual(len(fake_xendit.calls), calls)
+
+    def test_a_reference_older_than_seven_days_is_refused(self):
+        _, order = self.order_of()
+        ref = self.ref_of(order)
+        now = timezone.now().timestamp()
+        with mock.patch("django.core.signing.time.time", return_value=now + 7 * 86400 - 60):
+            self.assertEqual(self.ask(ref).status_code, 200)
+        with mock.patch("django.core.signing.time.time", return_value=now + 7 * 86400 + 60):
+            self.assert_expired(self.ask(ref))
+
+    def test_a_bank_transfer_order_is_not_answered_by_reference(self):
+        token, body = self.placed()
+        order = PackOrder.objects.get(order_number=body["order_number"])
+        ref = return_ref.sign(order)
+        self.assert_expired(self.ask(ref))
+        self.assertEqual(self.ask(ref, token=token).json()["via"], "token")
+
+    def test_the_reference_is_limited_per_ip_and_generously(self):
+        self.assertGreaterEqual(C.RETURN_REF_IP_LIMIT[1] / C.RETURN_REF_IP_LIMIT[2] * 60, 20 * 10)
+        token, order = self.order_of()
+        ref = self.ref_of(order)
+        with mock.patch.object(C, "RETURN_REF_IP_LIMIT", ("pack-return-ref-ip", 2, 60)):
+            self.assertEqual(self.ask(ref).status_code, 200)
+            self.assert_expired(self.ask("nonsense"))
+            refused = self.ask(ref)
+            self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (429, "rate_limited"))
+            self.assertEqual(self.ask(ref, ip="203.0.113.99").status_code, 200)
+            self.assertEqual(self.ask(token=token).status_code, 200)  # the token path is not counted
+            self.assertEqual(self.ask(ref, token=token).status_code, 200)  # nor a reference to its own order
+
+    def test_it_is_never_logged(self):
+        _, order = self.order_of()
+        ref = self.ref_of(order)
+        records = []
+        handler = logging.Handler()
+        handler.emit = lambda record: records.append(record.getMessage())
+        root = logging.getLogger()
+        root.addHandler(handler)
+        self.addCleanup(root.removeHandler, handler)
+        with self.assertLogs("apps", level="DEBUG") as logs:
+            logging.getLogger("apps").debug("start")
+            self.pay_in_fake(order, amount=1000)  # a path that does write a log line
+            self.ask(ref, recheck=True)
+            self.ask(ref)
+        for line in records + logs.output:
+            self.assertNotIn(ref, line)
+        self.assertNotIn(ref, "".join(str(k) for k in cache._cache))
+
+
+class TokenAndReferenceTests(Case):
+    def test_a_token_alone_is_as_before_plus_the_two_fields(self):
+        token, order = self.order_of("sale_b")
+        order.refresh_from_db()
+        self.assert_answer(self.ask(token=token), {
+            "payment_status": "waiting", "order_number": order.order_number, "pay_url": order.xendit_invoice_url,
+            "package": "sale_b", "via": "token", "retry_ok": False,
+        })
+
+    def test_a_token_with_no_order_answers_none(self):
+        token = self.start()
+        self.assert_answer(self.ask(token=token), {
+            "payment_status": "none", "order_number": "", "pay_url": None, "package": "", "via": "token",
+            "retry_ok": False,
+        })
+
+    def test_the_same_order_is_answered_by_token_and_slides_it(self):
+        token, order = self.order_of()
+        soon = timezone.now() + timedelta(minutes=1)
+        CheckoutToken.objects.filter(pk=self.token_row(token).pk).update(expires_at=soon)
+        body = self.ask(self.ref_of(order), token=token).json()
+        self.assertEqual((body["via"], body["order_number"]), ("token", order.order_number))
+        self.assertGreater(self.token_row(token).expires_at, soon + timedelta(hours=1))
+
+    def test_a_different_order_is_answered_by_the_reference_and_leaves_the_token_alone(self):
+        token, _ = self.order_of()
+        _, other = self.second_order()
+        soon = timezone.now() + timedelta(minutes=1)
+        CheckoutToken.objects.filter(pk=self.token_row(token).pk).update(expires_at=soon)
+        self.assert_answer(self.ask(self.ref_of(other), token=token, retry=True), self.by_ref("waiting"))
+        self.assertEqual(self.token_row(token).expires_at, soon)
+
+    def test_an_unplaced_token_gives_way_to_a_reference(self):
+        _, order = self.order_of()
+        token = self.start(full_name="Juan Cruz", mobile="09181234567", email="juan@buyer.test")
+        self.assert_answer(self.ask(self.ref_of(order), token=token), self.by_ref("waiting"))
+
+    def test_a_bad_reference_with_a_live_token_is_the_token_alone(self):
+        token, order = self.order_of()
+        body = self.ask("nonsense", token=token).json()
+        self.assertEqual((body["via"], body["order_number"]), ("token", order.order_number))
+
+
+class GrantsNothingTests(Case):
+    @override_settings(META_EVENTS_ENABLED=True)
+    def test_the_reference_opens_no_other_endpoint(self):
+        _, order = self.order_of()
+        self.pay(order)
+        ref = self.ref_of(order)
+        sessions_before, tokens_before = MemberSession.objects.count(), CheckoutToken.objects.count()
+        self.assertEqual(self.ask(ref).status_code, 200)
+        for path in ("onboarding/state", "onboarding/completed", "onboarding/address", "onboarding/details",
+                     "onboarding/mobile/send", "checkout/state", "checkout/code/send", "member/pack",
+                     "member/orders", "meta/purchase", "access/redeem"):
+            for field in ({"token": ref}, {"order_ref": ref}, {"link": ref}):
+                response = self.client.post(
+                    f"/storefront/v1/{path}/", {"host": HOST, "visitor_ip": VISITOR, "consent": True, **field},
+                    content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}",
+                )
+                self.assertGreaterEqual(response.status_code, 400, (path, field, response.content))
+        self.assertEqual(
+            (MemberSession.objects.count(), CheckoutToken.objects.count()), (sessions_before, tokens_before))
+
+
+class RecheckTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.token, self.order = self.order_of("sale_a")
+        self.ref = self.ref_of(self.order)
+
+    def recheck(self, **kw):
+        cache.delete(f"pack-recheck:{self.order.pk}")
+        cache.delete(f"pack-verify:{self.order.pk}")
+        return self.ask(self.ref, recheck=True, **kw)
+
+    def expire_both(self):
+        fake_xendit.expire(self.order.xendit_invoice_id)
+        self.set_status(self.order, C.XENDIT_EXPIRED)
+
+    def test_expired_at_xendit_is_confirmed_by_reference_and_by_token(self):
+        fake_xendit.expire(self.order.xendit_invoice_id)
+        self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a", retry_ok=True))
+        self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a", retry_ok=True))  # already recorded
+        cache.delete(f"pack-recheck:{self.order.pk}")
+        body = self.ask(token=self.token, recheck=True).json()
+        self.assertEqual((body["via"], body["payment_status"], body["retry_ok"]), ("token", "expired", True))
+
+    def test_without_recheck_retry_ok_is_false_and_local_expiry_is_not_trusted(self):
+        self.set_status(self.order, C.XENDIT_EXPIRED)  # as expire_overdue does: no Xendit read
+        self.assert_answer(self.ask(self.ref), self.by_ref("expired", "sale_a"))
+        self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a"))  # Xendit still says PENDING
+
+    def test_a_late_paid_webhook_before_the_recheck(self):
+        self.set_status(self.order, C.XENDIT_EXPIRED)
+        self.pay(self.order)
+        self.assert_answer(self.recheck(), self.by_ref("paid", "sale_a"))
+
+    def test_paid_found_by_the_recheck_itself_is_applied(self):
+        self.set_status(self.order, C.XENDIT_EXPIRED)
+        self.pay_in_fake(self.order)
+        self.assert_answer(self.recheck(), self.by_ref("paid", "sale_a"))
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, C.VERIFIED)
+
+    def test_unreachable_unreadable_or_key_refused_confirms_nothing(self):
+        self.expire_both()
+        for key in ("xnd_down", "xnd_rejected"):
+            with self.subTest(key):
+                give_key(self.site, api_key=key)
+                self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a"))
+        give_key(self.site)
+        for doc in ([], {"status": "EXPIRED"}, "nonsense"):
+            with self.subTest(doc=doc), mock.patch.object(xendit_client, "get_invoice", return_value=doc):
+                self.assertFalse(self.recheck().json()["retry_ok"])
+        with mock.patch.object(reconcile, "read_invoice_status", side_effect=RuntimeError):
+            self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a"))
+
+    def test_a_throttled_recheck_is_not_a_confirmation(self):
+        self.expire_both()
+        self.assertTrue(self.recheck().json()["retry_ok"])
+        calls = len(fake_xendit.calls)
+        self.assertFalse(self.ask(self.ref, recheck=True).json()["retry_ok"])
+        self.assertEqual(len(fake_xendit.calls), calls)
+
+    def test_the_page_polling_does_not_use_up_the_recheck(self):
+        self.ask(self.ref)  # read_once
+        fake_xendit.expire(self.order.xendit_invoice_id)
+        self.assertTrue(self.ask(self.ref, recheck=True).json()["retry_ok"])
+
+    def test_pending_mismatch_paid_and_bank_are_never_retryable(self):
+        self.assert_answer(self.recheck(), self.by_ref("waiting", "sale_a"))
+        self.expire_both()
+        for status, word in ((C.XENDIT_MISMATCH, "mismatch"), (C.XENDIT_CLOSED, "not_accepted"), (C.VERIFIED, "paid")):
+            self.set_status(self.order, status)
+            self.assert_answer(self.recheck(), self.by_ref(word, "sale_a"))
+
+    def never_invoiced(self, status):
+        fake_xendit.reset()
+        PackOrder.objects.filter(pk=self.order.pk).update(
+            payment_status=status, xendit_invoice_id="", xendit_invoice_url="")
+
+    def test_never_invoiced_and_none_at_xendit(self):
+        for status, word in ((C.XENDIT_EXPIRED, "expired"), (C.AWAITING_XENDIT, "no_invoice")):
+            with self.subTest(status=status):
+                self.never_invoiced(status)
+                self.assert_answer(self.recheck(), self.by_ref(word, "sale_a", retry_ok=True))
+                self.assertEqual(fake_xendit.calls[-1], ("GET", "/v2/invoices"))
+
+    def test_never_invoiced_but_lookup_fails_or_an_invoice_is_being_made(self):
+        self.never_invoiced(C.XENDIT_EXPIRED)
+        give_key(self.site, api_key="xnd_down")
+        self.assertFalse(self.recheck().json()["retry_ok"])
+        give_key(self.site)
+        with mock.patch.object(xendit_client, "_call", return_value={"odd": 1}):
+            self.assertFalse(self.recheck().json()["retry_ok"])
+        cache.add(f"pack-invoice-claim:{self.order.pk}", 1, 60)
+        self.assertFalse(self.recheck().json()["retry_ok"])
+
+    def lost_invoice(self):
+        """Xendit has an invoice this order never stored (a create that timed out)."""
+        doc = fake_xendit.get(self.order.xendit_invoice_id)
+        PackOrder.objects.filter(pk=self.order.pk).update(xendit_invoice_id="", xendit_invoice_url="")
+        return doc
+
+    def test_a_lost_invoice_pending_paid_or_expired(self):
+        doc = self.lost_invoice()
+        self.assertFalse(self.recheck().json()["retry_ok"])
+        doc["status"] = "EXPIRED"
+        self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a", retry_ok=True))
+        doc.update(status="PAID", paid_amount=doc["amount"])
+        self.assert_answer(self.recheck(), self.by_ref("paid", "sale_a"))
+
+
+class AfterRetryOkTests(Case):
+    """Money that turns up on the old order after retry_ok allowed a new one stays in view."""
+
+    def old_and_new(self):
+        token, old = self.order_of("sale_a")
+        ref = self.ref_of(old)
+        fake_xendit.expire(old.xendit_invoice_id)
+        self.assertTrue(self.ask(ref, recheck=True).json()["retry_ok"])
+        _, new = self.order_of("sale_a")  # the same buyer buys again
+        return old, new
+
+    def late_paid(self, order):
+        fake_xendit.get(order.xendit_invoice_id)["status"] = "PENDING"
+        self.pay(order)
+        order.refresh_from_db()
+
+    def problems(self):
+        from apps.pack import resolution
+        return [card for card in resolution.list_problems(self.site)["cards"]]
+
+    def test_old_paid_late_before_the_new_one(self):
+        old, new = self.old_and_new()
+        self.late_paid(old)
+        self.assertEqual(old.payment_status, C.VERIFIED)
+        self.pay(new)
+        new.refresh_from_db()
+        self.assertEqual(new.payment_status, C.XENDIT_MISMATCH)  # held for the Subscriber
+        self.assertEqual(len(self.problems()), 1)
+
+    def test_new_paid_first_then_old_paid_late(self):
+        old, new = self.old_and_new()
+        self.pay(new)
+        self.late_paid(old)
+        self.assertEqual(old.payment_status, C.XENDIT_MISMATCH)
+        self.assertEqual(len(self.problems()), 1)
+
+
+class AffiliateAfterRetryOkTests(AffiliateCase):
+    def test_the_superseded_path_keeps_the_late_payment_listed(self):
+        from apps.pack import resolution
+        _, raw = self.affiliate()
+        orders = []
+        for _ in range(2):
+            token = self.start_bound(raw)
+            with self.captureOnCommitCallbacks(execute=True):
+                number = self.place_xendit(token, member_token=raw).json()["order_number"]
+            order = PackOrder.objects.get(order_number=number)
+            if not orders:
+                fake_xendit.expire(order.xendit_invoice_id)
+                body = self.post("payment-status/", token=token, recheck=True).json()
+                self.assertTrue(body["retry_ok"])
+            orders.append(order)
+        old = orders[0]
+        fake_xendit.get(old.xendit_invoice_id)["status"] = "PENDING"
+        self.pay_in_fake(old)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.webhook(old)
+        old.refresh_from_db()
+        self.assertEqual(old.payment_status, C.XENDIT_EXPIRED)
+        self.assertEqual(old.events.filter(kind=C.EVENT_XENDIT_SUPERSEDED).count(), 1)
+        self.assertEqual(len(resolution.list_problems(self.site)["cards"]), 1)

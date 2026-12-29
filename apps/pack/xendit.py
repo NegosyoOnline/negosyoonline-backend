@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.members import services as members
-from apps.pack import buyer, constants as C, notices, registration, upgrade
+from apps.pack import buyer, constants as C, notices, registration, return_ref, upgrade
 from apps.pack.models import PackOrder
 from apps.payments import services as payments, xendit_client
 from apps.sites.models import Site
@@ -73,12 +73,13 @@ def store_invoice(order, inv):
     return order
 
 
-def return_url(site):
-    """The storefront page Xendit sends the buyer back to (success and failure alike): built from the
-    site's public host, never from the request. "" when the site has none."""
+def return_url(order):
+    """The storefront page Xendit sends the buyer back to (the failure address adds &r=failed): built
+    from the site's public host, never from the request, with the order's signed reference. "" when the
+    site has no public host."""
     from apps.sites import custom_hosts
-    base = custom_hosts.public_base_url(site)
-    return f"{base}{C.RETURN_PATH}" if base else ""
+    base = custom_hosts.public_base_url(order.site)
+    return f"{base}{C.RETURN_PATH}?o={return_ref.sign(order)}" if base else ""
 
 
 def ensure_invoice(order_pk):
@@ -92,7 +93,7 @@ def ensure_invoice(order_pk):
     if order.xendit_invoice_url or order.payment_status != C.AWAITING_XENDIT:
         return order
     api_key = payments.api_key_for(order.site)
-    back = return_url(order.site)
+    back = return_url(order)
     if not api_key or not back:
         raise ApiError("xendit_unavailable", C.MSG_PAYMENT_UNAVAILABLE, status=503)
     claim = f"pack-invoice-claim:{order.pk}"
@@ -106,7 +107,7 @@ def ensure_invoice(order_pk):
             inv = xendit_client.newest_unexpired(found) or xendit_client.create_invoice(
                 api_key, external_id=order.xendit_external_id, amount=amount(order),
                 description=f"Membership Pack {order.order_number}", duration_seconds=C.INVOICE_SECONDS,
-                success_url=back, failure_url=back,
+                success_url=back, failure_url=f"{back}&r=failed",
             )
         except xendit_client.XenditError as exc:
             if exc.kind == "unauthorized":
@@ -174,6 +175,42 @@ def read_once(order, every=5):
         reconcile.verify_invoice(order.site, order.xendit_invoice_id, order.xendit_external_id)
         order.refresh_from_db()
     return order
+
+
+def recheck(order, every=5):
+    """Xendit's final word before a new checkout is offered: (order, gone). `gone` only when a read made
+    now says this order's invoice expired unpaid (and the order is xendit_expired), or, for an order with
+    no stored invoice, a lookup by our reference finds none. xendit_expired alone proves nothing
+    (expire_overdue reads nothing). A throttled or failed read is never `gone`. A payment found is applied
+    as usual. Never fails the caller."""
+    open_states = (C.AWAITING_XENDIT, C.XENDIT_EXPIRED)
+    if order.payment_method != C.XENDIT or order.payment_status not in open_states:
+        return order, False
+    if not cache.add(f"pack-recheck:{order.pk}", 1, every):  # its own key: the page's polling must not use it up
+        return order, False
+    from apps.payments import reconcile
+    try:
+        if order.xendit_invoice_id:
+            said = reconcile.read_invoice_status(order.site, order.xendit_invoice_id, order.xendit_external_id)
+            order.refresh_from_db()
+            return order, said == "EXPIRED" and order.payment_status == C.XENDIT_EXPIRED
+        claim = f"pack-invoice-claim:{order.pk}"  # no invoice may be in the making while we look
+        if not cache.add(claim, 1, CLAIM_SECONDS):
+            return order, False
+        try:
+            said = reconcile.find_invoice_status(order.site, order.xendit_external_id)
+        finally:
+            cache.delete(claim)
+        order.refresh_from_db()
+        if order.xendit_invoice_id:
+            return order, False
+        if said == "NONE":
+            return order, order.payment_status in open_states
+        return order, said == "EXPIRED" and order.payment_status == C.XENDIT_EXPIRED
+    except Exception:  # noqa: BLE001
+        logger.exception("pack xendit recheck failed site=%s order=%s", order.site_id, order.pk)
+        order.refresh_from_db()
+        return order, False
 
 
 # ---- the outcome of an event (webhook or server-side read) ----

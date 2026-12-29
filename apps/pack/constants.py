@@ -107,6 +107,10 @@ XENDIT_UNPAID = (AWAITING_XENDIT, XENDIT_EXPIRED, XENDIT_MISMATCH, XENDIT_CLOSED
 INVOICE_SECONDS = 24 * 3600
 EXTERNAL_PREFIX = "np-"  # np-{site row id}-{24 hex}: our own reference at Xendit
 RETURN_PATH = "/funnel/membership-pack/checkout/return/"
+# The signed reference to one order in that address (?o=, apps.pack.return_ref).
+RETURN_REF_SECONDS, RETURN_REF_MAX_LENGTH = 7 * 24 * 3600, 300
+# Lookups by reference per IP: a page asks every 3 seconds 20 times, and one mobile carrier IP serves many buyers.
+RETURN_REF_IP_LIMIT = ("pack-return-ref-ip", 3000, 600)
 MSG_PAYMENT_PENDING = "Your payment is not confirmed yet."
 MSG_INVOICE_BUSY = "Payment is being prepared. Please try again shortly."
 INVOICE_RETRY_LIMIT = ("pack-invoice-retry", 5, 3600)
