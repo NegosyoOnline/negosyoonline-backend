@@ -189,6 +189,8 @@ class ResetTests(Case):
         self.assertEqual(message.subject, "Reset your Broadsword Clan password")
         for words in ("10 minutes", "ignore", "Never share"):
             self.assertIn(words, message.body)
+        self.assertNotIn("\\", message.body)
+        self.assertIn("10 minutes.\nIf you did not ask", message.body)
         rows = MemberOtpChallenge.objects.order_by("pk").values_list("purpose", "channel", "attempts")
         self.assertEqual(list(rows), [("password_reset", "email", 0)] * 2)
         self.assertEqual(self.texts, [])

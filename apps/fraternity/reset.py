@@ -40,7 +40,7 @@ def _eligible(site, email):
 
 def _mail(site, challenge, code):
     name = messaging.store_name(site)
-    body = (f"Your password reset code is {code}. It expires in 10 minutes.\\n"
+    body = (f"Your password reset code is {code}. It expires in 10 minutes.\n"
             "If you did not ask to reset your password, you can ignore this email. "
             "Never share this code with anyone.")
     rows = MemberOtpChallenge.objects.filter(pk=challenge.pk, delivery="sending")
