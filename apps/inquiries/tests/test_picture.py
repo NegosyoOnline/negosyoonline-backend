@@ -3,6 +3,8 @@
 import io
 import logging
 from datetime import timedelta
+from email.parser import BytesParser
+from email.policy import default
 from unittest import mock
 
 from django.test import SimpleTestCase, override_settings
@@ -13,6 +15,7 @@ from PIL.PngImagePlugin import PngInfo
 from apps.accounts.models import AccountAuditEvent
 from apps.accounts.tests.base import ORIGIN
 from apps.accounts.tests.test_reviewer_signin import ReviewerCase
+from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.inquiries import messenger, messenger_inbox, pictures, stored
 from apps.inquiries.models import (
@@ -383,6 +386,57 @@ class ReplyTests(PictureCase):
         self.assertEqual(data["messages"][-1]["image_id"], image.public_id)
         [row] = stored.list_items(self.site)[0]
         self.assertIs(row["answered"], False)
+
+
+class UploadOnceTests(PictureCase):
+    """The pieces Broadcast and Schedule use."""
+
+    def test_one_upload_then_sends_by_its_id_and_the_id_is_never_logged(self):
+        image = pictures.save(self.site, pictures.clean(upload()))
+        with self.assertLogs("apps", level="DEBUG") as logs:
+            logging.getLogger("apps.test").debug("start")
+            for psid in ("psid-1", "psid-2"):
+                result = pictures.upload_once(image, PAGE_A, PAGE_TOKEN)
+                self.assertEqual((result.code, result.value), ("ok", "att-1"))
+                sent = pictures.send_by_id(PAGE_A, PAGE_TOKEN, psid, image, tag="bc:x:1:p")
+                self.assertEqual(sent.code, "ok")
+        self.assertEqual(InquiryMessageImage.objects.get().meta_attachment_id, "att-1")
+        [uploaded] = self.meta.uploads
+        self.assertEqual(uploaded["files"]["filedata"][1:], (self.files.files[image.storage_key], "image/png"))
+        self.assertEqual(uploaded["timeout"], 30)
+        self.assertEqual([(s["files"], s["form"]["messaging_type"], s["message"]) for s in self.meta.sends], [
+            (None, "UPDATE", {"attachment": {"type": "image", "payload": {"attachment_id": "att-1"}},
+                              "metadata": "bc:x:1:p"})] * 2)
+        self.assertNotIn("att-1", "".join(logs.output))
+
+    def test_an_unreadable_file_is_not_uploaded(self):
+        image = pictures.save(self.site, pictures.clean(upload()))
+        self.files.fail = {"get"}
+        with self.assertRaises(private_files.StoreError):
+            pictures.upload_once(image, PAGE_A, PAGE_TOKEN)
+        self.assertEqual(self.meta.uploads, [])
+
+
+class MultipartTests(SimpleTestCase):
+    def test_the_request_meta_gets(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.status = 200
+        answer.__enter__.return_value.read.return_value = b"{}"
+        with mock.patch("urllib.request.urlopen", return_value=answer) as urlopen:
+            messenger._transport("POST", "/1/messages", form={"recipient": '{"id": "2"}'}, token="t", timeout=30,
+                                 files={"filedata": ("picture.png", b"\x89PNG-bytes", "image/png")})
+        request = urlopen.call_args.args[0]
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 30)
+        kind, boundary = request.get_header("Content-type").split("; boundary=")
+        self.assertEqual(kind, "multipart/form-data")
+        parsed = BytesParser(policy=default).parsebytes(
+            f"Content-Type: {request.get_header('Content-type')}\r\n\r\n".encode() + request.data)
+        parts = {p.get_param("name", header="content-disposition"): p for p in parsed.iter_parts()}
+        self.assertEqual(sorted(parts), ["filedata", "recipient"])
+        self.assertEqual(parts["recipient"].get_payload(decode=True), b'{"id": "2"}')
+        self.assertEqual((parts["filedata"].get_filename(), parts["filedata"].get_content_type(),
+                          parts["filedata"].get_payload(decode=True)), ("picture.png", "image/png", b"\x89PNG-bytes"))
+        self.assertEqual(request.data.count(boundary.encode()), 3)
 
 
 @PICTURE_ON
