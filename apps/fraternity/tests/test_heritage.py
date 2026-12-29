@@ -123,7 +123,7 @@ class HeritageFileTests(HeritageTestCase):
         ]
         for kind, file, code in cases:
             self.assert_error(self.save(admin, kind=kind, title="x", file=file), 400, code)
-        with mock.patch.object(heritage, "MAX_PIXELS", 100):
+        with mock.patch.object(heritage, "MAX_PIXELS", 100), mock.patch.object(heritage, "MAX_PIXELS_FULL", 100):
             self.assert_error(
                 self.save(admin, kind="photo", title="x", file=upload(picture())), 400, "file_too_large")
         self.assertEqual(self.files(), [])
