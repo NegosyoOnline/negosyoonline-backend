@@ -24,11 +24,14 @@ result of the send or after a send that timed out, and it is never stored as an 
 (a dashboard reply, a message typed in Meta's own inbox) an echo is stored as before.
 Nothing here logs or audits a text, a name or a customer id: audit entries carry the broadcast id, the store id,
 counts and a reason code; logs carry table ids and error classes."""
+import base64
+import json
 import logging
 import re
 import secrets
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
@@ -40,7 +43,9 @@ from apps.accounts import services as account_services
 from apps.billing import services as billing
 from apps.common.errors import ApiError
 from apps.common.ids import ALPHABET, RANDOM_LENGTH, is_public_id
-from apps.inquiries import crypto, limiter, live, messenger, messenger_inbox, outcomes, pictures, profile, stored
+from apps.inquiries import (
+    crypto, limiter, live, messenger, messenger_inbox, outcomes, pictures, profile, store_bulk, stored,
+)
 from apps.inquiries.adapters.base import Result
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
@@ -279,7 +284,6 @@ def broadcast_out(broadcast, busy=None):
     """The broadcast as both dashboards read it. While it is active `waiting` are still to go; once it is over
     they are `not_sent`, and `waiting` counts only a call that was still in flight. `busy` is `active_exists`
     when the caller has already asked (a list)."""
-    active = broadcast.state in InquiryBroadcast.ACTIVE
     rows = broadcast.recipients
     left = dict(rows.filter(state__in=("waiting", "sending")).values_list("state").annotate(n=Count("pk")))
     waiting, sending = left.get("waiting", 0), left.get("sending", 0)
@@ -292,23 +296,101 @@ def broadcast_out(broadcast, busy=None):
             "state": row.state, "reason": row.reason,
         })
 
-    def iso(value):
-        return value.isoformat() if value else None
-
     held_back = False
     if (broadcast.state == InquiryBroadcast.SCHEDULED and broadcast.scheduled_at is not None
             and broadcast.scheduled_at <= _now()):
         held_back = active_exists(broadcast.site) if busy is None else busy
+    partly = sum(1 for p in problems if p["state"] == "failed" and p["reason"] in PARTLY)
+    return {
+        **_row_out(broadcast, waiting=waiting, sending=sending, partly=partly, held_back=held_back),
+        "problems": problems,
+    }
+
+
+def _row_out(broadcast, *, waiting, sending, partly, held_back=False):
+    """Every field of `broadcast_out` but `problems`. `waiting` and `sending` are the recipients in those states."""
+    active = broadcast.state in InquiryBroadcast.ACTIVE
+
+    def iso(value):
+        return value.isoformat() if value else None
+
     return {
         "id": broadcast.public_id, "state": broadcast.state, "end_reason": broadcast.end_reason,
         "text": broadcast.text, "size": broadcast.size, "sent": broadcast.sent, "skipped": broadcast.skipped,
         "failed": broadcast.failed, "waiting": waiting + sending if active else sending,
         "not_sent": 0 if active else waiting, "created_at": iso(broadcast.created_at),
         "finished_at": iso(broadcast.finished_at), "stopped_at": iso(broadcast.stopped_at),
-        "retry_at": iso(broadcast.retry_at), "problems": problems,
+        "retry_at": iso(broadcast.retry_at),
         "scheduled_at": iso(broadcast.scheduled_at), "waiting_for_broadcast": held_back,
         "image_id": broadcast.image.public_id if broadcast.image_id else None,
-        "partly": sum(1 for p in problems if p["state"] == "failed" and p["reason"] in PARTLY),
+        "partly": partly,
+    }
+
+
+# -- the list of all of them ------------------------------------------------------------------------
+
+def _cursor(row):
+    """The time the last row of a page started (which never changes once it is listed) and its id."""
+    return base64.urlsafe_b64encode(json.dumps([row.started.isoformat(), row.public_id]).encode()).decode()
+
+
+def _after(site, cursor):
+    """(time, pk) of a cursor of this store, else 422."""
+    try:
+        if len(cursor) > 200:
+            raise ValueError
+        at, public_id = json.loads(base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True))
+        at = datetime.fromisoformat(at)
+        if at.tzinfo is None or not is_public_id(public_id, "ibc"):
+            raise ValueError
+        at = at.astimezone(dt_timezone.utc)  # OverflowError for a time outside what a database can hold
+        pk = InquiryBroadcast.objects.filter(site=site, public_id=public_id).values_list("pk", flat=True).get()
+    except (ValueError, TypeError, OverflowError, InquiryBroadcast.DoesNotExist):
+        raise ApiError("invalid_cursor", "That page marker is not valid.", status=422) from None
+    return at, pk
+
+
+def _rows_out(rows):
+    """`_row_out` for a page of the list, with one query for the counts of all of them."""
+    counts = {
+        found["broadcast_id"]: found
+        for found in InquiryBroadcastRecipient.objects.filter(broadcast__in=[row.pk for row in rows])
+        .values("broadcast_id").annotate(
+            waiting=Count("pk", filter=Q(state=InquiryBroadcastRecipient.WAITING)),
+            sending=Count("pk", filter=Q(state=InquiryBroadcastRecipient.SENDING)),
+            partly=Count("pk", filter=Q(state=InquiryBroadcastRecipient.FAILED, reason__in=PARTLY)),
+        )
+    }
+    none = {"waiting": 0, "sending": 0, "partly": 0}
+    out = []
+    for row in rows:
+        found = counts.get(row.pk, none)
+        out.append(_row_out(row, waiting=found["waiting"], sending=found["sending"], partly=found["partly"]))
+    return out
+
+
+def list_all(site, *, cursor="", limit=None, reviewer_session=False):
+    """Every broadcast of the store but the scheduled and cancelled ones (as the store's bulk texts are listed),
+    the last started first: a scheduled one started at its time, any other when it was made. `active` is the one
+    waiting or sending, in full, on every page; it is in `items` too."""
+    _refuse_reviewer(reviewer_session)
+    size = store_bulk._limit_of(limit)
+    rows = InquiryBroadcast.objects.select_related("site", "image").filter(site=site)
+    # Read before the list: one that ends in between is then still polled by the page, which reads it again.
+    running = rows.filter(state__in=InquiryBroadcast.ACTIVE).first()
+    listed = rows.exclude(state__in=(InquiryBroadcast.SCHEDULED, InquiryBroadcast.CANCELLED)).annotate(
+        started=Coalesce("scheduled_at", "created_at"))
+    if cursor:
+        at, pk = _after(site, cursor)
+        listed = listed.filter(Q(started__lt=at) | Q(started=at, pk__lt=pk))
+    items = list(listed.order_by("-started", "-pk")[: size + 1])
+    more = len(items) > size
+    items = items[:size]
+    return {
+        "items": _rows_out(items),
+        "next_cursor": _cursor(items[-1]) if more else None,
+        "active": broadcast_out(running) if running else None,
+        "messenger_image_available": picture_available(reviewer_session),
     }
 
 

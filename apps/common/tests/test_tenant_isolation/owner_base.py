@@ -311,6 +311,7 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/audience/"): 409,
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/"): 409,
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/picture/"): 422,  # a multipart route: no fields here
+    ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/"): 200,
     ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/latest/"): 200,
     ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/{broadcast_id}/"): 200,
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/{broadcast_id}/stop/"): 409,

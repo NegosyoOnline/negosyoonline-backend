@@ -2,6 +2,7 @@
 The Santé Dashboard's are in apps/members/api_owner_inbox.py and call the same functions.
 
     POST  audience/     -> {list_id, expires_at, count, max_text, people: [{ref, display_name, avatar_url, closes_at, seconds_left}]}
+    GET   (root)        ?cursor=&limit= -> {items, next_cursor, active, messenger_image_available}
     POST  (root)        {list_id, request_id, text, all_except: [refs] | only: [refs]} -> the broadcast (201; 200 for the same request_id)
     POST  picture/      multipart image, list_id, request_id, text?, all_except | only (a JSON array each) -> as (root)
     GET   latest/       -> {broadcast: the broadcast or null, messenger_image_available}
@@ -137,6 +138,12 @@ def scheduled_cancel(request, site_id: str, broadcast_id: str):
 def audience(request, site_id: str):
     hit("inq-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
     return broadcast.audience(request.inquiry_site, reviewer_session=_reviewer(request))
+
+
+@router.get(BASE)
+def list_all(request, site_id: str, cursor: str = "", limit: int | None = None):
+    hit("inq-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
+    return broadcast.list_all(request.inquiry_site, cursor=cursor, limit=limit, reviewer_session=_reviewer(request))
 
 
 @router.post(BASE, response={200: dict, 201: dict})

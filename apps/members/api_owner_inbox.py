@@ -28,6 +28,7 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/sms/templates/{id}/delete/      -> 204  (the dash's DELETE; audit `via` is the Santé Dashboard label)
     inquiries/email/status/ | settings/ | settings/update/ {from_address, from_name?, bcc_sender?} | compose/   {email, subject, text, idempotency_key}  (EMAIL_MARKETING_ENABLED)
     inquiries/messenger/broadcasts/audience/ | broadcasts/ {list_id, request_id, text, all_except | only} | broadcasts/latest/
+    inquiries/messenger/broadcasts/list/ {cursor?, limit?}  (the dash's GET broadcasts/)
     inquiries/messenger/broadcasts/{id}/ | broadcasts/{id}/stop/   the Messenger broadcast (INQUIRY_MESSENGER_BROADCAST_ENABLED)
     inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
     members/                                  {q?}  the plain member search of the New text picker
@@ -384,7 +385,7 @@ def broadcast_create_with_picture(request, body: Form[BroadcastPictureIn], image
     return (201 if created else 200), data
 
 
-class ScheduleListIn(OwnerIn):
+class ScheduleListIn(OwnerIn):  # the pages of list/ too
     cursor: str | None = None
     limit: int | None = None
 
@@ -407,7 +408,14 @@ class SchedulePictureIn(OwnerIn):
     text: str | None = None
 
 
-# The `scheduled/` routes are registered before `{broadcast_id}/`, so they win.
+# The `list/` and `scheduled/` routes are registered before `{broadcast_id}/`, so they win.
+@router.post("/inquiries/messenger/broadcasts/list/")
+def broadcast_list(request, body: ScheduleListIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast.list_all(g.site, cursor=body.cursor or "", limit=body.limit)
+
+
 @router.post("/inquiries/messenger/broadcasts/scheduled/")
 def broadcast_scheduled_list(request, body: ScheduleListIn):
     g = Gate(body, _broadcast_on)
