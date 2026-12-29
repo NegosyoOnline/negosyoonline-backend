@@ -2,7 +2,7 @@
 content routes both use these, so the two never disagree."""
 from django.db.models import Count
 
-from apps.fraternity.models import GOING, MAYBE, NOT_GOING
+from apps.fraternity.models import GOING, MAYBE, NOT_GOING, FraternityRsvp
 
 
 def announcement_out(row):
@@ -16,9 +16,23 @@ def announcement_out(row):
     }
 
 
+def events_out(events, profile):
+    """The shapes of many events with two queries in all, in the order given."""
+    events = list(events)
+    counts, mine = {}, {}
+    rows = FraternityRsvp.objects.filter(event__in=events).order_by()
+    for event_id, answer, n in rows.values_list("event_id", "answer").annotate(n=Count("pk")):
+        counts.setdefault(event_id, {})[answer] = n
+    for event_id, answer in rows.filter(profile=profile).values_list("event_id", "answer"):
+        mine[event_id] = answer
+    return [_event(event, mine.get(event.pk), counts.get(event.pk, {})) for event in events]
+
+
 def event_out(event, profile):
-    counts = dict(event.rsvps.order_by().values_list("answer").annotate(n=Count("pk")))
-    mine = event.rsvps.filter(profile=profile).values_list("answer", flat=True).first()
+    return events_out([event], profile)[0]
+
+
+def _event(event, my_answer, counts):
     return {
         "id": event.public_id,
         "title": event.title,
@@ -27,6 +41,6 @@ def event_out(event, profile):
         "ends_at": event.ends_at.isoformat() if event.ends_at else None,
         "location": event.location,
         "state": event.state,
-        "my_answer": mine,
+        "my_answer": my_answer,
         "counts": {answer: counts.get(answer, 0) for answer in (GOING, MAYBE, NOT_GOING)},
     }
