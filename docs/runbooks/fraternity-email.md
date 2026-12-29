@@ -45,6 +45,8 @@ The run is a temporary container named `oneoff`: read `docs/runbooks/bunny-produ
 
 Never re-run a job that applied. After a timeout or an unverified write, read the data first.
 
+The local job script also holds both emails: keep it outside the repository in a 0600 file and delete it once the result is recorded. Keep the `APPLIED` marker, which must hold no email.
+
 ## What it does
 
 The new email starts unconfirmed, the password is deleted, unused codes stop and every session ends. A confirmed old address is told the email changed; an unconfirmed one is not, because it may belong to a stranger. If that notice cannot be sent the change still stands and the command says so.
