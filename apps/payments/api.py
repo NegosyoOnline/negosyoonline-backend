@@ -24,6 +24,7 @@ from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.payments import services
 from apps.sites.api import _owner_site
+from apps.sites import templates
 from apps.sites.services import site_for
 
 WRITE_LIMIT, WRITE_WINDOW = 20, 3600  # payment settings writes per account per hour
@@ -37,7 +38,7 @@ def payment_site(request):
     account = signed_in(request)
     if account:
         site_id = request.resolver_match.kwargs["site_id"]
-        site_for(account, site_id)
+        site_for(account, site_id, template=templates.SANTE)
         request.payment_site = _owner_site(request, site_id)
     return account
 
