@@ -33,8 +33,39 @@ dash owner API and the Santé Dashboard owner routes (`/storefront/v1/member/own
 - `sms` and `email` counts never include Messenger conversations. No channel and `nosms` include them, on or off,
   as before (while Messenger is on).
 - The dash's own answers carry the key too (one builder serves both). The dash pages do not read it.
-- The Page is connected on the dash, in Inbox Settings (`/inbox/settings/`), not in the Santé Dashboard.
+- The Page is connected on the dash, in Inbox Settings (`/inbox/settings/`), except for a store listed for
+  connecting in its own dashboard (below).
 - A reviewer's owner session keeps its list of allowed reads and writes and stays Messenger only, on or off.
+
+## Connecting the Page in the store's own dashboard (ClickUp z8uq9n1e5e)
+
+`INQUIRY_MESSENGER_STORE_CONNECT_SITES` on the `api` service is a comma-separated list of site ids. Empty, the
+default, is off for every store. A listed store's owner member connects, picks and disconnects the Page inside
+the store dashboard, with no NegosyoOnline sign-in. No migration. Meta's addresses do not change: Facebook still
+returns to `.../v1/inquiries/messenger/callback/` on the API host.
+
+Needs, on `api`: `INQUIRIES_ENABLED`, `INQUIRY_MESSENGER_ENABLED`, `STOREFRONT_ENABLED` and `MEMBERS_ENABLED` on
+(`check --deploy`: `inquiries.E012`; a wrong entry is `inquiries.E013`), a shared cache (`REDIS_URL`), and the
+storefronts release that draws the settings screen and forwards the routes.
+
+Before listing a store, verify:
+
+- The storefronts server's `STOREFRONT_API_BASE` is the public API origin registered with Meta. The Facebook
+  redirect address is built from the host the start arrives on; another host makes Facebook refuse it.
+- The store's stored host (its active custom host, else its subdomain) opens its dashboard, and the owner signs
+  in there. Facebook returns to that host only, never to the host the owner happened to use. An owner signed in on
+  another address of the same store is signed out on return and must connect again.
+- While comments are on, the Facebook dialog asks for the two comments permissions too, and a connect without
+  them is refused (`permission_missing`).
+
+How it runs: the start saves a one-use nonce with the store, account and a hash of the member session (10
+minutes). The callback keeps the Pages, tokens encrypted, under a one-use ticket (10 minutes) and returns to
+`https://<store host>/dashboard/partnership/store-inbox/#messenger_ticket=...`, or `#messenger_error=<code>`.
+The page posts the ticket to `inquiries/messenger/finish/`; only the member session that started may. Any other
+presentation spends the ticket.
+
+To switch off, take the site id out of the list. Connected Pages stay connected, and the store is offered the
+dashboard link again.
 
 ## Production: findings to verify
 
