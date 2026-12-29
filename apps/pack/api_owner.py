@@ -262,7 +262,47 @@ def detail(order):
             }
             for e in order.events.all()
         ],
+        **_order_sponsor(order),  # {sponsor, source} (PACK-ORDER-SHOW-SPONSOR), detail only, never the list row
     }
+
+
+def _order_sponsor(order):
+    """The open order's Sponsor and Source, by the registration card's own rules, with or without a registration or
+    a member (an unpaid order). Store side only, like the buyer's contact beside it. A member of another site is
+    never a sponsor here."""
+    from types import SimpleNamespace
+
+    from apps.members import owner_link
+
+    site = order.site
+    buyer = order.member or SimpleNamespace(
+        pk=-1, mobile=order.buyer_mobile, diamond_username="", referred_by=None, referred_by_id=None)
+    legacy = buyer_legacy_rows(site, [buyer])
+    source = order_source(order, order.member, owner_link.owner_of(site), legacy.get(buyer.pk), site=site)
+    info = sponsor_diamonds(site, [buyer], {buyer.pk: source["sponsor"]}, legacy=legacy)[buyer.pk]
+    username, name = info["sponsor_username"], info["sponsor_name"]
+    member = source["sponsor"]
+    if member is None and source["kind"] == "legacy_list" and username:
+        member = _only_member_named(site, username)
+    sponsor = None
+    if username or name or member:
+        sponsor = {"username": username, "name": name,
+                   "mobile": (member.mobile or None) if member else None,
+                   "email": (member.email or None) if member else None}
+    return {"sponsor": sponsor, "source": _source_out(source, info)}
+
+
+def _only_member_named(site, username):
+    """The one member of this site the username belongs to (their claimed Legacy invite, or their referral
+    username), or None when there is none or more than one: never a guess."""
+    from apps.members.models import Member
+
+    found = list(Member.objects.filter(
+        Q(referral_username__iexact=username)
+        | Q(distributor_invites__site=site, distributor_invites__username__iexact=username),
+        site=site,
+    ).distinct()[:2])
+    return found[0] if len(found) == 1 else None
 
 
 # The work of each route, shared with the owner's Santé Dashboard (apps/members/api_owner_orders.py):
@@ -760,35 +800,44 @@ def source_of(reg, owner=None, legacy=None):
       no visit has a referrer, no upgrade event) is "Store owner (no referral link)", no Diamond; the owner's own
       ?ref= link (a visit whose referrer is the owner) is not the fallback.
     Returns {kind, label, funnel, sponsor (Member or None, internal)}."""
+    return order_source(reg.pack_order, reg.member, owner, legacy)
+
+
+def order_source(order, member, owner=None, legacy=None, site=None):
+    """source_of for an order, with or without a registration. `member` None (an unpaid order) has no sponsor of
+    their own, so the order's referred_by stands in. `site`, when given, drops a sponsor of another site."""
     if legacy is not None:
         return {"kind": "legacy_list", "funnel": "", "sponsor": None, "label": "Legacy subscriber list"}
-    src = _source_of(reg)
+    src = _source_of(order, member, site)
     if owner is not None and src["sponsor"] is not None and src["sponsor"].pk == owner.pk and src["kind"] in ("not_recorded", "funnel_link"):
-        visits = getattr(reg.pack_order, "source_visits", None)
+        visits = getattr(order, "source_visits", None)
         if visits is None:
-            visits = list(reg.pack_order.visits.all())
+            visits = list(order.visits.all())
         if not any(v.referrer_id for v in visits):
             return {"kind": "store_owner", "funnel": src["funnel"], "sponsor": src["sponsor"], "label": "Store owner (no referral link)"}
     return src
 
 
-def _source_of(reg):
-    order = reg.pack_order
+def _source_of(order, member, site=None):
+    def ours(sponsor):
+        return sponsor if sponsor is None or site is None or sponsor.site_id == site.pk else None
+
     visits = getattr(order, "source_visits", None)
     visits = list(order.visits.order_by("pk").select_related("referrer")) if visits is None else visits
     if visits:
         first = visits[0]
-        sponsor = order.referred_by or next((v.referrer for v in visits if v.referrer_id), None)
+        sponsor = ours(order.referred_by) or next((ours(v.referrer) for v in visits if v.referrer_id), None)
         funnel = dict(C.FUNNEL_CHOICES).get(first.funnel, "")
         if sponsor is None:
             return {"kind": "funnel_store", "funnel": funnel, "sponsor": None, "label": "Funnel (store link)" + (f", {funnel}" if funnel else "")}
         return {"kind": "funnel_link", "funnel": funnel, "sponsor": sponsor, "label": None}  # the label names the sponsor as the card shows it
+    own = ours(member.referred_by if member is not None else order.referred_by)
     switches = getattr(order, "source_switches", None)
     if switches is None:
         switches = list(order.events.filter(kind__in=_SWITCH_KINDS))
     if switches:
-        return {"kind": "logged_in", "funnel": "", "sponsor": reg.member.referred_by, "label": "Logged-in member"}
-    return {"kind": "not_recorded", "funnel": "", "sponsor": reg.member.referred_by, "label": "Source not recorded"}
+        return {"kind": "logged_in", "funnel": "", "sponsor": own, "label": "Logged-in member"}
+    return {"kind": "not_recorded", "funnel": "", "sponsor": own, "label": "Source not recorded"}
 
 
 def split_name(full_name):
@@ -796,6 +845,15 @@ def split_name(full_name):
     last name, everything before it the first name; one word is a first name only."""
     parts = (full_name or "").split()
     return (" ".join(parts[:-1]), parts[-1]) if len(parts) > 1 else (parts[0] if parts else "", "")
+
+
+def _source_out(source, info):
+    """The source as shown, `info` being the sponsor_diamonds entry of the same buyer."""
+    label = source["label"]
+    if label is None:  # a funnel order with a sponsor: "Funnel (link of <username> - <name>)", the names as the Distributor username row has them
+        who = " - ".join(v for v in (info["sponsor_username"], info["sponsor_name"]) if v)
+        label = f"Funnel (link of {who})" + (f", {source['funnel']}" if source["funnel"] else "")
+    return {"kind": source["kind"], "label": label, "funnel": source["funnel"]}
 
 
 def registration_row(reg, diamonds=None, source=None):
@@ -811,11 +869,6 @@ def registration_row(reg, diamonds=None, source=None):
         diamonds = sponsor_diamonds(
             reg.site, [reg.member], {reg.member_id: source["sponsor"]}, legacy=legacy,
             blank_diamond=[reg.member_id] if source["kind"] == "store_owner" else ())
-    info = diamonds.get(reg.member_id, _NO_DIAMOND)
-    label = source["label"]
-    if label is None:  # a funnel order with a sponsor: "Funnel (link of <username> - <name>)", the names as the Distributor username row has them
-        who = " - ".join(v for v in (info["sponsor_username"], info["sponsor_name"]) if v)
-        label = f"Funnel (link of {who})" + (f", {source['funnel']}" if source["funnel"] else "")
     first, last = split_name(reg.member.full_name)
     out = {
         **diamonds.get(reg.member_id, _NO_DIAMOND), "first_name": first, "last_name": last,
@@ -829,7 +882,7 @@ def registration_row(reg, diamonds=None, source=None):
         # not verified yet. Start stays allowed either way. mobile_verified has step()'s meaning: state is not "pending".
         "email_verified": reg.member.email_state == "verified",
         "mobile_verified": reg.member.mobile_state != "pending",
-        "source": {"kind": source["kind"], "label": label, "funnel": source["funnel"]},
+        "source": _source_out(source, diamonds.get(reg.member_id, _NO_DIAMOND)),
     }
     if reg.status in ENCODING_STATUSES:
         out["details"] = _encoding_details(reg)
