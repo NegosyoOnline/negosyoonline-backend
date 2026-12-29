@@ -57,7 +57,7 @@ class RouteTestCase(FraternityTestCase):
 
     def form(self, profile, path, content=None, *, name="file.csv", content_type="text/csv", token=None, host=HOST,
              **fields):
-        data = {"host": host, "visitor_ip": "203.0.113.50", "token": token or self.token(profile), **fields}
+        data = {"host": host, "visitor_ip": "203.0.113.50", "token": token if token is not None else self.token(profile), **fields}
         if content is not None:
             data["file"] = SimpleUploadedFile(name, content, content_type=content_type)
         return self.client.post(
