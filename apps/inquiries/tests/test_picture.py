@@ -131,7 +131,7 @@ class ReplyTests(PictureCase):
     def test_a_picture_is_sent_once_and_shown_in_the_thread(self):
         response = self.send_picture()
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(sorted(response.json()), ["created_at", "error_code", "state"])
+        self.assertEqual(sorted(response.json()), ["created_at", "error_code", "message_id", "state"])
         self.assertEqual((response.json()["state"], response.json()["error_code"]), ("sent", ""))
         image = InquiryMessageImage.objects.get()
         [send] = self.meta.sends

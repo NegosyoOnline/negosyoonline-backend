@@ -279,6 +279,15 @@ def _reply_out(reply):
     return out
 
 
+def _posted(reply):
+    """The answer of the owner's reply POSTs. Messenger also names the stored message by the id the thread
+    gives it (`message_id`), or null when none was stored."""
+    out = _reply_out(reply)
+    if reply.conversation.provider == InquiryConversation.MESSENGER:
+        out["message_id"] = str(reply.message_id) if reply.message_id else None
+    return out
+
+
 def thread(site, ref):
     """The thread dict, or None when this site has no such conversation."""
     conversation = find(site, ref)
@@ -381,7 +390,7 @@ def reply_picture(site, account, ref, upload, idempotency_key):
 def _earlier(existing, ref):
     if existing.conversation.external_id != ref:
         return "idempotency_conflict", None
-    return outcomes.OK, _reply_out(existing)
+    return outcomes.OK, _posted(existing)
 
 
 def reply(site, account, ref, text, idempotency_key):

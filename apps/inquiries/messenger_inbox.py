@@ -378,7 +378,7 @@ def reply(site, account, conversation, text, key):
     if result.ok:
         InquiryConversation.objects.filter(pk=conversation.pk).update(last_message_at=now, unread=False)
     live.publish(site, conversation.external_id, live.KIND_MESSAGE, now if result.ok else conversation.last_message_at)
-    return outcomes.OK, stored._reply_out(row)
+    return outcomes.OK, stored._posted(row)
 
 
 def _blocked(site, conversation, now):
@@ -448,15 +448,15 @@ def reply_picture(site, account, conversation, upload, key):
             status=InquiryConnection.INVALID, last_test_at=now, last_test_outcome=code,
         )
     pictures.finish_reply(row.pk, code, result.value if result.ok else "")
-    row = InquiryReply.objects.select_related("message").get(pk=row.pk)
-    return outcomes.OK, stored._reply_out(row)
+    row = InquiryReply.objects.select_related("conversation", "message").get(pk=row.pk)
+    return outcomes.OK, stored._posted(row)
 
 
 def _done(row):
     from apps.inquiries import stored
     if isinstance(row, tuple):
         return stored._earlier(*row)
-    return outcomes.OK, stored._reply_out(row)
+    return outcomes.OK, stored._posted(row)
 
 
 def _audit(site, account, conversation, key, text, *, state, code):
