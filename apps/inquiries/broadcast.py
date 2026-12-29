@@ -208,7 +208,7 @@ def create(site, account, *, list_id, request_id, text, all_except=None, only=No
     if earlier:
         return broadcast_out(earlier), False
     text = (text or "").strip()
-    if not text and not picture:
+    if "\x00" in text or not (text or picture):  # PostgreSQL cannot keep a NUL character
         raise _invalid("text", "Write the message first.")
     if len(text) > messenger.MAX_TEXT:
         raise _invalid("text", f"The message is at most {messenger.MAX_TEXT} characters.")
@@ -320,7 +320,8 @@ def latest(site, *, reviewer_session=False):
     row = rows.filter(state__in=InquiryBroadcast.ACTIVE).first() or rows.exclude(
         state__in=(InquiryBroadcast.SCHEDULED, InquiryBroadcast.CANCELLED),
     ).exclude(state=InquiryBroadcast.ENDED, size=0, scheduled_at__isnull=False).order_by(
-        Coalesce("scheduled_at", "created_at").desc(), "-pk").first()
+        # Only one runs at a time, so the end orders them. A Stop sets stopped_at, every other end finished_at.
+        Coalesce("finished_at", "stopped_at", "scheduled_at", "created_at").desc(), "-pk").first()
     return broadcast_out(row) if row else None
 
 
@@ -856,7 +857,8 @@ def _record(broadcast_pk, sent, result, meta_code, now):
         broadcast.save(update_fields=["sent", "skipped", "failed", "progress_at"])
         if not active:
             return OVER, None, stored_message
-        if not ended and recipient.reason == NO_PERMISSION and _permission_row(broadcast):
+        # The person of a refused text after an accepted picture keeps `text_not_sent`; it still counts.
+        if not ended and code == outcomes.FORBIDDEN_PAGE and _permission_row(broadcast):
             ended = "no_permission"
         if ended:
             _end(broadcast, InquiryBroadcast.ENDED, ended, now)
@@ -878,8 +880,10 @@ def _permission_row(broadcast):
     """Whether Meta's last PERMISSION_ROW answers were all permission refusals."""
     last = list(broadcast.recipients.filter(
         state__in=(InquiryBroadcastRecipient.SENT, InquiryBroadcastRecipient.FAILED))
-        .order_by("-done_at", "-position").values_list("reason", flat=True)[:PERMISSION_ROW])
-    return len(last) == PERMISSION_ROW and set(last) == {NO_PERMISSION}
+        .order_by("-done_at", "-position").values_list("reason", "message__error_code")[:PERMISSION_ROW])
+    return len(last) == PERMISSION_ROW and all(
+        reason == NO_PERMISSION or (reason == TEXT_NOT_SENT and code == outcomes.FORBIDDEN_PAGE)
+        for reason, code in last)
 
 
 def _upload(broadcast_pk, found):

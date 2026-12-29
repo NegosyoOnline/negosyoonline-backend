@@ -71,7 +71,7 @@ def refs_field(name, value):
         return None
     try:
         refs = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to read
         refs = None
     if not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs):
         raise broadcast._invalid("refs", "Send either all_except or only.")

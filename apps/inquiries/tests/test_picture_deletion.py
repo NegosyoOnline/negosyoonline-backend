@@ -152,6 +152,9 @@ class DeletionTests(PictureCase):
         self.assert_gone()
 
     def test_quiet_while_0015_is_not_applied(self):
+        """The picture jobs do nothing when the schema check says no. The column is really there in this test, so
+        it does not show that deleting a message works without it: disposal and Meta's data deletion need 0015
+        (docs/runbooks/inquiries.md)."""
         self.reply_with_picture()
         absent = lambda: False  # noqa: E731
         with mock.patch.object(pictures, "picture_schema_exists", absent), \

@@ -84,7 +84,7 @@ class ClockTests(ScheduleCase):
                 InquiryBroadcast.objects.all().delete()
                 cache.clear()
                 self.meta.sends.clear()
-                conversation = self.person(hash(how) % 1000 + 10)
+                conversation = self.person({"result": 11, "echo": 12, "recovery": 13}[how])
                 row = self.start_picture(key=f"key-{how:>08}", text="Sale")
 
                 def stop(send):

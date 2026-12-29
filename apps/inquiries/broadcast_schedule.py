@@ -15,7 +15,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Case, Exists, OuterRef, Q, When
 
 from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
@@ -38,7 +38,7 @@ UNFINISHED = (InquiryBroadcast.SCHEDULED, InquiryBroadcast.WAITING, InquiryBroad
 def _text(value, *, picture=False):
     """The text, stripped. Empty only with a picture."""
     text = (value or "").strip()
-    if not text and not picture:
+    if "\x00" in text or not (text or picture):  # PostgreSQL cannot keep a NUL character
         raise broadcast._invalid("text", "Write the message first.")
     if len(text) > MAX_TEXT:
         raise broadcast._invalid("text", f"The message is at most {MAX_TEXT} characters.")
@@ -309,7 +309,11 @@ def start_due():
         return
     now = broadcast._now()
     rows = InquiryBroadcast.objects.filter(state=InquiryBroadcast.SCHEDULED, scheduled_at__lte=now)
-    for pk in list(rows.order_by("scheduled_at", "pk").values_list("pk", flat=True)[:RUN_LIMIT]):
+    # A row waiting behind its own store's broadcast goes last, so it cannot fill the run and hold up other
+    # stores. It is still looked at when there is room, and past LATE it is not waiting any more.
+    active = InquiryBroadcast.objects.filter(site=OuterRef("site_id"), state__in=InquiryBroadcast.ACTIVE)
+    waits = Case(When(Exists(active) & Q(scheduled_at__gte=now - LATE), then=1), default=0)
+    for pk in list(rows.order_by(waits, "scheduled_at", "pk").values_list("pk", flat=True)[:RUN_LIMIT]):
         try:
             with transaction.atomic():
                 _start_one(pk, now)

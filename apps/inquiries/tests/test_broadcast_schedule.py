@@ -229,6 +229,47 @@ class StartTests(ScheduleCase):
         self.assertEqual((row.state, row.recipients.count()), ("scheduled", 0))
 
 
+class HeldBackTests(ScheduleCase):
+    """Due rows waiting behind their own store's broadcast must not fill a run (E2 finding 7)."""
+
+    def due(self, site, row, n, minutes):
+        return InquiryBroadcast.objects.create(
+            site=site, created_by=site.account, connection=row, page_id=row.external_page_id,
+            request_id=f"due-{n:08d}", text="T", state="scheduled",
+            scheduled_at=timezone.now() - timedelta(minutes=minutes))
+
+    def other_store(self):
+        from apps.sites.tests.base import make_account, make_site
+        site = make_site(make_account(email="other@example.test"), "other-one", "Other One")
+        row = self.connect_row(site=site, page=PAGE_B)
+        self.person(9, site=site, row=row)
+        return site, row
+
+    def start_due(self):
+        with mock.patch.object(broadcast_schedule, "RUN_LIMIT", 2), self.captureOnCommitCallbacks(execute=True):
+            broadcast_schedule.start_due()
+
+    def test_another_store_still_starts(self):
+        self.people(1)
+        self.active_one()
+        held = [self.due(self.site, self.row, n, 30 - n) for n in range(3)]
+        other = self.due(*self.other_store(), 9, 1)
+        self.start_due()
+        other.refresh_from_db()
+        self.assertEqual((other.state, other.size), ("waiting", 1))
+        for row in held:
+            row.refresh_from_db()
+            self.assertEqual(row.state, "scheduled")
+
+    def test_those_past_the_late_limit_are_still_ended(self):
+        self.active_one()
+        late = [self.due(self.site, self.row, n, 90 - n) for n in range(2)]
+        self.start_due()
+        for row in late:
+            row.refresh_from_db()
+            self.assertEqual((row.state, row.end_reason), ("ended", "broadcast_running"))
+
+
 class EditCancelTests(ScheduleCase):
     def patch(self, row, body):
         return self.send("patch", self.base + row.public_id + "/", body)
@@ -316,6 +357,18 @@ class ReadTests(ScheduleCase):
         self.assertEqual(self.get(self.url + "latest/").json()["broadcast"]["id"], later_run.public_id)
         InquiryBroadcast.objects.filter(pk=later_run.pk).update(state="waiting", scheduled_at=now - timedelta(days=8))
         self.assertEqual(self.get(self.url + "latest/").json()["broadcast"]["id"], later_run.public_id)
+
+    def test_latest_is_the_one_that_ran_last_although_an_earlier_time_was_on_it(self):
+        """A due one is held back, a later send-now runs first, then the scheduled one runs."""
+        now = timezone.now()
+        for state, ended_field in (("finished", "finished_at"), ("stopped", "stopped_at"), ("ended", "finished_at")):
+            with self.subTest(state=state):
+                InquiryBroadcast.objects.all().delete()
+                held = self.row_of(1, state, now - timedelta(minutes=30), size=1,
+                                   **{ended_field: now - timedelta(minutes=10)})
+                self.row_of(2, "finished", None, size=1, created_at=now - timedelta(minutes=28),
+                            finished_at=now - timedelta(minutes=27))
+                self.assertEqual(self.get(self.url + "latest/").json()["broadcast"]["id"], held.public_id)
 
     def test_the_list_has_unfinished_soonest_first_then_past_newest_first_across_pages(self):
         now = timezone.now()

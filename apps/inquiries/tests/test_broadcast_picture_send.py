@@ -9,13 +9,18 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import AccountAuditEvent
+from apps.accounts.tests.base import ORIGIN
 from apps.inquiries import broadcast, limiter, messenger_inbox, tasks
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessageImage,
     InquiryReply,
 )
 from apps.inquiries.tests.broadcast_picture_base import PictureBroadcastCase
-from apps.inquiries.tests.test_broadcast import BAD_TOKEN, BLOCKED, SERVER_ERROR, SLOW, TEXT, WINDOW
+from apps.inquiries.tests.picture_base import upload
+from apps.inquiries.tests.test_broadcast import (
+    BAD_TOKEN, BLOCKED, NO_PERMISSION, SERVER_ERROR, SLOW, TEXT, WINDOW,
+)
+from apps.inquiries.tests.test_broadcast_picture_schedule import ScheduleCase
 from apps.inquiries.tests.test_messenger import PAGE_B
 
 REFUSED_ID = (400, {"error": {"code": 100, "error_subcode": 2018074}})
@@ -713,3 +718,83 @@ class PrivacyTests(SendCase):
             self.assertNotIn(value, audit, value)
         for value in private[1:]:
             self.assertNotIn(value, data, value)
+
+
+class PermissionRowTests(SendCase):
+    """Meta takes each picture and refuses each text with code 200: three in a row end it (E2 finding 1)."""
+
+    def refused(self, *script):
+        cache.clear()
+        row = self.start_picture()
+        self.meta.script = list(script)
+        self.drain(row)
+        return row
+
+    def ended_after(self, row, calls, *expected):
+        self.assertEqual((row.state, row.end_reason, len(self.meta.sends)), ("ended", "no_permission", calls))
+        self.assertEqual(self.pictures(row)[:len(expected)], list(expected))
+        self.counts_add_up(row)
+
+    def test_three_texts_refused_after_their_pictures_end_it(self):
+        self.people(8)
+        row = self.refused(*[None, NO_PERMISSION] * 8)
+        self.ended_after(row, 6, *[("failed", "text_not_sent", "sent")] * 3)
+        self.assertEqual(self.outcomes(row)[3:], [("waiting", "")] * 5)
+
+    def test_picture_and_text_refusals_count_together(self):
+        self.people(5)
+        row = self.refused(NO_PERMISSION, None, NO_PERMISSION, NO_PERMISSION)
+        self.ended_after(
+            row, 4, ("failed", "no_permission", "failed"), ("failed", "text_not_sent", "sent"),
+            ("failed", "no_permission", "failed"))
+
+    def test_another_reason_for_a_text_breaks_the_row(self):
+        self.people(5)
+        row = self.refused(None, NO_PERMISSION, None, NO_PERMISSION, None, UNREACHABLE, None, NO_PERMISSION)
+        self.assertEqual((row.state, row.end_reason, row.failed, row.sent), ("finished", "", 4, 1))
+
+
+class UploadFieldTests(SendCase):
+    def test_a_deeply_nested_list_of_refs_is_the_same_422_as_bad_json(self):
+        self.people(1)
+        listed = self.audience()
+        self.client.raise_request_exception = False
+        for name in ("all_except", "only"):
+            answers = []
+            for value in ("not json", "[" * 100000):
+                response = self.client.post(
+                    self.picture_url, data={
+                        "list_id": listed["list_id"], "request_id": "key-00000001", "image": upload(), name: value},
+                    secure=True, HTTP_ORIGIN=ORIGIN)
+                self.assertEqual(response.status_code, 422, (name, value[:8]))
+                answers.append(response.json())
+            self.assertEqual(answers[0], answers[1])
+        self.nothing_stored()
+
+
+class NulCharacterTests(ScheduleCase):
+    """PostgreSQL cannot keep a NUL character: it is a bad text, not a server error (E2 finding 9)."""
+
+    def bad(self, response):
+        self.assertEqual(response.status_code, 422, response.content)
+        self.assertEqual(response.json()["error"]["fields"].keys(), {"text"})
+
+    def test_send_now_and_schedule_text_only_and_with_a_picture(self):
+        self.people(1)
+        self.client.raise_request_exception = False
+        text = "Sale\x00today"
+        self.bad(self.confirm(text=text))
+        self.bad(self.confirm_picture(text=text))
+        self.bad(self.post(self.base, {"request_id": "sch-txt-0001", "scheduled_at": self.when(), "text": text}))
+        self.bad(self.schedule(text=text))
+        self.assertFalse(InquiryBroadcast.objects.exists())
+        self.nothing_stored()
+
+    def test_changing_a_scheduled_one(self):
+        self.client.raise_request_exception = False
+        row = self.scheduled()
+        self.bad(self.edit(row, text="a\x00b"))
+        self.bad(self.replace(row, text="a\x00b"))
+        row.refresh_from_db()
+        self.assertEqual(row.text, "Sale")
+        self.only_file(row)
