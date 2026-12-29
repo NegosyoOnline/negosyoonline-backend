@@ -90,6 +90,7 @@ from apps.sites.services import site_for
 
 WRITE_LIMIT, READ_LIMIT, REPLY_LIMIT, WINDOW = 20, 1200, 120, 3600  # per account per hour
 PICTURE_LIMIT = 30  # picture uploads per account per hour: one `inq-picture` bucket for every upload route
+PICTURE_READ_LIMIT = 1200  # picture reads per account per hour: `inq-picture-read`, so they leave `inq-read` to the Inbox
 MAX_REPLY = 2000
 REF_RE = re.compile(r"^[A-Za-z0-9_.:-]{3,128}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -313,7 +314,7 @@ def conversation_reply_image(request, site_id: str, ref: str, idempotency_key: F
 
 @router.get("/sites/{site_id}/inquiries/messenger/images/{image_id}/")
 def messenger_image(request, site_id: str, image_id: str):
-    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    hit("inq-picture-read", request.account.pk, limit=PICTURE_READ_LIMIT, window=WINDOW)
     return image_out(request.inquiry_site, image_id)
 
 

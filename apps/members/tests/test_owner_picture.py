@@ -3,6 +3,7 @@ as the site's Account. The service's own rules are tested in apps/inquiries/test
 from datetime import timedelta
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 
@@ -68,3 +69,15 @@ class OwnerPictureTests(OwnerInboxCase):
             self.assertEqual(self.send_picture().status_code, 200)
             response = self.send_picture(key="pic-key-0002")
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (429, "rate_limited"))
+
+    def test_a_picture_read_has_its_own_hourly_count(self):
+        self.send_picture()
+        url = f"inquiries/messenger/images/{InquiryMessageImage.objects.get().public_id}/"
+        account = self.site.account.pk
+        cache.delete(f"throttle:inq-read:{account}")
+        self.assertEqual(self.o(url).status_code, 200)
+        self.assertIsNone(cache.get(f"throttle:inq-read:{account}"))
+        cache.set(f"throttle:inq-read:{account}", 10_000, 3600)  # the Inbox's reads are used up
+        self.assertEqual(self.o(url).status_code, 200)
+        with mock.patch("apps.members.api_owner_inbox.inbox.PICTURE_READ_LIMIT", 2):
+            self.assertEqual([self.o(url).status_code for _ in range(2)], [429, 429])  # two reads are already counted

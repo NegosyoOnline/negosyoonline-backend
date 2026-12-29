@@ -155,7 +155,7 @@ def conversation_reply_image(request, ref: str, body: Form[ReplyImageIn], image:
 @router.post("/inquiries/messenger/images/{image_id}/")
 def messenger_image(request, image_id: str, body: OwnerIn):
     g = Gate(body, _inbox_on)
-    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    _throttle(g, "inq-picture-read", inbox.PICTURE_READ_LIMIT)
     return inbox.image_out(g.site, image_id)
 
 

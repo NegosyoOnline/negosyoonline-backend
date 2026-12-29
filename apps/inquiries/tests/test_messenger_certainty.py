@@ -1,13 +1,15 @@
 """Messenger sends nobody is sure about are never shown as certain failures, and the answer of a reply names
 its message (z8uq9n1kju). Meta is a fake; every name and id is made up."""
 import logging
+from unittest import mock
 
+from django.core.cache import cache
 from django.db import connection as db
 from django.test.utils import CaptureQueriesContext
 
 from apps.accounts.tests.base import ORIGIN
-from apps.inquiries import messenger_inbox
-from apps.inquiries.models import InquiryBroadcast, InquiryMessage, InquiryReply
+from apps.inquiries import api_owner, messenger_inbox
+from apps.inquiries.models import InquiryBroadcast, InquiryMessage, InquiryMessageImage, InquiryReply
 from apps.inquiries.tests.base import WC_REF, make_stored
 from apps.inquiries.tests.broadcast_picture_base import PictureBroadcastCase
 from apps.inquiries.tests.picture_base import PictureCase, upload
@@ -231,6 +233,21 @@ class ReplyKeyTests(Replies):
         for i in range(2, 8):
             self.text(key=f"text-key-000{i}")
         self.assertEqual(queries(), one)
+
+
+class PictureReadCountTests(Replies):
+    def test_a_picture_read_has_its_own_hourly_count(self):
+        self.send_picture()
+        image = InquiryMessageImage.objects.get()
+        url = f"/v1/sites/{self.site_id}/inquiries/messenger/images/{image.public_id}/"
+        account = self.site.account.pk
+        self.assertEqual((api_owner.PICTURE_READ_LIMIT, api_owner.READ_LIMIT), (1200, 1200))
+        cache.set(f"throttle:inq-read:{account}", api_owner.READ_LIMIT, 3600)  # the Inbox's reads are used up
+        response = self.client.get(url, secure=True)
+        self.assertEqual((response.status_code, response["Cache-Control"]), (200, "no-store"))
+        self.assertEqual(cache.get(f"throttle:inq-read:{account}"), api_owner.READ_LIMIT)
+        with mock.patch.object(api_owner, "PICTURE_READ_LIMIT", 1):
+            self.assertEqual(self.client.get(url, secure=True).status_code, 429)
 
 
 class BroadcastCodeTests(PictureBroadcastCase):

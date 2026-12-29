@@ -40,6 +40,8 @@ Nothing is stored for the honeypot, with the switch off, or while the inquiries 
 
 ### Limits
 
+Reads are counted per account per hour: 1,200 for the Inbox (`inq-read`) and, separately, 1,200 for Messenger pictures (`inq-picture-read`), so a screen full of pictures does not use up the Inbox's reads.
+
 Per site, 20 inquiry emails an hour and 100 a day (keys carry the site: one store's flood never uses another's budget). Over a limit nothing is sent and the audit row is `blocked_rate`.
 
 ### Codes and the owner's fixed texts
