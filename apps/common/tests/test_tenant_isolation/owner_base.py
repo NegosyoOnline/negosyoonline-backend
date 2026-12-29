@@ -22,7 +22,7 @@ from apps.invoices.tests.test_scans import MemoryScanStore
 from apps.education.models import ProductArticle
 from apps.members.models import DistributorInvite, MemberNotice
 from apps.inbox.models import Contact, ContactGroup
-from apps.inquiries.models import InquiryComment, InquiryCommentRule, InquiryConnection, InquiryPost
+from apps.inquiries.models import InquiryBroadcast, InquiryComment, InquiryCommentRule, InquiryConnection, InquiryPost
 from apps.inquiries.tests import base as inquiries_base
 from cryptography.fernet import Fernet
 from apps.meta_ads.tests.base import CODE, KEY, PIXEL, TOKEN, FakeMeta, configure
@@ -54,6 +54,7 @@ MISSING_CHILD = {
     "account_id": "pay_00000000000000000000",
     "payment_id": "btp_00000000000000000000",
     "product_id": "prod_00000000000000000000",
+    "broadcast_id": "ibc_00000000000000000000",
     "member_id": "mem_00000000000000000000",
     "notice_id": "ntc_00000000000000000000",
     "template_id": "sqr_00000000000000000000",
@@ -303,6 +304,13 @@ OWNER_ROUTES = {
     ("DELETE", "/sites/{site_id}/inquiries/messenger/connection/"): 204,
     ("GET", "/sites/{site_id}/inquiries/messenger/pages/"): 410,  # no pick list yet
     ("POST", "/sites/{site_id}/inquiries/messenger/connect/"): 410,
+    # Messenger broadcast (needs INQUIRY_MESSENGER_BROADCAST_ENABLED too). The fixture Page has no token, so the
+    # list and the confirm answer 409 `page_not_connected`; {broadcast_id} is one that is over (stop: 409)
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/audience/"): 409,
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/"): 409,
+    ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/latest/"): 200,
+    ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/{broadcast_id}/"): 200,
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/{broadcast_id}/stop/"): 409,
     # Facebook comments (needs INQUIRY_COMMENTS_ENABLED too). The fixture Page has no token, so a send
     # is refused as 409 `reconnect` before any call to Meta.
     ("GET", "/sites/{site_id}/inquiries/comments/"): 200,
@@ -403,6 +411,7 @@ def child_variants(template, own, foreign):
     INQUIRY_SMS_ENABLED=True, SMS_GATEWAY_ENABLED=True, SMS_SITE_LINES_ENABLED=True,
     INQUIRY_MESSENGER_ENABLED=True, META_MESSENGER_APP_ID="123456", META_MESSENGER_APP_SECRET="test-secret",
     MESSENGER_VERIFY_TOKEN="test-verify", INQUIRY_COMMENTS_ENABLED=True, INQUIRY_COMMENT_AUTOMATION_ENABLED=True,
+    INQUIRY_MESSENGER_BROADCAST_ENABLED=True,
     XENDIT_ENABLED=True, XENDIT_FAKE=True, DOMAINS_ENABLED=True, DEBUG=True, PAYMENT_CREDENTIALS_KEY=Fernet.generate_key().decode(),
 )
 class TwoOwnersTestCase(SitesApiTestCase):
@@ -472,8 +481,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
         self.ana_comment = self.make_comment(self.site, "100000000000001")
         self.ben_comment = self.make_comment(self.ben_site, "100000000000002")
         self.ben_rule = InquiryCommentRule.objects.create(site=self.ben_site, public_text="{Hi|Hello} {name}")
+        ben_broadcast = self.make_broadcast(self.ben_site, state="waiting")  # a stop that got through would show
         for ids in (self.ben_ids, self.ben_shop_ids):
             ids["ref"] = BEN_WC_REF
+            ids["broadcast_id"] = ben_broadcast
         mail.outbox.clear()
         self.meta.requests.clear()
 
@@ -487,6 +498,13 @@ class TwoOwnersTestCase(SitesApiTestCase):
             site=site, connection=connection, post=post, external_id=f"{page_id}_2", parent_external_id=post.external_id,
             author_name="Fixture commenter", text="Fixture comment",
         )
+
+    def make_broadcast(self, site, state="finished"):
+        self.creates += 1
+        return InquiryBroadcast.objects.create(
+            site=site, created_by=site.account, page_id="100000000000001", request_id=f"fixture-bc-{self.creates}",
+            text="Fixture broadcast", state=state,
+        ).public_id
 
     def make_invoice_copy(self, site):
         """A paid sale of this site with a verified invoice scan: the id of its register item. The item is
@@ -652,6 +670,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 ids["ref"] = self.ana_comment.ref if "/comments/" in template else inquiries_base.WC_REF
         if "{batch_id}" in template:
             ids["batch_id"] = "sbk_" + "0" * 20
+        if "{broadcast_id}" in template:
+            ids["broadcast_id"] = self.make_broadcast(self.site)
         if "{invoice_id}" in template:
             ids["invoice_id"] = self.invoice_ids[self.site.pk]
         if "{number}" in template:
@@ -918,6 +938,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return {"message": "Hello"}
         if template.endswith("/sms/compose/"):
             return {"member_id": "mb_missing", "text": "Hello", "idempotency_key": "fixture-sms-000001"}
+        if template.endswith("/messenger/broadcasts/"):
+            return {"list_id": "0" * 32, "request_id": "fixture-bc-000001", "text": "Hello", "all_except": []}
         if template.endswith("/messenger/connect/"):
             return {"page_id": "100000000000001"}
         if template.endswith(("/reply/", "/private-reply/")):
