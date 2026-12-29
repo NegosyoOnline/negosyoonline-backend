@@ -260,9 +260,9 @@ def paid_box(order):
     """What the "Payment successful" page shows, None until the order is paid. No personal data. Also None
     for a bank-transfer order (the amount the buyer sent can differ, and no payment time is recorded) and
     for an order the Subscriber verified by hand (HAND_VERIFIED): the amount really paid can differ from the
-    price, and paid_at is when the store clicked. The amount is the order's own price. paid_at is the
-    order's recorded one: Xendit's payment time, or, when Xendit sends no usable one, the time we processed
-    the payment (xendit.confirm_paid)."""
+    price, and paid_at is when the store clicked. The amount is the order's own price. paid_at is Xendit's
+    payment time, else None: when Xendit sends no usable one, xendit.confirm_paid stores our processing time in
+    both paid_at and verified_at (the very same value), and the page must not show that as the payment time."""
     if order.payment_status != C.VERIFIED or order.payment_method != C.XENDIT:
         return None
     if order.payment_resolutions.filter(action__in=HAND_VERIFIED).exists():
@@ -270,7 +270,7 @@ def paid_box(order):
     return {
         "package_name": PAID_PACKAGE_NAMES.get(order.package, "Sante Membership Package"),
         "amount_centavos": order.price_centavos, "order_number": order.order_number,
-        "paid_at": order.paid_at.isoformat() if order.paid_at else None,
+        "paid_at": order.paid_at.isoformat() if order.paid_at and order.paid_at != order.verified_at else None,
     }
 
 
