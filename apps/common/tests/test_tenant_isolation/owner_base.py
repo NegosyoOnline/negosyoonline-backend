@@ -318,6 +318,8 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/"): 200,
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/"): 409,
     ("PATCH", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/"): 200,
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/picture/"): 422,  # multipart: no fields
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/picture/"): 409,  # switch off
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/cancel/"): 200,
     # Messenger pictures: the picture switch is off here, so a send answers 409 `pictures_off` on an own site;
     # {image_id} is a stored picture of that site

@@ -391,6 +391,13 @@ class ScheduleIn(OwnerIn):
 class ScheduleEditIn(OwnerIn):
     scheduled_at: str | None = None
     text: str | None = None
+    remove_picture: bool | None = None
+
+
+class SchedulePictureIn(OwnerIn):
+    request_id: str | None = None
+    scheduled_at: str | None = None
+    text: str | None = None
 
 
 # The `scheduled/` routes are registered before `{broadcast_id}/`, so they win.
@@ -413,12 +420,36 @@ def broadcast_scheduled_create(request, body: ScheduleIn):
     return (201 if created else 200), data
 
 
+@router.post("/inquiries/messenger/broadcasts/scheduled/add-picture/", response={200: dict, 201: dict})
+def broadcast_scheduled_create_with_picture(request, body: Form[SchedulePictureIn], image: File[UploadedFile] = None):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(request_id=body.request_id, scheduled_at=body.scheduled_at)
+    data, created = broadcast_schedule.create(
+        g.site, g.account, request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text,
+        upload=image, picture=True, via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/picture/")
+def broadcast_scheduled_picture(request, broadcast_id: str, body: Form[SchedulePictureIn],
+                                image: File[UploadedFile] = None):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    changes = {k: v for k, v in (("text", body.text), ("scheduled_at", body.scheduled_at)) if v is not None}
+    return broadcast_schedule.set_picture(
+        g.site, g.account, broadcast_id, image, changes, via=owner_link.AUDIT_LABEL)
+
+
 @router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/update/")
 def broadcast_scheduled_edit(request, broadcast_id: str, body: ScheduleEditIn):
     g = Gate(body, _broadcast_on)
     _throttle(g, "inq-status", inbox.REPLY_LIMIT)
-    data = {key: value for key, value in (("text", body.text), ("scheduled_at", body.scheduled_at))
-            if value is not None}
+    data = {key: value for key, value in (
+        ("text", body.text), ("scheduled_at", body.scheduled_at), ("remove_picture", body.remove_picture))
+        if value is not None}
     return broadcast_schedule.edit(g.site, g.account, broadcast_id, data, via=owner_link.AUDIT_LABEL)
 
 

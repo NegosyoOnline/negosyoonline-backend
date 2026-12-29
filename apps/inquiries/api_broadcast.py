@@ -9,7 +9,9 @@ The Santé Dashboard's are in apps/members/api_owner_inbox.py and call the same 
     POST  {id}/stop/    -> the broadcast
     GET   scheduled/    -> {items, next_cursor, max_text, messenger_image_available}
     POST  scheduled/    {request_id, scheduled_at, text} -> the broadcast (201; 200 for the same request_id)
-    PATCH scheduled/{id}/         any of {text, scheduled_at} -> the broadcast
+    POST  scheduled/picture/      multipart image, request_id, scheduled_at, text? -> as scheduled/
+    PATCH scheduled/{id}/         any of {text, scheduled_at, remove_picture} -> the broadcast
+    POST  scheduled/{id}/picture/ multipart image, text?, scheduled_at? -> the broadcast
     POST  scheduled/{id}/cancel/  -> the broadcast
 
 While INQUIRY_MESSENGER_BROADCAST_ENABLED (with the Messenger switches) is off, or the Meta app values are not
@@ -60,6 +62,7 @@ class ScheduleEditIn(Schema):
     model_config = ConfigDict(extra="forbid")
     scheduled_at: str | None = None
     text: str | None = None
+    remove_picture: bool | None = None
 
 
 def refs_field(name, value):
@@ -93,6 +96,26 @@ def scheduled_create(request, site_id: str, payload: ScheduleIn):
     data, created = broadcast_schedule.create(
         request.inquiry_site, request.account, **payload.model_dump(), reviewer_session=_reviewer(request))
     return (201 if created else 200), data
+
+
+@router.post(BASE + "scheduled/picture/", response={200: dict, 201: dict})
+def scheduled_create_with_picture(request, site_id: str, image: File[UploadedFile] = None,
+                                  request_id: Form[str] = "", scheduled_at: Form[str] = "", text: Form[str] = ""):
+    hit("inq-picture", request.account.pk, limit=api_owner.PICTURE_LIMIT, window=api_owner.WINDOW)
+    hit("inq-broadcast", request.account.pk, limit=CREATE_LIMIT, window=api_owner.WINDOW)
+    data, created = broadcast_schedule.create(
+        request.inquiry_site, request.account, request_id=request_id, scheduled_at=scheduled_at, text=text,
+        upload=image, picture=True, reviewer_session=_reviewer(request))
+    return (201 if created else 200), data
+
+
+@router.post(BASE + "scheduled/{broadcast_id}/picture/")
+def scheduled_picture(request, site_id: str, broadcast_id: str, image: File[UploadedFile] = None,
+                      text: Form[str | None] = None, scheduled_at: Form[str | None] = None):
+    hit("inq-picture", request.account.pk, limit=api_owner.PICTURE_LIMIT, window=api_owner.WINDOW)
+    changes = {name: value for name, value in (("text", text), ("scheduled_at", scheduled_at)) if value is not None}
+    return broadcast_schedule.set_picture(
+        request.inquiry_site, request.account, broadcast_id, image, changes, reviewer_session=_reviewer(request))
 
 
 @router.patch(BASE + "scheduled/{broadcast_id}/")
