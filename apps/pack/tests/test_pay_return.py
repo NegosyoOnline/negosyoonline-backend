@@ -371,10 +371,12 @@ class RecheckTests(Case):
             payment_status=status, xendit_invoice_id="", xendit_invoice_url="")
 
     def test_never_invoiced_and_none_at_xendit(self):
-        for status, word in ((C.XENDIT_EXPIRED, "expired"), (C.AWAITING_XENDIT, "no_invoice")):
+        # awaiting_xendit is not gone: `retry` with the old token can still create an invoice
+        for status, word, gone in (
+                (C.XENDIT_EXPIRED, "expired", True), (C.AWAITING_XENDIT, "no_invoice", False)):
             with self.subTest(status=status):
                 self.never_invoiced(status)
-                self.assert_answer(self.recheck(), self.by_ref(word, "sale_a", retry_ok=True))
+                self.assert_answer(self.recheck(), self.by_ref(word, "sale_a", retry_ok=gone))
                 self.assertEqual(fake_xendit.calls[-1], ("GET", "/v2/invoices"))
 
     def test_never_invoiced_but_lookup_fails_or_an_invoice_is_being_made(self):
@@ -400,6 +402,41 @@ class RecheckTests(Case):
         self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a", retry_ok=True))
         doc.update(status="PAID", paid_amount=doc["amount"])
         self.assert_answer(self.recheck(), self.by_ref("paid", "sale_a"))
+
+    def sibling(self, status):
+        """A second invoice of the same reference (a create that timed out, then a retry); the stored one
+        has expired."""
+        self.order.refresh_from_db()
+        doc = dict(fake_xendit.get(self.order.xendit_invoice_id), id="fake-sibling", status=status)
+        if status == "PAID":
+            doc.update(paid_amount=doc["amount"], paid_at="2026-11-18T10:00:00.000Z")
+        fake_xendit._invoices["fake-sibling"] = doc
+        fake_xendit.expire(self.order.xendit_invoice_id)
+
+    def test_a_payable_sibling_is_never_gone(self):
+        self.sibling("PENDING")
+        self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a"))
+        self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a"))  # already recorded
+
+    def test_a_paid_sibling_is_applied_and_never_gone(self):
+        self.sibling("PAID")
+        self.assert_answer(self.recheck(), self.by_ref("paid", "sale_a"))
+        self.order.refresh_from_db()
+        self.assertEqual((self.order.payment_status, self.order.xendit_invoice_id), (C.VERIFIED, "fake-sibling"))
+
+    def test_expired_but_the_lookup_by_reference_fails_is_never_gone(self):
+        self.expire_both()
+        for answer in ({"side_effect": xendit_client.XenditError("unavailable")}, {"return_value": []},
+                       {"side_effect": RuntimeError}):
+            with self.subTest(answer=answer), mock.patch.object(xendit_client, "find_invoices", **answer):
+                self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a"))
+
+    def test_the_lookup_by_reference_runs_only_when_the_stored_invoice_reads_expired(self):
+        with mock.patch.object(reconcile, "find_invoice_status") as lookup:
+            self.assertFalse(self.recheck().json()["retry_ok"])  # still PENDING
+            self.pay_in_fake(self.order)
+            self.assertFalse(self.recheck().json()["retry_ok"])
+        lookup.assert_not_called()
 
 
 class AfterRetryOkTests(Case):

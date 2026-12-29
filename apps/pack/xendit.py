@@ -178,11 +178,13 @@ def read_once(order, every=5):
 
 
 def recheck(order, every=5):
-    """Xendit's final word before a new checkout is offered: (order, gone). `gone` only when a read made
-    now says this order's invoice expired unpaid (and the order is xendit_expired), or, for an order with
-    no stored invoice, a lookup by our reference finds none. xendit_expired alone proves nothing
-    (expire_overdue reads nothing). A throttled or failed read is never `gone`. A payment found is applied
-    as usual. Never fails the caller."""
+    """Xendit's final word before a new checkout is offered: (order, gone). `gone` only when the old order
+    can no longer be paid: it is xendit_expired AND, by reads made now, Xendit has nothing payable for it.
+    With a stored invoice that means it read EXPIRED and then a lookup by our reference read every invoice
+    EXPIRED (a sibling may still be payable). With none, the lookup finds none, or every one EXPIRED; while
+    such an order is still awaiting_xendit, Try again can make an invoice, so it is not gone. xendit_expired
+    alone proves nothing (expire_overdue reads nothing). A throttled or failed read is never `gone`. A
+    payment found is applied as usual. Never fails the caller."""
     open_states = (C.AWAITING_XENDIT, C.XENDIT_EXPIRED)
     if order.payment_method != C.XENDIT or order.payment_status not in open_states:
         return order, False
@@ -192,6 +194,10 @@ def recheck(order, every=5):
     try:
         if order.xendit_invoice_id:
             said = reconcile.read_invoice_status(order.site, order.xendit_invoice_id, order.xendit_external_id)
+            order.refresh_from_db()
+            if said != "EXPIRED" or order.payment_status != C.XENDIT_EXPIRED:
+                return order, False
+            said = reconcile.find_invoice_status(order.site, order.xendit_external_id)  # any sibling invoice
             order.refresh_from_db()
             return order, said == "EXPIRED" and order.payment_status == C.XENDIT_EXPIRED
         claim = f"pack-invoice-claim:{order.pk}"  # no invoice may be in the making while we look
@@ -204,9 +210,7 @@ def recheck(order, every=5):
         order.refresh_from_db()
         if order.xendit_invoice_id:
             return order, False
-        if said == "NONE":
-            return order, order.payment_status in open_states
-        return order, said == "EXPIRED" and order.payment_status == C.XENDIT_EXPIRED
+        return order, said in ("NONE", "EXPIRED") and order.payment_status == C.XENDIT_EXPIRED
     except Exception:  # noqa: BLE001
         logger.exception("pack xendit recheck failed site=%s order=%s", order.site_id, order.pk)
         order.refresh_from_db()
