@@ -480,11 +480,17 @@ def _store_reply(site, conversation, text, row, result, now):
         earlier = InquiryMessage.objects.filter(site=site, external_id=mid).first()
         if earlier:
             return earlier
-    return InquiryMessage.objects.create(
-        site=site, conversation=conversation, direction=InquiryMessage.OUT, sender_kind=InquiryMessage.OWNER,
-        body=text, external_id=mid, created_at=now,
-        delivery_state="sent" if result.ok else "failed", error_code="" if result.ok else result.code,
-    )
+    try:
+        with transaction.atomic():
+            return InquiryMessage.objects.create(
+                site=site, conversation=conversation, direction=InquiryMessage.OUT, sender_kind=InquiryMessage.OWNER,
+                body=text, external_id=mid, created_at=now,
+                delivery_state="sent" if result.ok else "failed", error_code="" if result.ok else result.code,
+            )
+    except IntegrityError:  # the echo arrived between the two statements
+        if not mid:
+            raise
+        return InquiryMessage.objects.get(site=site, external_id=mid)
 
 
 # -- Meta's callbacks -------------------------------------------------------------------------

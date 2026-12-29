@@ -335,6 +335,32 @@ class CutShortCommentTests(RulesTestCase):
                     call()
 
 
+class EchoRaceTests(Replies):
+    def test_an_echo_saved_between_the_look_up_and_the_insert_is_the_reply_message(self):
+        real, missed = InquiryMessage.objects.filter, []
+
+        def echo_first(send):
+            self.hook(event(psid="psid-1", mid="m_raced", text="Hi", echo=True))
+            missed.append(False)
+            return 200, {"message_id": "m_raced"}
+
+        def look_up(*args, **kwargs):
+            if missed == [False] and set(kwargs) == {"site", "external_id"}:
+                missed[0] = True
+                return InquiryMessage.objects.none()
+            return real(*args, **kwargs)
+
+        self.meta.script = [echo_first]
+        with mock.patch.object(InquiryMessage.objects, "filter", look_up):
+            response = self.text()
+        self.assertEqual(missed, [True])
+        self.assertEqual((response.status_code, response.json()["state"]), (200, "sent"))
+        out = [m for m in self.thread()["messages"] if m["direction"] == "out"]
+        self.assertEqual([(m["id"], m["reply_key"]) for m in out],
+                         [(response.json()["message_id"], "text-key-0001")])
+        self.assertEqual(InquiryReply.objects.get().state, "sent")
+
+
 class PictureReadCountTests(Replies):
     def test_a_picture_read_has_its_own_hourly_count(self):
         self.send_picture()
