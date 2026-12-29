@@ -355,6 +355,28 @@ def broadcast_create(request, body: BroadcastIn):
     return (201 if created else 200), data
 
 
+class BroadcastPictureIn(OwnerIn):
+    list_id: str | None = None
+    request_id: str | None = None
+    text: str | None = None
+    all_except: str | None = None  # a JSON array of refs, as `only`
+    only: str | None = None
+
+
+@router.post("/inquiries/messenger/broadcasts/picture/", response={200: dict, 201: dict})
+def broadcast_create_with_picture(request, body: Form[BroadcastPictureIn], image: File[UploadedFile] = None):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(list_id=body.list_id, request_id=body.request_id)
+    data, created = broadcast.create(
+        g.site, g.account, list_id=body.list_id, request_id=body.request_id, text=body.text,
+        all_except=api_broadcast.refs_field("all_except", body.all_except),
+        only=api_broadcast.refs_field("only", body.only), upload=image, picture=True, via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
 class ScheduleListIn(OwnerIn):
     cursor: str | None = None
     limit: int | None = None
@@ -411,7 +433,7 @@ def broadcast_scheduled_cancel(request, broadcast_id: str, body: OwnerIn):
 def broadcast_latest(request, body: OwnerIn):
     g = Gate(body, _broadcast_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return {"broadcast": broadcast.latest(g.site)}
+    return {"broadcast": broadcast.latest(g.site), "messenger_image_available": broadcast.picture_available()}
 
 
 @router.post("/inquiries/messenger/broadcasts/{broadcast_id}/")

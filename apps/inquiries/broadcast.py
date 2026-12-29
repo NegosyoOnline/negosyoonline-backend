@@ -1,5 +1,5 @@
-"""Messenger broadcast (ClickUp z8uq9n1e3m): one text from a store's Page to everyone whose 24-hour window is
-open. The 24-hour window is the only audience rule.
+"""Messenger broadcast (ClickUp z8uq9n1e3m): one text, one picture or both from a store's Page to everyone whose
+24-hour window is open. The 24-hour window is the only audience rule.
 
 * `audience` lists the open conversations and keeps that list on the server for 15 minutes;
 * `create` confirms it (all except some refs, or only some refs) once per `request_id`, one active per store;
@@ -8,6 +8,13 @@ open. The 24-hour window is the only audience rule.
   5xx, a dead worker) is `failed` and never sent again, until Meta's echo proves delivery: then it counts as
   `sent`, also when the broadcast is over. Only Meta's clear slow-down is tried again;
 * `stop` sends nothing further; `tick` (beat, every 60 s) picks up what was left.
+
+A picture broadcast (z8uq9n1h19, plan section 10) sends each person up to two messages, picture then text, each
+with its own claim, reply key and tag (`...:p` is the picture's). The picture is uploaded to Meta once per
+broadcast and sent by id. `recipient.picture_state` is "" without a picture, else waiting, sending, sent or
+failed; a person with the picture and a text still to go is `waiting` + `sent`. Such a broadcast never reaches
+anyone as text only: the text is claimed only after the picture is known to have gone. A picture send that got
+no answer stays `sending` for STALE, waiting for Meta's echo.
 
 A broadcast is not a reply: it leaves `unread` as it is and never counts as an answer (stored._with_answered).
 
@@ -25,7 +32,7 @@ from datetime import timedelta
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -33,12 +40,12 @@ from apps.accounts import services as account_services
 from apps.billing import services as billing
 from apps.common.errors import ApiError
 from apps.common.ids import ALPHABET, RANDOM_LENGTH, is_public_id
-from apps.inquiries import crypto, limiter, live, messenger, messenger_inbox, outcomes, profile, stored
+from apps.inquiries import crypto, limiter, live, messenger, messenger_inbox, outcomes, pictures, profile, stored
 from apps.inquiries.adapters.base import Result
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
 )
-from apps.inquiries.switch import broadcast_on, broadcast_schema_exists
+from apps.inquiries.switch import broadcast_on, broadcast_schema_exists, picture_on, picture_schema_exists
 
 logger = logging.getLogger(__name__)
 
@@ -46,22 +53,29 @@ LIST_SECONDS = 15 * 60  # how long the list the owner saw may be confirmed
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 RUN_SECONDS = 10  # one run of `drain`, then the next is queued
 LOCK_SECONDS = 60  # one run at a time per broadcast; frees itself when a worker dies
-STALE = timedelta(seconds=60)  # a claim older than this has no live call behind it (the call gives up in 10 s)
+LOCK_MARGIN = 5  # a lock this close to running out is treated as lost: it is neither refreshed nor deleted
+# A claim older than this has no live call behind it (a text call gives up in 10 s, a picture's in 30 s). It is
+# counted from the claim of that call. It is also how long an unanswered picture waits for Meta's echo.
+STALE = timedelta(seconds=60)
 STALL = timedelta(minutes=30)  # nothing went out for this long: the broadcast ends
 WAITS = (60, 120, 300)  # seconds after Meta's first, second and every later slow-down in a row
 PERMISSION_ROW = 3  # permission refusals in a row that end the broadcast
-TAG_RE = re.compile(rf"^bc:(ibc_[{ALPHABET}]{{{RANDOM_LENGTH}}}):([0-9]{{1,9}})$")
+TAG_RE = re.compile(rf"^bc:(ibc_[{ALPHABET}]{{{RANDOM_LENGTH}}}):([0-9]{{1,9}})(:p)?$")  # `:p`: the picture
 META_BLOCKED = 368  # Meta's temporary block for policy reasons
 
 # drain results
 OVER, MORE, WAIT, BUSY = "over", "more", "wait", "busy"
-_SENT_NOTHING, _NEED_SLOT, _SEND = "next", "need_slot", "send"
+_SENT_NOTHING, _NEED_SLOT, _SEND, _UPLOAD = "next", "need_slot", "send", "upload"
 
 # recipient reasons
 WINDOW_CLOSED, CONVERSATION_REMOVED, PAGE_CHANGED = "window_closed", "conversation_removed", "page_changed"
 MAY_HAVE_ARRIVED, NO_PERMISSION, UNREACHABLE, REFUSED = "may_have_arrived", "no_permission", "unreachable", "refused"
+# picture and text (plan 10.4)
+TEXT_NOT_SENT, TEXT_UNKNOWN, PICTURE_UNKNOWN = "text_not_sent", "text_unknown", "picture_unknown"
+PARTLY = (TEXT_NOT_SENT, TEXT_UNKNOWN)  # the person has the picture but perhaps not the message
 
 _clock = time.monotonic  # tests replace it
+_lock_clock = time.monotonic  # the run lock's age; tests replace it
 
 
 def _now():
@@ -88,6 +102,16 @@ def _held(site):
 
 def _billing_only(site):
     return bool(billing.position(site).billing_only)
+
+
+def picture_available(reviewer_session=False):
+    """`messenger_image_available`: false while the picture switch is off and for a reviewer's session."""
+    return bool(picture_on() and picture_schema_exists() and not reviewer_session)
+
+
+def check_pictures_on():
+    if not (picture_on() and picture_schema_exists()):
+        raise ApiError("pictures_off", "Sending pictures is turned off.", status=409)
 
 
 def _ready_connection(site):
@@ -146,6 +170,7 @@ def audience(site, *, reviewer_session=False):
     return {
         "list_id": list_id, "expires_at": (now + timedelta(seconds=LIST_SECONDS)).isoformat(),
         "count": len(people), "max_text": messenger.MAX_TEXT, "people": people,
+        "messenger_image_available": picture_available(),
     }
 
 
@@ -170,9 +195,12 @@ def _chosen(people, all_except, only):
     return [(pk, ref) for pk, ref in people if ref in refs]
 
 
-def create(site, account, *, list_id, request_id, text, all_except=None, only=None, via="", reviewer_session=False):
+def create(site, account, *, list_id, request_id, text, all_except=None, only=None, upload=None, picture=False,
+           via="", reviewer_session=False):
     """Confirm the broadcast and queue it. Returns (the broadcast dict, created). The same `request_id` again
-    answers with the first broadcast and sends nothing more."""
+    answers with the first broadcast and sends nothing more. `picture`: this is the picture route, `upload` is
+    its file and the text may be empty. The file is saved last, outside any transaction, and discarded when the
+    broadcast is not made after all."""
     _refuse_reviewer(reviewer_session)
     if not isinstance(request_id, str) or not KEY_RE.match(request_id):
         raise _invalid("request_id", "That key does not look right.")
@@ -180,10 +208,12 @@ def create(site, account, *, list_id, request_id, text, all_except=None, only=No
     if earlier:
         return broadcast_out(earlier), False
     text = (text or "").strip()
-    if not text:
+    if not text and not picture:
         raise _invalid("text", "Write the message first.")
     if len(text) > messenger.MAX_TEXT:
         raise _invalid("text", f"The message is at most {messenger.MAX_TEXT} characters.")
+    if picture:
+        check_pictures_on()
     _check_store(site)
     connection = _ready_connection(site)
     if InquiryBroadcast.objects.filter(site=site, state__in=InquiryBroadcast.ACTIVE).exists():
@@ -199,23 +229,30 @@ def create(site, account, *, list_id, request_id, text, all_except=None, only=No
     ids = [pk for pk, _ in chosen if pk in still]
     if not ids:
         raise ApiError("empty_audience", "There is nobody to send to.", status=409)
+    image = pictures.save(site, pictures.clean(upload)) if picture else None
+    kept_file = False
     try:
         with transaction.atomic():
             broadcast = InquiryBroadcast.objects.create(
                 site=site, created_by=account, connection=connection, page_id=connection.external_page_id,
-                request_id=request_id, text=text, size=len(ids),
+                request_id=request_id, text=text, size=len(ids), image=image,
             )
             InquiryBroadcastRecipient.objects.bulk_create([
-                InquiryBroadcastRecipient(broadcast=broadcast, position=i, conversation_id=pk)
+                InquiryBroadcastRecipient(
+                    broadcast=broadcast, position=i, conversation_id=pk, picture_state="waiting" if image else "")
                 for i, pk in enumerate(ids)
             ], batch_size=1000)
             _audit(broadcast, "messenger_broadcast_confirmed", via=via, size=len(ids))
             _nudge(broadcast.pk)
+        kept_file = True
     except IntegrityError:  # a double click, or another broadcast took the store's one place a moment ago
         earlier = _existing(site, request_id)
         if earlier:
             return broadcast_out(earlier), False
         raise _running() from None
+    finally:
+        if image is not None and not kept_file:
+            pictures.discard([image.pk])
     return broadcast_out(broadcast), True
 
 
@@ -270,6 +307,8 @@ def broadcast_out(broadcast, busy=None):
         "finished_at": iso(broadcast.finished_at), "stopped_at": iso(broadcast.stopped_at),
         "retry_at": iso(broadcast.retry_at), "problems": problems,
         "scheduled_at": iso(broadcast.scheduled_at), "waiting_for_broadcast": held_back,
+        "image_id": broadcast.image.public_id if broadcast.image_id else None,
+        "partly": sum(1 for p in problems if p["state"] == "failed" and p["reason"] in PARTLY),
     }
 
 
@@ -277,7 +316,7 @@ def latest(site, *, reviewer_session=False):
     """The store's active broadcast (only one can be), else the one that ran last, or None. A scheduled,
     cancelled or never-started one is not the latest of anything."""
     _refuse_reviewer(reviewer_session)
-    rows = InquiryBroadcast.objects.filter(site=site)
+    rows = InquiryBroadcast.objects.select_related("site", "image").filter(site=site)
     row = rows.filter(state__in=InquiryBroadcast.ACTIVE).first() or rows.exclude(
         state__in=(InquiryBroadcast.SCHEDULED, InquiryBroadcast.CANCELLED),
     ).exclude(state=InquiryBroadcast.ENDED, size=0, scheduled_at__isnull=False).order_by(
@@ -288,7 +327,8 @@ def latest(site, *, reviewer_session=False):
 def _find(site, public_id, *, lock=False):
     if not is_public_id(public_id, "ibc"):
         raise _not_found()
-    rows = InquiryBroadcast.objects.select_related("site", "created_by").filter(site=site, public_id=public_id)
+    rows = InquiryBroadcast.objects.select_related("site", "created_by", "image").filter(
+        site=site, public_id=public_id)
     row = (rows.select_for_update(of=("self",)) if lock else rows).first()
     if row is None:
         raise _not_found()
@@ -335,6 +375,10 @@ def _end(broadcast, state, reason, now, actor=None, via=""):
         broadcast.stopped_at = now
     else:
         broadcast.finished_at = now
+    if broadcast.image_id:  # whoever has the picture and still waits for the text will not get it
+        broadcast.recipients.filter(
+            state=InquiryBroadcastRecipient.WAITING, picture_state="sent",
+        ).update(state=InquiryBroadcastRecipient.FAILED, reason=TEXT_NOT_SENT, done_at=now)
     _settle(broadcast)
     broadcast.save(update_fields=[
         "state", "end_reason", "retry_at", "stopped_at", "finished_at", "sent", "skipped", "failed"])
@@ -369,24 +413,91 @@ def _end_reason(broadcast):
         return "page_disconnected"
     if row.external_page_id != broadcast.page_id:
         return "page_changed"
-    return "" if messenger.configured() else "not_configured"
+    if not messenger.configured():
+        return "not_configured"
+    return "picture_switched_off" if broadcast.image_id and not picture_on() else ""
 
 
 def _locked(broadcast_pk):
-    return InquiryBroadcast.objects.select_for_update(of=("self",)).select_related("site", "created_by").filter(
+    return InquiryBroadcast.objects.select_for_update(of=("self",)).select_related("site", "created_by", "image").filter(
         pk=broadcast_pk).first()
 
 
 def _mark(recipient, state, reason, now):
     recipient.state, recipient.reason, recipient.done_at = state, reason, now
-    recipient.save(update_fields=["state", "reason", "done_at"])
+    recipient.save(update_fields=["state", "reason", "done_at", "picture_state"])
 
 
 # -- the send --------------------------------------------------------------------------------------
 
+def _reply_key(broadcast, recipient, picture=False):
+    """The send's key in the reply audit table, and the tag Meta's echo brings back (TAG_RE). The colons keep
+    it apart from any key a dashboard may send."""
+    return f"bc:{broadcast.public_id}:{recipient.position}" + (":p" if picture else "")
+
+
+def _reply_sent(broadcast, recipient, message, picture=False):
+    """The send's audit row, in step with an echo that proved delivery."""
+    InquiryReply.objects.filter(
+        site=broadcast.site, idempotency_key=_reply_key(broadcast, recipient, picture),
+    ).update(state=InquiryReply.SENT, provider_message_ref=message.external_id, error_code="", message=message)
+
+
+def _unknown(broadcast, recipient, picture):
+    """The reason when nobody knows whether a message arrived."""
+    if picture:
+        return PICTURE_UNKNOWN if broadcast.text else MAY_HAVE_ARRIVED
+    return TEXT_UNKNOWN if recipient.picture_state == "sent" else MAY_HAVE_ARRIVED
+
+
+def _progress(broadcast, at):
+    """A message went out. Kept also when the broadcast is over: the retention rule counts from the last one.
+    The 30-minute "nothing sent" rule reads it for an active broadcast only."""
+    if broadcast.state in InquiryBroadcast.ACTIVE or broadcast.progress_at is None or broadcast.progress_at < at:
+        broadcast.progress_at = at
+
+
+def _picture_arrived(broadcast, recipient, now):
+    """The picture is known to have gone. The person now waits for the text, or is done."""
+    recipient.picture_state = "sent"
+    if not broadcast.text:
+        _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
+    elif broadcast.state in InquiryBroadcast.ACTIVE:
+        recipient.state, recipient.reason = InquiryBroadcastRecipient.WAITING, ""
+        recipient.claimed_at = recipient.done_at = None
+        recipient.save(update_fields=["state", "reason", "claimed_at", "done_at", "picture_state"])
+    else:
+        _mark(recipient, InquiryBroadcastRecipient.FAILED, TEXT_NOT_SENT, now)
+
+
+def _proven(broadcast, recipient, picture, now):
+    """A message of a person not being sent to right now turns out to have gone (a late echo or result). Settles
+    only what was open or unknown; returns whether the person changed. A clear refusal stays."""
+    state, reason = recipient.state, recipient.reason
+    waiting, failed = InquiryBroadcastRecipient.WAITING, InquiryBroadcastRecipient.FAILED
+    if picture:
+        if state == waiting and recipient.picture_state == "waiting":
+            _picture_arrived(broadcast, recipient, now)
+        elif state == failed and recipient.picture_state == "failed" and reason in (PICTURE_UNKNOWN, MAY_HAVE_ARRIVED):
+            recipient.picture_state = "sent"
+            if broadcast.text:  # it stays unsent: the person was given up
+                _mark(recipient, failed, TEXT_NOT_SENT, recipient.done_at or now)
+            else:
+                _mark(recipient, InquiryBroadcastRecipient.SENT, "", recipient.done_at or now)
+        else:
+            return False
+        return True
+    if recipient.picture_state not in ("", "sent"):  # a text tag says nothing about the picture
+        return False
+    if state == waiting or (state == failed and reason in (MAY_HAVE_ARRIVED, TEXT_UNKNOWN)):
+        _mark(recipient, InquiryBroadcastRecipient.SENT, "", recipient.done_at or now)
+        return True
+    return False
+
+
 def _recover(broadcast_pk, now):
-    """A person still `sending` long after the claim belongs to a run that died: the message may have
-    arrived, so it is failed and never sent again. When its echo is already here, it is sent."""
+    """A person still `sending` long after the claim belongs to a run that died, or to a picture that got no
+    answer: the message may have arrived, so it is never sent again. When its echo is already here, it went."""
     with transaction.atomic():
         broadcast = _locked(broadcast_pk)
         if broadcast is None:
@@ -395,41 +506,39 @@ def _recover(broadcast_pk, now):
         if not dead:
             return
         for recipient in dead:
-            if recipient.message_id:  # only the echo links a message to a person still `sending`
-                _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
-                _reply_sent(broadcast, recipient, recipient.message)
-                if broadcast.state in InquiryBroadcast.ACTIVE:
-                    broadcast.progress_at = now
+            picture = recipient.picture_state == "sending"
+            message = recipient.picture_message if picture else recipient.message
+            if message is not None and (message.external_id or not picture):  # only the echo links one here
+                _reply_sent(broadcast, recipient, message, picture)
+                _progress(broadcast, now)
+                if picture:
+                    _picture_arrived(broadcast, recipient, now)
+                    if recipient.state == InquiryBroadcastRecipient.WAITING:
+                        _nudge(broadcast.pk)
+                else:
+                    _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
                 continue
-            _mark(recipient, InquiryBroadcastRecipient.FAILED, MAY_HAVE_ARRIVED, now)
+            reason = _unknown(broadcast, recipient, picture)
+            if picture:
+                recipient.picture_state = "failed"
+            _mark(recipient, InquiryBroadcastRecipient.FAILED, reason, now)
             InquiryReply.objects.filter(
-                site=broadcast.site, idempotency_key=_reply_key(broadcast, recipient), state=InquiryReply.SENDING,
+                site=broadcast.site, idempotency_key=_reply_key(broadcast, recipient, picture),
+                state=InquiryReply.SENDING,
             ).update(state=InquiryReply.FAILED, error_code=outcomes.PROVIDER_DOWN)
         _settle(broadcast)
         broadcast.save(update_fields=["sent", "skipped", "failed", "progress_at"])
         _finish_if_done(broadcast, now)
 
 
-def _reply_key(broadcast, recipient):
-    """The send's key in the reply audit table, and the tag Meta's echo brings back (TAG_RE). The colons keep
-    it apart from any key a dashboard may send."""
-    return f"bc:{broadcast.public_id}:{recipient.position}"
-
-
-def _reply_sent(broadcast, recipient, message):
-    """The send's audit row, in step with an echo that proved delivery."""
-    InquiryReply.objects.filter(site=broadcast.site, idempotency_key=_reply_key(broadcast, recipient)).update(
-        state=InquiryReply.SENT, provider_message_ref=message.external_id, error_code="", message=message)
-
-
-def _claim_reply(broadcast, recipient, conversation):
+def _claim_reply(broadcast, recipient, conversation, picture):
     """The audit row that guards this send a second time, or None when it may already have gone out."""
-    key = _reply_key(broadcast, recipient)
+    key = _reply_key(broadcast, recipient, picture)
     try:
         with transaction.atomic():
             return InquiryReply.objects.create(
                 site=broadcast.site, conversation=conversation, author=broadcast.created_by, idempotency_key=key,
-                body_length=len(broadcast.text), state=InquiryReply.SENDING,
+                body_length=0 if picture else len(broadcast.text), state=InquiryReply.SENDING,
             )
     except IntegrityError:
         pass
@@ -440,9 +549,19 @@ def _claim_reply(broadcast, recipient, conversation):
     return InquiryReply.objects.get(site=broadcast.site, idempotency_key=key)
 
 
+def _next_waiting(broadcast):
+    rows = broadcast.recipients.filter(state=InquiryBroadcastRecipient.WAITING).select_related("conversation")
+    if broadcast.image_id is None:
+        return rows.order_by("position").first()
+    # A person with the picture gets the text before anyone else gets the picture.
+    text_first = Case(When(picture_state="sent", then=Value(0)), default=Value(1), output_field=IntegerField())
+    return rows.order_by(text_first, "position").first()
+
+
 def _claim(broadcast_pk, have_slot, now):
-    """One step under the broadcast's lock: end it, skip the next person, or mark them `sending` and
-    return what the call to Meta needs."""
+    """One step under the broadcast's lock: end it, skip the next person, ask for the picture's upload, or mark
+    them `sending` and return what the call to Meta needs. The switches, the store, the Page and the window are
+    read again here before each message."""
     with transaction.atomic():
         broadcast = _locked(broadcast_pk)
         if broadcast is None or broadcast.state not in InquiryBroadcast.ACTIVE:
@@ -456,10 +575,13 @@ def _claim(broadcast_pk, have_slot, now):
             return OVER, None
         if broadcast.retry_at and broadcast.retry_at > now:
             return WAIT, None
-        recipient = (broadcast.recipients.filter(state=InquiryBroadcastRecipient.WAITING)
-                     .select_related("conversation").order_by("position").first())
+        recipient = _next_waiting(broadcast)
         if recipient is None:
             return (OVER, None) if _finish_if_done(broadcast, now) else (BUSY, None)
+        picture = recipient.picture_state == "waiting"
+        if picture and broadcast.image_id is None:  # never the text alone
+            _end(broadcast, InquiryBroadcast.ENDED, "picture_missing", now)
+            return OVER, None
         conversation = recipient.conversation
         skip = ""
         if (conversation is None or not conversation.psid or conversation.site_id != broadcast.site_id
@@ -470,7 +592,10 @@ def _claim(broadcast_pk, have_slot, now):
         elif not messenger_inbox.window_of(conversation, now)["open"]:
             skip = WINDOW_CLOSED
         if skip:
-            _mark(recipient, InquiryBroadcastRecipient.SKIPPED, skip, now)
+            if recipient.picture_state == "sent":
+                _mark(recipient, InquiryBroadcastRecipient.FAILED, TEXT_NOT_SENT, now)
+            else:
+                _mark(recipient, InquiryBroadcastRecipient.SKIPPED, skip, now)
             _settle(broadcast)
             broadcast.save(update_fields=["sent", "skipped", "failed"])
             return (OVER, None) if _finish_if_done(broadcast, now) else (_SENT_NOTHING, None)
@@ -482,28 +607,40 @@ def _claim(broadcast_pk, have_slot, now):
         except crypto.TokenKeyError:
             _end(broadcast, InquiryBroadcast.ENDED, "not_configured", now)
             return OVER, None
-        reply = _claim_reply(broadcast, recipient, conversation)
+        if picture and not broadcast.image.meta_attachment_id:
+            return _UPLOAD, {
+                "image": broadcast.image, "token": token, "page_id": broadcast.page_id,
+                "connection": broadcast.connection_id,
+            }
+        reply = _claim_reply(broadcast, recipient, conversation, picture)
         if reply is None:
-            _mark(recipient, InquiryBroadcastRecipient.FAILED, MAY_HAVE_ARRIVED, now)
+            reason = _unknown(broadcast, recipient, picture)
+            if picture:
+                recipient.picture_state = "failed"
+            _mark(recipient, InquiryBroadcastRecipient.FAILED, reason, now)
             _settle(broadcast)
             broadcast.save(update_fields=["sent", "skipped", "failed"])
             return (OVER, None) if _finish_if_done(broadcast, now) else (_SENT_NOTHING, None)
         recipient.state, recipient.claimed_at = InquiryBroadcastRecipient.SENDING, now
-        recipient.save(update_fields=["state", "claimed_at"])
+        if picture:
+            recipient.picture_state = "sending"
+        recipient.save(update_fields=["state", "claimed_at", "picture_state"])
         if broadcast.state == InquiryBroadcast.WAITING:
             broadcast.state = InquiryBroadcast.SENDING
             broadcast.save(update_fields=["state"])
         return _SEND, {
             "recipient": recipient.pk, "reply": reply.pk, "conversation": conversation, "token": token,
-            "page_id": broadcast.page_id, "connection": broadcast.connection_id, "text": broadcast.text,
-            "tag": _reply_key(broadcast, recipient),
+            "page_id": broadcast.page_id, "connection": broadcast.connection_id, "picture": picture,
+            "image": broadcast.image if picture else None, "text": "" if picture else broadcast.text,
+            "tag": _reply_key(broadcast, recipient, picture),
         }
 
 
-def _message(broadcast, recipient, conversation, text, result, now):
+def _message(broadcast, recipient, sent, result, now):
     """The store's message as the thread shows it. When Meta's echo of it already arrived, that row is it."""
-    if recipient.message_id:
-        return recipient.message
+    linked = recipient.picture_message if sent["picture"] else recipient.message
+    if linked is not None:
+        return linked
     mid = result.value if result.ok else ""
     if mid:
         earlier = InquiryMessage.objects.filter(site=broadcast.site, external_id=mid).first()
@@ -512,8 +649,9 @@ def _message(broadcast, recipient, conversation, text, result, now):
     try:
         with transaction.atomic():
             return InquiryMessage.objects.create(
-                site=broadcast.site, conversation=conversation, direction=InquiryMessage.OUT,
-                sender_kind=InquiryMessage.OWNER, body=text, external_id=mid, created_at=now,
+                site=broadcast.site, conversation=sent["conversation"], direction=InquiryMessage.OUT,
+                sender_kind=InquiryMessage.OWNER, body=sent["text"],
+                attachment_types="image" if sent["picture"] else "", external_id=mid, created_at=now,
                 delivery_state="sent" if result.ok else "failed", error_code="" if result.ok else result.code,
             )
     except IntegrityError:  # the echo arrived between the two statements
@@ -530,11 +668,13 @@ def _touch(conversation_pk, at):
 def echo(connection, page_id, psid, mid, tag, body, attachment_types, at):
     """Meta's echo of a message sent from the Page. When `tag` names a recipient of this store's broadcast to
     this person, the message is that recipient's: it is shown in the thread and never counts as an answer.
+    A picture's tag only ever settles the picture, the other only the text.
     Returns "stored" or "duplicate", or None when the echo is not a broadcast's (stored as before).
     Runs whatever the switch says."""
     found = TAG_RE.match(tag) if isinstance(tag, str) else None
     if not found or not broadcast_schema_exists():
         return None
+    picture = bool(found[3])
     with transaction.atomic():
         broadcast = InquiryBroadcast.objects.select_for_update(of=("self",)).select_related("site", "created_by").filter(
             public_id=found[1], site=connection.site, page_id=page_id).first()
@@ -542,36 +682,49 @@ def echo(connection, page_id, psid, mid, tag, body, attachment_types, at):
             return None
         recipient = broadcast.recipients.filter(
             position=int(found[2]), conversation__connection=connection, conversation__psid=psid,
-        ).select_related("conversation", "message").first()
-        if recipient is None:
+        ).select_related("conversation", "message", "picture_message").first()
+        if recipient is None or (not recipient.picture_state if picture else not broadcast.text):
             return None
         if InquiryMessage.objects.filter(site=connection.site, external_id=mid).exists():
             return "duplicate"
-        message = recipient.message
+        message = recipient.picture_message if picture else recipient.message
+        unanswered = message is not None and not message.external_id  # the call is over, and was not confirmed
         if message is None:  # the result of the send is not saved yet, or its run died
-            recipient.message = InquiryMessage.objects.create(
+            message = InquiryMessage.objects.create(
                 site=connection.site, conversation=recipient.conversation, direction=InquiryMessage.OUT,
-                sender_kind=InquiryMessage.OWNER, body=body, attachment_types=attachment_types, external_id=mid,
+                sender_kind=InquiryMessage.OWNER, body="" if picture else body,
+                attachment_types="image" if picture else attachment_types, external_id=mid,
                 created_at=at, delivery_state="sent",
             )
-            recipient.save(update_fields=["message"])
-        elif not message.external_id:  # the send got no answer: this is the message that was kept as failed
+            if picture:
+                recipient.picture_message = message
+                recipient.save(update_fields=["picture_message"])
+            else:
+                recipient.message = message
+                recipient.save(update_fields=["message"])
+        elif unanswered:  # the send got no answer: this is the message that was kept as failed
             message.external_id, message.delivery_state, message.error_code = mid, "sent", ""
             message.save(update_fields=["external_id", "delivery_state", "error_code"])
         else:
             return "duplicate"
-        # It did go: a person requeued after a slow-down, or failed only as "may have arrived", is sent. A
-        # `sending` one is left to _record or _recover, which see the message; a clear refusal stays failed.
-        if recipient.state == InquiryBroadcastRecipient.WAITING or (
-                recipient.state == InquiryBroadcastRecipient.FAILED and recipient.reason == MAY_HAVE_ARRIVED):
-            now = _now()
-            _mark(recipient, InquiryBroadcastRecipient.SENT, "", recipient.done_at or now)
-            _reply_sent(broadcast, recipient, recipient.message)
-            if broadcast.state in InquiryBroadcast.ACTIVE:
-                broadcast.progress_at = now
+        # It did go. A `sending` person is left to _record or _recover, which see the message, except a picture
+        # whose call is over: its text goes now.
+        now = _now()
+        settled = False
+        if recipient.state == InquiryBroadcastRecipient.SENDING:
+            if picture and unanswered and recipient.picture_state == "sending":
+                _picture_arrived(broadcast, recipient, now)
+                settled = True
+        else:
+            settled = _proven(broadcast, recipient, picture, now)
+        if settled:
+            _reply_sent(broadcast, recipient, message, picture)
+            _progress(broadcast, now if broadcast.state in InquiryBroadcast.ACTIVE else at)
             _settle(broadcast)
             broadcast.save(update_fields=["sent", "skipped", "failed", "progress_at"])
             _finish_if_done(broadcast, now)
+            if recipient.state == InquiryBroadcastRecipient.WAITING:
+                _nudge(broadcast.pk)  # the text waits: the window may close
         _touch(recipient.conversation_id, at)
         live.publish(connection.site, recipient.conversation.external_id, live.KIND_MESSAGE, at)
     return "stored"
@@ -582,6 +735,23 @@ def _uncertain(code, meta_code):
     return code == outcomes.PROVIDER_DOWN or (code == outcomes.BAD_RESPONSE and meta_code is None)
 
 
+def _invalidate(sent, code, now):
+    """As reply() does, so the owner sees Reconnect."""
+    if code in outcomes.CREDENTIAL_FAILURES:
+        InquiryConnection.objects.filter(pk=sent["connection"], external_page_id=sent["page_id"]).update(
+            status=InquiryConnection.INVALID, last_test_at=now, last_test_outcome=code,
+        )
+
+
+def _slow_down(broadcast, now):
+    """Wait before the next call. Returns the seconds."""
+    delay = WAITS[min(broadcast.slow_downs, len(WAITS) - 1)]
+    broadcast.slow_downs = min(broadcast.slow_downs + 1, 1000)
+    broadcast.retry_at = now + timedelta(seconds=delay)
+    broadcast.save(update_fields=["slow_downs", "retry_at"])
+    return delay
+
+
 def _record(broadcast_pk, sent, result, meta_code, now):
     """Keep what Meta answered. Returns (the drain result or None to go on, delay, whether a message was stored).
     The broadcast may have been stopped or ended while the call was out: the person is still recorded."""
@@ -589,58 +759,97 @@ def _record(broadcast_pk, sent, result, meta_code, now):
         broadcast = _locked(broadcast_pk)
         if broadcast is None:  # deleted with its store while the call was out
             return OVER, None, False
-        recipient = broadcast.recipients.get(pk=sent["recipient"])
+        recipient = broadcast.recipients.select_related("message", "picture_message").get(pk=sent["recipient"])
         reply = InquiryReply.objects.get(pk=sent["reply"])
         conversation = sent["conversation"]
+        picture = sent["picture"]
         active = broadcast.state in InquiryBroadcast.ACTIVE
+        linked = recipient.picture_message if picture else recipient.message
         # Its echo is here (only the echo links a message before the result): it went, never again.
-        if recipient.message_id and recipient.message.external_id and not result.ok and (
+        if linked is not None and linked.external_id and not result.ok and (
                 result.code == outcomes.RATE_LIMITED or _uncertain(result.code, meta_code)):
-            result = Result(outcomes.OK, recipient.message.external_id)
+            result = Result(outcomes.OK, linked.external_id)
         code = "" if result.ok else result.code
-        ended, delay, stored_message = "", None, False
+        ended, delay, stored_message, keep = "", None, False, False
 
-        if code == outcomes.RATE_LIMITED:  # Meta clearly did not send it: it waits and is tried again
+        # A person of a picture broadcast who was settled meanwhile (recovered) is never reopened or recounted.
+        settled_already = bool(recipient.picture_state) and not (
+            recipient.state == InquiryBroadcastRecipient.SENDING
+            and recipient.picture_state == ("sending" if picture else "sent"))
+
+        if settled_already:
+            if not result.ok:
+                return (None if active else OVER), None, False
+            reply.state, reply.provider_message_ref, reply.error_code = InquiryReply.SENT, result.value, ""
+            if _proven(broadcast, recipient, picture, now):
+                _progress(broadcast, now)
+            keep = True
+        elif code == outcomes.RATE_LIMITED:  # Meta clearly did not send it: it waits and is tried again
             reply.state, reply.error_code = InquiryReply.BLOCKED_RATE, code
-            recipient.state, recipient.claimed_at = InquiryBroadcastRecipient.WAITING, None
-            recipient.save(update_fields=["state", "claimed_at"])
+            _requeue(recipient, picture)
             if active:
-                delay = WAITS[min(broadcast.slow_downs, len(WAITS) - 1)]
-                broadcast.slow_downs = min(broadcast.slow_downs + 1, 1000)
-                broadcast.retry_at = now + timedelta(seconds=delay)
-                broadcast.save(update_fields=["slow_downs", "retry_at"])
+                delay = _slow_down(broadcast, now)
         elif code in outcomes.CREDENTIAL_FAILURES or meta_code == META_BLOCKED:  # refused: not sent to anyone more
             reply.state, reply.error_code = InquiryReply.FAILED, code
-            recipient.state, recipient.claimed_at = InquiryBroadcastRecipient.WAITING, None
-            recipient.save(update_fields=["state", "claimed_at"])
+            _requeue(recipient, picture)
             ended = "meta_blocked" if meta_code == META_BLOCKED else "page_invalid"
-            if code in outcomes.CREDENTIAL_FAILURES:  # as reply() does, so the owner sees Reconnect
-                InquiryConnection.objects.filter(pk=sent["connection"], external_page_id=sent["page_id"]).update(
-                    status=InquiryConnection.INVALID, last_test_at=now, last_test_outcome=code,
-                )
+            _invalidate(sent, code, now)
         elif code == outcomes.WINDOW_CLOSED:
             reply.state, reply.error_code = InquiryReply.BLOCKED_WINDOW, code
-            _mark(recipient, InquiryBroadcastRecipient.SKIPPED, WINDOW_CLOSED, now)
-        else:
-            if result.ok:
-                reply.state, reply.provider_message_ref, reply.error_code = InquiryReply.SENT, result.value, ""
-                _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
-                if active:
-                    broadcast.progress_at, broadcast.slow_downs, broadcast.retry_at = now, 0, None
-                    broadcast.save(update_fields=["progress_at", "slow_downs", "retry_at"])
-                _touch(conversation.pk, now)
+            if recipient.picture_state == "sent":
+                _mark(recipient, InquiryBroadcastRecipient.FAILED, TEXT_NOT_SENT, now)
             else:
-                reason = MAY_HAVE_ARRIVED if _uncertain(code, meta_code) else {
-                    outcomes.FORBIDDEN_PAGE: NO_PERMISSION, outcomes.NOT_FOUND: UNREACHABLE}.get(code, REFUSED)
-                reply.state, reply.error_code = InquiryReply.FAILED, code
+                if picture:
+                    recipient.picture_state = "failed"
+                _mark(recipient, InquiryBroadcastRecipient.SKIPPED, WINDOW_CLOSED, now)
+        elif result.ok:
+            reply.state, reply.provider_message_ref, reply.error_code = InquiryReply.SENT, result.value, ""
+            _progress(broadcast, now)
+            if active:
+                broadcast.slow_downs, broadcast.retry_at = 0, None
+                broadcast.save(update_fields=["slow_downs", "retry_at"])
+            if picture:
+                _picture_arrived(broadcast, recipient, now)
+            else:
+                _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
+            _touch(conversation.pk, now)
+            keep = True
+        else:
+            unknown = _uncertain(code, meta_code)
+            reply.state, reply.error_code = InquiryReply.FAILED, code
+            if picture and unknown:  # it waits for Meta's echo until STALE, then _recover gives it up
+                recipient.claimed_at = now
+                recipient.save(update_fields=["claimed_at"])
+            else:
+                if unknown:
+                    reason = _unknown(broadcast, recipient, picture)
+                elif recipient.picture_state == "sent":
+                    reason = TEXT_NOT_SENT
+                else:
+                    reason = {outcomes.FORBIDDEN_PAGE: NO_PERMISSION, outcomes.NOT_FOUND: UNREACHABLE}.get(code, REFUSED)
+                    # Meta refuses the request that carries the upload's id (100, 2018074): the id is no use.
+                    if picture and code == outcomes.BAD_RESPONSE and meta_code == 100:
+                        ended = "picture_refused"
+                if picture:
+                    recipient.picture_state = "failed"
                 _mark(recipient, InquiryBroadcastRecipient.FAILED, reason, now)
-            message = _message(broadcast, recipient, conversation, sent["text"], result, now)
-            recipient.message = reply.message = message
-            recipient.save(update_fields=["message"])
+            keep = True
+
+        if keep:
+            message = _message(broadcast, recipient, sent, result, now)
+            reply.message = message
+            if picture:
+                recipient.picture_message = message
+                recipient.save(update_fields=["picture_message"])
+            else:
+                recipient.message = message
+                recipient.save(update_fields=["message"])
             stored_message = True
         reply.save(update_fields=["state", "error_code", "provider_message_ref", "message"])
+        if not active and recipient.state == InquiryBroadcastRecipient.WAITING and recipient.picture_state == "sent":
+            _mark(recipient, InquiryBroadcastRecipient.FAILED, TEXT_NOT_SENT, now)
         _settle(broadcast)
-        broadcast.save(update_fields=["sent", "skipped", "failed"])
+        broadcast.save(update_fields=["sent", "skipped", "failed", "progress_at"])
         if not active:
             return OVER, None, stored_message
         if not ended and recipient.reason == NO_PERMISSION and _permission_row(broadcast):
@@ -653,6 +862,14 @@ def _record(broadcast_pk, sent, result, meta_code, now):
         return (OVER if _finish_if_done(broadcast, now) else None), None, stored_message
 
 
+def _requeue(recipient, picture):
+    """Meta did not send it: the person waits again, for the same message."""
+    recipient.state, recipient.claimed_at = InquiryBroadcastRecipient.WAITING, None
+    if picture:
+        recipient.picture_state = "waiting"
+    recipient.save(update_fields=["state", "claimed_at", "picture_state"])
+
+
 def _permission_row(broadcast):
     """Whether Meta's last PERMISSION_ROW answers were all permission refusals."""
     last = list(broadcast.recipients.filter(
@@ -661,13 +878,86 @@ def _permission_row(broadcast):
     return len(last) == PERMISSION_ROW and set(last) == {NO_PERMISSION}
 
 
+def _upload(broadcast_pk, found):
+    """Upload the broadcast's picture to Meta, once. It reaches nobody, so a failure is simply tried again after
+    the usual waits. Returns None to go on, else (drain result, delay). Only one run per broadcast gets here."""
+    try:
+        pictures.read(found["image"])
+    except Exception as error:  # noqa: BLE001 - whatever the store says, the picture cannot be sent
+        logger.warning("Broadcast picture unreadable broadcast=%s error=%s", broadcast_pk, type(error).__name__)
+        result, meta_code, missing = None, None, True
+    else:
+        result = pictures.upload_once(found["image"], found["page_id"], found["token"])
+        meta_code, missing = None if result.ok else messenger.last_error_code(), False
+    now = _now()
+    with transaction.atomic():
+        broadcast = _locked(broadcast_pk)
+        if broadcast is None or broadcast.state not in InquiryBroadcast.ACTIVE:
+            return OVER, None
+        if missing:
+            reason = "picture_missing"
+        elif result.ok:
+            if broadcast.slow_downs or broadcast.retry_at:  # the upload's waits are not the people's
+                broadcast.slow_downs, broadcast.retry_at = 0, None
+                broadcast.save(update_fields=["slow_downs", "retry_at"])
+            return None
+        elif result.code in outcomes.CREDENTIAL_FAILURES:
+            reason = "page_invalid"
+            _invalidate(found, result.code, now)
+        elif meta_code == META_BLOCKED:
+            reason = "meta_blocked"
+        else:
+            return WAIT, _slow_down(broadcast, now)
+        _end(broadcast, InquiryBroadcast.ENDED, reason, now)
+        return OVER, None
+
+
+class _RunLock:
+    """One run at a time per broadcast. Each run holds its own token, and refreshes before each call to Meta. A
+    lock near its end, or no longer this run's, is neither refreshed nor deleted: it may be another run's."""
+
+    def __init__(self, broadcast_pk):
+        self.key, self.token, self.at = f"inq:bc:drain:{broadcast_pk}", secrets.token_hex(8), 0
+
+    def take(self):
+        self.at = _lock_clock()
+        return cache.add(self.key, self.token, LOCK_SECONDS)
+
+    def _held(self):
+        return _lock_clock() - self.at < LOCK_SECONDS - LOCK_MARGIN and cache.get(self.key) == self.token
+
+    def refresh(self):
+        if not self._held():
+            return False
+        self.at = _lock_clock()
+        cache.touch(self.key, LOCK_SECONDS)
+        return True
+
+    def release(self):
+        if self._held():
+            cache.delete(self.key)
+
+
+def _call(found):
+    """The one call to Meta of a claimed person."""
+    conversation = found["conversation"]
+    if found["picture"]:
+        return pictures.send_by_id(
+            found["page_id"], found["token"], conversation.psid, found["image"], tag=found["tag"],
+            messaging_type="UPDATE")
+    return messenger.send_text(
+        found["page_id"], found["token"], conversation.psid, found["text"],
+        messaging_type="UPDATE", private="/{page}/messages(broadcast)", metadata=found["tag"],
+    )
+
+
 def drain(broadcast_pk):
     """Send one broadcast for about RUN_SECONDS. Returns (result, delay): MORE queue the next run; WAIT Meta
     asked to slow down (`delay` seconds when this run was told); OVER nothing left; BUSY another run has it."""
     if not broadcast_schema_exists():
         return OVER, None
-    lock = f"inq:bc:drain:{broadcast_pk}"
-    if not cache.add(lock, 1, LOCK_SECONDS):
+    lock = _RunLock(broadcast_pk)
+    if not lock.take():
         return BUSY, None
     published = None  # (site, ref) of the latest message stored in this run
     try:
@@ -676,17 +966,21 @@ def drain(broadcast_pk):
         while _clock() - started < RUN_SECONDS:
             step, found = _claim(broadcast_pk, False, _now())
             if step == _NEED_SLOT:
+                if not lock.refresh():
+                    return BUSY, None
                 if not limiter.acquire_bulk(found):
                     return MORE, None
                 step, found = _claim(broadcast_pk, True, _now())  # everything is checked again after the wait
             if step == _SENT_NOTHING:
                 continue
+            if step == _UPLOAD:
+                outcome = _upload(broadcast_pk, found)
+                if outcome:
+                    return outcome
+                continue
             if step != _SEND:
                 return step, None
-            result = messenger.send_text(
-                found["page_id"], found["token"], found["conversation"].psid, found["text"],
-                messaging_type="UPDATE", private="/{page}/messages(broadcast)", metadata=found["tag"],
-            )
+            result = _call(found)
             meta_code = None if result.ok else messenger.last_error_code()
             outcome, delay, stored_message = _record(broadcast_pk, found, result, meta_code, _now())
             if stored_message:
@@ -698,7 +992,7 @@ def drain(broadcast_pk):
         logger.error("Broadcast run failed broadcast=%s error=%s", broadcast_pk, type(error).__name__)
         return WAIT, None
     finally:
-        cache.delete(lock)
+        lock.release()
         if published:
             live.publish(published[0], published[1], live.KIND_MESSAGE, _now())
 
@@ -715,6 +1009,9 @@ def tick():
         state=InquiryBroadcastRecipient.SENDING, claimed_at__lte=now - STALE,
     ).values_list("broadcast_id", flat=True)
     for pk in sorted(set(stale)):
-        _recover(pk, now)
+        try:
+            _recover(pk, now)
+        except Exception as error:  # noqa: BLE001 - one broadcast never stops the others; only the id and class
+            logger.error("Broadcast recovery failed broadcast=%s error=%s", pk, type(error).__name__)
     for pk in list(InquiryBroadcast.objects.filter(state__in=InquiryBroadcast.ACTIVE).values_list("pk", flat=True)):
         broadcast_drain.delay(pk)

@@ -3,7 +3,8 @@ The Santé Dashboard's are in apps/members/api_owner_inbox.py and call the same 
 
     POST  audience/     -> {list_id, expires_at, count, max_text, people: [{ref, display_name, avatar_url, closes_at, seconds_left}]}
     POST  (root)        {list_id, request_id, text, all_except: [refs] | only: [refs]} -> the broadcast (201; 200 for the same request_id)
-    GET   latest/       -> {broadcast: the broadcast or null}
+    POST  picture/      multipart image, list_id, request_id, text?, all_except | only (a JSON array each) -> as (root)
+    GET   latest/       -> {broadcast: the broadcast or null, messenger_image_available}
     GET   {id}/         -> the broadcast
     POST  {id}/stop/    -> the broadcast
     GET   scheduled/    -> {items, next_cursor, max_text, messenger_image_available}
@@ -14,7 +15,10 @@ The Santé Dashboard's are in apps/members/api_owner_inbox.py and call the same 
 While INQUIRY_MESSENGER_BROADCAST_ENABLED (with the Messenger switches) is off, or the Meta app values are not
 set, every route answers 404. A reviewer's session is refused (403): the session layer's default deny, and
 again in the service. The work is in apps/inquiries/broadcast.py and broadcast_schedule.py."""
-from ninja import Router, Schema
+import json
+
+from ninja import File, Form, Router, Schema
+from ninja.files import UploadedFile
 from pydantic import ConfigDict
 
 from apps.common.errors import ApiError
@@ -56,6 +60,19 @@ class ScheduleEditIn(Schema):
     model_config = ConfigDict(extra="forbid")
     scheduled_at: str | None = None
     text: str | None = None
+
+
+def refs_field(name, value):
+    """A multipart field that holds a JSON array of refs, or None when it was not sent."""
+    if value is None:
+        return None
+    try:
+        refs = json.loads(value)
+    except ValueError:
+        refs = None
+    if not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs):
+        raise broadcast._invalid("refs", "Send either all_except or only.")
+    return refs
 
 
 def _reviewer(request):
@@ -107,10 +124,25 @@ def create(request, site_id: str, payload: CreateIn):
     return (201 if created else 200), data
 
 
+@router.post(BASE + "picture/", response={200: dict, 201: dict})
+def create_with_picture(request, site_id: str, image: File[UploadedFile] = None, list_id: Form[str] = "",
+                        request_id: Form[str] = "", text: Form[str] = "", all_except: Form[str | None] = None,
+                        only: Form[str | None] = None):
+    hit("inq-picture", request.account.pk, limit=api_owner.PICTURE_LIMIT, window=api_owner.WINDOW)
+    hit("inq-broadcast", request.account.pk, limit=CREATE_LIMIT, window=api_owner.WINDOW)
+    data, created = broadcast.create(
+        request.inquiry_site, request.account, list_id=list_id, request_id=request_id, text=text,
+        all_except=refs_field("all_except", all_except), only=refs_field("only", only), upload=image, picture=True,
+        reviewer_session=_reviewer(request))
+    return (201 if created else 200), data
+
+
 @router.get(BASE + "latest/")
 def latest(request, site_id: str):
     hit("inq-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
-    return {"broadcast": broadcast.latest(request.inquiry_site, reviewer_session=_reviewer(request))}
+    reviewer = _reviewer(request)
+    return {"broadcast": broadcast.latest(request.inquiry_site, reviewer_session=reviewer),
+            "messenger_image_available": broadcast.picture_available(reviewer)}
 
 
 @router.get(BASE + "{broadcast_id}/")

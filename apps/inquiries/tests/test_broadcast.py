@@ -442,7 +442,7 @@ class EchoTests(BroadcastCase):
                 self.echo(self.meta.sends[-1], "m_echo")
                 self.echo(self.meta.sends[-1], "m_echo")  # Meta retries
                 self.proven(row)
-                self.assertIsNone(row.progress_at)  # over: no longer progress
+                self.assertIsNotNone(row.progress_at)  # over: kept for the 180-day rule, which counts from the last send
                 self.assertGreater(InquiryConversation.objects.get(pk=self.a.pk).last_message_at, before)
                 with self.later(minutes=2):
                     self.drain(row)
@@ -519,7 +519,7 @@ class EchoTests(BroadcastCase):
                         self.uncertain(row)
                         self.echo(self.meta.sends[-1], "m_echo")
                 self.proven(row, state="stopped")
-                self.assertIsNone(row.progress_at)
+                self.assertIsNotNone(row.progress_at)
                 transaction.set_rollback(True)
 
     def test_an_echo_while_the_broadcast_is_still_going_is_progress(self):
