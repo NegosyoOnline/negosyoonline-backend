@@ -376,7 +376,7 @@ class ReturnPageStatusTests(XenditPackCase):
     def test_before_any_order_the_status_is_none(self):
         token = self.start()
         self.assertEqual(self.status(token).json(), {
-            "payment_status": "none", "order_number": "", "pay_url": None, "package": "", "via": "token", "retry_ok": False,
+            "payment_status": "none", "order_number": "", "pay_url": None, "package": "", "via": "token", "retry_ok": False, "paid": None,
         })
 
     def test_a_bad_token_is_409(self):
@@ -389,7 +389,7 @@ class ReturnPageStatusTests(XenditPackCase):
         answer = self.status(token).json()
         self.assertEqual(answer, {
             "payment_status": "waiting", "order_number": order.order_number, "pay_url": body["pay_url"],
-            "package": "regular", "via": "token", "retry_ok": False,
+            "package": "regular", "via": "token", "retry_ok": False, "paid": None,
         })
 
     def test_the_browser_returning_from_xendit_never_marks_the_order_paid(self):

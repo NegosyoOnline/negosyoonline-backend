@@ -14,9 +14,12 @@ apps/storefront/api.py):
         `pay_method` is "direct" (the default; the proof fields and file are required) or "xendit"
         (no proof; `pay_url` is the Xendit hosted invoice, null when it could not be created yet).
     POST /storefront/v1/checkout/payment-status/  {host, visitor_ip, token, retry?, order_ref?, recheck?}
-        -> {payment_status, order_number, pay_url, package, via, retry_ok}: what the return page shows;
-        the browser never marks an order paid. `order_ref` is the signed `o` of the return address: with no
-        live token, or one for another order, it answers `via` "ref" with payment_status and package only.
+        -> {payment_status, order_number, pay_url, package, via, retry_ok, paid}: what the return page
+        shows; the browser never marks an order paid. `order_ref` is the signed `o` of the return address:
+        with no live token, or one for another order, it answers `via` "ref" with payment_status, package
+        and `paid`, and with order_number "" and pay_url null.
+        `paid` is null unless payment_status is "paid"; then, by token and by reference alike,
+        {package_name, amount_centavos, order_number, paid_at (ISO 8601 or null)} and no personal data.
         `recheck` asks Xendit now; `retry_ok` true means the invoice is confirmed gone unpaid.
 
 Every call carries the storefronts server's credential (the surface checks it). The token travels
@@ -216,6 +219,13 @@ class PaymentStatusIn(Schema):
     recheck: bool = False
 
 
+class PaidOut(Schema):
+    package_name: str
+    amount_centavos: int
+    order_number: str
+    paid_at: str | None
+
+
 class PaymentStatusOut(Schema):
     payment_status: str
     order_number: str
@@ -223,6 +233,7 @@ class PaymentStatusOut(Schema):
     package: str = ""  # "" only when the token has no order
     via: str = "token"  # "token" | "ref"
     retry_ok: bool = False
+    paid: PaidOut | None = None
 
 
 STATUS_NAMES = {
@@ -236,6 +247,21 @@ def status_name(order):
     if order.payment_status == C.AWAITING_XENDIT and not order.xendit_invoice_url:
         return "no_invoice"
     return STATUS_NAMES[order.payment_status]
+
+
+PAID_PACKAGE_NAMES = {C.SALE_A: "Sante Membership Package A", C.SALE_B: "Sante Membership Package B"}
+
+
+def paid_box(order):
+    """What the "Payment successful" page shows, None until the order is paid. No personal data. The
+    amount is the order's own price; paid_at is the order's recorded one, never another time."""
+    if order.payment_status != C.VERIFIED:
+        return None
+    return {
+        "package_name": PAID_PACKAGE_NAMES.get(order.package, "Sante Membership Package"),
+        "amount_centavos": order.price_centavos, "order_number": order.order_number,
+        "paid_at": order.paid_at.isoformat() if order.paid_at else None,
+    }
 
 
 @router.post("/checkout/payment-status/", response=PaymentStatusOut)
@@ -271,12 +297,14 @@ def checkout_payment_status(request, body: PaymentStatusIn):
     return {
         "payment_status": status_name(order), "order_number": order.order_number,
         "pay_url": xendit.continue_url(order), "package": order.package, "retry_ok": retry_ok,
+        "paid": paid_box(order),
     }
 
 
 def _status_by_reference(body, order):
-    """Payment status and package, nothing else: no order number, pay link, name, contact, session or
-    retry, and the checkout token is neither slid nor made. Every unusable reference answers alike."""
+    """Payment status and package and, once paid, the `paid` box (package name, amount, order number, time
+    paid). Nothing else: the top-level order_number stays "", and there is no pay link, name, contact,
+    session or retry; the checkout token is neither slid nor made. Every unusable reference answers alike."""
     ip = _ip(body.visitor_ip)
     if ip:
         scope, limit, window = C.RETURN_REF_IP_LIMIT
@@ -290,7 +318,7 @@ def _status_by_reference(body, order):
         order = xendit.read_once(order)
     return {
         "payment_status": status_name(order), "order_number": "", "pay_url": None,
-        "package": order.package, "via": "ref", "retry_ok": retry_ok,
+        "package": order.package, "via": "ref", "retry_ok": retry_ok, "paid": paid_box(order),
     }
 
 
