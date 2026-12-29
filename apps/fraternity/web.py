@@ -7,7 +7,8 @@ from datetime import date, datetime
 from django.core.paginator import Paginator
 from django.http import HttpResponse
 from ninja import Router, Schema
-from pydantic import ConfigDict
+from pydantic import ConfigDict, field_validator
+from pydantic_core import PydanticCustomError
 
 from apps.common.errors import ApiError
 from apps.fraternity import gates
@@ -16,13 +17,31 @@ PAGE_SIZE = 20
 FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
+def _has_nul(value):
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_has_nul(part) for pair in value.items() for part in pair)
+    if isinstance(value, (list, tuple)):
+        return any(_has_nul(part) for part in value)
+    return False
+
+
 class Body(Schema):
-    """Every request body: unknown fields are refused."""
+    """Every request body: unknown fields are refused, and so is a NUL character in any value, which
+    PostgreSQL cannot store or search for."""
 
     model_config = ConfigDict(extra="forbid")
 
     host: str = ""
     visitor_ip: str = ""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_nul(cls, value):
+        if _has_nul(value):
+            raise PydanticCustomError("nul_character", "Remove the hidden characters and try again.")
+        return value
 
 
 class Private(Body):

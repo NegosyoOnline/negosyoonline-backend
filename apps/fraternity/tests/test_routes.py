@@ -165,3 +165,41 @@ class EveryFraternityRouteTests(RouteTestCase):
             "/storefront/v1/site/", {"host": SANTE_HOST}, secure=True,
             HTTP_AUTHORIZATION=f"Bearer {SECRET}").status_code, 200)
         self.assert_all_refused(host=SANTE_HOST)
+
+
+class NulCharacterTests(RouteTestCase):
+    """PostgreSQL refuses a NUL byte, so no request body may carry one: a field error, never a 500."""
+
+    def refused(self, response, field):
+        self.assert_error(response, 400, "invalid_request")
+        self.assertIn(field, response.json()["error"]["fields"], response.content)
+
+    def test_every_route_refuses_one(self):
+        for path in paths():
+            with self.subTest(path=path):
+                if path in FILES:
+                    content, name, content_type, fields = FILES[path]
+                    self.refused(self.form(None, path, content, name=name, content_type=content_type,
+                                           token="a\x00", **fields), "token")
+                else:
+                    self.refused(self.post(path, host="a\x00"), "host")
+
+    def test_values_ids_nested_values_and_forms(self):
+        boss = self.admin()
+        for path, body, field in (
+                ("admin/announcements/save/", {"title": "a\x00b", "body": "b"}, "title"),
+                ("admin/members/role/", {"id": "frp_\x00", "role": "member"}, "id"),
+                ("admin/sms/send/", {"text": "Hi", "audience": "all", "request_id": "a\x00", "expected_count": 0,
+                                     "confirm": True}, "request_id"),
+                ("admin/sms/send/", {"text": "Hi", "audience": "batches", "batches": ["a\x00"]}, "batches"),
+                ("claim/start/", {"binding": BINDING, "batch": {"a": ["b\x00"]}}, "batch"),
+                ("claim/start/", {"binding": BINDING, "batch": {"b\x00": 1}}, "batch"),
+                ("me/update/", {"city": "a", "link": "https://example.com/\x00"}, "link"),
+                ("members/", {"q": "a\x00"}, "q"),
+                ("members/photo/", {"id": "\x00"}, "id")):
+            with self.subTest(path=path, field=field):
+                self.refused(self.post(path, token=self.token(boss), **body), field)
+        self.refused(self.form(boss, "admin/heritage/save/", png(), name="a.png", content_type="image/png",
+                               kind="photo", title="a\x00"), "title")
+        self.assertFalse(FraternityAnnouncement.objects.exists())
+        self.assertFalse(FraternityHeritageItem.objects.exists())
