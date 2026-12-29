@@ -194,7 +194,8 @@ class SmsAccessTests(SmsTestCase):
 
 
 @skipUnless(connection.vendor == "postgresql", "needs two real connections")
-@override_settings(MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True)
+@override_settings(
+    MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True, BILLING_ENABLED=True, SITE_PARENT_HOST="negosyotest.com")
 class SendRaceTests(TransactionTestCase):
     def test_the_same_request_arriving_together_makes_one_campaign(self):
         site = make_fraternity("smsrace@example.test", "sms-race", "Race Clan")

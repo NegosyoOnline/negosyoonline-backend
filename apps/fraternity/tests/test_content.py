@@ -242,7 +242,8 @@ class ContentAccessTests(ContentTestCase):
 
 
 @skipUnless(connection.vendor == "postgresql", "needs two real connections")
-@override_settings(MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True)
+@override_settings(
+    MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True, BILLING_ENABLED=True, SITE_PARENT_HOST="negosyotest.com")
 class RsvpRaceTests(TransactionTestCase):
     def test_answers_that_arrive_together_leave_one_row(self):
         site = make_fraternity("race@example.test", "race-clan", "Race Clan")
