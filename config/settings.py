@@ -857,6 +857,13 @@ def parse_site_id_list(raw):
 
 XENDIT_LIVE_KEY_SITES = parse_site_id_list(os.environ.get("XENDIT_LIVE_KEY_SITES", ""))
 
+# Messenger settings in the store's own dashboard (z8uq9n1e5e; apps/inquiries/messenger_store.py): site public
+# ids (comma-separated) whose owner connects a Facebook Page there, without a NegosyoOnline sign-in. Empty (the
+# default) is off for every store. Needs the Messenger inbox, the storefront surface and members on
+# (`check --deploy` reports inquiries.E012/E013 otherwise).
+INQUIRY_MESSENGER_STORE_CONNECT_SITES = parse_site_id_list(
+    os.environ.get("INQUIRY_MESSENGER_STORE_CONNECT_SITES", ""))
+
 # Custom domains (apps/domains; ClickUp z8uq9mhgn7, design z8uq9mcyu0). Everything is off by
 # default: with DOMAINS_ENABLED unset no table is read and no provider is called. DOMAINS_PROVIDER
 # is "off" (default), "fake" (in-process fakes, DEBUG only) or "real" (the worker container only).

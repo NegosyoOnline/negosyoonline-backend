@@ -937,3 +937,29 @@ class WebhookSummaryTests(MessengerTestCase):
     def test_non_page_object_logs_nothing(self):
         with self.assertNoLogs(self.LOGGER, "WARNING"):
             self.hook({"object": "user", "entry": []})
+
+
+class StoreConnectCheckTests(MessengerTestCase):
+    """The deploy checks of the store-dashboard connect list (empty by default: off everywhere)."""
+
+    SITE = "site_" + "a" * 20
+
+    def ids(self, **changes):
+        from apps.inquiries.checks import check_messenger_store_connect
+
+        with override_settings(**{"STOREFRONT_ENABLED": True, "MEMBERS_ENABLED": True,
+                                  "INQUIRY_MESSENGER_STORE_CONNECT_SITES": (self.SITE,), **changes}):
+            return [e.id for e in check_messenger_store_connect(None)]
+
+    def test_quiet_when_empty_or_complete(self):
+        self.assertEqual(self.ids(), [])
+        self.assertEqual(self.ids(INQUIRY_MESSENGER_STORE_CONNECT_SITES=(), INQUIRY_MESSENGER_ENABLED=False), [])
+
+    def test_the_list_needs_messenger_inquiries_the_storefront_and_members(self):
+        for name in ("INQUIRIES_ENABLED", "INQUIRY_MESSENGER_ENABLED", "STOREFRONT_ENABLED", "MEMBERS_ENABLED"):
+            self.assertEqual(self.ids(**{name: False}), ["inquiries.E012"], name)
+
+    def test_an_entry_that_is_not_a_site_id_is_reported(self):
+        for wrong in ("twcako", "*", "site_123", self.SITE.upper()):
+            self.assertEqual(self.ids(INQUIRY_MESSENGER_STORE_CONNECT_SITES=(self.SITE, wrong)), ["inquiries.E013"],
+                             wrong)
