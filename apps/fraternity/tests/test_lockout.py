@@ -13,6 +13,7 @@ from apps.common.errors import ApiError
 from apps.fraternity import claim as claim_module
 from apps.fraternity import limits, passwords, provision, reset, signin
 from apps.fraternity.models import FraternityPassword
+from apps.members import otp
 from apps.members import signin as member_signin
 from apps.members.models import VERIFIED, Member, MemberOtpChallenge
 from apps.notifications.services import EmailNotSent
@@ -260,6 +261,42 @@ class CodeLockoutTests(Case):
                 self.later()
                 for _ in range(4):
                     self.assert_error(call(), 429, "rate_limited")
+                self.ten_minutes_on(MEMBERS_OWN)
+                self.assert_the_rest_of_the_day(call, MEMBERS_OWN, used=used)
+
+    def address_counts(self, purpose, ip):
+        return [cache.get(limits.code_key(self.site, purpose, self.email, ip, name))
+                for name, _, _ in limits.CODE_WINDOWS]
+
+    def test_calls_refused_by_the_hourly_address_limit_do_not_count(self):
+        """A shared connection: others used up its sends for the hour."""
+        def forgot():
+            return self.forgot(ip=MEMBERS_OWN, binding=BINDING)
+
+        def claim():
+            return self.claim(ip=MEMBERS_OWN, binding=BINDING)
+
+        def resend():
+            return self.resend_claim(ip=MEMBERS_OWN)
+
+        for name, first, call, purpose in (("forgot", None, forgot, reset.PURPOSE),
+                                           ("claim start", None, claim, claim_module.PURPOSE),
+                                           ("claim resend", claim, resend, claim_module.PURPOSE)):
+            with self.subTest(name):
+                cache.clear()
+                MemberOtpChallenge.objects.all().delete()
+                used = 0
+                if first:
+                    self.ok(first())
+                    used = 1
+                for n in range(otp.IP_SEND_LIMIT[1] - used):
+                    self.ok(self.forgot(f"other{n}@example.test", ip=MEMBERS_OWN))
+                before = self.address_counts(purpose, MEMBERS_OWN)
+                self.later()
+                for _ in range(4):
+                    self.assert_error(call(), 429, "rate_limited")
+                self.assertEqual(self.address_counts(purpose, MEMBERS_OWN), before)
+                cache.delete(f"throttle:{otp.IP_SEND_LIMIT[0]}:{MEMBERS_OWN}")  # the hour has passed
                 self.ten_minutes_on(MEMBERS_OWN)
                 self.assert_the_rest_of_the_day(call, MEMBERS_OWN, used=used)
 

@@ -73,8 +73,8 @@ def start(site, *, binding, ip, password, **typed):
                        email=details["email"])
     # A send that would be refused anyway must not use up the address's own count.
     otp.check_send_allowed(site, purpose=PURPOSE, requested=details["email"], binding_raw=binding)
-    limits.count_code_send(site, PURPOSE, details["email"], ip)
-    otp.throttle_signed_out(site, ip)  # before hashing: a refused call must cost no hash
+    otp.throttle_signed_out(site, ip)  # first: a try it refuses must not use up the address's own count
+    limits.count_code_send(site, PURPOSE, details["email"], ip)  # before hashing: a refused call must cost no hash
     details["password"] = passwords.hashed(password)
     return _send(site, details, binding=binding)
 
@@ -89,8 +89,8 @@ def _waiting(site, binding):
 def resend(site, *, binding, ip):
     details = _waiting(site, binding)
     otp.check_send_allowed(site, purpose=PURPOSE, requested=details["email"], binding_raw=binding)
-    limits.count_code_send(site, PURPOSE, details["email"], ip)
     otp.throttle_signed_out(site, ip)
+    limits.count_code_send(site, PURPOSE, details["email"], ip)
     return _send(site, details, binding=binding)
 
 
