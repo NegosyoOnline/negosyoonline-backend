@@ -39,7 +39,9 @@ code, a ticket title, a log or a URL.
    Neither the account's email nor the designated address may belong to a staff or HQ user, to any
    member (email or alternate email) or distributor invite on any store, or to another account. No site
    of the account may have a linked owner member (the dash owns its Inbox; nothing is linked).
-2. Set the values above and restart the API.
+2. Set the values above and restart the API. Wait until the old API instance has stopped before anyone
+   signs in as the reviewer: in a rolling restart an old instance that is still "off" revokes a fresh
+   reviewer session for good (typing the address again gets a new one).
 3. Type the address in the "Email address" box of the store owner sign-in. The dash shows its own Inbox
    for the test store (`GET /v1/sites/` says `inbox_here: true`, to this session only), not the "Moved
    to your Santé Dashboard" card.
@@ -52,13 +54,33 @@ refused (`account`).
 
 ## Switching off and ending access
 
-Do any one of: set `META_REVIEWER_SIGNIN_ENABLED` to anything but `1` (on production, also enough:
-`META_REVIEWER_PRODUCTION_ENABLED`), set a past `META_REVIEWER_EXPIRES_AT`, or change the account or
-store id; then restart the API. Open reviewer sessions end on their next request. A reviewer session
-never lasts past the expiry. Closing the account, or a change that fails an account check, ends them
-too. An ordinary email-code sign-in on the reviewer account signs out all its sessions, reviewer
-sessions included. Changing only `META_REVIEWER_EMAIL` stops new sign-ins with the old address but does
-not end open sessions.
+1. Do any one of: set `META_REVIEWER_SIGNIN_ENABLED` to anything but `1` (on production, also enough:
+   `META_REVIEWER_PRODUCTION_ENABLED`), set a past `META_REVIEWER_EXPIRES_AT`, or change the account or
+   store id.
+2. Restart the API, and wait until the old API instance has stopped before step 3: a reviewer sign-in on
+   the old instance after step 3 would survive it.
+3. Required, not optional: sign in to the reviewer account in full, with its own email address and an
+   emailed code, then sign out. This signs out every session of the account, reviewer and ordinary,
+   including reviewer sessions that made no request while the feature was off. If the designated address
+   is the account's own email, do this only after steps 1 and 2: while the feature is on, typing it gives
+   no code. Do not switch on again before this step is done.
+
+A reviewer session is checked on every signed-in request it makes. The first time it fails the check
+(off, expired, wrong environment, a missing or malformed setting, changed account or store id, or a
+failed account check) it is revoked, and stays ended when the setting or the account is put right again.
+An error while checking (the database being down, for one) is not a failed check: the request fails and
+the session is kept.
+A request that the reviewer allowlist refuses (403) does not revoke anything.
+
+**Limit:** a reviewer session that makes no signed-in request while it would fail the check is not
+revoked, and works again if the feature is switched on again with the same account and store before the
+session's own end. Step 3 closes this. (If one browser sends an ordinary session cookie ahead of the
+reviewer one, the reviewer session is not checked on that request.)
+
+A reviewer session never lasts past the expiry that was set when it signed in. A closed account's
+sessions are refused while it is closed, but are not revoked. An ordinary email-code sign-in on the
+reviewer account signs out all its sessions, reviewer sessions included (Google and Facebook sign-ins that are already linked do not). Changing only
+`META_REVIEWER_EMAIL` stops new sign-ins with the old address but does not end open sessions.
 
 ## What a reviewer session may do
 
@@ -139,9 +161,10 @@ They cannot see or change contacts, prospects, orders, members, billing, referra
 conversations, Facebook comments, bulk sends, Account Settings (devices and account mobile included),
 the live feed, or anything on another store, and cannot link a sign-in or change the account or store.
 
-Mitigations: a short expiry; switching off as soon as the review is
-done (this ends open sessions); and only a test Page and sample data on the account. If the address may
-be known, switch off (changing the address alone leaves open sessions running), then set a new one.
+Mitigations: a short expiry; switching off as soon as the review is done, all the steps above (the
+switch alone ends only the sessions that make a request while it is off); and only a test Page and
+sample data on the account. If the address may be known, switch off and do the full sign-in (changing
+the address alone leaves open sessions running), then set a new one.
 On production the Page and the messages are real Facebook ones, so use a Page made only for the review.
 
 ## Audit
@@ -151,6 +174,8 @@ account: `reviewer_signin` or `reviewer_refused` with `where` (`owner`); a refus
 (`off`, `environment`, `expired`, `rate_limited`, `closed`, `site`, `staff`, `account`, `member`). A
 blocked request (read or write) by a reviewer session is one line in the `security` log, except on the
 live feed (`inquiries/stream/`), which answers 403 without one. The address is never recorded.
+A revocation writes no audit row: the session's `revoked_at` is the evidence, until retention deletes
+the row (30 days after it expired or was revoked, `retention.md`).
 
 ## What production needs before Meta can review there
 
