@@ -17,6 +17,10 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/channels/                       the dash's GET: the channel switches, SMS included (sms_available, sms_enabled)
     inquiries/channels/update/                {webchat_enabled?, email_enabled?, sms_enabled?, paused_until?}  the dash's PUT
     inquiries/sms/status/ | inquiries/sms/compose/
+    inquiries/messenger/start/                -> {url}  (Facebook Login; only the stores listed for connecting here)
+    inquiries/messenger/finish/               {ticket} -> {items: [{id, name}]}  (409 ticket_expired)
+    inquiries/messenger/connection/           the dash's GET
+    inquiries/messenger/pages/ | connect/ {page_id} | disconnect/ -> 204   the dash's routes; 410 is 409, 502 is 503
     inquiries/sms/templates/                  the store's quick reply templates (z8uq9mtbu8): the dash's GET -> {templates, max}
     inquiries/sms/templates/add/              {shortcut, message} -> {id, shortcut, message}  (the dash's POST, 201)
     inquiries/sms/templates/{id}/update/      {shortcut?, message?}  (the dash's PATCH)
@@ -34,6 +38,7 @@ dash records for an Inbox reply (the author is the Account; there is no label co
 conversations are never reached: the shared functions keep them out as the dash does. Every answer is
 Cache-Control: no-store (the surface wrapper sets it).
 """
+from contextlib import contextmanager
 from datetime import datetime
 
 from django.conf import settings
@@ -41,10 +46,13 @@ from ninja import Router
 
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
-from apps.inquiries import api_broadcast, api_comments as comment_routes, api_owner as inbox, broadcast, messenger
+from apps.inquiries import (
+    api_broadcast, api_comments as comment_routes, api_messenger, api_owner as inbox, broadcast, messenger,
+    messenger_inbox, messenger_store,
+)
 from apps.inquiries.switch import broadcast_ready, comment_tables_exist, comments_on, inquiries_on, tables_exist
 
-from . import api_owner as member_routes, owner_link
+from . import api_owner as member_routes, owner_link, sessions
 from .api_owner_orders import Gate, need
 from .api_owner_store import OwnerIn
 
@@ -158,7 +166,7 @@ def conversation_read(request, ref: str, body: OwnerIn):
 def channels(request, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.channels_read(g.site, g.account)
+    return inbox.channels_read(g.site, g.account, in_store=True)
 
 
 class ChannelsUpdateIn(OwnerIn):
@@ -403,3 +411,80 @@ def comment_private_reply(request, ref: str, body: ReplyIn):
 def comment_hide(request, ref: str, body: OwnerIn):
     g = _comment_gate(body, "inq-reply", inbox.REPLY_LIMIT)
     return comment_routes.hide_out(g.site, g.account, ref)
+
+
+# --- Messenger settings, for the stores listed for connecting here (apps/inquiries/messenger_store.py) ----
+
+# The storefronts proxy hides 410 and 502: these routes answer the same code with a status it passes on.
+_PROXY_STATUS = {410: 409, 502: 503}
+
+
+@contextmanager
+def _passed_on():
+    try:
+        yield
+    except ApiError as error:
+        if error.status not in _PROXY_STATUS:
+            raise
+        raise ApiError(error.code, error.message, status=_PROXY_STATUS[error.status]) from None
+
+
+def _messenger_gate(body, scope, limit):
+    """The owner gate (404, then Billing-only 403), then: a listed store whose Account may connect."""
+    g = Gate(body, _inbox_on)
+    if not messenger_store.open_for(g.site) or not inbox._may_connect(g.site, g.account):
+        raise ApiError("not_found", "Not found.", status=404)
+    _throttle(g, scope, limit)
+    return g
+
+
+class TicketIn(OwnerIn):
+    ticket: str | None = None
+
+
+class PageIn(OwnerIn):
+    page_id: str | None = None
+
+
+@router.post("/inquiries/messenger/start/")
+def messenger_start(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    return api_messenger.store_start_out(request, g.site, g.account, sessions.token_hash(body.token))
+
+
+@router.post("/inquiries/messenger/finish/")
+def messenger_finish(request, body: TicketIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    need(ticket=body.ticket)
+    return api_messenger.store_finish_out(g.site, g.account, sessions.token_hash(body.token), body.ticket)
+
+
+@router.post("/inquiries/messenger/connection/")
+def messenger_connection(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-read", inbox.READ_LIMIT)
+    inbox._need_stored()
+    return messenger_inbox.connection_out(g.site, g.account)
+
+
+@router.post("/inquiries/messenger/pages/")
+def messenger_pages(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-read", inbox.READ_LIMIT)
+    with _passed_on():
+        return api_messenger.pages_out(g.site, g.account)
+
+
+@router.post("/inquiries/messenger/connect/")
+def messenger_connect(request, body: PageIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    need(page_id=body.page_id)
+    inbox._need_stored()
+    with _passed_on():
+        return api_messenger.connect_out(g.site, g.account, body.page_id, comments_on())
+
+
+@router.post("/inquiries/messenger/disconnect/", response={204: None})
+def messenger_disconnect(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    inbox._need_stored()
+    api_messenger.disconnect_out(g.site, g.account)
+    return 204, None

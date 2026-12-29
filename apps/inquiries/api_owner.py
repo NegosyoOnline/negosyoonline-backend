@@ -71,7 +71,7 @@ from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
 from apps.inquiries import (
-    email_inbox, messenger, messenger_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored,
+    email_inbox, messenger, messenger_inbox, messenger_store, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored,
 )
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
@@ -736,27 +736,35 @@ def channels_detail(request, site_id: str):
     return channels_read(request.inquiry_site, request.account, reviewer_session=_messenger_only(request))
 
 
-def channels_read(site, account, reviewer_session=False):
-    """The channels answer for `account`: the signed-in one on the dash, the store's own on the Santé Dashboard."""
+def channels_read(site, account, reviewer_session=False, in_store=False):
+    """The channels answer for `account`: the signed-in one on the dash, the store's own on the Santé Dashboard
+    (`in_store`)."""
     _need_stored()
     data = _with_tab(_channels_out(site))
     if broadcast_ready() and not reviewer_session:
         data["messenger_broadcast_available"] = True
     if messenger_tab_open() and not reviewer_session:
-        data.update(_messenger_state(site, account))
+        data.update(_messenger_state(site, account, in_store))
     return data
 
 
-def _messenger_state(site, account):
-    """`messenger_connection` and, for an account that may connect while it is not active, `messenger_connect_url`.
+def _messenger_state(site, account, in_store=False):
+    """`messenger_connection` and, for an account that may connect while it is not active, `messenger_connect_url`,
+    or in its place `messenger_connect_here: true` on the store dashboard of a store listed for connecting there
+    (messenger_store) that has a usable address.
     Neither when a read fails: the channels answer is given without them."""
     try:
         with transaction.atomic():  # a failed query must not spoil the request's transaction
             status = messenger_inbox.status_of(messenger_inbox.connection_of(site))
             out = {"messenger_connection": status}
             base = (settings.DASHBOARD_URL or "").strip().rstrip("/")
-            if status != "active" and base and _may_connect(site, account):
-                out["messenger_connect_url"] = f"{base}{CONNECT_PATH}?site={site.public_id}"  # else the dash picks the oldest
+            if status != "active":
+                here = in_store and messenger_store.open_for(site) and messenger_store.return_url(site) is not None
+                if (here or base) and _may_connect(site, account):
+                    if here:
+                        out["messenger_connect_here"] = True
+                    else:  # without `site` the dash picks the oldest
+                        out["messenger_connect_url"] = f"{base}{CONNECT_PATH}?site={site.public_id}"
     except Exception as error:  # noqa: BLE001 - only the class name, never the values
         logger.warning("Messenger state unavailable (%s)", type(error).__name__)
         return {}

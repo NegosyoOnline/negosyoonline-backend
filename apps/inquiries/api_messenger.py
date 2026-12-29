@@ -7,8 +7,11 @@ Owner routes (the session cookie and the site ownership of the other inquiry rou
     GET    pages/        {items: [{id, name}]} from the server-side pick list (410 pick_expired)
     POST   connect/      {page_id} -> the same shape as connection/
     DELETE connection/   204
+The store owner's own dashboard has the same steps (apps/members/api_owner_inbox.py, messenger_store.py);
+they call the `*_out` functions below.
 Public routes:
-    GET    /v1/inquiries/messenger/callback/        the fixed OAuth redirect URI: 302 to the dashboard
+    GET    /v1/inquiries/messenger/callback/        the fixed OAuth redirect URI: 302 to the dashboard, or, for a
+                                                    start from a store, to that store's own host
     GET    /v1/webhooks/messenger/                  Meta's verification request
     POST   /v1/webhooks/messenger/                  Meta's events (X-Hub-Signature-256)
     POST   /v1/webhooks/messenger/deauthorize/      signed_request
@@ -38,7 +41,9 @@ from apps.accounts.api import signed_in
 from apps.accounts.models import Account
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
-from apps.inquiries import api_owner, comments as comment_logic, crypto, messenger, messenger_inbox, outcomes
+from apps.inquiries import (
+    api_owner, comments as comment_logic, crypto, messenger, messenger_inbox, messenger_store, outcomes,
+)
 from apps.inquiries.models import InquiryConnection
 from apps.inquiries.switch import (
     comment_tables_exist, comments_on, messenger_on, messenger_tab_open, stored_tables_exist,
@@ -121,13 +126,17 @@ def connection(request, site_id: str):
 def disconnect(request, site_id: str):
     hit("inq-write", request.account.pk, limit=api_owner.WRITE_LIMIT, window=api_owner.WINDOW)
     api_owner._need_stored()
-    messenger_inbox.disconnect(request.inquiry_site)
-    cache.delete(messenger_inbox.pick_key(request.inquiry_site, request.account))
+    disconnect_out(request.inquiry_site, request.account)
     return 204, None
 
 
-def _pick(request):
-    pick = cache.get(messenger_inbox.pick_key(request.inquiry_site, request.account))
+def disconnect_out(site, account):
+    messenger_inbox.disconnect(site)
+    cache.delete(messenger_inbox.pick_key(site, account))
+
+
+def _pick(site, account):
+    pick = cache.get(messenger_inbox.pick_key(site, account))
     if not pick:
         raise ApiError("pick_expired", "Connect to Facebook again to pick a Page.", status=410)
     return pick
@@ -136,16 +145,24 @@ def _pick(request):
 @owner.get("/sites/{site_id}/inquiries/messenger/pages/")
 def pages(request, site_id: str):
     hit("inq-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
-    return {"items": [{"id": p["id"], "name": p["name"]} for p in _pick(request)["pages"]]}
+    return pages_out(request.inquiry_site, request.account)
+
+
+def pages_out(site, account):
+    return {"items": [{"id": p["id"], "name": p["name"]} for p in _pick(site, account)["pages"]]}
 
 
 @owner.post("/sites/{site_id}/inquiries/messenger/connect/")
 def connect(request, site_id: str, payload: ConnectIn):
     hit("inq-write", request.account.pk, limit=api_owner.WRITE_LIMIT, window=api_owner.WINDOW)
     api_owner._need_stored()
-    site = request.inquiry_site
-    pick = _pick(request)
-    page = next((p for p in pick["pages"] if p["id"] == payload.page_id), None)
+    return connect_out(request.inquiry_site, request.account, payload.page_id, _comments_allowed(request))
+
+
+def connect_out(site, account, page_id, comments_allowed):
+    """Connect the picked Page to the store: one-Page-one-site, subscribe, save, drop the old Page."""
+    pick = _pick(site, account)
+    page = next((p for p in pick["pages"] if p["id"] == page_id), None)
     if page is None:
         raise ApiError("not_in_pick_list", "That Page is not in your list.", status=400)
     taken = InquiryConnection.objects.filter(
@@ -158,7 +175,7 @@ def connect(request, site_id: str, payload: ConnectIn):
         encrypted = crypto.encrypt(token)
     except crypto.TokenKeyError:
         raise ApiError("provider_down", "Facebook could not be reached. Try again.", status=502) from None
-    with_comments = bool(pick.get("comments_ok")) and _comments_allowed(request) and comment_tables_exist()
+    with_comments = bool(pick.get("comments_ok")) and comments_allowed and comment_tables_exist()
     result = messenger.subscribe_page(page["id"], token, comments=with_comments)
     if not result.ok:
         raise ApiError("provider_down", "Facebook could not be reached. Try again.", status=502)
@@ -183,8 +200,32 @@ def connect(request, site_id: str, payload: ConnectIn):
             comment_logic.mark_subscribed(site, row, with_comments)
     if old_row is not None:  # only after the save won: a lost race leaves the old Page's webhooks alone
         messenger_inbox.unsubscribe_row(old_row)  # best effort, with the old Page's own token
-    cache.delete(messenger_inbox.pick_key(site, request.account))
-    return messenger_inbox.connection_out(site, request.account)
+    cache.delete(messenger_inbox.pick_key(site, account))
+    return messenger_inbox.connection_out(site, account)
+
+
+# -- the store dashboard's start and finish -----------------------------------------------------
+
+def store_start_out(request, site, account, session_hash):
+    """{url}: the Facebook Login dialog for a start from the store's own dashboard. The comments permissions
+    are asked for while comments are on, so that reconnecting does not switch comments off."""
+    if messenger_store.return_url(site) is None:
+        raise ApiError(
+            "store_address_unavailable", "Your store address is not ready, so Facebook cannot be connected here.",
+            status=409,
+        )
+    want = comments_on()
+    state = messenger_store.sign_state(site, account, messenger_store.new_nonce(site, account, session_hash), want)
+    return {"url": messenger.authorization_url(_redirect_uri(request), state, comments=want)}
+
+
+def store_finish_out(site, account, session_hash, ticket):
+    """The ticket the store page took from its address becomes the pick list, for its own starter only."""
+    held = messenger_store.take_ticket(ticket)
+    if held is None or (held["site"], held["account"], held["session"]) != (site.pk, account.pk, session_hash):
+        raise ApiError("ticket_expired", "Connect to Facebook again to pick a Page.", status=409)
+    cache.set(messenger_inbox.pick_key(site, account), held["pick"], messenger_inbox.PICK_SECONDS)
+    return pages_out(site, account)
 
 
 # -- the OAuth callback -----------------------------------------------------------------------
@@ -216,10 +257,99 @@ def _crawler(request):
     return "facebookexternalhit" in agent or "facebot" in agent
 
 
+def _gather(request, code, error, wants_comments):
+    """What Facebook's return holds, for either flow: (outcome, detail, pick). `pick` is None unless the
+    outcome is "pick"; its Page tokens are already encrypted."""
+    if error or not code:
+        return "cancelled", "", None
+    token = messenger.exchange_code(code, _redirect_uri(request))
+    if not token.ok:
+        return "provider_down", "", None
+    granted = messenger.granted_permissions(token.value)
+    if not granted.ok:
+        return "provider_down", "", None
+    needed = messenger.REQUIRED_PERMISSIONS + (messenger.COMMENT_PERMISSIONS if wants_comments else ())
+    missing = sorted(set(needed) - set(granted.value))
+    if missing:
+        return "permission_missing", "missing: " + ", ".join(missing), None
+    who = messenger.user_id(token.value)
+    pages = messenger.list_pages(token.value)
+    if not who.ok or not pages.ok:
+        return "provider_down", "", None
+    if not pages.value:
+        return "no_pages", "", None
+    try:
+        kept = [{"id": p["id"], "name": p["name"], "token": crypto.encrypt(p["access_token"])} for p in pages.value]
+    except crypto.TokenKeyError:
+        return "provider_down", "", None
+    return "pick", "", {
+        "pages": kept, "user_id": who.value,
+        "comments_ok": comments_on() and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
+    }
+
+
+def _store_redirect(url):
+    response = HttpResponseRedirect(url)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def _store_dead_end(detail):
+    """No usable store address to return to: say so here. Never the request's own host."""
+    _log("state_invalid", f"store {detail}")
+    response = HttpResponse(
+        "Facebook could not be connected. Go back to your store dashboard and try again.",
+        status=400, content_type="text/plain; charset=utf-8",
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def _store_callback(request, data, expired, code, error):
+    """A start from a store dashboard: no NegosyoOnline session is read. What it keeps is usable only
+    through the one-use ticket, by the member session that started."""
+    try:
+        site = Site.objects.get(pk=data["s"], deleted_at__isnull=True)
+        account = Account.objects.get(pk=data["a"])
+        nonce = data["n"]
+    except (Account.DoesNotExist, Site.DoesNotExist, KeyError, TypeError, ValueError):
+        return _store_dead_end("bad_state")
+    if not messenger_store.open_for(site):
+        return _store_dead_end("unlisted")
+    url = messenger_store.return_url(site)
+    if url is None:
+        return _store_dead_end("host")
+    if _crawler(request):  # a link preview must not use up the nonce
+        return _store_dead_end("crawler")
+
+    def back(outcome, detail=""):
+        _log(outcome, detail)
+        return _store_redirect(f"{url}#messenger_error={outcome}")
+
+    if expired:
+        return back("state_invalid", "expired")
+    started = messenger_store.take_nonce(nonce)  # one use
+    if started is None or (started["site"], started["account"]) != (site.pk, account.pk):
+        return back("state_invalid", "nonce_used")
+    if site.account_id != account.pk or not api_owner._may_connect(site, account):
+        return back("state_invalid", "site")
+    if not messenger_store.owner_session_live(site, started["session"]):
+        return back("state_invalid", "signed_out")
+    outcome, detail, pick = _gather(request, code, error, bool(data.get("c")) and comments_on())
+    if pick is None:
+        return back(outcome, detail)
+    ticket = messenger_store.new_ticket(site, account, started["session"], pick)
+    _log("pick")
+    return _store_redirect(f"{url}#messenger_ticket={ticket}")
+
+
 @public.get("/inquiries/messenger/callback/", response={302: None})
 def callback(request, code: str = "", state: str = "", error: str = ""):
     if not messenger_on() or not messenger.configured():
         raise _not_found()
+    from_store = messenger_store.read_state(state)
+    if from_store is not None:
+        return _store_callback(request, *from_store, code=code, error=error)
     try:
         data = signing.loads(state, salt=STATE_SALT, max_age=STATE_SECONDS)
         # Bound to the browser that started it: a state link sent to someone else must not work.
@@ -242,33 +372,10 @@ def callback(request, code: str = "", state: str = "", error: str = ""):
     except ApiError:
         return _reply("state_invalid", "site")
     named = site if messenger_tab_open() else None  # the dash opens the oldest store without it
-    if error or not code:
-        return _reply("cancelled", site=named)
-    token = messenger.exchange_code(code, _redirect_uri(request))
-    if not token.ok:
-        return _reply("provider_down", site=named)
-    granted = messenger.granted_permissions(token.value)
-    if not granted.ok:
-        return _reply("provider_down", site=named)
-    needed = messenger.REQUIRED_PERMISSIONS + (messenger.COMMENT_PERMISSIONS if wants_comments else ())
-    missing = sorted(set(needed) - set(granted.value))
-    if missing:
-        return _reply("permission_missing", "missing: " + ", ".join(missing), site=named)
-    who = messenger.user_id(token.value)
-    pages = messenger.list_pages(token.value)
-    if not who.ok or not pages.ok:
-        return _reply("provider_down", site=named)
-    if not pages.value:
-        return _reply("no_pages", site=named)
-    try:
-        kept = [{"id": p["id"], "name": p["name"], "token": crypto.encrypt(p["access_token"])} for p in pages.value]
-    except crypto.TokenKeyError:
-        return _reply("provider_down", site=named)
-    cache.set(messenger_inbox.pick_key(site, account), {
-        "pages": kept, "user_id": who.value,
-        "comments_ok": comments_on() and set(messenger.COMMENT_PERMISSIONS) <= set(granted.value),
-    }, messenger_inbox.PICK_SECONDS)
-    return _reply("pick", site=named)
+    outcome, detail, pick = _gather(request, code, error, wants_comments)
+    if pick is not None:
+        cache.set(messenger_inbox.pick_key(site, account), pick, messenger_inbox.PICK_SECONDS)
+    return _reply(outcome, detail, site=named)
 
 
 # -- the webhook ------------------------------------------------------------------------------

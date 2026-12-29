@@ -54,10 +54,15 @@ def find_session(site, raw):
     """The live session of this site for this token, or None. The member row is read with it."""
     if not raw or len(raw) > 200:
         return None
+    return find_by_hash(site, token_hash(raw))
+
+
+def find_by_hash(site, hashed):
+    """The same, for a caller that kept only the token's hash."""
     return (
         MemberSession.objects.select_related("member")
         .filter(
-            token_hash=token_hash(raw), site_id=site.pk, member__site_id=site.pk,
+            token_hash=hashed, site_id=site.pk, member__site_id=site.pk,
             revoked_at__isnull=True, expires_at__gt=timezone.now(), member__deactivated_at__isnull=True,
         )
         .first()
