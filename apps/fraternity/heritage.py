@@ -49,7 +49,8 @@ def _image(raw, content_type):
         limit = MAX_PIXELS if content_type == "image/jpeg" else MAX_PIXELS_FULL
         if image.width * image.height > limit:
             raise _refused("This picture is too large. Use a smaller one.", "file_too_large")
-        image.draft("RGB", (MAX_EDGE, MAX_EDGE))  # a JPEG is decoded already reduced; else nothing
+        scale = min(1, MAX_EDGE / max(image.size))  # draft wants the picture's own shape, not a square
+        image.draft("RGB", tuple(max(1, round(side * scale)) for side in image.size))  # reduces a JPEG only
         image = ImageOps.exif_transpose(image)
         if image.mode in ("RGBA", "LA", "P"):
             rgba = image.convert("RGBA")

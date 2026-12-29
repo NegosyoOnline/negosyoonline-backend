@@ -117,6 +117,26 @@ class HeritagePictureLimitTests(PictureTestCase):
         self.assertColour(result, (666, 100), RED)
         self.assertColour(result, (666, 1900), BLUE)
 
+    def test_a_jpeg_with_one_short_side_is_opened_reduced_too(self):
+        # Neither has both sides at twice MAX_EDGE. (size, orientation, opened as, stored as)
+        cases = (((6528, 3672), 1, (3264, 1836), (2000, 1125)),
+                 ((3999, 6250), 1, (2000, 3125), (1280, 2000)),
+                 ((6528, 3672), 6, (3264, 1836), (1125, 2000)),
+                 ((1600, 900), 1, (1600, 900), (1600, 900)))  # already small: not reduced, not enlarged
+        for size, turn, opened, stored in cases:
+            with self.subTest(size=size, orientation=turn):
+                raw = encode(halves(size), "JPEG", exif=orientation(turn))
+                with mock.patch.object(ImageOps, "exif_transpose", wraps=ImageOps.exif_transpose) as transpose:
+                    result = self.stored(raw, "JPEG")
+                self.assertEqual(transpose.call_args.args[0].size, opened)
+                self.assertEqual(result.size, stored)
+                width, height = stored
+                # Orientation 6 turns the left half to the top.
+                red, blue = (((width // 2, 50), (width // 2, height - 50)) if turn == 6 else
+                             ((50, height // 2), (width - 50, height // 2)))
+                self.assertColour(result, red, RED)
+                self.assertColour(result, blue, BLUE)
+
     def test_a_large_two_picture_jpeg_is_stored_upright(self):
         first = halves((4032, 3024))
         raw = encode(first, "MPO", save_all=True, append_images=[first.copy()], exif=orientation(6))
