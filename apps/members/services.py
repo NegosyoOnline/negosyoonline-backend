@@ -1,8 +1,8 @@
 """Creating a member and the contact rules. Other apps call these functions, never the tables.
 
 Uniqueness is per site, protected by the site row lock, a pre-check and the unique constraints. A
-contact held on another live site is refused too, by pre-check only, so one person never reaches
-Santé registration twice. A member never marks a contact verified by typing it; neither does a
+contact held on another live site of the same template is refused too, by pre-check only, so one
+person never reaches Santé registration twice. A member never marks a contact verified by typing it; neither does a
 Subscriber. There is no public sign-up: the order slice creates the member.
 """
 import re
@@ -20,7 +20,7 @@ from . import contacts, holds, hooks
 from .types import AFFILIATE
 from .models import (
     DISTRIBUTOR_RANKS, DistributorInvite,
-    DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
+    DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, FRATERNITY_CLAIM, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
     MemberOtpChallenge,
 )
 
@@ -52,9 +52,11 @@ def contact_taken(site, field, value, *, exclude=None):
 
 
 def require_free_elsewhere(site, field, value, key=None):
-    """Raises when a member of another live site holds this contact. A member whose contacts were
+    """Raises when a member of another live site of the same template holds this contact, so one
+    person may be a member of a Santé store and of a fraternity. A member whose contacts were
     released never counts, and the refusal never names the site."""
-    rows = Member.objects.filter(site__deleted_at__isnull=True, **{field: value}).exclude(site=site)
+    rows = Member.objects.filter(
+        site__deleted_at__isnull=True, site__template=site.template, **{field: value}).exclude(site=site)
     if any(not hooks.contact_released(member) for member in rows):
         raise contact_in_use(field, key)
 
@@ -121,14 +123,14 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
     (the used onboarding challenge for this number) the mobile starts verified, otherwise pending.
     The email starts unverified, as in TWCinc; pass email_state=PENDING for an email that a code may verify. The delivery address is optional
     for an onboarding member. Raises ApiError: invalid_request for a bad value, contact_in_use (409)
-    when the mobile or the email is already a member here, or of another live site, not_found when
-    the site is gone."""
+    when the mobile or the email is already a member here, or of another live site of the same
+    template, not_found when the site is gone."""
     name = (full_name or "").strip()
     if not 1 <= len(name) <= 120:
         raise _invalid("full_name", NAME_ERROR)
-    mobile = contacts.clean_mobile(mobile, international=source == DISTRIBUTOR_CLAIM)  # a claim may carry E.164 (members.0017)
+    mobile = contacts.clean_mobile(mobile, international=source in (DISTRIBUTOR_CLAIM, FRATERNITY_CLAIM))  # a claim may carry E.164 (members.0017)
     email = contacts.clean_email(email)
-    if source not in (ONBOARDING, DISTRIBUTOR_CLAIM):
+    if source not in (ONBOARDING, DISTRIBUTOR_CLAIM, FRATERNITY_CLAIM):
         raise ValueError(f"unknown member source {source!r}")
     if (source == DISTRIBUTOR_CLAIM) != (claim_proof is not None) or (claim_proof is not None and mobile_proof is not None):
         raise ValueError("a distributor claim needs its claim proof, and only it")

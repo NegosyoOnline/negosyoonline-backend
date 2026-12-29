@@ -2,6 +2,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from apps.common.ids import is_public_id
+from apps.sites import templates
 from apps.sites.models import Onboarding, Site, SiteBusinessProfile, Subdomain
 from apps.sites.tests.base import make_account, make_site
 
@@ -15,10 +16,11 @@ class SiteModelTests(TestCase):
 
         self.assertTrue(is_public_id(site.public_id, "site"))
 
-    def test_template_choices_are_sante_only(self):
+    def test_template_choices_are_the_known_templates_and_only_sante_is_offered(self):
         choices = [value for value, _label in Site._meta.get_field("template").choices]
 
-        self.assertEqual(choices, ["sante"])
+        self.assertEqual(choices, ["sante", "fraternity"])
+        self.assertEqual([row["id"] for row in templates.offered()], ["sante"])
 
     def test_subdomain_name_is_unique(self):
         make_site(self.account)
