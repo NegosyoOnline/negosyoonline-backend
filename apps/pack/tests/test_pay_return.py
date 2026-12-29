@@ -376,6 +376,44 @@ class PaidBoxTests(Case):
             self.assertIsNone(response.json()["paid"]["paid_at"])
             self.assertEqual(response.json()["paid"]["order_number"], order.order_number)
 
+    def assert_box_without_time(self, token, order):
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, C.VERIFIED)
+        self.assertIsNotNone(order.paid_at)  # still stored, only not shown
+        self.assertEqual(order.paid_at, order.verified_at)
+        expected = {**self.box(order), "paid_at": None}
+        for response in (self.ask(token=token), self.ask(self.ref_of(order))):
+            self.assertEqual(response.json()["paid"], expected)
+
+    def test_a_webhook_without_a_usable_paid_time_shows_none(self):
+        for index, value in enumerate((None, "not-a-time", "2026-11-18T10:00:00")):  # the last has no time zone
+            with self.subTest(value=value):
+                token, order = self.order_of(mobile=f"0917000002{index}", email=f"w{index}@buyer.test")
+                self.pay_in_fake(order)
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.webhook({**self.invoice_of(order), "paid_at": value})
+                self.assertEqual(response.status_code, 200)
+                self.assert_box_without_time(token, order)
+
+    def test_a_status_read_without_a_usable_paid_time_shows_none(self):
+        for index, value in enumerate((None, "not-a-time")):
+            with self.subTest(value=value):
+                token, order = self.order_of(mobile=f"0917000003{index}", email=f"r{index}@buyer.test")
+                order.refresh_from_db()
+                doc = {**self.pay_in_fake(order), "paid_at": value}
+                with mock.patch.dict(fake_xendit._invoices, {order.xendit_invoice_id: doc}):
+                    self.assertIsNone(self.ask(self.ref_of(order)).json()["paid"]["paid_at"])
+                self.assert_box_without_time(token, order)
+
+    def test_xendits_own_paid_time_is_shown_exactly(self):
+        token, order = self.order_of()
+        self.pay_in_fake(order)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.webhook({**self.invoice_of(order), "paid_at": "2026-11-18T10:00:00.123Z"})
+        self.assertEqual(response.status_code, 200)
+        for response in (self.ask(token=token), self.ask(self.ref_of(order))):
+            self.assertEqual(response.json()["paid"]["paid_at"], "2026-11-18T10:00:00.123000+00:00")
+
     def test_an_unknown_package_code_uses_the_plain_name(self):
         _, order = self.order_of()
         order.payment_status, order.package = C.VERIFIED, "later"  # in memory: the database refuses the code
@@ -585,7 +623,7 @@ class RecheckTests(Case):
         self.assertFalse(self.recheck().json()["retry_ok"])
         doc["status"] = "EXPIRED"
         self.assert_answer(self.recheck(), self.by_ref("expired", "sale_a", retry_ok=True))
-        doc.update(status="PAID", paid_amount=doc["amount"])
+        doc.update(status="PAID", paid_amount=doc["amount"], paid_at="2026-11-18T10:00:00.000Z")
         self.assert_answer(self.recheck(), self.by_ref("paid", "sale_a", order=self.order))
 
     def sibling(self, status):
