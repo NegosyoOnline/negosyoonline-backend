@@ -18,7 +18,8 @@ apps/storefront/api.py):
         shows; the browser never marks an order paid. `order_ref` is the signed `o` of the return address:
         with no live token, or one for another order, it answers `via` "ref" with payment_status, package
         and `paid`, and with order_number "" and pay_url null.
-        `paid` is null unless payment_status is "paid"; then, by token and by reference alike,
+        `paid` is null unless payment_status is "paid", and null for a paid order the Subscriber verified by
+        hand from the payment-problem list; otherwise, by token and by reference alike,
         {package_name, amount_centavos, order_number, paid_at (ISO 8601 or null)} and no personal data.
         `recheck` asks Xendit now; `retry_ok` true means the invoice is confirmed gone unpaid.
 
@@ -252,10 +253,16 @@ def status_name(order):
 PAID_PACKAGE_NAMES = {C.SALE_A: "Sante Membership Package A", C.SALE_B: "Sante Membership Package B"}
 
 
+HAND_VERIFIED = (C.ACTION_ACCEPTED, C.ACTION_CONTACT_FIXED)  # the Subscriber verified it from the problem list
+
+
 def paid_box(order):
-    """What the "Payment successful" page shows, None until the order is paid. No personal data. The
-    amount is the order's own price; paid_at is the order's recorded one, never another time."""
-    if order.payment_status != C.VERIFIED:
+    """What the "Payment successful" page shows, None until the order is paid. No personal data. Also None
+    for an order the Subscriber verified by hand (HAND_VERIFIED): the amount really paid can differ from the
+    price, and paid_at is when the store clicked. The amount is the order's own price. paid_at is the
+    order's recorded one: Xendit's payment time, or, when Xendit sends no usable one, the time we processed
+    the payment (xendit.confirm_paid)."""
+    if order.payment_status != C.VERIFIED or order.payment_resolutions.filter(action__in=HAND_VERIFIED).exists():
         return None
     return {
         "package_name": PAID_PACKAGE_NAMES.get(order.package, "Sante Membership Package"),

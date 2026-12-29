@@ -4,6 +4,7 @@ order, and payment-status/ answers that order's status and package for it and, o
 import json
 import logging
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,7 +14,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.members.models import MemberSession
-from apps.pack import api, constants as C, return_ref, xendit
+from apps.pack import api, constants as C, resolution, return_ref, xendit
 from apps.pack.models import CheckoutToken, PackOrder
 from apps.pack.tests.base import BASE, EMAIL, HOST, MOBILE, NAME, OTHER_HOST, SECRET, VISITOR
 from apps.pack.tests.test_affiliate_upgrade import AffiliateCase
@@ -345,8 +346,55 @@ class PaidBoxTests(Case):
             self.assertEqual(response.json()["paid"]["order_number"], order.order_number)
 
     def test_an_unknown_package_code_uses_the_plain_name(self):
-        order = PackOrder(package="later", price_centavos=100, order_number="X-1", payment_status=C.VERIFIED)
+        _, order = self.order_of()
+        order.payment_status, order.package = C.VERIFIED, "later"  # in memory: the database refuses the code
         self.assertEqual(api.paid_box(order)["package_name"], "Sante Membership Package")
+
+    def held(self, **mismatch):
+        """A real Xendit order held in xendit_mismatch: (token, order)."""
+        token, order = self.order_of()
+        if mismatch:  # a contact conflict, recorded as apply_state records one
+            self.set_status(order, C.XENDIT_MISMATCH)
+            order.add_event(C.EVENT_XENDIT_MISMATCH, new=mismatch)
+        else:
+            self.pay_in_fake(order, amount=1000)
+            with self.captureOnCommitCallbacks(execute=True):
+                self.webhook(order, paid_amount=1000)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, C.XENDIT_MISMATCH)
+        return token, order
+
+    def resolve(self, action, order, **fields):
+        store = SimpleNamespace(pk=1, email="store@example.test")
+        with self.captureOnCommitCallbacks(execute=True):
+            action(store, self.site, order.public_id, state_version=order.state_version, reason="Checked with the buyer.",
+                   **fields)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, C.VERIFIED)
+
+    def assert_paid_with_no_box(self, token, order):
+        for response in (self.ask(token=token), self.ask(self.ref_of(order))):
+            body = response.json()
+            self.assertEqual((response.status_code, body["payment_status"], body["paid"]), (200, "paid", None))
+
+    def test_a_wrong_amount_the_store_accepted_is_paid_with_no_box(self):
+        token, order = self.held()
+        self.resolve(resolution.accept, order)
+        self.assert_paid_with_no_box(token, order)
+
+    def test_a_contact_conflict_the_store_fixed_is_paid_with_no_box(self):
+        token, order = self.held(reason="contact_in_use", field="email")
+        self.resolve(resolution.fix_contact, order, new_email="fixed@buyer.test")
+        self.assert_paid_with_no_box(token, order)
+
+    def test_checking_xendit_again_keeps_the_box_as_the_amount_matched(self):
+        token, order = self.order_of()
+        self.set_status(order, C.XENDIT_MISMATCH)
+        order.add_event(C.EVENT_XENDIT_MISMATCH, new={"amount": "1000", "currency": "PHP"})
+        self.pay_in_fake(order)  # Xendit now reports the right amount
+        self.resolve(resolution.recheck, order)
+        for response in (self.ask(token=token), self.ask(self.ref_of(order))):
+            self.assertEqual(response.json()["paid"], self.box(order))
 
     def test_a_paid_order_is_not_shown_to_a_bad_expired_or_other_sites_reference(self):
         _, order = self.order_of()
@@ -556,7 +604,6 @@ class AfterRetryOkTests(Case):
         order.refresh_from_db()
 
     def problems(self):
-        from apps.pack import resolution
         return [card for card in resolution.list_problems(self.site)["cards"]]
 
     def test_old_paid_late_before_the_new_one(self):
@@ -578,7 +625,6 @@ class AfterRetryOkTests(Case):
 
 class AffiliateAfterRetryOkTests(AffiliateCase):
     def test_the_superseded_path_keeps_the_late_payment_listed(self):
-        from apps.pack import resolution
         _, raw = self.affiliate()
         orders = []
         for _ in range(2):
