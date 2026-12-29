@@ -8,3 +8,6 @@ class FraternityConfig(AppConfig):
 
     def ready(self):
         from apps.fraternity import checks  # noqa: F401  register the check
+        from apps.fraternity import sms_recheck
+
+        sms_recheck.register()  # asked before each bulk text of a fraternity site

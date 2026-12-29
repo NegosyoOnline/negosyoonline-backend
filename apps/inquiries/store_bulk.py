@@ -633,9 +633,34 @@ def _end(batch, reason, state, *, actor=None, via=""):
         _audit(batch, "store_bulk_ended", reason=reason, **counts)
 
 
+_RECHECKS = {}  # {site template: fn}
+
+
+def register_recheck(template, fn):
+    """A template's own rule, asked for each recipient of its sites right before that text is sent
+    (BROADSWORD-SHARED-CHANGES-OK): fn(batch, recipient) returns a not-sent reason, or "" to go on."""
+    _RECHECKS[template] = fn
+
+
+def _recheck(batch, recipient):
+    """"" for a template with no rule of its own. A rule that fails means the text is not sent."""
+    fn = _RECHECKS.get(batch.site.template)
+    if fn is None:
+        return ""
+    try:
+        with transaction.atomic():  # a failed query inside the rule must not spoil the feed's transaction
+            return fn(batch, recipient)
+    except Exception as exc:  # noqa: BLE001 - the kind only: a message could hold a number
+        logger.error("Store bulk re-check failed, text not sent: batch %s, %s.", batch.public_id, type(exc).__name__)
+        return sms_inbox.NOT_SENT
+
+
 def _skip_reason(batch, recipient):
     """Why this member is not texted any more, or "" when they still are: the member is still the
     store's, with the same verified number and not on the STOP list."""
+    refused = _recheck(batch, recipient)
+    if refused:
+        return refused
     if recipient.contact_ref:
         contact = _contacts_of(batch).filter(pk=recipient.contact_ref).first()
         if contact is None:
