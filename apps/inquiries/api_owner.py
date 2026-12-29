@@ -365,12 +365,13 @@ def thread_out(site, ref, reviewer_session=False):
 
 def reply_image_out(site, account, ref, upload, idempotency_key):
     _check_ref(ref)
-    if not picture_on():
+    # The conversation first: another store's ref is a 404 whatever the switch says.
+    if not stored.is_stored_ref(ref) or not _stored_on() or stored.find(site, ref) is None:
+        raise _not_found()
+    if not (picture_on() and picture_schema_exists()):
         raise ApiError("pictures_off", "Sending pictures is turned off.", status=409)
     if not KEY_RE.match(idempotency_key or ""):
         raise _invalid("idempotency_key", "That key does not look right.")
-    if not stored.is_stored_ref(ref) or not _stored_on() or not picture_schema_exists():
-        raise _not_found()
     return _reply_answer(*stored.reply_picture(site, account, ref, upload, idempotency_key))
 
 

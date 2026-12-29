@@ -78,6 +78,13 @@ Code: `apps/inquiries/messenger.py` (every Graph call, one network function), `m
 - Retention: Messenger conversations are stored conversations: messages and the customer's page-scoped id are deleted/blanked 180 days after the last message, and site/account disposal blanks the token, Page id and customer fields.
 - Logging: the Messenger verify token (`hub.verify_token`) and the OAuth callback `code` and `state` (whole parameter names only, on every path) are masked as `***` in the gunicorn access log by `gunicorn.conf.py` (`config/access_log.py`); the start command is unchanged.
 
+### Pictures (task z8uq9n1h19)
+
+- **Switch.** `INQUIRY_MESSENGER_IMAGE_ENABLED=1` (needs the Messenger inbox on and `inquiries.0015`; `check --deploy` reports `inquiries.E014`). Off by default: keep it off until Meta approves the app. It also covers Broadcast and Schedule.
+- Code: `apps/inquiries/pictures.py`. A picture reply is `POST .../conversations/{ref}/reply-image/` (multipart `image`, `idempotency_key`): JPEG, PNG or WebP, at most 4 MB and 40 megapixels, rewritten without its hidden data (long side at most 2048). It needs the private file store (`docs/runbooks/storage.md`).
+- One call to Meta, with the file and the tag `im:<image id>`. No answer shows as `provider_down` (may have arrived) and is never sent again; Meta's echo of the tag marks it sent. A worker that died during the call leaves `sending`, which `pictures.settle_dead_replies` (from the beat tick) marks the same way.
+- A Messenger reply or broadcast is at most 1999 characters. The quick reply templates (`inquiries/sms/templates/`) also answer while the Messenger inbox is on with SMS off.
+
 ## The live Inbox (server push, task z8uq9mg7ah)
 
 - `GET /v1/sites/{site_id}/inquiries/stream/` is a server-sent-events stream for the signed-in owner's open Inbox (`apps/inquiries/stream.py`, an async view registered ahead of the ninja include). It answers with exactly the Inbox routes' rules and JSON errors before any stream starts (404 off or no tables or foreign site, 401, 403 Billing-only), then `503 stream_unavailable` without Redis and `429 too_many_streams` over 5 open streams per account (a Redis sorted set `nego:inbox:conn:{account_id}` whose members expire, so a crashed worker frees its slots).
