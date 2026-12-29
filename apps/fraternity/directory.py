@@ -1,7 +1,6 @@
 """What fellow members see: the dashboard, the directory and a member's photo. Only active members of
 the caller's own site, and only as `profiles.card_out` shows them."""
 from django.db.models import Q
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.fraternity import content_out, fields, gates, profiles, web
@@ -48,8 +47,7 @@ def dashboard(gate):
     site = gate.site
     news = FraternityAnnouncement.objects.filter(site=site, state=PUBLISHED).select_related("author")[:3]
     event = (FraternityEvent.objects.filter(site=site, state=PUBLISHED)
-             .annotate(until=Coalesce("ends_at", "starts_at")).filter(until__gte=timezone.now())
-             .order_by("starts_at", "pk").first())
+             .exclude(content_out.passed(timezone.now())).order_by("starts_at", "pk").first())
     newest = listed(site).exclude(pk=gate.profile.pk).order_by("-approved_at", "-pk")[:3]
     return {
         "me": profiles.me_out(gate.profile),

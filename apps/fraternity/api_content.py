@@ -4,7 +4,6 @@ archived row answers as if it did not exist."""
 from typing import Literal
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.errors import ApiError
@@ -26,11 +25,6 @@ class RsvpIn(web.ById):
     answer: Literal["going", "maybe", "not_going"]
 
 
-def passed(now):
-    """An event is past once it has ended; with no end time, once it has started."""
-    return Q(ends_at__lt=now) | Q(ends_at__isnull=True, starts_at__lt=now)
-
-
 @router.post("/announcements/")
 def announcements(request, body: web.Paged):
     site = gates.member_gate(body.host, body.token).site
@@ -45,9 +39,9 @@ def events(request, body: EventsIn):
     rows = FraternityEvent.objects.filter(site=gate.site, state__in=SEEN_EVENT_STATES)
     now = timezone.now()
     if body.when == "past":
-        rows = rows.filter(passed(now)).order_by("-starts_at", "-pk")
+        rows = rows.filter(content_out.passed(now)).order_by("-starts_at", "-pk")
     else:
-        rows = rows.exclude(passed(now)).order_by("starts_at", "pk")
+        rows = rows.exclude(content_out.passed(now)).order_by("starts_at", "pk")
     found = web.page(rows, body.page, lambda event: event)
     found["items"] = content_out.events_out(found["items"], gate.profile)
     return found

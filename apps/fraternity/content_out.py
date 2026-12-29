@@ -1,8 +1,13 @@
 """The member-facing shapes of an announcement and an event (API-CONTRACT.md). The dashboard and the
 content routes both use these, so the two never disagree."""
-from django.db.models import Count
+from django.db.models import Count, Q
 
 from apps.fraternity.models import GOING, MAYBE, NOT_GOING, FraternityRsvp
+
+
+def passed(now):
+    """An event is past once it has ended; with no end time, once it has started."""
+    return Q(ends_at__lt=now) | Q(ends_at__isnull=True, starts_at__lt=now)
 
 
 def announcement_out(row):
