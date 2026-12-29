@@ -56,6 +56,27 @@ The workflow reads `GITHUB_TOKEN` only (`packages: read`, `actions: read` on the
 4. Approve the `bunny-production` deployment. Wait for the verify steps.
 5. Record the evidence (below).
 
+## Production one-off containers
+
+Bunny has no one-off job API, so a one-time production job (a data load, a stock set, a fix) runs as a temporary container named `oneoff` added to the production app and removed afterwards. **It takes production down twice.** As of 2026-12-26 the production app is a single pod that also holds postgres and redis, so adding the container and removing it are two rollouts, each a 1 to 3 minute 503. `bunny-staging.md` describes data in its own app; do not assume that for production.
+
+Before the run:
+
+1. Coach Ed has explicitly approved this job on production, or it is a prerequisite that a launch he approved plainly needs, using values he already decided (ruling LAUNCH-PREREQ-NO-ASK, 2026-12-16). Such a prerequisite needs no separate ask, but step 2 still applies. Anything with a new price, promise, money or scope needs his own word. A release approval alone covers no other job.
+2. **Tell Coach Ed before every run**: what it changes and that the site will be down for 1 to 3 minutes, twice. Tell him again when it is safe, with the result. Never run it during a release.
+3. Read the whole script. Check that no container named `oneoff` exists and that `/readyz/` answers 200. Otherwise stop.
+
+The script must:
+
+- use the image and environment `api` runs now, and never print a key or an environment value;
+- if it writes, check its own preconditions, do a dry run first and apply only if it shows what was expected, write in one transaction, read back, and log before and after values;
+- if it writes, guard inside the job against a second apply: Bunny may restart the container, which runs the job again;
+- print a final `done` line and then idle, so the container does not exit; the local script removes it;
+- if it writes, write a local `<script>.APPLIED` marker after a verified apply, and refuse to start when it exists;
+- always remove the container, also after an error or timeout, then wait for `/readyz/` 200 three times in a row.
+
+After the run, record the result, the before and after values, that `oneoff` is gone, and `/healthz/` and `/readyz/`. **Never re-run a job that applied.** After a timeout or an unverified write, read the data first; do not run it again to find out.
+
 ## Verify by hand
 
 ```

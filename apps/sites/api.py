@@ -9,8 +9,9 @@ from datetime import datetime
 
 from django.conf import settings
 from ninja import Router, Schema
-from pydantic import ConfigDict
+from pydantic import ConfigDict, model_serializer
 
+from apps.accounts import reviewer
 from apps.accounts.api import signed_in
 from apps.billing import services as billing
 from apps.common.errors import ApiError
@@ -77,8 +78,21 @@ class SiteOut(Schema):
     created_at: datetime
 
 
+class SiteListItemOut(SiteOut):
+    # Present (true) only for a reviewer's session, on the configured test store: the dash shows its own Inbox
+    # there instead of the "Moved" card (z8uq9myu18). Every other answer has no such key.
+    inbox_here: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_unset_flag(self, handler):
+        data = handler(self)
+        if data.get("inbox_here") is None:
+            data.pop("inbox_here", None)
+        return data
+
+
 class SiteListOut(Schema):
-    items: list[SiteOut]
+    items: list[SiteListItemOut]
     next_cursor: str | None = None
 
 
@@ -215,7 +229,11 @@ def site_list(request, limit: int = DEFAULT_LIMIT, cursor: str | None = None):
         .prefetch_related("subdomains", "custom_hosts")
     )
     items, next_cursor = page(mine, limit=limit, cursor=cursor, prefix="site")
-    return {"items": [site_out(site) for site in items], "next_cursor": next_cursor}
+    out = [site_out(site) for site in items]
+    if reviewer.is_reviewer_session(request.account_session):  # already re-checked for this request
+        here = reviewer.config().site_id
+        out = [{**site, "inbox_here": True} if site["id"] == here else site for site in out]
+    return {"items": out, "next_cursor": next_cursor}
 
 
 @router.post("/sites/", response={201: SiteOut})

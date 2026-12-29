@@ -3,11 +3,12 @@ import secrets
 from datetime import datetime
 
 from django.conf import settings
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from ninja import Field, Query, Router, Schema
+from pydantic import model_serializer
 
-from apps.accounts import google, mobile, services
+from apps.accounts import google, mobile, reviewer, services
 from apps.accounts.auth import SessionCookieAuth
 from apps.accounts.flow import (
     clear_flow_cookie,
@@ -108,6 +109,16 @@ class VerifyOut(Schema):
 
 class MeOut(Schema):
     account: AccountOut
+    # Present (true) only for a reviewer's session (z8uq9myu18): the dash then offers only the Inbox pages. Every
+    # other answer has no such key.
+    inbox_only: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_unset_flag(self, handler):
+        data = handler(self)
+        if data.get("inbox_only") is None:
+            data.pop("inbox_only", None)
+        return data
 
 
 class AccountPatch(Schema):
@@ -212,6 +223,12 @@ def settings_out(request):
 @router.post("/auth/email-code/request/", response={204: None})
 def email_code_request(request, payload: EmailIn):
     require_allowed_origin(request)
+    token = reviewer.try_sign_in(payload.email, request)
+    if token:  # returned as is, so the published API keeps its one declared answer
+        response = JsonResponse({"signed_in": True})
+        expire_root_session_cookie(response)
+        set_session_cookie(response, token)
+        return response
     services.request_signin_code(payload.email, client_ip(request))
     return 204, None
 
@@ -252,7 +269,10 @@ def logout(request, response: HttpResponse):
 
 @router.get("/me/", response=MeOut, auth=signed_in)
 def me(request):
-    return {"account": account_out(request.account)}
+    out = {"account": account_out(request.account)}
+    if reviewer.is_reviewer_session(request.account_session):  # already re-checked for this request
+        out["inbox_only"] = True
+    return out
 
 
 @router.get("/account/", response=AccountSettingsOut, auth=signed_in)
@@ -353,6 +373,7 @@ def finish_connect(request, started, provider, state, code, error, fetch_user_id
     session = find_request_session(request)
     if (
         session is None
+        or reviewer.is_reviewer_session(session)  # it may never link a sign-in
         or session.public_id != started.get("session")
         or session.account.public_id != started.get("account")
     ):

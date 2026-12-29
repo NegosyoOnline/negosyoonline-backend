@@ -69,6 +69,17 @@ EMAIL_TIMEOUT = 10
 DEFAULT_FROM_EMAIL = os.environ.get(
     "DEFAULT_FROM_EMAIL", "NegosyoOnline <no-reply@negosyoonline.com>"
 )
+# Sign-in for one designated email address without a code (apps/accounts/reviewer.py; runbook
+# docs/runbooks/meta-reviewer-signin.md). Off by default; production needs its own second switch; off when any
+# value is missing, malformed or past. Read at use, so a bad value never stops a start. The address's
+# setting name ends in SECRET so Django's debug page hides it.
+META_REVIEWER_SIGNIN_ENABLED = os.environ.get("META_REVIEWER_SIGNIN_ENABLED", "").strip() == "1"
+# Allows the sign-in on APP_ENVIRONMENT=production, only together with the switch above. Exactly "1".
+META_REVIEWER_PRODUCTION_ENABLED = os.environ.get("META_REVIEWER_PRODUCTION_ENABLED", "") == "1"
+META_REVIEWER_EMAIL_SECRET = os.environ.get("META_REVIEWER_EMAIL", "").strip()
+META_REVIEWER_ACCOUNT_ID = os.environ.get("META_REVIEWER_ACCOUNT_ID", "").strip()
+META_REVIEWER_SITE_ID = os.environ.get("META_REVIEWER_SITE_ID", "").strip()
+META_REVIEWER_EXPIRES_AT = os.environ.get("META_REVIEWER_EXPIRES_AT", "").strip()
 # Subscriber sign-in. The cookie is host-only on the API host and scoped to /v1/.
 ACCOUNT_SESSION_COOKIE = "no_session"
 POLICY_VERSION = "2026-11-10"
