@@ -12,8 +12,8 @@ CODE_SCOPE = "fraternity-code-address"
 
 
 def address(ip):
-    """What one visitor's address counts as. An IPv6 connection owns a whole /64, so that is the
-    address. No address received: they all share one bucket."""
+    """What one visitor's address counts as. An IPv6 connection owns at least a /64 (many get more),
+    so that is the address. No address received: they all share one bucket."""
     if ":" not in (ip or ""):
         return ip or ""
     parsed = ipaddress.ip_address(ip)

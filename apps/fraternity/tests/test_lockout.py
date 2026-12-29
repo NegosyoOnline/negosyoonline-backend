@@ -85,6 +85,8 @@ class SigninLockoutTests(Case):
             self.assert_error(self.wrong(STRANGER), 400, "wrong_credentials")
         for _ in range(60):  # refused tries are not added to the email's total
             self.assert_error(self.wrong(STRANGER), 429, "rate_limited")
+        total = f"throttle:{signin.EMAIL_LIMIT[0]}:{limits.contact_key(self.site, self.email)}"
+        self.assertEqual(cache.get(total), 10)
         self.ok(self.sign_in(self.email, visitor_ip=MEMBERS_OWN))
 
     def test_fifty_tries_over_many_addresses_known_or_not(self):
@@ -192,6 +194,87 @@ class CodeLockoutTests(Case):
         self.ok(self.forgot())
         ten_minutes_on()
         self.assert_error(self.forgot(), 429, "rate_limited")
+
+    def ten_minutes_on(self, ip):
+        """Past the 10-minute windows: the address's cached one and the contact's total."""
+        cache.delete_many([limits.code_key(self.site, purpose, self.email, ip, "10m")
+                           for purpose in (reset.PURPOSE, claim_module.PURPOSE)])
+        self.age_codes(11 * 60)
+
+    def assert_the_rest_of_the_day(self, call, ip, used):
+        """`used` of the address's 4 codes a day are spent: all the others still come, then it is refused."""
+        for n in range(used, 4):
+            if n == 3:
+                self.ten_minutes_on(ip)  # 3 in 10 minutes
+            else:
+                self.later()
+            sent = len(mail.outbox)
+            self.ok(call())
+            self.assertEqual(len(mail.outbox), sent + 1)
+        self.ten_minutes_on(ip)
+        self.assert_error(call(), 429, "rate_limited")
+
+    def forgot_again(self):
+        return self.forgot(binding=BINDING)
+
+    def claim_again(self):
+        return self.claim(binding=BINDING)
+
+    def resend_claim(self, ip=STRANGER):
+        return self.post("claim/resend/", binding=BINDING, visitor_ip=ip)
+
+    def test_calls_refused_by_the_resend_wait_do_not_count(self):
+        for name, first, again in (("forgot", self.forgot_again, self.forgot_again),
+                                   ("claim start", self.claim_again, self.claim_again),
+                                   ("claim resend", self.claim_again, self.resend_claim)):
+            with self.subTest(name):
+                cache.clear()
+                MemberOtpChallenge.objects.all().delete()
+                self.ok(first())
+                for _ in range(4):
+                    self.assert_error(again(), 429, "rate_limited")
+                self.assert_the_rest_of_the_day(again, STRANGER, used=1)
+
+    def test_calls_refused_by_the_total_do_not_count(self):
+        def forgot():
+            return self.forgot(ip=MEMBERS_OWN, binding=BINDING)
+
+        def claim():
+            return self.claim(ip=MEMBERS_OWN, binding=BINDING)
+
+        def resend():
+            return self.resend_claim(ip=MEMBERS_OWN)
+
+        for name, first, call, stranger in (("forgot", None, forgot, self.forgot),
+                                            ("claim start", None, claim, self.claim),
+                                            ("claim resend", claim, resend, self.claim)):
+            with self.subTest(name):
+                cache.clear()
+                MemberOtpChallenge.objects.all().delete()
+                used = 0
+                if first:
+                    self.ok(first())
+                    used = 1
+                for n in range(6 - used):  # other addresses fill the 10-minute total
+                    self.ok(stranger(ip=address(n)))
+                self.later()
+                for _ in range(4):
+                    self.assert_error(call(), 429, "rate_limited")
+                self.ten_minutes_on(MEMBERS_OWN)
+                self.assert_the_rest_of_the_day(call, MEMBERS_OWN, used=used)
+
+    def test_a_refused_forgot_answers_alike_known_or_not(self):
+        waiting, full = [], []
+        for n, email in enumerate((self.email, UNKNOWN)):
+            binding = f"{BINDING}-same-{n}"
+            self.ok(self.forgot(email, binding=binding))
+            waiting.append(self.forgot(email, binding=binding))
+            for other in range(5):
+                self.ok(self.forgot(email, ip=address(other)))
+            full.append(self.forgot(email, ip=MEMBERS_OWN))
+        for answers in (waiting, full):
+            self.assertEqual(answers[0].status_code, 429)
+            self.same_answer(*answers)
 
     def test_a_resend_counts_against_the_address(self):
         self.ok(self.forgot(binding=BINDING))
