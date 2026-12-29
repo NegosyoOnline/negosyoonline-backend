@@ -12,6 +12,7 @@ PERSONAL, KEPT = "personal", "kept"
 ACTIONS = {
     # manage.py fraternity_provision: site and member public ids only.
     "fraternity_provisioned": KEPT,
+    "fraternity_email_corrected": KEPT,
     "admin_sign_in_ok": PERSONAL,
     "admin_sign_in_failed": PERSONAL,
     "admin_locked": PERSONAL,

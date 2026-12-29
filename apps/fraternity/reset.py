@@ -8,7 +8,7 @@ import logging
 from django.db import transaction
 from django.utils import timezone
 
-from apps.fraternity import audit, passwords
+from apps.fraternity import audit, limits, passwords
 from apps.fraternity.models import ACTIVE, FraternityPassword, FraternityProfile
 from apps.members import contacts, messaging, otp, sessions, signin as platform
 from apps.members.models import (
@@ -55,7 +55,12 @@ def _mail(site, challenge, code):
 
 
 def _send(site, email, *, binding, ip):
+    # A send that would be refused anyway must not use up the address's own count.
+    otp.check_send_allowed(site, purpose=PURPOSE, requested=email, binding_raw=binding)
+    # Each limit is checked before the other counts, so a refused try uses up neither.
+    limits.check_code_send(site, PURPOSE, email, ip)
     otp.throttle_signed_out(site, ip)
+    limits.count_code_send(site, PURPOSE, email, ip)
     member = _eligible(site, email)
     challenge, code = otp.open_challenge(
         site, purpose=PURPOSE, channel="email", target=email, requested=email, binding_raw=binding,
