@@ -359,6 +359,8 @@ def reply(site, account, conversation, text, key):
     if isinstance(row, tuple):
         return _done(row)
     result = messenger.send_text(connection.external_page_id, token, conversation.psid, text)
+    if result.code == outcomes.BAD_RESPONSE and messenger.last_error_code() is None:
+        result = messenger.Result(outcomes.PROVIDER_DOWN)  # neither a message id nor an error: it may have arrived
     if result.ok:
         row.state, row.provider_message_ref = InquiryReply.SENT, result.value
         row.error_code = ""
