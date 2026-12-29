@@ -11,6 +11,7 @@ from pydantic import AwareDatetime
 
 from apps.common import private_files
 from apps.fraternity import audit, content_out, gates, heritage, web
+from apps.fraternity.locks import lock_admin
 from apps.fraternity.models import (
     DRAFT, PUBLISHED, TEXT, FraternityAnnouncement, FraternityEvent, FraternityHeritageItem, FraternityRsvp,
 )
@@ -98,6 +99,7 @@ def announcement_save(request, body: AnnouncementIn):
     gate = gates.admin_gate(body.host, body.token)
     title, text = _required("title", body.title), _required("body", body.body)
     with transaction.atomic():
+        lock_admin(gate)
         if body.id:
             row = gates.row(FraternityAnnouncement, gate.site, body.id, lock=True)
             row.title, row.body = title, text
@@ -115,6 +117,7 @@ def announcement_save(request, body: AnnouncementIn):
 def announcement_state(request, body: AnnouncementStateIn):
     gate = gates.admin_gate(body.host, body.token)
     with transaction.atomic():
+        lock_admin(gate)
         row = gates.row(FraternityAnnouncement, gate.site, body.id, lock=True)
         if row.state != body.state:
             row.state = body.state
@@ -148,6 +151,7 @@ def event_save(request, body: EventIn):
     if body.ends_at and body.ends_at < body.starts_at:
         raise web.invalid("ends_at", "The end cannot be before the start.")
     with transaction.atomic():
+        lock_admin(gate)
         if body.id:
             row = gates.row(FraternityEvent, gate.site, body.id, lock=True)
             for name, value in values.items():
@@ -165,6 +169,7 @@ def event_save(request, body: EventIn):
 def event_state(request, body: EventStateIn):
     gate = gates.admin_gate(body.host, body.token)
     with transaction.atomic():
+        lock_admin(gate)
         row = gates.row(FraternityEvent, gate.site, body.id, lock=True)
         if row.state != body.state:
             row.state = body.state
@@ -196,6 +201,7 @@ def event_rsvps(request, body: RsvpsIn):
 def event_export(request, body: web.ById):
     gate = gates.admin_gate(body.host, body.token)
     with transaction.atomic():
+        lock_admin(gate)
         event = gates.row(FraternityEvent, gate.site, body.id)
         rows = [_rsvp_out(row) for row in _rsvps(gate.site, event)]
         audit.note(gate.site, gate.profile, "event_rsvps_exported", event.public_id, rows=len(rows))
@@ -239,6 +245,7 @@ def heritage_save(request, body: Form[HeritageIn], file: File[UploadedFile] = No
         stored = {"file_key": new_key, "content_type": content_type, "size": len(content)}
     try:
         with transaction.atomic():
+            lock_admin(gate)
             values = {"title": title, "body": body.body.strip(), **stored}
             if existing is None:
                 last = FraternityHeritageItem.objects.filter(site=gate.site).aggregate(last=Max("position"))["last"]
@@ -265,6 +272,7 @@ def heritage_save(request, body: Form[HeritageIn], file: File[UploadedFile] = No
 def heritage_state(request, body: HeritageStateIn):
     gate = gates.admin_gate(body.host, body.token)
     with transaction.atomic():
+        lock_admin(gate)
         item = gates.row(FraternityHeritageItem, gate.site, body.id, lock=True)
         if item.state != body.state:
             item.state = body.state
@@ -277,6 +285,7 @@ def heritage_state(request, body: HeritageStateIn):
 def heritage_move(request, body: HeritageMoveIn):
     gate = gates.admin_gate(body.host, body.token)
     with transaction.atomic():
+        lock_admin(gate)
         item = gates.row(FraternityHeritageItem, gate.site, body.id)
         rows = list(FraternityHeritageItem.objects.filter(site=gate.site)
                     .select_for_update().order_by("position", "pk"))

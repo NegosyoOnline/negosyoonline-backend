@@ -192,6 +192,7 @@ class EventTests(ContentTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response["Content-Disposition"].startswith("attachment;"))
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response["Cache-Control"], "no-store")  # the surface's own rule for every reply
         rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
         self.assertEqual(rows[0], ["name", "batch", "answer", "answered_at"])
         self.assertEqual(rows[1][:3], ["'=cmd Aaa", "3", "going"])

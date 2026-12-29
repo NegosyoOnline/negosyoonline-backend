@@ -3,12 +3,13 @@
 Nothing here calls the sending code or creates an SmsMessage or a StoreBulkBatch, whatever
 FRATERNITY_SMS_LIVE_ENABLED says: the live hand-off is not built. The text rule, the STOP list and
 the phone rule are the ones bulk SMS uses."""
-from django.db import IntegrityError, transaction
+from django.db import transaction
 
 from apps.common.errors import ApiError
 from apps.common.masking import mask_mobile
 from apps.common.phones import is_ph_mobile
 from apps.fraternity import audit
+from apps.fraternity.locks import lock_admin
 from apps.fraternity.models import (
     ACTIVE, AUDIENCE_BATCHES, FIRST_BATCH, LAST_BATCH, MODE_TEST, FraternityProfile, FraternitySmsCampaign,
     FraternitySmsRecipient,
@@ -116,32 +117,30 @@ def _first(site, request_id):
     return FraternitySmsCampaign.objects.filter(site=site, request_id=request_id).select_related("author").first()
 
 
-def send_test(site, actor, *, request_id, text, audience, batches, expected_count):
+def send_test(gate, *, request_id, text, audience, batches, expected_count):
     """Record a test campaign. The same request_id answers the campaign it made the first time."""
+    site, actor = gate.site, gate.profile
     existing = _first(site, request_id)
     if existing is not None:
         return existing
-    try:
-        with transaction.atomic():
-            chosen, left_out = select(site, audience, batches)
-            if len(chosen) != expected_count:
-                raise ApiError(
-                    "count_changed", "The number of recipients changed. Check the preview again.", status=409)
-            if not chosen:
-                raise ApiError("no_recipients", "There is nobody to send this to.", status=409)
-            campaign = FraternitySmsCampaign.objects.create(
-                site=site, author=actor, text=text, audience=audience, batches=batches, mode=MODE_TEST,
-                state=TEST_NOT_SENT, counts={TEST_NOT_SENT: len(chosen), **left_out}, request_id=request_id)
-            FraternitySmsRecipient.objects.bulk_create([
-                FraternitySmsRecipient(
-                    site=site, campaign=campaign, profile=profile, masked_number=mask_mobile(profile.member.mobile),
-                    state=TEST_NOT_SENT)
-                for profile in chosen])
-            audit.note(site, actor, "sms_test_recorded", campaign.public_id, recipients=len(chosen))
-    except IntegrityError:
-        # The same request arrived twice at once and the other one was first.
+    with transaction.atomic():
+        lock_admin(gate)
+        # The same request may have been recorded while this one waited for the lock.
         existing = _first(site, request_id)
-        if existing is None:
-            raise
-        return existing
+        if existing is not None:
+            return existing
+        chosen, left_out = select(site, audience, batches)
+        if len(chosen) != expected_count:
+            raise ApiError("count_changed", "The number of recipients changed. Check the preview again.", status=409)
+        if not chosen:
+            raise ApiError("no_recipients", "There is nobody to send this to.", status=409)
+        campaign = FraternitySmsCampaign.objects.create(
+            site=site, author=actor, text=text, audience=audience, batches=batches, mode=MODE_TEST,
+            state=TEST_NOT_SENT, counts={TEST_NOT_SENT: len(chosen), **left_out}, request_id=request_id)
+        FraternitySmsRecipient.objects.bulk_create([
+            FraternitySmsRecipient(
+                site=site, campaign=campaign, profile=profile, masked_number=mask_mobile(profile.member.mobile),
+                state=TEST_NOT_SENT)
+            for profile in chosen])
+        audit.note(site, actor, "sms_test_recorded", campaign.public_id, recipients=len(chosen))
     return campaign

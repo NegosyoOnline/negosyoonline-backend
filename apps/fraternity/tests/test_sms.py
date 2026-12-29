@@ -6,9 +6,9 @@ from django.db import connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
-from apps.fraternity import sms_campaigns
+from apps.fraternity import gates, sms_campaigns
 from apps.fraternity.models import (
-    SUSPENDED, FraternityAudit, FraternityProfile, FraternitySmsCampaign, FraternitySmsRecipient,
+    ADMIN, SUSPENDED, FraternityAudit, FraternityProfile, FraternitySmsCampaign, FraternitySmsRecipient,
 )
 from apps.inquiries.models import InquirySmsOptOut
 from apps.members import services
@@ -204,14 +204,16 @@ class SendRaceTests(TransactionTestCase):
             source=FRATERNITY_CLAIM, email_state=PENDING)
         Member.objects.filter(pk=member.pk).update(mobile_state=VERIFIED)
         profile = FraternityProfile.objects.create(
-            site=site, member=member, first_name="Sample", last_name="Racer", batch=1, sms_opt_in=True)
+            site=site, member=member, first_name="Sample", last_name="Racer", batch=1, sms_opt_in=True,
+            role=ADMIN)
+        gate = gates.Gate(site=site, profile=profile, session=None, token="")
         barrier, errors, made = threading.Barrier(4), [], []
 
         def run():
             try:
                 barrier.wait(timeout=10)
                 made.append(sms_campaigns.send_test(
-                    site, profile, request_id="same", text=TEXT, audience="all", batches=[],
+                    gate, request_id="same", text=TEXT, audience="all", batches=[],
                     expected_count=1).public_id)
             except Exception as error:  # noqa: BLE001 - reported by the assertion below
                 errors.append(repr(error))

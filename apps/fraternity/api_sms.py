@@ -52,7 +52,7 @@ def send(request, body: SendIn):
     if not body.confirm:
         raise web.invalid("confirm", "Confirm before sending.")
     campaign = sms_campaigns.send_test(
-        gate.site, gate.profile, request_id=body.request_id, text=text, audience=body.audience,
+        gate, request_id=body.request_id, text=text, audience=body.audience,
         batches=batches, expected_count=body.expected_count)
     return {"campaign": sms_campaigns.campaign_out(campaign)}
 

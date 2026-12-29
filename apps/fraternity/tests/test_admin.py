@@ -1,15 +1,18 @@
 """The admin's routes about people: who may call them, what they change and what is recorded."""
 import csv
 import io
+from unittest import mock
 
-from apps.fraternity import gates, people
+from apps.fraternity import gates, people, web
 from apps.fraternity.models import (
-    SUSPENDED, FraternityAudit, FraternityBatchChange, FraternityClaim, FraternityProfile, FraternityRosterEntry,
+    DRAFT, SUSPENDED, FraternityAnnouncement, FraternityAudit, FraternityBatchChange, FraternityClaim, FraternityEvent,
+    FraternityHeritageItem, FraternityProfile, FraternityRosterEntry, FraternitySmsCampaign,
 )
 from apps.members.models import Member, MemberSession
+from apps.payments.tests.base import stored_files
 
 from .base import HOST, NOT_FOUND
-from .helpers import RouteTestCase
+from .helpers import RouteTestCase, png
 
 ADMIN_ROUTES = (
     ("summary/", {}), ("members/", {}), ("members/update/", {"id": "x", "city": "y"}),
@@ -84,6 +87,50 @@ class WhoMayCallTests(RouteTestCase):
         member.refresh_from_db()
         self.assertEqual((member.status, member.city), ("active", ""))
 
+    def test_an_admin_demoted_after_the_gate_cannot_change_content_or_send(self):
+        admin = self.admin()
+        self.person(sms_opt_in=True)
+        news = FraternityAnnouncement.objects.create(site=self.site, title="t", body="b", state=DRAFT)
+        event = FraternityEvent.objects.create(site=self.site, title="t", state=DRAFT, starts_at="2030-01-01T10:00:00Z")
+        first, second = (FraternityHeritageItem.objects.create(site=self.site, kind="photo", title=t, position=n)
+                         for n, t in enumerate("AB", 1))
+        token = self.token(admin)
+        gate = gates.admin_gate(HOST, token)
+        event_body = {"title": "x", "starts_at": "2030-02-01T10:00:00+08:00"}
+        calls = [
+            ("admin/announcements/save/", {"id": news.public_id, "title": "x", "body": "x"}),
+            ("admin/announcements/save/", {"title": "x", "body": "x"}),
+            ("admin/announcements/state/", {"id": news.public_id, "state": "published"}),
+            ("admin/events/save/", {"id": event.public_id, **event_body}),
+            ("admin/events/save/", event_body),
+            ("admin/events/state/", {"id": event.public_id, "state": "published"}),
+            ("admin/events/export/", {"id": event.public_id}),
+            ("admin/heritage/state/", {"id": first.public_id, "state": "published"}),
+            ("admin/heritage/move/", {"id": second.public_id, "direction": "up"}),
+            ("admin/sms/send/", {"text": "Hello", "audience": "all", "request_id": "r", "expected_count": 1,
+                                 "confirm": True}),
+        ]
+
+        def rows():
+            return [list(model.objects.order_by("pk").values()) for model in (
+                FraternityAnnouncement, FraternityEvent, FraternityHeritageItem, FraternitySmsCampaign,
+                FraternityAudit)]
+
+        before = rows()
+        for changes, status in (({"role": "member"}, 404), ({"role": "admin", "status": SUSPENDED}, 401)):
+            FraternityProfile.objects.filter(pk=admin.pk).update(**changes)
+            # The gate answered before the change, as for a request that was already running.
+            with mock.patch("apps.fraternity.gates.admin_gate", return_value=gate):
+                for path, body in calls:
+                    response = self.post(path, token=token, **body)
+                    self.assertEqual(response.status_code, status, (path, response.content))
+                for fields in ({"kind": "photo", "title": "x"}, {"id": first.public_id, "title": "x"}):
+                    response = self.form(None, "admin/heritage/save/", png(), name="a.png",
+                                         content_type="image/png", token=token, **fields)
+                    self.assertEqual(response.status_code, status, response.content)
+            self.assertEqual(rows(), before)
+            self.assertEqual(stored_files(self.store), [])  # a file stored before the refusal is removed
+
 
 class MemberAdminTests(RouteTestCase):
     def test_list_filters_and_shows_contacts(self):
@@ -144,6 +191,9 @@ class MemberAdminTests(RouteTestCase):
         self.assert_error(self.as_(admin, "admin/batches/decide/", id=first["id"], approve=True),
                           409, "already_decided")
 
+    def test_a_csv_of_contacts_is_private_and_never_stored(self):
+        self.assertEqual(web.csv_response("a.csv", ["a"], [])["Cache-Control"], "private, no-store")
+
     def test_export_is_formula_safe_and_audited(self):
         admin = self.admin()
         self.person(first="=cmd()", last="@sum", city="+1", business="-2")
@@ -151,6 +201,7 @@ class MemberAdminTests(RouteTestCase):
         response = self.as_(admin, "admin/members/export/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
+        self.assertEqual(response["Cache-Control"], "no-store")  # the surface's own rule for every reply
         rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
         self.assertEqual(len(rows), 3)
         text = response.content.decode("utf-8-sig")
