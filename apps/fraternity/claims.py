@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from apps.common.errors import ApiError
 from apps.fraternity import audit, gates, matching, people, profiles, provision
+from apps.fraternity.locks import lock_admin
 from apps.fraternity.models import (
     APPROVED, PENDING, PROVED_EMAIL, REJECTED, FraternityClaim, FraternityRosterEntry,
 )
@@ -48,7 +49,7 @@ def approve(gate, public_id, roster_id=None):
 
     The contact the claim proved starts confirmed. The other one stays unconfirmed: an email is then
     not a way to sign in until its owner confirms it; a mobile waits for its first sign-in code."""
-    people.lock_site(gate.site)
+    lock_admin(gate)
     claim = _pending(gate, public_id)
     entry = None
     if roster_id:
@@ -81,6 +82,7 @@ def approve(gate, public_id, roster_id=None):
 
 @transaction.atomic
 def reject(gate, public_id, reason):
+    lock_admin(gate)
     claim = _pending(gate, public_id)
     claim.state, claim.decided_at, claim.decided_by, claim.reason = REJECTED, timezone.now(), gate.profile, reason
     claim.save(update_fields=["state", "decided_at", "decided_by", "reason", "updated_at"])

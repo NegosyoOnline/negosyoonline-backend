@@ -53,13 +53,15 @@ def preferences(gate, data):
         if value is None or value == getattr(profile, key):
             continue
         setattr(profile, key, value)
-        setattr(gate.profile, key, value)
         changed.append(key)
         if key == "sms_opt_in":
             profile.sms_opt_in_at = timezone.now()
             changed.append("sms_opt_in_at")
     if changed:
         profile.save(update_fields=[*changed, "updated_at"])
+    # The answer is read from the locked row: another request may have saved between the gate and here.
+    for key in ("share_contact", "sms_opt_in", "sms_opt_in_at"):
+        setattr(gate.profile, key, getattr(profile, key))
 
 
 @transaction.atomic

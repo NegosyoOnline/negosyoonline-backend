@@ -1,16 +1,17 @@
 """What an admin does to people. Every change is audited, and every one that could remove an admin
-takes the site row lock first, so two admins cannot take each other out at once."""
+takes the site row lock first and checks the acting admin again under it (locks.py), so two admins
+cannot take each other out at once."""
 from django.db import transaction
 from django.utils import timezone
 
 from apps.common.errors import ApiError
 from apps.fraternity import account, audit, gates, profiles
+from apps.fraternity.locks import lock_admin
 from apps.fraternity.models import (
     ACTIVE, ADMIN, APPROVED, PENDING, REJECTED, ROLES, SUSPENDED, FraternityBatchChange, FraternityProfile,
 )
 from apps.members import sessions
 from apps.members.models import DEACTIVATED, Member
-from apps.sites.models import Site
 
 LAST_ADMIN = "This is the only active admin. Make another member an admin first."
 DECIDED = "This request was already decided."
@@ -18,10 +19,6 @@ DECIDED = "This request was already decided."
 
 def decided():
     return ApiError("already_decided", DECIDED, status=409)
-
-
-def lock_site(site):
-    Site.objects.select_for_update().get(pk=site.pk)
 
 
 def locked_profile(site, public_id):
@@ -41,7 +38,7 @@ def _keep_an_admin(profile):
 @transaction.atomic
 def correct(gate, public_id, data):
     """A data correction. A batch corrected here closes the person's own pending request."""
-    lock_site(gate.site)
+    lock_admin(gate)
     profile = locked_profile(gate.site, public_id)
     cleaned = account.clean_person(data)
     changed = sorted(key for key, value in cleaned.items() if value != getattr(profile, key))
@@ -59,7 +56,7 @@ def set_role(gate, public_id, role):
     if role not in dict(ROLES):
         raise ApiError("invalid_request", "Some values are missing or invalid.",
                        fields={"role": ["Choose member or admin."]})
-    lock_site(gate.site)
+    lock_admin(gate)
     profile = locked_profile(gate.site, public_id)
     if profile.role != role:
         if role != ADMIN:
@@ -73,7 +70,7 @@ def set_role(gate, public_id, role):
 @transaction.atomic
 def suspend(gate, public_id, reason):
     """The profile, the Member and every session change together or not at all."""
-    lock_site(gate.site)
+    lock_admin(gate)
     profile = locked_profile(gate.site, public_id)
     if profile.status != SUSPENDED:
         _keep_an_admin(profile)
@@ -88,7 +85,7 @@ def suspend(gate, public_id, reason):
 
 @transaction.atomic
 def restore(gate, public_id, reason):
-    lock_site(gate.site)
+    lock_admin(gate)
     profile = locked_profile(gate.site, public_id)
     if profile.status == SUSPENDED:
         profile.status, profile.status_reason = ACTIVE, reason
@@ -100,7 +97,7 @@ def restore(gate, public_id, reason):
 
 @transaction.atomic
 def decide_batch(gate, public_id, approve):
-    lock_site(gate.site)
+    lock_admin(gate)
     row = gates.row(FraternityBatchChange, gate.site, public_id, lock=True)
     if row.state != PENDING:
         raise decided()
