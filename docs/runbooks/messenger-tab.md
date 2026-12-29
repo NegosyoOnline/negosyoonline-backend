@@ -48,6 +48,25 @@ Needs, on `api`: `INQUIRIES_ENABLED`, `INQUIRY_MESSENGER_ENABLED`, `STOREFRONT_E
 (`check --deploy`: `inquiries.E012`; a wrong entry is `inquiries.E013`), a shared cache (`REDIS_URL`), and the
 storefronts release that draws the settings screen and forwards the routes.
 
+**HARD LIMIT: list only a store whose owner is trusted and whose domain's DNS we control.** For now that means
+TWCako only, after confirming who controls its domain's DNS. List no other independently owned store until the API
+has a confirmation step: a page on the API host, shown before the ticket is issued, that names the store and host
+receiving the Facebook Pages, with a one-use POST.
+
+Why: the ticket is bound to the session that started, not to the browser that returns from Facebook, so an owner can
+send another person their Facebook link, and if that person approves, the ticket goes to the store's host. An owner
+who controls that host (their own domain's DNS), or a store whose Meta Pixel reported the fragment, could take the
+ticket and connect that person's Page to their own store.
+
+Before switch-on, the frontend must also:
+
+- send a signed-out visitor away from the store inbox with an empty fragment (`/#`), so the ticket is not carried to
+  a page with the store's Pixel;
+- keep the fragment on the redirect to the member host;
+- remove the fragment from the address before any other script runs.
+
+These alone do not lift the hard limit above.
+
 Before listing a store, verify:
 
 - The storefronts server's `STOREFRONT_API_BASE` is the public API origin registered with Meta. The Facebook
@@ -62,7 +81,7 @@ How it runs: the start saves a one-use nonce with the store, account and a hash 
 minutes). The callback keeps the Pages, tokens encrypted, under a one-use ticket (10 minutes) and returns to
 `https://<store host>/dashboard/partnership/store-inbox/#messenger_ticket=...`, or `#messenger_error=<code>`.
 The page posts the ticket to `inquiries/messenger/finish/`; only the member session that started may. Any other
-presentation spends the ticket.
+presentation spends the ticket. This does not check who approved on Facebook (see the hard limit above).
 
 To switch off, take the site id out of the list. Connected Pages stay connected, and the store is offered the
 dashboard link again.

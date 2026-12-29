@@ -861,6 +861,7 @@ XENDIT_LIVE_KEY_SITES = parse_site_id_list(os.environ.get("XENDIT_LIVE_KEY_SITES
 # ids (comma-separated) whose owner connects a Facebook Page there, without a NegosyoOnline sign-in. Empty (the
 # default) is off for every store. Needs the Messenger inbox, the storefront surface and members on
 # (`check --deploy` reports inquiries.E012/E013 otherwise).
+# HARD LIMIT on which store may be listed: docs/runbooks/messenger-tab.md, before listing a store.
 INQUIRY_MESSENGER_STORE_CONNECT_SITES = parse_site_id_list(
     os.environ.get("INQUIRY_MESSENGER_STORE_CONNECT_SITES", ""))
 
