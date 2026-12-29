@@ -82,6 +82,7 @@ RELEASED = {"members.DistributorInvite"} | {
     "fraternity.FraternityProfile", "fraternity.FraternityRosterEntry", "fraternity.FraternityClaim",
     "fraternity.FraternityBatchChange", "fraternity.FraternityAnnouncement", "fraternity.FraternityRsvp",
     "fraternity.FraternityAudit", "fraternity.FraternitySmsCampaign", "fraternity.FraternitySmsRecipient",
+    "fraternity.FraternityPassword",
 }
 
 

@@ -110,16 +110,14 @@ class TwoMembershipsTests(RouteTestCase):
         self.sante_post("signin/request/", binding=binding, contact=MOBILE)
         (target, code), = self.texts
         self.assertEqual(target, E164)
-        self.assertEqual(self.post("signin/verify/", binding=binding, code=code).status_code, 400)
+        # The fraternity has no code sign-in at all.
+        self.assertEqual(self.post("signin/verify/", binding=binding, code=code).status_code, 404)
         self.assertEqual(MemberSession.objects.count(), 0)
         self.assertEqual(self.sante_post("signin/verify/", binding=binding, code=code).status_code, 200)
         self.assertEqual(MemberSession.objects.get().member_id, self.shopper.pk)
 
-        self.age_codes()
-        self.ok(self.post("signin/request/", binding=binding, contact=MOBILE))
-        code = self.texts[-1][1]
-        self.assertEqual(self.sante_post("signin/verify/", binding=binding, code=code).status_code, 400)
-        self.ok(self.post("signin/verify/", binding=binding, code=code))
+        self.give_password(self.brother.fraternity_profile)
+        self.ok(self.sign_in(EMAIL))
         self.assertEqual(MemberSession.objects.latest("pk").member_id, self.brother.pk)
 
 
