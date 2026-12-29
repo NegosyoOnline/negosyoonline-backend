@@ -136,9 +136,10 @@ class HeritageFileTests(HeritageTestCase):
                        {"kind": "text", "title": "x", "state": "published"}):
             self.assert_error(self.save(admin, **fields), 400, "invalid_request")
         item = self.made(admin, kind="text", body="Words")
+        self.assertEqual((item["body"], self.row(item).body), ("Words", "Words"))
         self.assert_error(self.save(admin, id=item["id"], kind="photo", title="x"), 400, "invalid_request")
-        same = self.ok(self.save(admin, id=item["id"], kind="text", title="New", body="Words"))["item"]
-        self.assertEqual((same["title"], same["has_file"]), ("New", False))
+        same = self.ok(self.save(admin, id=item["id"], kind="text", title="New", body="Other words"))["item"]
+        self.assertEqual((same["title"], same["body"], same["has_file"]), ("New", "Other words", False))
 
     def test_replacing_a_file_removes_the_old_one_after_commit(self):
         admin = self.admin()
