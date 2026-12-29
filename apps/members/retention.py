@@ -104,15 +104,23 @@ def blank_members(sites, dry_run=False, *, ignore_switch=False, only_member=None
     if texts is not None and texts.exists():  # a key only when there is something (the report keeps its shape)
         counts[SMS_CONVERSATIONS] = texts.count()
     if not dry_run:
+        # Members first (lock order: member, challenges, sessions, holds): a code check holds its member and then
+        # the code row. NO KEY, so a resend that holds a code row can still insert its new one for this member.
+        list(members.select_for_update(no_key=True).order_by("pk").values_list("pk", flat=True))
+        # Locked in their own statement: it waits out a resend, and the delete below, a new statement, then sees the
+        # row that resend inserted. One DELETE would keep the view from before its wait and leave that row.
+        list(challenges.select_for_update().order_by("pk").values_list("pk", flat=True))
         if texts is not None:
             _delete_sms_conversations(texts)  # before the mobile is blanked: it is how they are found
         for member in list(members.exclude(avatar_key="")):  # the member's picture is personal data
             private_files.discard(member.avatar_key)
-        sessions.delete()
         challenges.delete()
+        sessions.delete()
         # The edit history holds the old and new address and the IP: blanked in the same
         # transaction as the member. A queryset update is the one write these append-only rows take.
         events.update(old={}, new={}, ip_advisory="")
+        # The full lock the new mobile and email need. Safe to raise here: these code rows are deleted, so a resend
+        # that meets one waits before it asks for the member, and a resend that meets none never waits for us.
         for member in list(members.select_for_update()):
             Member.objects.filter(pk=member.pk).update(
                 full_name="", delivery_address={}, email=disposed_address(f"member-{member.pk}"),
