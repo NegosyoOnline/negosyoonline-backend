@@ -17,6 +17,7 @@ from django.test import SimpleTestCase, override_settings
 
 from apps.accounts import facebook
 from apps.common import sentry
+from apps.file_backup.destination import DestinationError, S3Destination
 from apps.inquiries import messenger
 
 # Joined at run time, so the source lines Sentry sends around a stack frame never hold them.
@@ -28,9 +29,11 @@ logger = logging.getLogger("apps.test_sentry_urls")
 class _Keep(sentry_sdk.transport.Transport):
     def __init__(self):
         super().__init__()
-        self.sent = []
+        self.sent = []  # (item type, its payload)
+        self.wire = []  # whole envelopes, headers included
 
     def capture_envelope(self, envelope):
+        self.wire.append(envelope.serialize().decode())
         for item in envelope.items:
             if item.type in ("event", "transaction"):
                 self.sent.append((item.type, item.payload.get_bytes().decode()))
@@ -92,9 +95,9 @@ class SentryAddressTests(SimpleTestCase):
         return [json.loads(text) for _, text in self.transport.sent]
 
     def assert_no_secret(self):
-        for kind, text in self.transport.sent:
+        for text in self.transport.wire:
             for secret in (SECRET, TOKEN):
-                self.assertFalse(secret in text, f"{secret} left in a {kind}")
+                self.assertFalse(secret in text, f"{secret} left: {text[:300]}")
 
     def crumbs(self, event):
         return [c["data"] for c in event["breadcrumbs"]["values"] if c.get("category") == "httplib"]
@@ -205,6 +208,20 @@ class SentryAddressTests(SimpleTestCase):
         sentry_sdk.capture_message("after")
         self.assert_no_secret()
         self.assertEqual([kind for kind, _ in self.transport.sent], ["event"])
+
+    def test_boto3_call(self):
+        destination = S3Destination(
+            bucket="b", endpoint=self.base, region="auto", access_key_id="fake-id", secret_access_key="fake-key"
+        )
+        with self.assertLogs("apps.file_backup.destination", "WARNING"):
+            with self.assertRaises(DestinationError):
+                list(destination.list(SECRET))
+        sentry_sdk.capture_exception(ValueError("later"))
+        self.assert_no_secret()
+        crumbs = [c.get("data", {}) for c in self.events()[0]["breadcrumbs"]["values"]]
+        aws = [data for data in crumbs if "aws.request.url" in data]
+        self.assertEqual(aws[0]["aws.request.url"], f"{self.base}/b")
+        self.assertEqual(aws[0]["http.method"], "GET")
 
     @override_settings(FACEBOOK_APP_ID="fake-app", FACEBOOK_APP_SECRET=SECRET)
     def test_facebook_sign_in(self):
