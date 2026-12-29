@@ -8,7 +8,11 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from apps.billing.tests.base import T0, days, make_subscription
-from apps.fraternity.models import FraternityBatchChange, FraternityClaim, FraternityRosterEntry
+from apps.common import private_files
+from apps.fraternity.models import (
+    DRAFT, PUBLISHED, FraternityAnnouncement, FraternityBatchChange, FraternityClaim, FraternityEvent,
+    FraternityHeritageItem, FraternityRosterEntry, FraternitySmsCampaign,
+)
 from apps.sites.models import Site
 from apps.storefront import api as storefront
 from apps.storefront.tests.base import SECRET
@@ -24,6 +28,7 @@ FILES = {
     "me/photo/": (png(), "a.png", "image/png", {}),
     "admin/roster/import/preview/": (CSV, "a.csv", "text/csv", {}),
     "admin/roster/import/confirm/": (CSV, "a.csv", "text/csv", {"digest": "x", "expected_new": "1", "confirm": "true"}),
+    "admin/heritage/save/": (png(), "a.png", "image/png", {"kind": "photo", "title": "t"}),
 }
 
 
@@ -49,6 +54,26 @@ class EveryFraternityRouteTests(RouteTestCase):
                 mobile=f"+6391800{other.pk:05d}", proved_channel="email", proved_at=timezone.now()).public_id
 
         change = FraternityBatchChange.objects.create(site=self.site, profile=other, from_batch=5, to_batch=6)
+        def announcement(state):
+            return FraternityAnnouncement.objects.create(
+                site=self.site, title="t", body="b", state=state,
+                published_at=timezone.now() if state == PUBLISHED else None).public_id
+
+        def event(state):
+            return FraternityEvent.objects.create(
+                site=self.site, title="t", state=state, starts_at=timezone.now() + days(5)).public_id
+
+        def heritage(state, position):
+            key = private_files.save(f"fraternity/heritage/site-{self.site.pk}", png(), "image/png")
+            return FraternityHeritageItem.objects.create(
+                site=self.site, kind="photo", title="t", state=state, position=position, file_key=key,
+                content_type="image/png", size=1).public_id
+
+        self.person(batch=33, sms_opt_in=True)  # the one recipient of a send to batch 33
+        campaign = FraternitySmsCampaign.objects.create(
+            site=self.site, text="t", audience="all", state="test_not_sent", request_id=f"row-{other.pk}")
+        published_event, published_item = event(PUBLISHED), heritage(PUBLISHED, 1)
+        text = {"text": "Hello", "audience": "batches", "batches": [33]}
         public = {
             "site/": {},
             "signin/request/": {"binding": BINDING, "contact": "nobody@example.test"},
@@ -78,6 +103,21 @@ class EveryFraternityRouteTests(RouteTestCase):
             "admin/claims/": {}, "admin/claims/approve/": {"id": claim(1)},
             "admin/claims/reject/": {"id": claim(2), "reason": "r"}, "admin/batches/": {},
             "admin/batches/decide/": {"id": change.public_id, "approve": True}, "admin/audit/": {},
+            "announcements/": {}, "events/": {}, "events/rsvp/": {"id": published_event, "answer": "going"},
+            "heritage/": {}, "heritage/file/": {"id": published_item},
+            "admin/announcements/": {},
+            "admin/announcements/save/": {"id": announcement(DRAFT), "title": "x", "body": "x"},
+            "admin/announcements/state/": {"id": announcement(DRAFT), "state": "published"},
+            "admin/events/": {},
+            "admin/events/save/": {"id": event(DRAFT), "title": "x", "starts_at": "2030-01-01T10:00:00+08:00"},
+            "admin/events/state/": {"id": event(DRAFT), "state": "published"},
+            "admin/events/rsvps/": {"id": published_event}, "admin/events/export/": {"id": published_event},
+            "admin/heritage/": {}, "admin/heritage/save/": {},
+            "admin/heritage/state/": {"id": heritage(DRAFT, 2), "state": "published"},
+            "admin/heritage/move/": {"id": heritage(DRAFT, 3), "direction": "up"},
+            "admin/sms/status/": {}, "admin/sms/preview/": text,
+            "admin/sms/send/": {**text, "request_id": "walk", "expected_count": 1, "confirm": True},
+            "admin/sms/campaigns/": {}, "admin/sms/campaigns/open/": {"id": campaign.public_id},
         }
         return {**{p: (False, b) for p, b in public.items()}, **{p: (True, b) for p, b in private.items()}}
 
