@@ -9,11 +9,12 @@ from django.db import connection as db
 from django.test.utils import CaptureQueriesContext
 
 from apps.accounts.tests.base import ORIGIN
-from apps.inquiries import api_owner, messenger, messenger_inbox
+from apps.inquiries import api_owner, comment_automation, messenger, messenger_inbox
 from apps.inquiries.models import InquiryBroadcast, InquiryMessage, InquiryMessageImage, InquiryReply
 from apps.inquiries.tests.base import WC_REF, make_stored
 from apps.inquiries.tests.broadcast_picture_base import PictureBroadcastCase
 from apps.inquiries.tests.picture_base import PictureCase, upload
+from apps.inquiries.tests.test_comment_rules import RulesTestCase
 from apps.inquiries.tests.test_messenger import PAGE_B, event
 from apps.sites.models import Site
 
@@ -280,6 +281,58 @@ class CutShortAnswerTests(Replies):
         for expected in (("bad_response", 9999), ("provider_down", None)):
             result = messenger.send_text("1", "made-up-token", "psid-1", "Hi")
             self.assertEqual((result.code, messenger.last_error_code()), expected)
+
+
+    def test_every_inbox_send_answers_provider_down(self):
+        sends = (
+            lambda: messenger.send_text("1", "made-up-token", "psid-1", "Hi"),
+            lambda: messenger.send_image("1", "made-up-token", "psid-1", attachment_id="att1"),
+            lambda: messenger.upload_image("1", "made-up-token", ("p.jpg", b"x", "image/jpeg")),
+        )
+        with mock.patch.object(messenger, "_transport", side_effect=CUT_SHORT):
+            for send in sends:
+                self.assertEqual(send().code, "provider_down")
+
+
+class CutShortCommentTests(RulesTestCase):
+    """Only the Inbox sends read a cut-short answer as provider_down. A comment's private reply keeps its claim,
+    so the one-private-reply rule still holds and a second one never reaches the customer."""
+
+    def press(self, comment, key):
+        return self.send("post", f"{self.base}{comment.ref}/private-reply/", {"text": "hi", "idempotency_key": key})
+
+    def assertSentOnce(self, comment, transport):
+        second = self.press(comment, "key-bbbbbbbb")
+        self.assertEqual(second.json()["error"]["code"], "already_sent")
+        self.assertEqual(transport.call_count, 1)
+
+    def test_a_cut_short_private_reply_never_goes_out_twice(self):
+        comment = self.stored()
+        self.client.raise_request_exception = False
+        with mock.patch.object(messenger, "_transport", side_effect=CUT_SHORT) as transport:
+            self.assertEqual(self.press(comment, "key-aaaaaaaa").status_code, 500)
+            self.assertSentOnce(comment, transport)
+
+    def test_a_cut_short_automatic_private_reply_is_not_followed_by_a_manual_one(self):
+        comment, _ = self.go(private_text="Details by message")
+        private = self.queued(comment, "private").get()
+        with mock.patch.object(messenger, "_transport", side_effect=CUT_SHORT) as transport:
+            with self.assertRaises(http.client.IncompleteRead):
+                comment_automation.send(private.pk)
+            self.assertSentOnce(comment, transport)
+
+    def test_other_calls_let_a_cut_short_answer_through_as_before(self):
+        calls = (
+            lambda: messenger.private_reply("1", "made-up-token", "111_333", "Hi"),
+            lambda: messenger.reply_comment("made-up-token", "111_333", "Hi"),
+            lambda: messenger.hide_comment("made-up-token", "111_333"),
+            lambda: messenger.exchange_code("made-up-code", "https://example.test/cb"),
+            lambda: messenger.profile("psid-1", "made-up-token"),
+        )
+        with mock.patch.object(messenger, "_transport", side_effect=CUT_SHORT):
+            for call in calls:
+                with self.assertRaises(http.client.IncompleteRead):
+                    call()
 
 
 class PictureReadCountTests(Replies):

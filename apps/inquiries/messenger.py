@@ -200,19 +200,23 @@ def _log_error_fields(body):
     )
 
 
-def call(method, path, *, params=None, form=None, token=None, timeout=None, private=None, files=None):
-    """Result(code, body): `ok` with the parsed body, or a fixed outcome code. Never raises.
+def call(method, path, *, params=None, form=None, token=None, timeout=None, private=None, files=None,
+         cut_is_down=False):
+    """Result(code, body): `ok` with the parsed body, or a fixed outcome code.
     `timeout` (seconds) replaces the default for this call. `private` is a fixed label for a path
     that holds a customer id: it is logged instead of the path, and a refusal logs codes only
-    (Graph's message and trace id can quote the id)."""
+    (Graph's message and trace id can quote the id). `cut_is_down` (the Inbox sends only): an answer cut short
+    is `provider_down` too. Every other caller gets the HTTPException, so its claim on the send stays (a comment's
+    one private reply is not freed for a second one)."""
     extra = {"timeout": timeout} if timeout is not None else {}
     if files is not None:
         extra["files"] = files
     shown = private or _path_template(path)
+    unanswered = (OSError, ValueError, http.client.HTTPException) if cut_is_down else (OSError, ValueError)
     _LAST.code = None
     try:
         status, body = _transport(method, path, params=params, form=form, token=token, **extra)
-    except (OSError, ValueError, http.client.HTTPException) as error:  # the last: an answer cut short
+    except unanswered as error:
         logger.warning("Messenger call failed (%s) %s %s", type(error).__name__, _log_text(method, 10), shown)
         return Result(outcomes.PROVIDER_DOWN)
     if status >= 400 or "error" in body:
@@ -404,7 +408,7 @@ def send_text(page_id, page_token, psid, text, *, messaging_type="RESPONSE", pri
     result = call("POST", f"/{page_id}/messages", form={
         "recipient": json.dumps({"id": psid}), "messaging_type": messaging_type,
         "message": json.dumps(message), "appsecret_proof": _proof(page_token),
-    }, token=page_token, private=private)
+    }, token=page_token, private=private, cut_is_down=True)
     if not result.ok:
         return result
     mid = result.value.get("message_id")
@@ -417,7 +421,8 @@ def upload_image(page_id, page_token, file):
     result = call("POST", f"/{page_id}/message_attachments", form={
         "message": json.dumps({"attachment": {"type": "image", "payload": {"is_reusable": True}}}),
         "appsecret_proof": _proof(page_token),
-    }, files={"filedata": file}, token=page_token, timeout=PICTURE_TIMEOUT, private="/{page}/message_attachments")
+    }, files={"filedata": file}, token=page_token, timeout=PICTURE_TIMEOUT, private="/{page}/message_attachments",
+        cut_is_down=True)
     if not result.ok:
         return result
     attachment = result.value.get("attachment_id")
@@ -435,7 +440,7 @@ def send_image(page_id, page_token, psid, *, file=None, attachment_id="", messag
         "recipient": json.dumps({"id": psid}), "messaging_type": messaging_type,
         "message": json.dumps(message), "appsecret_proof": _proof(page_token),
     }, files={"filedata": file} if file else None, token=page_token, timeout=PICTURE_TIMEOUT,
-        private="/{page}/messages")
+        private="/{page}/messages", cut_is_down=True)
     if not result.ok:
         return result
     mid = result.value.get("message_id")
