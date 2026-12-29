@@ -15,7 +15,7 @@ No confirmation, no run.
 
 ## Run it, dry run first
 
-Run it in a temporary container. The arguments go into the Bunny container's startup command, so **both emails stay in Bunny's container configuration until the container is deleted**. Delete it as soon as the run is read back. On staging, see `docs/runbooks/migrations.md`, "Reading the migration state on staging"; for production, see "On production" below.
+Run it in a temporary container. The arguments go into the Bunny container's startup command, so **both emails stay in Bunny's container configuration until the container is deleted**. Delete it as soon as the run is read back. On staging, see `docs/runbooks/migrations.md`, "Reading the migration state on staging"; for production, see "On production" below. A staging `--apply` run follows the same job rules as the steps under "On production" below: dry run first and read back, a guard against a second apply because Bunny may restart the container, print `done` and idle, delete the container afterwards, and never re-run a job that applied.
 
 ```
 python manage.py fraternity_correct_email --site SITE_ID --current-email OLD --new-email NEW \
