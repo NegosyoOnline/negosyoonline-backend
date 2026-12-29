@@ -584,7 +584,9 @@ class InquiryBroadcast(models.Model):
     Deleted 180 days after it was made (apps/inquiries/retention.py), and with the site's data."""
 
     WAITING, SENDING, FINISHED, STOPPED, ENDED = "waiting", "sending", "finished", "stopped", "ended"
-    STATES = [(WAITING, "Waiting"), (SENDING, "Sending"), (FINISHED, "Finished"), (STOPPED, "Stopped"), (ENDED, "Ended")]
+    STATES = [(WAITING, "Waiting"), (SENDING, "Sending"), (FINISHED, "Finished"), (STOPPED, "Stopped"), (ENDED, "Ended"),
+              ("scheduled", "Scheduled"), ("cancelled", "Cancelled")]
+    SCHEDULED, CANCELLED = "scheduled", "cancelled"  # a scheduled one holds no recipients until it starts
     ACTIVE = (WAITING, SENDING)
 
     public_id = models.CharField(max_length=40, unique=True, editable=False)
@@ -606,6 +608,10 @@ class InquiryBroadcast(models.Model):
     progress_at = models.DateTimeField(null=True, blank=True)  # the latest send that went out
     stopped_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)  # set only for a scheduled one
+    # PROTECT: a picture can never vanish from a broadcast and leave it text only.
+    image = models.OneToOneField(
+        "InquiryMessageImage", null=True, blank=True, on_delete=models.PROTECT, related_name="broadcast")
 
     class Meta:
         constraints = [
@@ -640,6 +646,10 @@ class InquiryBroadcastRecipient(models.Model):
     reason = models.CharField(max_length=40, blank=True)
     claimed_at = models.DateTimeField(null=True, blank=True)
     done_at = models.DateTimeField(null=True, blank=True)
+    # The picture of a broadcast made with one: "" (none), waiting, sending, sent or failed. `message` is the text.
+    picture_state = models.CharField(max_length=10, blank=True, default="", db_default="")
+    picture_message = models.ForeignKey(
+        InquiryMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
         constraints = [
@@ -650,5 +660,32 @@ class InquiryBroadcastRecipient(models.Model):
 
     def __repr__(self):
         return f"<InquiryBroadcastRecipient broadcast={self.broadcast_id} pk={self.pk} state={self.state}>"
+
+    __str__ = __repr__
+
+
+def new_message_image_id():
+    return new_public_id("imi")
+
+
+class InquiryMessageImage(models.Model):
+    """A picture the store sends on Messenger (z8uq9n1e3m). The file is private (apps/common/private_files.py);
+    only its key is here. It belongs to a reply's message, or to a broadcast (InquiryBroadcast.image); with neither
+    it is an orphan, to be removed with its file."""
+
+    public_id = models.CharField(max_length=40, unique=True, default=new_message_image_id, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="inquiry_message_images")
+    message = models.OneToOneField(
+        InquiryMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="picture")
+    storage_key = models.CharField(max_length=200, unique=True)
+    content_type = models.CharField(max_length=20)
+    size = models.PositiveIntegerField()
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    meta_attachment_id = models.CharField(max_length=64, blank=True, default="", db_default="")  # Meta's upload id
+    created_at = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+
+    def __repr__(self):
+        return f"<InquiryMessageImage site={self.site_id} pk={self.pk}>"
 
     __str__ = __repr__

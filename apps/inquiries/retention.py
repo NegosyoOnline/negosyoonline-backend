@@ -17,7 +17,7 @@ from apps.inquiries.models import (
 )
 from apps.notifications.models import EmailMessage, StoreBulkBatch
 from apps.inquiries.switch import (
-    broadcast_tables_exist, comment_tables_exist, inquiries_on, sms_tables_exist, store_bulk_tables_exist,
+    broadcast_schema_exists, comment_tables_exist, inquiries_on, sms_tables_exist, store_bulk_tables_exist,
     stored_tables_exist, tables_exist,
 )
 from apps.sites.models import Site
@@ -127,7 +127,7 @@ def old_broadcasts(now, dry_run):
     only (not for the broadcast switch): it only deletes. It must stay behind the same switch as that rule: a
     broadcast's messages are told apart by its recipients, so deleting it while they remain would make an old
     broadcast start counting as an answer."""
-    if not broadcast_tables_exist():
+    if not broadcast_schema_exists():
         return 0
     rows = InquiryBroadcast.objects.filter(created_at__lte=now - BROADCAST_RETENTION).exclude(
         state__in=InquiryBroadcast.ACTIVE)
@@ -215,7 +215,7 @@ def blank_inquiries(sites, dry_run=False):
         found = bulk.count()
         if found:  # a site with no bulk batches keeps the report's shape as it was
             counts[STORE_BULK] = found
-    broadcasts = InquiryBroadcast.objects.filter(site__in=sites) if broadcast_tables_exist() else None
+    broadcasts = InquiryBroadcast.objects.filter(site__in=sites) if broadcast_schema_exists() else None
     if broadcasts is not None:
         found = broadcasts.count()
         if found:  # a site with no broadcasts keeps the report's shape as it was

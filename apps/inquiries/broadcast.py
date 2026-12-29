@@ -37,7 +37,7 @@ from apps.inquiries.adapters.base import Result
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
 )
-from apps.inquiries.switch import broadcast_on, broadcast_tables_exist
+from apps.inquiries.switch import broadcast_on, broadcast_schema_exists
 
 logger = logging.getLogger(__name__)
 
@@ -516,7 +516,7 @@ def echo(connection, page_id, psid, mid, tag, body, attachment_types, at):
     Returns "stored" or "duplicate", or None when the echo is not a broadcast's (stored as before).
     Runs whatever the switch says."""
     found = TAG_RE.match(tag) if isinstance(tag, str) else None
-    if not found or not broadcast_tables_exist():
+    if not found or not broadcast_schema_exists():
         return None
     with transaction.atomic():
         broadcast = InquiryBroadcast.objects.select_for_update(of=("self",)).select_related("site", "created_by").filter(
@@ -647,7 +647,7 @@ def _permission_row(broadcast):
 def drain(broadcast_pk):
     """Send one broadcast for about RUN_SECONDS. Returns (result, delay): MORE queue the next run; WAIT Meta
     asked to slow down (`delay` seconds when this run was told); OVER nothing left; BUSY another run has it."""
-    if not broadcast_tables_exist():
+    if not broadcast_schema_exists():
         return OVER, None
     lock = f"inq:bc:drain:{broadcast_pk}"
     if not cache.add(lock, 1, LOCK_SECONDS):
@@ -691,7 +691,7 @@ def tick():
     broadcast. Safe at any time; with the switch off a queued run only ends its broadcast."""
     from apps.inquiries.tasks import broadcast_drain
 
-    if not broadcast_tables_exist():
+    if not broadcast_schema_exists():
         return
     now = _now()
     stale = InquiryBroadcastRecipient.objects.filter(

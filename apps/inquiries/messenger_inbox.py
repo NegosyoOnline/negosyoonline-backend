@@ -17,7 +17,7 @@ from apps.inquiries import comment_media, comments, crypto, limiter, live, messe
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
 )
-from apps.inquiries.switch import broadcast_tables_exist, comment_tables_exist, comments_on
+from apps.inquiries.switch import broadcast_schema_exists, comment_tables_exist, comments_on
 
 logger = logging.getLogger(__name__)
 
@@ -451,7 +451,7 @@ def erase_user(meta_user_id):
             comment_media.forget(list(doomed.values_list("pk", flat=True)))  # the cached photos go too
             doomed.delete()
             InquiryPost.objects.filter(connection__in=[c.pk for c in connections]).delete()
-        if broadcast_tables_exist():  # the broadcasts from these Pages go too, with their recipients
+        if broadcast_schema_exists():  # the broadcasts from these Pages go too, with their recipients
             InquiryBroadcast.objects.filter(connection__in=[c.pk for c in connections]).delete()
         InquiryMessage.objects.filter(conversation_id__in=ids).delete()
         InquiryConversation.objects.filter(pk__in=ids, replies__isnull=True).delete()

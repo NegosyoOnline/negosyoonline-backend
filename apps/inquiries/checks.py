@@ -5,6 +5,7 @@ import re
 from django.conf import settings
 from django.core.checks import Error, register
 
+from apps.common import private_files
 from apps.inquiries import crypto
 
 
@@ -187,3 +188,19 @@ def check_messenger_store_connect(app_configs, **kwargs):
             id="inquiries.E013",
         ))
     return found
+
+
+@register(deploy=True)
+def check_messenger_image_dependencies(app_configs, **kwargs):
+    if not settings.INQUIRY_MESSENGER_IMAGE_ENABLED:
+        return []
+    missing = [name for name in ("INQUIRIES_ENABLED", "INQUIRY_MESSENGER_ENABLED") if not getattr(settings, name)]
+    if not private_files.available():
+        missing.append("PRIVATE_BLOB_READ_WRITE_TOKEN")
+    if not missing:
+        return []
+    return [Error(
+        f"INQUIRY_MESSENGER_IMAGE_ENABLED is on but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off or unset.",
+        hint="A picture goes out through the Messenger inbox and is kept in the private file store: set those up, or turn this off.",
+        id="inquiries.E014",
+    )]

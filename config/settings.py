@@ -442,6 +442,10 @@ INQUIRY_MESSENGER_TAB_ENABLED = os.environ.get("INQUIRY_MESSENGER_TAB_ENABLED", 
 # together with INQUIRY_MESSENGER_ENABLED (`check --deploy` reports inquiries.E011 otherwise). Set the same value
 # on api, worker and beat. Off, its routes answer 404 and the channels answer has no key for it.
 INQUIRY_MESSENGER_BROADCAST_ENABLED = os.environ.get("INQUIRY_MESSENGER_BROADCAST_ENABLED", "").strip() == "1"
+# Pictures in Messenger (z8uq9n1e3m): in a reply, a broadcast and a schedule. "1" turns it on, only together with
+# INQUIRY_MESSENGER_ENABLED and a private file store (`check --deploy` reports inquiries.E014 otherwise). Set the
+# same value on api, worker and beat. Default off.
+INQUIRY_MESSENGER_IMAGE_ENABLED = os.environ.get("INQUIRY_MESSENGER_IMAGE_ENABLED", "").strip() == "1"
 # Facebook Page comments in the Inbox (apps/inquiries/comments.py). "1" turns it on, and only
 # together with INQUIRY_MESSENGER_ENABLED (`check --deploy` reports inquiries.E006 otherwise). Off,
 # the comments routes answer 404, feed webhook events are dropped and nothing is sent to Meta.
