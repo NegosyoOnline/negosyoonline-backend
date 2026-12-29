@@ -30,6 +30,9 @@ RESEND_SECONDS = 60
 REUSE_MIN_LEFT = timedelta(minutes=2)  # a resend inside the 10 minutes keeps the code unless under this is left
 SEND_WINDOW, SEND_LIMIT = timedelta(minutes=10), 3
 DAY_WINDOW, DAY_LIMIT = timedelta(hours=24), 10
+# Purposes counted apart: purpose: sends per 10 min, per 24 h. Each counts only its own codes, and every other
+# purpose leaves them out, so a stranger asking for one of these cannot use up a member's other codes.
+COUNTED_APART = {"password_reset": (6, 10), "fraternity_claim": (6, 10)}
 SITE_MONITOR = 300  # signed-out code requests per site per hour before one operator alert; never refuses
 MEMBER_LIMIT = ("member-otp-member", 10, 3600)  # signed-in sends per member per hour, refusing
 IP_SEND_LIMIT = ("member-otp-ip", 10, 3600)
@@ -116,22 +119,26 @@ def _lock_contact(site, value):
         cursor.execute("SELECT set_config('lock_timeout', %s, true)", [previous])
 
 
-def _full(rows, now):
-    return (rows.filter(created_at__gte=now - SEND_WINDOW).count() >= SEND_LIMIT
-            or rows.filter(created_at__gte=now - DAY_WINDOW).count() >= DAY_LIMIT)
+def _full(rows, purpose, now):
+    if purpose in COUNTED_APART:
+        rows, (send_limit, day_limit) = rows.filter(purpose=purpose), COUNTED_APART[purpose]
+    else:
+        rows, send_limit, day_limit = rows.exclude(purpose__in=COUNTED_APART), SEND_LIMIT, DAY_LIMIT
+    return (rows.filter(created_at__gte=now - SEND_WINDOW).count() >= send_limit
+            or rows.filter(created_at__gte=now - DAY_WINDOW).count() >= day_limit)
 
 
-def _limits_reached(site, requested, now):
+def _limits_reached(site, requested, purpose, now):
     """The visible bucket: keyed on the typed contact; answers 429 the same for every input."""
-    return _full(MemberOtpChallenge.objects.filter(site=site, requested_contact=requested), now)
+    return _full(MemberOtpChallenge.objects.filter(site=site, requested_contact=requested), purpose, now)
 
 
-def _target_full(site, target, now):
+def _target_full(site, target, purpose, now):
     """The silent bucket: real sends to one delivery target whose code was not used correctly (a used code is a
     person who signed in and stops counting). When full, the challenge is written as a decoy and nothing is sent,
     but the answer is the visible bucket's, so no answer reveals membership."""
     return _full(MemberOtpChallenge.objects.filter(site=site, target=target, used_at__isnull=True)
-                 .exclude(code_hash__startswith=DECOY_PREFIX), now)
+                 .exclude(code_hash__startswith=DECOY_PREFIX), purpose, now)
 
 
 def _resend_waiting(site, bhash, purpose, requested, now):
@@ -178,7 +185,7 @@ def _open_qs(site, purpose, bhash):
 def check_send_allowed(site, *, purpose, requested, binding_raw, now=None):
     """Read-only, before any member lookup: the same answer for every well-formed input."""
     now = now or timezone.now()
-    if _limits_reached(site, requested, now) or _resend_waiting(site, binding_hash(binding_raw), purpose, requested, now):
+    if _limits_reached(site, requested, purpose, now) or _resend_waiting(site, binding_hash(binding_raw), purpose, requested, now):
         raise rate_limited()
 
 
@@ -195,11 +202,11 @@ def open_challenge(site, *, purpose, channel, target, binding_raw, requested=Non
         with transaction.atomic():
             for key in sorted({requested, target}):  # second lock on the target, sorted order
                 _lock_contact(site, key)
-            if _limits_reached(site, requested, now) or (resend_wait and _resend_waiting(site, bhash, purpose, requested, now)):
+            if _limits_reached(site, requested, purpose, now) or (resend_wait and _resend_waiting(site, bhash, purpose, requested, now)):
                 raise rate_limited()
             if channel_wait and _channel_waiting(site, bhash, purpose, requested, channel, now):
                 raise rate_limited()
-            if not decoy and _target_full(site, target, now):
+            if not decoy and _target_full(site, target, purpose, now):
                 decoy, member = True, None
                 logger.warning("Member sign-in code request turned into a decoy by the delivery-target cap: "
                                "site %s, purpose %s, channel %s, target %s.", site.pk, purpose, channel,
