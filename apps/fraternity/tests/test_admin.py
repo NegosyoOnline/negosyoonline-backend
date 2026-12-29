@@ -53,7 +53,7 @@ class WhoMayCallTests(RouteTestCase):
             ("members/role/", {"id": rival.public_id, "role": "admin"}),
             ("members/suspend/", {"id": rival.public_id, "reason": "r"}),
             ("members/restore/", {"id": rival.public_id, "reason": "r"}),
-            ("roster/save/", {"id": entry.public_id, "city_": None} if False else {"id": entry.public_id}),
+            ("roster/save/", {"id": entry.public_id}),
             ("roster/remove/", {"id": entry.public_id}), ("claims/approve/", {"id": claim.public_id}),
             ("claims/reject/", {"id": claim.public_id, "reason": "r"}),
             ("batches/decide/", {"id": change.public_id, "approve": True}),
