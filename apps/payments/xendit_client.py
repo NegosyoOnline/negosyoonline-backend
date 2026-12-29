@@ -137,9 +137,12 @@ def get_invoice(api_key, invoice_id):
     return _call(api_key, "GET", f"/v2/invoices/{urllib.parse.quote(str(invoice_id), safe='')}")
 
 
-def find_invoices(api_key, external_id):
-    """Every invoice whose external_id equals ours (never a blind docs[0]), newest first."""
+def find_invoices(api_key, external_id, *, strict=False):
+    """Every invoice whose external_id equals ours (never a blind docs[0]), newest first. `strict`: an
+    answer that is not a list is no answer, never "none"."""
     docs = _call(api_key, "GET", "/v2/invoices", params={"external_id": external_id})
+    if strict and not isinstance(docs, list):
+        raise XenditError("unavailable")
     mine = [d for d in (docs if isinstance(docs, list) else [])
             if isinstance(d, dict) and str(d.get("external_id") or "") == external_id]
     return sorted(mine, key=lambda d: str(d.get("created") or ""), reverse=True)

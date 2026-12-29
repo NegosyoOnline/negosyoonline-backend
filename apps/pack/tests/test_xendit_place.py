@@ -31,8 +31,8 @@ class PlaceTests(XenditPackCase):
         self.assertEqual(invoice["amount"], 1488.0)  # the server's constant, in pesos
         self.assertEqual(invoice["currency"], "PHP")
         self.assertEqual(invoice["external_id"], order.xendit_external_id)
-        self.assertEqual(invoice["success_redirect_url"], f"https://{HOST}{C.RETURN_PATH}")
-        self.assertEqual(invoice["failure_redirect_url"], f"https://{HOST}{C.RETURN_PATH}")
+        self.assertTrue(invoice["success_redirect_url"].startswith(f"https://{HOST}{C.RETURN_PATH}?o="))
+        self.assertEqual(invoice["failure_redirect_url"], invoice["success_redirect_url"] + "&r=failed")
 
     def test_no_registration_no_proof_and_no_order_received_email_until_it_is_paid(self):
         _, _, order = self.placed_xendit()
@@ -95,7 +95,10 @@ class PlaceTests(XenditPackCase):
         self.assertIsNone(body["pay_url"])
         self.assertEqual(order.payment_status, C.AWAITING_XENDIT)
         self.assertEqual(order.xendit_invoice_url, "")
-        self.assertEqual(self.status(token).json(), {"payment_status": "no_invoice", "order_number": order.order_number, "pay_url": None})
+        self.assertEqual(self.status(token).json(), {
+            "payment_status": "no_invoice", "order_number": order.order_number, "pay_url": None,
+            "package": "regular", "via": "token", "retry_ok": False, "paid": None,
+        })
         give_key(self.site)  # the key works again
         retry = self.status(token, retry=True)
         self.assertEqual(retry.status_code, 200, retry.content)

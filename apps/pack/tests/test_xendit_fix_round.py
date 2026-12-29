@@ -109,7 +109,7 @@ class FakeModeTests(XenditPackCase):
     def test_f8_the_return_origin_replaces_the_public_host_in_fake_mode(self):
         _, _, order = self.placed_xendit()
         with override_settings(XENDIT_FAKE_RETURN_ORIGIN="http://localhost:3002"):
-            self.assertEqual(self.page_redirect(order), f"http://localhost:3002{C.RETURN_PATH}")
+            self.assertTrue(self.page_redirect(order).startswith(f"http://localhost:3002{C.RETURN_PATH}?o="))
 
     def test_f8_without_the_origin_the_link_is_the_sites_public_host(self):
         _, _, order = self.placed_xendit()

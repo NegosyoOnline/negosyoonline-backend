@@ -119,6 +119,12 @@ def verify_invoice(site, invoice_id, external_id):
     asks for this, so a payment shows without waiting for the webhook or the 15-minute run). Nothing
     the browser sends reaches here. Never raises: no key, an unreachable Xendit or a bad key just
     leaves the order for the webhook and the next run."""
+    doc = _fetch(site, invoice_id)
+    return apply_invoice(site, external_id, doc) if doc else None
+
+
+def _fetch(site, invoice_id):
+    """One invoice document from Xendit, or None when it cannot be read."""
     if not settings.XENDIT_ENABLED:
         return None
     key = payments.api_key_for(site)
@@ -128,6 +134,37 @@ def verify_invoice(site, invoice_id, external_id):
         doc = xendit_client.get_invoice(key, invoice_id)
     except xendit_client.XenditError:
         return None
-    if not doc or not isinstance(doc, dict):
-        return None
-    return apply_invoice(site, external_id, doc)
+    return doc if doc and isinstance(doc, dict) else None
+
+
+def read_invoice_status(site, invoice_id, external_id):
+    """verify_invoice, answering the status Xendit just gave for exactly this invoice and reference, else ""."""
+    doc = _fetch(site, invoice_id)
+    if not doc:
+        return ""
+    apply_invoice(site, external_id, doc)
+    state = xendit_client.parse_invoice(doc)
+    return state.status if (state.invoice_id, state.external_id) == (invoice_id, external_id) else ""
+
+
+def find_invoice_status(site, external_id):
+    """Look up an order with no stored invoice by our reference and apply what is final: "NONE" (Xendit
+    answered that it has none), "PAID", "EXPIRED" (every one), "PENDING" (anything else) or "" (no answer)."""
+    key = payments.api_key_for(site) if settings.XENDIT_ENABLED else None
+    if not key:
+        return ""
+    try:
+        docs = xendit_client.find_invoices(key, external_id, strict=True)
+    except xendit_client.XenditError:
+        return ""
+    if not docs:
+        return "NONE"
+    statuses = [str(d.get("status") or "").upper() for d in docs]
+    for doc, status in zip(docs, statuses):
+        if status in ("PAID", "SETTLED"):
+            apply_invoice(site, external_id, doc)
+            return "PAID"
+    if all(status == "EXPIRED" for status in statuses):
+        apply_invoice(site, external_id, docs[0])
+        return "EXPIRED"
+    return "PENDING"

@@ -30,7 +30,8 @@ class FakePreviewTests(XenditPackCase):
         _, _, order = self.placed_xendit()
         with self.captureOnCommitCallbacks(execute=True):
             response = self.page(order, "post", action="pay")
-        self.assertEqual((response.status_code, response["Location"]), (302, f"https://{HOST}{C.RETURN_PATH}"))
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith(f"https://{HOST}{C.RETURN_PATH}?o="))
         order.refresh_from_db()
         self.assertEqual(order.payment_status, C.VERIFIED)
         self.assertEqual(XenditEvent.objects.get().source, "webhook")
