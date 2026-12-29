@@ -264,6 +264,9 @@ class CodeLockoutTests(Case):
                 self.ten_minutes_on(MEMBERS_OWN)
                 self.assert_the_rest_of_the_day(call, MEMBERS_OWN, used=used)
 
+    def resend_reset(self, ip=STRANGER):
+        return self.post("password/resend/", binding=BINDING, visitor_ip=ip)
+
     def address_counts(self, purpose, ip):
         return [cache.get(limits.code_key(self.site, purpose, self.email, ip, name))
                 for name, _, _ in limits.CODE_WINDOWS]
@@ -279,7 +282,11 @@ class CodeLockoutTests(Case):
         def resend():
             return self.resend_claim(ip=MEMBERS_OWN)
 
+        def password_resend():
+            return self.resend_reset(ip=MEMBERS_OWN)
+
         for name, first, call, purpose in (("forgot", None, forgot, reset.PURPOSE),
+                                           ("password resend", forgot, password_resend, reset.PURPOSE),
                                            ("claim start", None, claim, claim_module.PURPOSE),
                                            ("claim resend", claim, resend, claim_module.PURPOSE)):
             with self.subTest(name):
@@ -299,6 +306,37 @@ class CodeLockoutTests(Case):
                 cache.delete(f"throttle:{otp.IP_SEND_LIMIT[0]}:{MEMBERS_OWN}")  # the hour has passed
                 self.ten_minutes_on(MEMBERS_OWN)
                 self.assert_the_rest_of_the_day(call, MEMBERS_OWN, used=used)
+
+    def test_tries_past_the_members_own_limit_leave_the_shared_address_free(self):
+        colleague = self.give_password(self.person()).member.email
+
+        def forgot():
+            return self.forgot(ip=MEMBERS_OWN, binding=BINDING)
+
+        def claim():
+            return self.claim(ip=MEMBERS_OWN, binding=BINDING)
+
+        def resend():
+            return self.resend_claim(ip=MEMBERS_OWN)
+
+        def password_resend():
+            return self.resend_reset(ip=MEMBERS_OWN)
+
+        hourly = f"throttle:{otp.IP_SEND_LIMIT[0]}:{MEMBERS_OWN}"
+        for name, first, call in (("forgot", forgot, forgot), ("password resend", forgot, password_resend),
+                                  ("claim start", claim, claim), ("claim resend", claim, resend)):
+            with self.subTest(name):
+                cache.clear()
+                MemberOtpChallenge.objects.all().delete()
+                self.ok(first())
+                for _ in range(2):  # 3 in 10 minutes: the member's own limit
+                    self.later()
+                    self.ok(call())
+                self.later()  # past the resend wait, so that is not what refuses
+                for _ in range(otp.IP_SEND_LIMIT[1]):
+                    self.assert_error(call(), 429, "rate_limited")
+                self.assertEqual(cache.get(hourly), 3)
+                self.assert_reset_code_mailed(email=colleague, ip=MEMBERS_OWN)
 
     def test_a_refused_forgot_answers_alike_known_or_not(self):
         waiting, full = [], []

@@ -28,11 +28,22 @@ def contact_key(site, contact):
 
 def code_key(site, purpose, contact, ip, window):
     """The cache key of one of the CODE_WINDOWS counts."""
-    return f"throttle:{CODE_SCOPE}-{window}:{purpose}:{contact_key(site, contact)}:{address(ip)}"
+    scope, key = _code_count(site, purpose, contact, ip, window)
+    return f"throttle:{scope}:{key}"
+
+
+def _code_count(site, purpose, contact, ip, window):
+    """The throttle scope and key of one of the CODE_WINDOWS counts."""
+    return f"{CODE_SCOPE}-{window}", f"{purpose}:{contact_key(site, contact)}:{address(ip)}"
+
+
+def check_code_send(site, purpose, contact, ip):
+    """ApiError 429 when a count is already full. Counts nothing."""
+    for name, limit, _ in CODE_WINDOWS:
+        throttle.check(*_code_count(site, purpose, contact, ip, name), limit=limit)
 
 
 def count_code_send(site, purpose, contact, ip):
     """One call for a code, or ApiError 429. The answer is the same for every contact."""
     for name, limit, window in CODE_WINDOWS:
-        throttle.hit(f"{CODE_SCOPE}-{name}", f"{purpose}:{contact_key(site, contact)}:{address(ip)}",
-                     limit=limit, window=window)
+        throttle.hit(*_code_count(site, purpose, contact, ip, name), limit=limit, window=window)

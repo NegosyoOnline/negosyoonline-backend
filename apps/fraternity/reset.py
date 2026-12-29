@@ -57,7 +57,9 @@ def _mail(site, challenge, code):
 def _send(site, email, *, binding, ip):
     # A send that would be refused anyway must not use up the address's own count.
     otp.check_send_allowed(site, purpose=PURPOSE, requested=email, binding_raw=binding)
-    otp.throttle_signed_out(site, ip)  # first: a try it refuses must not use up the address's own count
+    # Each limit is checked before the other counts, so a refused try uses up neither.
+    limits.check_code_send(site, PURPOSE, email, ip)
+    otp.throttle_signed_out(site, ip)
     limits.count_code_send(site, PURPOSE, email, ip)
     member = _eligible(site, email)
     challenge, code = otp.open_challenge(
