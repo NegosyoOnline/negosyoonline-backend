@@ -396,6 +396,12 @@ class PaidBoxTests(Case):
         for response in (self.ask(token=token), self.ask(self.ref_of(order))):
             self.assertEqual(response.json()["paid"], self.box(order))
 
+    def test_an_approved_bank_transfer_order_is_paid_with_no_box(self):
+        token, body = self.placed()
+        self.set_status(PackOrder.objects.get(order_number=body["order_number"]), C.VERIFIED)
+        answer = self.ask(token=token).json()
+        self.assertEqual((answer["payment_status"], answer["paid"]), ("paid", None))
+
     def test_a_paid_order_is_not_shown_to_a_bad_expired_or_other_sites_reference(self):
         _, order = self.order_of()
         self.pay(order)
