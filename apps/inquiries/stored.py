@@ -337,6 +337,8 @@ def thread(site, ref):
         for item, m in zip(out["messages"], latest):
             if m.pk in ids:
                 item["image_id"] = ids[m.pk]
+            if m.direction == InquiryMessage.OUT and m.delivery_state == "failed":
+                item["error_code"] = m.error_code or None  # on the message, so it outlives `replies`
     if window is not None:  # Messenger only: Meta's 24-hour window since the customer's last message
         out["reply_window"] = window
         if is_open and not window["open"]:

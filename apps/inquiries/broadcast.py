@@ -637,7 +637,7 @@ def _claim(broadcast_pk, have_slot, now):
         }
 
 
-def _message(broadcast, recipient, sent, result, now):
+def _message(broadcast, recipient, sent, result, code, now):
     """The store's message as the thread shows it. When Meta's echo of it already arrived, that row is it."""
     linked = recipient.picture_message if sent["picture"] else recipient.message
     if linked is not None:
@@ -653,7 +653,7 @@ def _message(broadcast, recipient, sent, result, now):
                 site=broadcast.site, conversation=sent["conversation"], direction=InquiryMessage.OUT,
                 sender_kind=InquiryMessage.OWNER, body=sent["text"],
                 attachment_types="image" if sent["picture"] else "", external_id=mid, created_at=now,
-                delivery_state="sent" if result.ok else "failed", error_code="" if result.ok else result.code,
+                delivery_state="sent" if result.ok else "failed", error_code=code,
             )
     except IntegrityError:  # the echo arrived between the two statements
         return InquiryMessage.objects.get(site=broadcast.site, external_id=mid)
@@ -775,6 +775,8 @@ def _record(broadcast_pk, sent, result, meta_code, now):
                 result.code == outcomes.RATE_LIMITED or _uncertain(result.code, meta_code)):
             result = Result(outcomes.OK, linked.external_id)
         code = "" if result.ok else result.code
+        if not result.ok and _uncertain(code, meta_code):
+            code = outcomes.PROVIDER_DOWN  # as a reply stores it: the thread must not read as a certain failure
         ended, delay, stored_message, keep = "", None, False, False
 
         # A person of a picture broadcast who was settled meanwhile (recovered) is never reopened or recounted.
@@ -841,7 +843,7 @@ def _record(broadcast_pk, sent, result, meta_code, now):
             keep = True
 
         if keep:
-            message = _message(broadcast, recipient, sent, result, now)
+            message = _message(broadcast, recipient, sent, result, code, now)
             reply.message = message
             if picture:
                 recipient.picture_message = message
