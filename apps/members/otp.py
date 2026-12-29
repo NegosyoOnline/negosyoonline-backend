@@ -247,7 +247,9 @@ def verify_challenge(site, *, purpose, binding_raw, code, now=None):
         cand = _open_qs(site, purpose, bhash).order_by("-created_at", "-pk").first()
         if cand is not None:
             if cand.member_id is not None:
-                Member.objects.select_for_update().filter(pk=cand.member_id).first()  # lock order: member first
+                # Lock order: member first. NO KEY: a resend holds the code row and its new code needs a key share
+                # on the member; a full FOR UPDATE here would deadlock with it. Two checks still wait for each other.
+                Member.objects.select_for_update(no_key=True).filter(pk=cand.member_id).first()
             ch = MemberOtpChallenge.objects.select_for_update().filter(
                 pk=cand.pk, used_at__isnull=True, superseded_at__isnull=True).first()
             if ch is None or ch.expires_at <= now:
