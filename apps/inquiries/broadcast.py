@@ -26,6 +26,7 @@ from datetime import timedelta
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts import services as account_services
@@ -232,9 +233,15 @@ def _nudge(broadcast_pk):
 
 # -- reads and Stop -------------------------------------------------------------------------------
 
-def broadcast_out(broadcast):
+def active_exists(site):
+    """Whether the store has a broadcast waiting or sending: there is at most one."""
+    return InquiryBroadcast.objects.filter(site=site, state__in=InquiryBroadcast.ACTIVE).exists()
+
+
+def broadcast_out(broadcast, busy=None):
     """The broadcast as both dashboards read it. While it is active `waiting` are still to go; once it is over
-    they are `not_sent`, and `waiting` counts only a call that was still in flight."""
+    they are `not_sent`, and `waiting` counts only a call that was still in flight. `busy` is `active_exists`
+    when the caller has already asked (a list)."""
     active = broadcast.state in InquiryBroadcast.ACTIVE
     rows = broadcast.recipients
     left = dict(rows.filter(state__in=("waiting", "sending")).values_list("state").annotate(n=Count("pk")))
@@ -251,6 +258,10 @@ def broadcast_out(broadcast):
     def iso(value):
         return value.isoformat() if value else None
 
+    held_back = False
+    if (broadcast.state == InquiryBroadcast.SCHEDULED and broadcast.scheduled_at is not None
+            and broadcast.scheduled_at <= _now()):
+        held_back = active_exists(broadcast.site) if busy is None else busy
     return {
         "id": broadcast.public_id, "state": broadcast.state, "end_reason": broadcast.end_reason,
         "text": broadcast.text, "size": broadcast.size, "sent": broadcast.sent, "skipped": broadcast.skipped,
@@ -258,13 +269,19 @@ def broadcast_out(broadcast):
         "not_sent": 0 if active else waiting, "created_at": iso(broadcast.created_at),
         "finished_at": iso(broadcast.finished_at), "stopped_at": iso(broadcast.stopped_at),
         "retry_at": iso(broadcast.retry_at), "problems": problems,
+        "scheduled_at": iso(broadcast.scheduled_at), "waiting_for_broadcast": held_back,
     }
 
 
 def latest(site, *, reviewer_session=False):
-    """The store's newest broadcast (the active one, when there is one: only one can be), or None."""
+    """The store's active broadcast (only one can be), else the one that ran last, or None. A scheduled,
+    cancelled or never-started one is not the latest of anything."""
     _refuse_reviewer(reviewer_session)
-    row = InquiryBroadcast.objects.filter(site=site).order_by("-pk").first()
+    rows = InquiryBroadcast.objects.filter(site=site)
+    row = rows.filter(state__in=InquiryBroadcast.ACTIVE).first() or rows.exclude(
+        state__in=(InquiryBroadcast.SCHEDULED, InquiryBroadcast.CANCELLED),
+    ).exclude(state=InquiryBroadcast.ENDED, size=0, scheduled_at__isnull=False).order_by(
+        Coalesce("scheduled_at", "created_at").desc(), "-pk").first()
     return broadcast_out(row) if row else None
 
 

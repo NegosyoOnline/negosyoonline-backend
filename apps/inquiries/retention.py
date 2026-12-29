@@ -123,14 +123,14 @@ def store_bulk_batches(now, dry_run):
 @retention.behind_switch
 def old_broadcasts(now, dry_run):
     """Messenger broadcasts that are over, 180 days after they were made: the text, the counts and the
-    recipients go together. An active one is never deleted. Like the message rule it waits for RETENTION_ENABLED
+    recipients go together. An active or scheduled one is never deleted. Like the message rule it waits for RETENTION_ENABLED
     only (not for the broadcast switch): it only deletes. It must stay behind the same switch as that rule: a
     broadcast's messages are told apart by its recipients, so deleting it while they remain would make an old
     broadcast start counting as an answer."""
     if not broadcast_schema_exists():
         return 0
     rows = InquiryBroadcast.objects.filter(created_at__lte=now - BROADCAST_RETENTION).exclude(
-        state__in=InquiryBroadcast.ACTIVE)
+        state__in=(*InquiryBroadcast.ACTIVE, InquiryBroadcast.SCHEDULED))
     return retention.remove(rows, dry_run)
 
 

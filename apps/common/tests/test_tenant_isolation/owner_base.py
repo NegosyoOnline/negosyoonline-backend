@@ -2,6 +2,7 @@
 site, every owner switch is on, and everything a route could write to is snapshotted so a test
 can prove a refused request changed nothing."""
 import itertools
+from datetime import timedelta
 from unittest import mock
 
 from django.apps import apps as django_apps
@@ -311,6 +312,11 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/latest/"): 200,
     ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/{broadcast_id}/"): 200,
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/{broadcast_id}/stop/"): 409,
+    # scheduled broadcasts: the fixture {broadcast_id} has a time and is still scheduled, so edit and cancel work
+    ("GET", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/"): 200,
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/"): 409,
+    ("PATCH", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/"): 200,
+    ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/cancel/"): 200,
     # Facebook comments (needs INQUIRY_COMMENTS_ENABLED too). The fixture Page has no token, so a send
     # is refused as 409 `reconnect` before any call to Meta.
     ("GET", "/sites/{site_id}/inquiries/comments/"): 200,
@@ -481,7 +487,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
         self.ana_comment = self.make_comment(self.site, "100000000000001")
         self.ben_comment = self.make_comment(self.ben_site, "100000000000002")
         self.ben_rule = InquiryCommentRule.objects.create(site=self.ben_site, public_text="{Hi|Hello} {name}")
-        ben_broadcast = self.make_broadcast(self.ben_site, state="waiting")  # a stop that got through would show
+        # a stop, or an edit or cancel of the schedule, that got through would show (409 or 200, not 404)
+        ben_broadcast = self.make_broadcast(self.ben_site, state="waiting", scheduled_at=timezone.now())
         for ids in (self.ben_ids, self.ben_shop_ids):
             ids["ref"] = BEN_WC_REF
             ids["broadcast_id"] = ben_broadcast
@@ -499,11 +506,11 @@ class TwoOwnersTestCase(SitesApiTestCase):
             author_name="Fixture commenter", text="Fixture comment",
         )
 
-    def make_broadcast(self, site, state="finished"):
+    def make_broadcast(self, site, state="finished", scheduled_at=None):
         self.creates += 1
         return InquiryBroadcast.objects.create(
             site=site, created_by=site.account, page_id="100000000000001", request_id=f"fixture-bc-{self.creates}",
-            text="Fixture broadcast", state=state,
+            text="Fixture broadcast", state=state, scheduled_at=scheduled_at,
         ).public_id
 
     def make_invoice_copy(self, site):
@@ -671,7 +678,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
         if "{batch_id}" in template:
             ids["batch_id"] = "sbk_" + "0" * 20
         if "{broadcast_id}" in template:
-            ids["broadcast_id"] = self.make_broadcast(self.site)
+            later = "/broadcasts/scheduled/" in template
+            ids["broadcast_id"] = self.make_broadcast(
+                self.site, state="scheduled" if later else "finished",
+                scheduled_at=timezone.now() + timedelta(days=1) if later else None)
         if "{invoice_id}" in template:
             ids["invoice_id"] = self.invoice_ids[self.site.pk]
         if "{number}" in template:
@@ -938,6 +948,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return {"message": "Hello"}
         if template.endswith("/sms/compose/"):
             return {"member_id": "mb_missing", "text": "Hello", "idempotency_key": "fixture-sms-000001"}
+        if template.endswith("/messenger/broadcasts/scheduled/") and method == "POST":
+            return {"request_id": "fixture-sch-000001", "scheduled_at": (timezone.now() + timedelta(days=1)).isoformat(), "text": "Hello"}
+        if template.endswith("/messenger/broadcasts/scheduled/{broadcast_id}/") and method == "PATCH":
+            return {"text": "Hello"}
         if template.endswith("/messenger/broadcasts/"):
             return {"list_id": "0" * 32, "request_id": "fixture-bc-000001", "text": "Hello", "all_except": []}
         if template.endswith("/messenger/connect/"):

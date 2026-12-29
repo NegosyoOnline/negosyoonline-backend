@@ -63,6 +63,7 @@ def broadcast_drain(broadcast_pk):
 
 @shared_task(name="inquiries.broadcast_tick", ignore_result=True)
 def broadcast_tick():
-    """The beat tick: see apps/inquiries/broadcast.py `tick`."""
-    from apps.inquiries import broadcast
+    """The beat tick: see apps/inquiries/broadcast.py `tick`, then start the scheduled ones that are due."""
+    from apps.inquiries import broadcast, broadcast_schedule
     broadcast.tick()
+    broadcast_schedule.start_due()

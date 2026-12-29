@@ -47,7 +47,7 @@ from ninja import Router
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.inquiries import (
-    api_broadcast, api_comments as comment_routes, api_messenger, api_owner as inbox, broadcast, messenger,
+    api_broadcast, api_comments as comment_routes, api_messenger, api_owner as inbox, broadcast, broadcast_schedule, messenger,
     messenger_inbox, messenger_store,
 )
 from apps.inquiries.switch import broadcast_ready, comment_tables_exist, comments_on, inquiries_on, tables_exist
@@ -330,6 +330,58 @@ def broadcast_create(request, body: BroadcastIn):
         all_except=body.all_except, only=body.only, via=owner_link.AUDIT_LABEL,
     )
     return (201 if created else 200), data
+
+
+class ScheduleListIn(OwnerIn):
+    cursor: str | None = None
+    limit: int | None = None
+
+
+class ScheduleIn(OwnerIn):
+    request_id: str | None = None
+    scheduled_at: str | None = None
+    text: str | None = None
+
+
+class ScheduleEditIn(OwnerIn):
+    scheduled_at: str | None = None
+    text: str | None = None
+
+
+# The `scheduled/` routes are registered before `{broadcast_id}/`, so they win.
+@router.post("/inquiries/messenger/broadcasts/scheduled/")
+def broadcast_scheduled_list(request, body: ScheduleListIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast_schedule.list_scheduled(g.site, cursor=body.cursor or "", limit=body.limit)
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/add/", response={200: dict, 201: dict})
+def broadcast_scheduled_create(request, body: ScheduleIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text)
+    data, created = broadcast_schedule.create(
+        g.site, g.account, request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text,
+        via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/update/")
+def broadcast_scheduled_edit(request, broadcast_id: str, body: ScheduleEditIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    data = {key: value for key, value in (("text", body.text), ("scheduled_at", body.scheduled_at))
+            if value is not None}
+    return broadcast_schedule.edit(g.site, g.account, broadcast_id, data, via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/cancel/")
+def broadcast_scheduled_cancel(request, broadcast_id: str, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return broadcast_schedule.cancel(g.site, g.account, broadcast_id, via=owner_link.AUDIT_LABEL)
 
 
 @router.post("/inquiries/messenger/broadcasts/latest/")
