@@ -48,6 +48,15 @@ Needs, on `api`: `INQUIRIES_ENABLED`, `INQUIRY_MESSENGER_ENABLED`, `STOREFRONT_E
 (`check --deploy`: `inquiries.E012`; a wrong entry is `inquiries.E013`), a shared cache (`REDIS_URL`), and the
 storefronts release that draws the settings screen and forwards the routes.
 
+**The listing goes off together with the combined Inbox switch.** Keep
+`INQUIRY_MESSENGER_STORE_CONNECT_SITES` (on `api`) and `STOREFRONT_COMBINED_INBOX` (on the storefronts frontend;
+only `1` or `true` is on, read in `apps/storefronts/src/lib/env.ts`) in step. To switch on, turn the frontend
+switch on first, check the settings screen, then list the store. To turn the Inbox off or roll it back, in one
+step empty the listing first, then turn the frontend switch off. Never leave a store listed with the Inbox off.
+Why: with the store listed and the Inbox off, Facebook still
+returns to the store's Inbox page, which then draws no settings screen, so nothing reads the return ticket and the
+Page cannot be connected. Each variable change still needs its own approval.
+
 **HARD LIMIT: list only a store whose owner is trusted and whose domain's DNS we control.** For now that means
 TWCako only, after confirming who controls its domain's DNS. List no other independently owned store until the API
 has a confirmation step: a page on the API host, shown before the ticket is issued, that names the store and host
