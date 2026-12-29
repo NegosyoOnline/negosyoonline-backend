@@ -148,7 +148,7 @@ class AudienceTests(BroadcastCase):
         InquiryConversation.objects.create(
             site=self.site, provider="webchat", external_id="wc_1", stores_history=True, last_inbound_at=timezone.now())
         listed = self.audience()
-        self.assertEqual((listed["count"], listed["max_text"]), (3, 2000))
+        self.assertEqual((listed["count"], listed["max_text"]), (3, 1999))
         self.assertEqual([p["ref"] for p in listed["people"]],
                          [first.external_id, second.external_id, closed.external_id])
         self.assertGreater(listed["people"][0]["seconds_left"], 0)
@@ -178,7 +178,7 @@ class AudienceTests(BroadcastCase):
         self.error(self.confirm(listed), 410, "list_expired")
         self.error(self.confirm(all_except=[a.external_id]), 409, "empty_audience")
         self.error(self.confirm(text="   "), 422, "invalid")
-        self.error(self.confirm(text="x" * 2001), 422, "invalid")
+        self.error(self.confirm(text="x" * 2000), 422, "invalid")
         self.error(self.confirm(key="short"), 422, "invalid")
 
     def test_no_connected_page(self):

@@ -17,7 +17,7 @@ from django.db.models import Q
 
 from apps.common.errors import ApiError
 from apps.common.ids import is_public_id
-from apps.inquiries import broadcast, store_bulk, store_bulk_schedule
+from apps.inquiries import broadcast, messenger, store_bulk, store_bulk_schedule
 from apps.inquiries.models import InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection
 from apps.inquiries.switch import broadcast_schema_exists, picture_on
 
@@ -27,7 +27,7 @@ MIN_AHEAD = timedelta(minutes=10)
 MAX_AHEAD = timedelta(days=30)
 LATE = timedelta(hours=1)  # a due one not started within this is not started any more
 MAX_SCHEDULED = 20  # per store
-MAX_TEXT = 1999  # Meta takes fewer than 2,000 characters
+MAX_TEXT = messenger.MAX_TEXT
 RUN_LIMIT = 200  # due rows handled in one run
 # The list has two groups: still to happen or happening (soonest first), then past (newest first).
 UNFINISHED = (InquiryBroadcast.SCHEDULED, InquiryBroadcast.WAITING, InquiryBroadcast.SENDING)

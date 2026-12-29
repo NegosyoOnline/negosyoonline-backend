@@ -22,9 +22,10 @@ from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.inquiries import live, outcomes, profile
 from apps.inquiries.models import (
-    InquiryBroadcastRecipient, InquiryChannelSettings, InquiryConversation, InquiryMessage, InquiryReply,
+    InquiryBroadcastRecipient, InquiryChannelSettings, InquiryConversation, InquiryMessage, InquiryMessageImage,
+    InquiryReply,
 )
-from apps.inquiries.switch import broadcast_tables_exist
+from apps.inquiries.switch import broadcast_tables_exist, picture_schema_exists
 
 LIST_LIMIT = 30
 SEARCH_MIN, SEARCH_MAX = 2, 80  # characters of a search text
@@ -182,10 +183,13 @@ FAILED_DELIVERY = ("failed", "bounced")  # a store message in one of these state
 def _with_answered(rows):
     """Annotate `answered`: the conversation's latest message (created_at, then pk) is the store's and
     its delivery did not fail. No messages means unanswered. One subquery, no per-row query.
-    A broadcast's message is left out: a broadcast answers nobody (z8uq9n1e3m)."""
+    A broadcast's messages (text and picture) are left out: a broadcast answers nobody (z8uq9n1e3m)."""
     latest = InquiryMessage.objects.filter(conversation=OuterRef("pk")).order_by("-created_at", "-pk")
     if broadcast_tables_exist():  # whatever the switch says: an earlier broadcast never answers
-        latest = latest.filter(~Exists(InquiryBroadcastRecipient.objects.filter(message=OuterRef("pk"))))
+        sent = Q(message=OuterRef("pk"))
+        if picture_schema_exists():  # picture_message is a column of inquiries.0015
+            sent |= Q(picture_message=OuterRef("pk"))
+        latest = latest.filter(~Exists(InquiryBroadcastRecipient.objects.filter(sent)))
     return rows.annotate(
         _last_direction=Subquery(latest.values("direction")[:1]),
         _last_delivery=Subquery(latest.values("delivery_state")[:1]),
@@ -312,11 +316,48 @@ def thread(site, ref):
             if sms_inbox.message_error(m):
                 item["error_code"], item["error_message"] = m.error_code, sms_inbox.message_error(m)
         out.update(sms_inbox.thread_extras(site, conversation))
+    if conversation.provider == InquiryConversation.MESSENGER:
+        ids = _picture_ids(latest)
+        for item, m in zip(out["messages"], latest):
+            if m.pk in ids:
+                item["image_id"] = ids[m.pk]
     if window is not None:  # Messenger only: Meta's 24-hour window since the customer's last message
         out["reply_window"] = window
         if is_open and not window["open"]:
             out["reply"] = {"open": False, "reason": outcomes.WINDOW_CLOSED}
     return out
+
+
+def _picture_ids(messages):
+    """{message pk: picture id} of the messages that show a stored picture: a reply's, or a broadcast's."""
+    ids = [m.pk for m in messages if "image" in m.attachment_types]
+    if not ids or not picture_schema_exists():
+        return {}
+    found = dict(InquiryMessageImage.objects.filter(message_id__in=ids).values_list("message_id", "public_id"))
+    found.update(InquiryBroadcastRecipient.objects.filter(
+        picture_message_id__in=ids, broadcast__image__isnull=False,
+    ).values_list("picture_message_id", "broadcast__image__public_id"))
+    return found
+
+
+def reply_picture(site, account, ref, upload, idempotency_key):
+    """Send one picture on a stored conversation; the codes are those of `reply`. Messenger only."""
+    conversation = find(site, ref)
+    if conversation is None:
+        return outcomes.NOT_FOUND, None
+    existing = (
+        InquiryReply.objects.filter(site=site, idempotency_key=idempotency_key)
+        .select_related("conversation", "message").first()
+    )
+    if existing:
+        return _earlier(existing, ref)
+    if conversation.provider != InquiryConversation.MESSENGER:
+        message = "Pictures can be sent on Messenger only."
+        raise ApiError("invalid", message, status=422, fields={"image": [message]})
+    if conversation.status != InquiryConversation.OPEN:
+        return CLOSED_CODE, None
+    from apps.inquiries import messenger_inbox
+    return messenger_inbox.reply_picture(site, account, conversation, upload, idempotency_key)
 
 
 def _earlier(existing, ref):

@@ -62,7 +62,9 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
-from ninja import Router, Schema
+from django.http import HttpResponse
+from ninja import File, Form, Router, Schema
+from ninja.files import UploadedFile
 from pydantic import ConfigDict
 
 from apps.accounts import reviewer
@@ -71,18 +73,19 @@ from apps.common.errors import ApiError
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
 from apps.inquiries import (
-    email_inbox, messenger, messenger_inbox, messenger_store, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored,
+    email_inbox, messenger, messenger_inbox, messenger_store, outcomes, pictures, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored,
 )
-from apps.inquiries.models import InquirySmsSettings
+from apps.inquiries.models import InquiryConversation, InquiryMessageImage, InquirySmsSettings
 from apps.inquiries.switch import (
-    broadcast_ready, contact_inbox_on, email_marketing_ready, inquiries_on, messenger_tab_open, quick_reply_table_exists,
-    sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
+    broadcast_ready, contact_inbox_on, email_marketing_ready, inquiries_on, messenger_on, messenger_tab_open, picture_on,
+    picture_schema_exists, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
 from apps.sites.services import site_for
 
 WRITE_LIMIT, READ_LIMIT, REPLY_LIMIT, WINDOW = 20, 1200, 120, 3600  # per account per hour
+PICTURE_LIMIT = 30  # picture uploads per account per hour: one `inq-picture` bucket for every upload route
 MAX_REPLY = 2000
 REF_RE = re.compile(r"^[A-Za-z0-9_.:-]{3,128}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -264,7 +267,21 @@ def unread(request, site_id: str, channel: str | None = None):
 @router.get("/sites/{site_id}/inquiries/conversations/{ref}/")
 def conversation_thread(request, site_id: str, ref: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
-    return thread_out(request.inquiry_site, ref)
+    return thread_out(request.inquiry_site, ref, reviewer_session=_messenger_only(request))
+
+
+@router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply-image/")
+def conversation_reply_image(request, site_id: str, ref: str, idempotency_key: Form[str] = "",
+                             image: File[UploadedFile] = None):
+    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    hit("inq-picture", request.account.pk, limit=PICTURE_LIMIT, window=WINDOW)
+    return reply_image_out(request.inquiry_site, request.account, ref, image, idempotency_key)
+
+
+@router.get("/sites/{site_id}/inquiries/messenger/images/{image_id}/")
+def messenger_image(request, site_id: str, image_id: str):
+    hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
+    return image_out(request.inquiry_site, image_id)
 
 
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply/")
@@ -336,12 +353,43 @@ def _with_tab(data):
     return data
 
 
-def thread_out(site, ref):
+def thread_out(site, ref, reviewer_session=False):
     _check_ref(ref)
     data = stored.thread(site, ref) if stored.is_stored_ref(ref) and _stored_on() else None
     if data is None:
         raise _not_found()
+    if data["channel"] == InquiryConversation.MESSENGER:
+        data["messenger_image_available"] = bool(picture_on() and picture_schema_exists() and not reviewer_session)
     return data
+
+
+def reply_image_out(site, account, ref, upload, idempotency_key):
+    _check_ref(ref)
+    # The conversation first: another store's ref is a 404 whatever the switch says.
+    if not stored.is_stored_ref(ref) or not _stored_on() or stored.find(site, ref) is None:
+        raise _not_found()
+    if not (picture_on() and picture_schema_exists()):
+        raise ApiError("pictures_off", "Sending pictures is turned off.", status=409)
+    if not KEY_RE.match(idempotency_key or ""):
+        raise _invalid("idempotency_key", "That key does not look right.")
+    return _reply_answer(*stored.reply_picture(site, account, ref, upload, idempotency_key))
+
+
+def image_out(site, image_id):
+    """The bytes of one of this store's pictures. Never its storage key or a link."""
+    if not _stored_on() or not picture_schema_exists():
+        raise _not_found()
+    row = InquiryMessageImage.objects.filter(site=site, public_id=image_id).first()
+    if row is None:
+        raise _not_found()
+    try:
+        content = pictures.read(row)
+    except Exception:  # noqa: BLE001 - the store's own error is logged there, without the key
+        raise pictures.unavailable("We could not load the picture. Try again.") from None
+    response = HttpResponse(content, content_type=row.content_type)
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def reply_out(site, account, ref, text, idempotency_key):
@@ -349,13 +397,19 @@ def reply_out(site, account, ref, text, idempotency_key):
     text = text.strip()
     if not text:
         raise _invalid("text", "Write a reply first.")
-    if len(text) > MAX_REPLY:
-        raise _invalid("text", f"A reply is at most {MAX_REPLY} characters.")
+    limit = MAX_REPLY
+    if ref.startswith(InquiryConversation.REF_PREFIX[InquiryConversation.MESSENGER]):
+        limit = messenger.MAX_TEXT
+    if len(text) > limit:
+        raise _invalid("text", f"A reply is at most {limit} characters.")
     if not KEY_RE.match(idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     if not stored.is_stored_ref(ref) or not _stored_on():
         raise _not_found()
-    code, data = stored.reply(site, account, ref, text, idempotency_key)
+    return _reply_answer(*stored.reply(site, account, ref, text, idempotency_key))
+
+
+def _reply_answer(code, data):
     if code == stored.CLOSED_CODE:
         raise ApiError("closed", "This conversation is closed. Reopen it to reply.", status=409)
     if code == "idempotency_conflict":
@@ -430,8 +484,8 @@ def sms_templates_list(request, site_id: str):
 
 
 def _need_templates():
-    _need_sms()
-    if not quick_reply_table_exists():
+    """The quick replies serve text and Messenger conversations: either one being on opens them."""
+    if not (_stored_on() and (sms_ready() or messenger_on())) or not quick_reply_table_exists():
         raise _not_found()
 
 

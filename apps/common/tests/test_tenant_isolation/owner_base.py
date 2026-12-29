@@ -23,7 +23,7 @@ from apps.invoices.tests.test_scans import MemoryScanStore
 from apps.education.models import ProductArticle
 from apps.members.models import DistributorInvite, MemberNotice
 from apps.inbox.models import Contact, ContactGroup
-from apps.inquiries.models import InquiryBroadcast, InquiryComment, InquiryCommentRule, InquiryConnection, InquiryPost
+from apps.inquiries.models import InquiryBroadcast, InquiryMessageImage, InquiryComment, InquiryCommentRule, InquiryConnection, InquiryPost
 from apps.inquiries.tests import base as inquiries_base
 from cryptography.fernet import Fernet
 from apps.meta_ads.tests.base import CODE, KEY, PIXEL, TOKEN, FakeMeta, configure
@@ -56,6 +56,7 @@ MISSING_CHILD = {
     "payment_id": "btp_00000000000000000000",
     "product_id": "prod_00000000000000000000",
     "broadcast_id": "ibc_00000000000000000000",
+    "image_id": "imi_00000000000000000000",
     "member_id": "mem_00000000000000000000",
     "notice_id": "ntc_00000000000000000000",
     "template_id": "sqr_00000000000000000000",
@@ -317,6 +318,10 @@ OWNER_ROUTES = {
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/"): 409,
     ("PATCH", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/"): 200,
     ("POST", "/sites/{site_id}/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/cancel/"): 200,
+    # Messenger pictures: the picture switch is off here, so a send answers 409 `pictures_off` on an own site;
+    # {image_id} is a stored picture of that site
+    ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reply-image/"): 409,
+    ("GET", "/sites/{site_id}/inquiries/messenger/images/{image_id}/"): 200,
     # Facebook comments (needs INQUIRY_COMMENTS_ENABLED too). The fixture Page has no token, so a send
     # is refused as 409 `reconnect` before any call to Meta.
     ("GET", "/sites/{site_id}/inquiries/comments/"): 200,
@@ -492,6 +497,9 @@ class TwoOwnersTestCase(SitesApiTestCase):
         for ids in (self.ben_ids, self.ben_shop_ids):
             ids["ref"] = BEN_WC_REF
             ids["broadcast_id"] = ben_broadcast
+        ben_image = self.make_image(self.ben_site)
+        for ids in (self.ben_ids, self.ben_shop_ids):
+            ids["image_id"] = ben_image
         mail.outbox.clear()
         self.meta.requests.clear()
 
@@ -505,6 +513,12 @@ class TwoOwnersTestCase(SitesApiTestCase):
             site=site, connection=connection, post=post, external_id=f"{page_id}_2", parent_external_id=post.external_id,
             author_name="Fixture commenter", text="Fixture comment",
         )
+
+    def make_image(self, site):
+        """A stored Messenger picture of this site, with its file."""
+        key = private_files.save(f"inquiries/messenger-images/site-{site.pk}", b"\x89PNG fixture", "image/png")
+        return InquiryMessageImage.objects.create(
+            site=site, storage_key=key, content_type="image/png", size=12, width=1, height=1).public_id
 
     def make_broadcast(self, site, state="finished", scheduled_at=None):
         self.creates += 1
@@ -682,6 +696,8 @@ class TwoOwnersTestCase(SitesApiTestCase):
             ids["broadcast_id"] = self.make_broadcast(
                 self.site, state="scheduled" if later else "finished",
                 scheduled_at=timezone.now() + timedelta(days=1) if later else None)
+        if "{image_id}" in template:
+            ids["image_id"] = self.make_image(self.site)
         if "{invoice_id}" in template:
             ids["invoice_id"] = self.invoice_ids[self.site.pk]
         if "{number}" in template:
