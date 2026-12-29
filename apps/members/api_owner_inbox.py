@@ -42,7 +42,8 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from django.conf import settings
-from ninja import Router
+from ninja.files import UploadedFile
+from ninja import File, Form, Router
 
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
@@ -128,6 +129,28 @@ def conversation_reply(request, ref: str, body: ReplyIn):
     _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
     need(text=body.text, idempotency_key=body.idempotency_key)
     return inbox.reply_out(g.site, g.account, ref, body.text, body.idempotency_key)
+
+
+# --- Messenger pictures (z8uq9n1h19) -------------------------------------------------------------
+
+class ReplyImageIn(OwnerIn):
+    idempotency_key: str | None = None
+
+
+@router.post("/inquiries/conversations/{ref}/reply-image/")
+def conversation_reply_image(request, ref: str, body: Form[ReplyImageIn], image: File[UploadedFile] = None):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    need(idempotency_key=body.idempotency_key)
+    return inbox.reply_image_out(g.site, g.account, ref, image, body.idempotency_key)
+
+
+@router.post("/inquiries/messenger/images/{image_id}/")
+def messenger_image(request, image_id: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return inbox.image_out(g.site, image_id)
 
 
 @router.post("/inquiries/conversations/{ref}/close/")

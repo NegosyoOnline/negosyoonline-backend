@@ -10,15 +10,15 @@ from datetime import timedelta
 from django.db.models import Q
 
 from apps.common import retention
-from apps.inquiries import comment_media, profile
+from apps.inquiries import comment_media, pictures, profile
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryChannelSettings, InquiryComment, InquiryCommentSettings, InquiryConnection,
-    InquiryConversation, InquiryMessage, InquiryPost, InquiryReply, InquirySmsOptOut, InquirySmsSettings,
+    InquiryConversation, InquiryMessage, InquiryMessageImage, InquiryPost, InquiryReply, InquirySmsOptOut, InquirySmsSettings,
 )
 from apps.notifications.models import EmailMessage, StoreBulkBatch
 from apps.inquiries.switch import (
-    broadcast_schema_exists, comment_tables_exist, inquiries_on, sms_tables_exist, store_bulk_tables_exist,
-    stored_tables_exist, tables_exist,
+    broadcast_schema_exists, comment_tables_exist, inquiries_on, picture_schema_exists, sms_tables_exist,
+    store_bulk_tables_exist, stored_tables_exist, tables_exist,
 )
 from apps.sites.models import Site
 
@@ -62,7 +62,9 @@ def old_messages(now, dry_run):
     """Delete the messages of every stored conversation 180 days after its last message, blank its
     personal fields, and delete the conversation unless a reply audit row still points at it (that
     row has its own, longer rule). The count is the messages plus the conversations dealt with."""
-    if not stored_tables_exist():  # no INQUIRIES_ENABLED gate: this rule only deletes
+    # No INQUIRIES_ENABLED gate: this rule only deletes. Deleting a message needs the picture table and column
+    # (inquiries.0015), so it waits for them.
+    if not (stored_tables_exist() and picture_schema_exists()):
         return 0
     conversations = list(_expired_stored(now).values_list("pk", flat=True))
     messages = InquiryMessage.objects.filter(conversation_id__in=conversations)
@@ -134,6 +136,23 @@ def old_broadcasts(now, dry_run):
     return retention.remove(rows, dry_run)
 
 
+@retention.behind_switch
+def old_pictures(now, dry_run):
+    """Pictures no message and no broadcast holds, older than an hour: an abandoned upload, or a file that could
+    not be deleted when its message or broadcast went. The files go after this rule's commit; a file that still
+    cannot be deleted keeps its row for the next run. Counts the pictures it tries."""
+    if not picture_schema_exists():
+        return 0
+    rows = InquiryMessageImage.objects.filter(
+        message__isnull=True, broadcast__isnull=True, created_at__lte=now - pictures.ORPHAN_AGE)
+    if dry_run:
+        return rows.count()
+    ids = list(rows.values_list("pk", flat=True))
+    pictures.discard_after_commit(ids)
+    return len(ids)
+
+
+retention.register("inquiry_pictures", old_pictures)
 retention.register("inquiry_broadcasts", old_broadcasts)
 retention.register("store_bulk_batches", store_bulk_batches)
 retention.register("inquiry_replies", old_replies)
