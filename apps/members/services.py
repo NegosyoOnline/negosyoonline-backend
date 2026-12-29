@@ -1,8 +1,8 @@
 """Creating a member and the contact rules. Other apps call these functions, never the tables.
 
 Uniqueness is per site, protected by the site row lock, a pre-check and the unique constraints. A
-contact held on another live site is refused too, by pre-check only, so one person never reaches
-Santé registration twice. A member never marks a contact verified by typing it; neither does a
+contact held on another live site of the same template is refused too, by pre-check only, so one
+person never reaches Santé registration twice. A member never marks a contact verified by typing it; neither does a
 Subscriber. There is no public sign-up: the order slice creates the member.
 """
 import re
@@ -52,9 +52,11 @@ def contact_taken(site, field, value, *, exclude=None):
 
 
 def require_free_elsewhere(site, field, value, key=None):
-    """Raises when a member of another live site holds this contact. A member whose contacts were
+    """Raises when a member of another live site of the same template holds this contact, so one
+    person may be a member of a Santé store and of a fraternity. A member whose contacts were
     released never counts, and the refusal never names the site."""
-    rows = Member.objects.filter(site__deleted_at__isnull=True, **{field: value}).exclude(site=site)
+    rows = Member.objects.filter(
+        site__deleted_at__isnull=True, site__template=site.template, **{field: value}).exclude(site=site)
     if any(not hooks.contact_released(member) for member in rows):
         raise contact_in_use(field, key)
 
@@ -121,8 +123,8 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
     (the used onboarding challenge for this number) the mobile starts verified, otherwise pending.
     The email starts unverified, as in TWCinc; pass email_state=PENDING for an email that a code may verify. The delivery address is optional
     for an onboarding member. Raises ApiError: invalid_request for a bad value, contact_in_use (409)
-    when the mobile or the email is already a member here, or of another live site, not_found when
-    the site is gone."""
+    when the mobile or the email is already a member here, or of another live site of the same
+    template, not_found when the site is gone."""
     name = (full_name or "").strip()
     if not 1 <= len(name) <= 120:
         raise _invalid("full_name", NAME_ERROR)
