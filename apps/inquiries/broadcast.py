@@ -5,7 +5,8 @@ open. The 24-hour window is the only audience rule.
 * `create` confirms it (all except some refs, or only some refs) once per `request_id`, one active per store;
 * `drain` sends for about ten seconds: per person it locks the broadcast, checks the switch, store, Page and
   window again, marks the person `sending`, commits, then calls Meta. A send that may have arrived (timeout,
-  5xx, a dead worker) is `failed` and never sent again; only Meta's clear slow-down is tried again;
+  5xx, a dead worker) is `failed` and never sent again, until Meta's echo proves delivery: then it counts as
+  `sent`, also when the broadcast is over. Only Meta's clear slow-down is tried again;
 * `stop` sends nothing further; `tick` (beat, every 60 s) picks up what was left.
 
 A broadcast is not a reply: it leaves `unread` as it is and never counts as an answer (stored._with_answered).
@@ -368,7 +369,7 @@ def _mark(recipient, state, reason, now):
 
 def _recover(broadcast_pk, now):
     """A person still `sending` long after the claim belongs to a run that died: the message may have
-    arrived, so it is failed and never sent again."""
+    arrived, so it is failed and never sent again. When its echo is already here, it is sent."""
     with transaction.atomic():
         broadcast = _locked(broadcast_pk)
         if broadcast is None:
@@ -377,12 +378,18 @@ def _recover(broadcast_pk, now):
         if not dead:
             return
         for recipient in dead:
+            if recipient.message_id:  # only the echo links a message to a person still `sending`
+                _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
+                _reply_sent(broadcast, recipient, recipient.message)
+                if broadcast.state in InquiryBroadcast.ACTIVE:
+                    broadcast.progress_at = now
+                continue
             _mark(recipient, InquiryBroadcastRecipient.FAILED, MAY_HAVE_ARRIVED, now)
             InquiryReply.objects.filter(
                 site=broadcast.site, idempotency_key=_reply_key(broadcast, recipient), state=InquiryReply.SENDING,
             ).update(state=InquiryReply.FAILED, error_code=outcomes.PROVIDER_DOWN)
         _settle(broadcast)
-        broadcast.save(update_fields=["sent", "skipped", "failed"])
+        broadcast.save(update_fields=["sent", "skipped", "failed", "progress_at"])
         _finish_if_done(broadcast, now)
 
 
@@ -390,6 +397,12 @@ def _reply_key(broadcast, recipient):
     """The send's key in the reply audit table, and the tag Meta's echo brings back (TAG_RE). The colons keep
     it apart from any key a dashboard may send."""
     return f"bc:{broadcast.public_id}:{recipient.position}"
+
+
+def _reply_sent(broadcast, recipient, message):
+    """The send's audit row, in step with an echo that proved delivery."""
+    InquiryReply.objects.filter(site=broadcast.site, idempotency_key=_reply_key(broadcast, recipient)).update(
+        state=InquiryReply.SENT, provider_message_ref=message.external_id, error_code="", message=message)
 
 
 def _claim_reply(broadcast, recipient, conversation):
@@ -526,17 +539,30 @@ def echo(connection, page_id, psid, mid, tag, body, attachment_types, at):
             )
             recipient.save(update_fields=["message"])
         elif not message.external_id:  # the send got no answer: this is the message that was kept as failed
-            InquiryMessage.objects.filter(pk=message.pk).update(external_id=mid, delivery_state="sent", error_code="")
+            message.external_id, message.delivery_state, message.error_code = mid, "sent", ""
+            message.save(update_fields=["external_id", "delivery_state", "error_code"])
         else:
             return "duplicate"
-        if recipient.state == InquiryBroadcastRecipient.WAITING:  # requeued after a slow-down, but it did go
-            _mark(recipient, InquiryBroadcastRecipient.SENT, "", _now())
+        # It did go: a person requeued after a slow-down, or failed only as "may have arrived", is sent. A
+        # `sending` one is left to _record or _recover, which see the message; a clear refusal stays failed.
+        if recipient.state == InquiryBroadcastRecipient.WAITING or (
+                recipient.state == InquiryBroadcastRecipient.FAILED and recipient.reason == MAY_HAVE_ARRIVED):
+            now = _now()
+            _mark(recipient, InquiryBroadcastRecipient.SENT, "", recipient.done_at or now)
+            _reply_sent(broadcast, recipient, recipient.message)
+            if broadcast.state in InquiryBroadcast.ACTIVE:
+                broadcast.progress_at = now
             _settle(broadcast)
-            broadcast.save(update_fields=["sent", "skipped", "failed"])
-            _finish_if_done(broadcast, _now())
+            broadcast.save(update_fields=["sent", "skipped", "failed", "progress_at"])
+            _finish_if_done(broadcast, now)
         _touch(recipient.conversation_id, at)
         live.publish(connection.site, recipient.conversation.external_id, live.KIND_MESSAGE, at)
     return "stored"
+
+
+def _uncertain(code, meta_code):
+    """No answer, a 5xx, or an answer with neither a message id nor an error: it may have arrived."""
+    return code == outcomes.PROVIDER_DOWN or (code == outcomes.BAD_RESPONSE and meta_code is None)
 
 
 def _record(broadcast_pk, sent, result, meta_code, now):
@@ -550,8 +576,10 @@ def _record(broadcast_pk, sent, result, meta_code, now):
         reply = InquiryReply.objects.get(pk=sent["reply"])
         conversation = sent["conversation"]
         active = broadcast.state in InquiryBroadcast.ACTIVE
-        if recipient.message_id and not result.ok and result.code == outcomes.RATE_LIMITED:
-            result = Result(outcomes.OK, recipient.message.external_id)  # its echo is here: it went, never again
+        # Its echo is here (only the echo links a message before the result): it went, never again.
+        if recipient.message_id and recipient.message.external_id and not result.ok and (
+                result.code == outcomes.RATE_LIMITED or _uncertain(result.code, meta_code)):
+            result = Result(outcomes.OK, recipient.message.external_id)
         code = "" if result.ok else result.code
         ended, delay, stored_message = "", None, False
 
@@ -580,13 +608,12 @@ def _record(broadcast_pk, sent, result, meta_code, now):
             if result.ok:
                 reply.state, reply.provider_message_ref, reply.error_code = InquiryReply.SENT, result.value, ""
                 _mark(recipient, InquiryBroadcastRecipient.SENT, "", now)
-                broadcast.progress_at, broadcast.slow_downs, broadcast.retry_at = now, 0, None
-                broadcast.save(update_fields=["progress_at", "slow_downs", "retry_at"])
+                if active:
+                    broadcast.progress_at, broadcast.slow_downs, broadcast.retry_at = now, 0, None
+                    broadcast.save(update_fields=["progress_at", "slow_downs", "retry_at"])
                 _touch(conversation.pk, now)
             else:
-                # no answer, a 5xx, or an answer with neither a message id nor an error: it may have arrived
-                uncertain = code == outcomes.PROVIDER_DOWN or (code == outcomes.BAD_RESPONSE and meta_code is None)
-                reason = MAY_HAVE_ARRIVED if uncertain else {
+                reason = MAY_HAVE_ARRIVED if _uncertain(code, meta_code) else {
                     outcomes.FORBIDDEN_PAGE: NO_PERMISSION, outcomes.NOT_FOUND: UNREACHABLE}.get(code, REFUSED)
                 reply.state, reply.error_code = InquiryReply.FAILED, code
                 _mark(recipient, InquiryBroadcastRecipient.FAILED, reason, now)

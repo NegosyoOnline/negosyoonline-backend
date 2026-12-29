@@ -375,7 +375,8 @@ class NoDoubleSendTests(BroadcastCase):
 
 
 class EchoTests(BroadcastCase):
-    """Meta echoes each message the Page sends; a broadcast's echo is never an ordinary reply."""
+    """Meta echoes each message the Page sends; a broadcast's echo is never an ordinary reply, and it proves
+    delivery: the person counts as sent."""
 
     def one(self):
         self.a, = self.people(1)
@@ -386,6 +387,28 @@ class EchoTests(BroadcastCase):
         self.assertEqual((message.external_id, message.delivery_state, message.body), (mid, "sent", TEXT))
         self.assertEqual(row.recipients.get().message, message)
         self.assertFalse(self.answered(self.a))
+
+    def proven(self, row, mid="m_echo", state="finished"):
+        """One person, counted as sent, with the thread message and the audit row in step."""
+        row.refresh_from_db()
+        self.check(row, mid)
+        self.assertEqual(self.outcomes(row), [("sent", "")])
+        self.assertEqual((row.state, row.end_reason, row.sent, row.skipped, row.failed), (state, "", 1, 0, 0))
+        reply = InquiryReply.objects.get()
+        self.assertEqual((reply.state, reply.provider_message_ref, reply.error_code, reply.message),
+                         (InquiryReply.SENT, mid, "", self.out(self.a)[0]))
+
+    def uncertain(self, row):
+        row.refresh_from_db()
+        self.assertEqual(self.outcomes(row), [("failed", "may_have_arrived")])
+        self.assertEqual((row.sent, row.failed), (0, 1))
+        self.assertEqual(InquiryReply.objects.get().state, InquiryReply.FAILED)
+
+    def echo_of_first(self, row, mid="m_echo"):
+        self.echo({"page": PAGE_A, "psid": "psid-1", "text": TEXT, "metadata": f"bc:{row.public_id}:0"}, mid)
+
+    def stop(self, row):
+        self.assertEqual(self.post(f"{self.url}{row.public_id}/stop/").status_code, 200)
 
     def test_an_echo_before_the_result_is_saved(self):
         row = self.one()
@@ -399,39 +422,47 @@ class EchoTests(BroadcastCase):
 
         self.meta.script = [answer]
         self.drain(row)
-        self.check(row)
-        self.assertEqual(self.outcomes(row), [("sent", "")])
-        self.assertEqual(InquiryReply.objects.get().message, self.out(self.a)[0])
+        self.proven(row)
 
     def test_an_echo_after_the_result_is_saved(self):
         row = self.one()
         self.drain(row)
         self.echo(self.meta.sends[0], "m_out_1")
-        self.check(row, "m_out_1")
+        self.proven(row, "m_out_1")
 
-    def test_an_echo_after_a_send_that_timed_out(self):
-        row = self.one()
-        self.meta.script = [TimeoutError()]
-        self.drain(row)
-        before = InquiryConversation.objects.get(pk=self.a.pk).last_message_at
-        self.echo(self.meta.sends[0], "m_echo")
-        self.echo(self.meta.sends[0], "m_echo")  # Meta retries
-        self.check(row)
-        self.assertEqual(self.outcomes(row), [("failed", "may_have_arrived")])
-        self.assertGreater(InquiryConversation.objects.get(pk=self.a.pk).last_message_at, before)
-        self.assertEqual(len(self.meta.sends), 1)
+    def test_an_echo_after_a_send_that_timed_out_counts_it_as_sent(self):
+        for answer in (TimeoutError(), SERVER_ERROR, (200, {})):
+            with self.subTest(answer=answer), transaction.atomic():
+                row = self.one()
+                self.meta.script = [answer]
+                self.drain(row)
+                self.uncertain(row)
+                before = InquiryConversation.objects.get(pk=self.a.pk).last_message_at
+                sends = len(self.meta.sends)
+                self.echo(self.meta.sends[-1], "m_echo")
+                self.echo(self.meta.sends[-1], "m_echo")  # Meta retries
+                self.proven(row)
+                self.assertIsNone(row.progress_at)  # over: no longer progress
+                self.assertGreater(InquiryConversation.objects.get(pk=self.a.pk).last_message_at, before)
+                with self.later(minutes=2):
+                    self.drain(row)
+                    broadcast.tick()
+                self.assertEqual(len(self.meta.sends), sends)
+                transaction.set_rollback(True)
 
-    def test_an_echo_while_a_send_that_then_times_out_is_still_out(self):
-        row = self.one()
+    def test_an_echo_while_a_send_that_then_fails_uncertainly_is_still_out(self):
+        for outcome in (TimeoutError(), SERVER_ERROR, (200, {})):
+            with self.subTest(outcome=outcome), transaction.atomic():
+                row = self.one()
 
-        def answer(send):
-            self.echo(send, "m_echo")
-            return TimeoutError()
+                def answer(send):
+                    self.echo(send, "m_echo")
+                    return outcome
 
-        self.meta.script = [answer]
-        self.drain(row)
-        self.check(row)
-        self.assertEqual(self.outcomes(row), [("failed", "may_have_arrived")])
+                self.meta.script = [answer]
+                self.drain(row)
+                self.proven(row)
+                transaction.set_rollback(True)
 
     def test_an_echo_after_the_worker_died(self):
         row = self.one()
@@ -439,8 +470,79 @@ class EchoTests(BroadcastCase):
         with self.later(seconds=61):
             self.drain(row)
         self.assertEqual(self.out(self.a), [])
-        self.echo({"page": PAGE_A, "psid": "psid-1", "text": TEXT, "metadata": f"bc:{row.public_id}:0"}, "m_echo")
-        self.check(row)
+        self.uncertain(row)
+        self.echo_of_first(row)
+        self.proven(row)
+
+    def test_an_echo_before_the_dead_worker_is_settled(self):
+        row = self.one()
+        broadcast._claim(row.pk, True, timezone.now())
+        self.echo_of_first(row)
+        with self.later(seconds=61):
+            self.drain(row)
+        self.proven(row)
+        self.assertEqual(self.meta.sends, [])
+
+    def test_a_late_uncertain_result_never_undoes_an_echo(self):
+        row = self.one()
+
+        def answer(send):
+            broadcast._recover(row.pk, timezone.now() + timedelta(seconds=61))  # taken for dead
+            self.echo(send, "m_echo")
+            return TimeoutError()
+
+        self.meta.script = [answer]
+        self.drain(row)
+        self.proven(row)
+
+    def test_an_echo_after_stop(self):
+        for order in ("result first", "echo first", "dead worker"):
+            with self.subTest(order=order), transaction.atomic():
+                row = self.one()
+                if order == "dead worker":
+                    broadcast._claim(row.pk, True, timezone.now())
+                    self.stop(row)
+                    with self.later(seconds=61):
+                        broadcast.tick()
+                    self.uncertain(row)
+                    self.echo_of_first(row)
+                else:
+                    def answer(send):
+                        self.stop(row)
+                        if order == "echo first":
+                            self.echo(send, "m_echo")
+                        return TimeoutError()
+
+                    self.meta.script = [answer]
+                    self.drain(row)
+                    if order == "result first":
+                        self.uncertain(row)
+                        self.echo(self.meta.sends[-1], "m_echo")
+                self.proven(row, state="stopped")
+                self.assertIsNone(row.progress_at)
+                transaction.set_rollback(True)
+
+    def test_an_echo_while_the_broadcast_is_still_going_is_progress(self):
+        self.people(2)
+        row = self.start()
+        self.meta.script = [TimeoutError(), SLOW]
+        self.drain(row)
+        self.assertIsNone(row.progress_at)
+        self.echo(self.meta.sends[0], "m_echo")
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.sent, row.failed), ("sending", 1, 0))
+        self.assertIsNotNone(row.progress_at)
+        self.assertEqual(self.outcomes(row), [("sent", ""), ("waiting", "")])
+
+    def test_a_clear_refusal_stays_failed(self):
+        row = self.one()
+        self.meta.script = [UNREACHABLE]
+        self.drain(row)
+        self.echo(self.meta.sends[0], "m_echo")
+        row.refresh_from_db()
+        self.assertEqual(self.outcomes(row), [("failed", "unreachable")])
+        self.assertEqual((row.sent, row.failed), (0, 1))
+        self.assertEqual(InquiryReply.objects.get().state, InquiryReply.FAILED)
 
     def test_an_echo_is_proof_so_a_slow_down_answer_does_not_send_again(self):
         row = self.one()
@@ -451,17 +553,15 @@ class EchoTests(BroadcastCase):
 
         self.meta.script = [answer]
         self.drain(row)
-        self.check(row)
-        self.assertEqual((self.outcomes(row), row.state, len(self.meta.sends)), ([("sent", "")], "finished", 1))
+        self.proven(row)
+        self.assertEqual(len(self.meta.sends), 1)
 
     def test_an_echo_after_a_slow_down_requeued_the_person_does_not_send_again(self):
         row = self.one()
         self.meta.script = [SLOW]
         self.drain(row)
         self.echo(self.meta.sends[0], "m_echo")
-        row.refresh_from_db()
-        self.check(row)
-        self.assertEqual((self.outcomes(row), row.state, row.sent), ([("sent", "")], "finished", 1))
+        self.proven(row)
         with self.later(minutes=2):
             self.drain(row)
         self.assertEqual(len(self.meta.sends), 1)
