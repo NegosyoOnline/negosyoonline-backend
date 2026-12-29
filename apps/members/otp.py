@@ -30,6 +30,9 @@ RESEND_SECONDS = 60
 REUSE_MIN_LEFT = timedelta(minutes=2)  # a resend inside the 10 minutes keeps the code unless under this is left
 SEND_WINDOW, SEND_LIMIT = timedelta(minutes=10), 3
 DAY_WINDOW, DAY_LIMIT = timedelta(hours=24), 10
+# Purposes counted apart: purpose: sends per 10 min, per 24 h. Each counts only its own codes, and every other
+# purpose leaves them out, so a stranger asking for one of these cannot use up a member's other codes.
+COUNTED_APART = {"password_reset": (6, 10), "fraternity_claim": (6, 10)}
 SITE_MONITOR = 300  # signed-out code requests per site per hour before one operator alert; never refuses
 MEMBER_LIMIT = ("member-otp-member", 10, 3600)  # signed-in sends per member per hour, refusing
 IP_SEND_LIMIT = ("member-otp-ip", 10, 3600)
@@ -116,22 +119,26 @@ def _lock_contact(site, value):
         cursor.execute("SELECT set_config('lock_timeout', %s, true)", [previous])
 
 
-def _full(rows, now):
-    return (rows.filter(created_at__gte=now - SEND_WINDOW).count() >= SEND_LIMIT
-            or rows.filter(created_at__gte=now - DAY_WINDOW).count() >= DAY_LIMIT)
+def _full(rows, purpose, now):
+    if purpose in COUNTED_APART:
+        rows, (send_limit, day_limit) = rows.filter(purpose=purpose), COUNTED_APART[purpose]
+    else:
+        rows, send_limit, day_limit = rows.exclude(purpose__in=COUNTED_APART), SEND_LIMIT, DAY_LIMIT
+    return (rows.filter(created_at__gte=now - SEND_WINDOW).count() >= send_limit
+            or rows.filter(created_at__gte=now - DAY_WINDOW).count() >= day_limit)
 
 
-def _limits_reached(site, requested, now):
+def _limits_reached(site, requested, purpose, now):
     """The visible bucket: keyed on the typed contact; answers 429 the same for every input."""
-    return _full(MemberOtpChallenge.objects.filter(site=site, requested_contact=requested), now)
+    return _full(MemberOtpChallenge.objects.filter(site=site, requested_contact=requested), purpose, now)
 
 
-def _target_full(site, target, now):
+def _target_full(site, target, purpose, now):
     """The silent bucket: real sends to one delivery target whose code was not used correctly (a used code is a
     person who signed in and stops counting). When full, the challenge is written as a decoy and nothing is sent,
     but the answer is the visible bucket's, so no answer reveals membership."""
     return _full(MemberOtpChallenge.objects.filter(site=site, target=target, used_at__isnull=True)
-                 .exclude(code_hash__startswith=DECOY_PREFIX), now)
+                 .exclude(code_hash__startswith=DECOY_PREFIX), purpose, now)
 
 
 def _resend_waiting(site, bhash, purpose, requested, now):
@@ -157,13 +164,14 @@ def _series_code(site, purpose, bhash, requested, series_expiry):
 
 
 def _reusable_series(site, purpose, bhash, requested, member, now):
-    """(expires_at, guesses so far) of this binding's live series, or None: the newest real unused challenge for
-    the same member with REUSE_MIN_LEFT left and fewer than MAX_GUESSES wrong guesses across the whole series (carried
-    forward on each row, so counted from the newest one)."""
+    """(expires_at, guesses so far) of this binding's live series, or None: the newest real challenge for the same
+    member with REUSE_MIN_LEFT left, not used, and with fewer than MAX_GUESSES wrong guesses across the whole series
+    (carried forward on each row, so counted from the newest one)."""
     last = (MemberOtpChallenge.objects.filter(site=site, purpose=purpose, binding_hash=bhash, requested_contact=requested,
-                                              member=member, used_at__isnull=True, expires_at__gt=now + REUSE_MIN_LEFT)
-            .exclude(code_hash__startswith=DECOY_PREFIX).order_by("-created_at", "-pk").first())
-    if last is None:
+                                              member=member, expires_at__gt=now + REUSE_MIN_LEFT)
+            # pk is the true order: `now` (so created_at) is taken before the contact lock.
+            .exclude(code_hash__startswith=DECOY_PREFIX).order_by("-pk").first())
+    if last is None or last.used_at is not None:  # a used code ends its series, older unused rows and all
         return None
     guesses = last.attempts  # every new row is created carrying the series total, so the newest row's count is the series'
     return (last.expires_at, guesses) if guesses < MAX_GUESSES else None
@@ -177,7 +185,7 @@ def _open_qs(site, purpose, bhash):
 def check_send_allowed(site, *, purpose, requested, binding_raw, now=None):
     """Read-only, before any member lookup: the same answer for every well-formed input."""
     now = now or timezone.now()
-    if _limits_reached(site, requested, now) or _resend_waiting(site, binding_hash(binding_raw), purpose, requested, now):
+    if _limits_reached(site, requested, purpose, now) or _resend_waiting(site, binding_hash(binding_raw), purpose, requested, now):
         raise rate_limited()
 
 
@@ -194,17 +202,19 @@ def open_challenge(site, *, purpose, channel, target, binding_raw, requested=Non
         with transaction.atomic():
             for key in sorted({requested, target}):  # second lock on the target, sorted order
                 _lock_contact(site, key)
-            if _limits_reached(site, requested, now) or (resend_wait and _resend_waiting(site, bhash, purpose, requested, now)):
+            if _limits_reached(site, requested, purpose, now) or (resend_wait and _resend_waiting(site, bhash, purpose, requested, now)):
                 raise rate_limited()
             if channel_wait and _channel_waiting(site, bhash, purpose, requested, channel, now):
                 raise rate_limited()
-            if not decoy and _target_full(site, target, now):
+            if not decoy and _target_full(site, target, purpose, now):
                 decoy, member = True, None
                 logger.warning("Member sign-in code request turned into a decoy by the delivery-target cap: "
                                "site %s, purpose %s, channel %s, target %s.", site.pk, purpose, channel,
                                hashlib.sha256(target.encode()).hexdigest()[:10])
             expires_at, attempts, code = now + CODE_TTL, 0, None
             if not decoy:
+                if reuse_code:  # wait out a running check first, so its guess or use is read below
+                    list(_open_qs(site, purpose, bhash).select_for_update(no_key=True).order_by("pk"))
                 live = _reusable_series(site, purpose, bhash, requested, member, now) if reuse_code else None
                 if live:
                     expires_at, attempts = live
@@ -247,7 +257,9 @@ def verify_challenge(site, *, purpose, binding_raw, code, now=None):
         cand = _open_qs(site, purpose, bhash).order_by("-created_at", "-pk").first()
         if cand is not None:
             if cand.member_id is not None:
-                Member.objects.select_for_update().filter(pk=cand.member_id).first()  # lock order: member first
+                # Lock order: member first. NO KEY: a resend holds the code row and its new code needs a key share
+                # on the member; a full FOR UPDATE here would deadlock with it. Two checks still wait for each other.
+                Member.objects.select_for_update(no_key=True).filter(pk=cand.member_id).first()
             ch = MemberOtpChallenge.objects.select_for_update().filter(
                 pk=cand.pk, used_at__isnull=True, superseded_at__isnull=True).first()
             if ch is None or ch.expires_at <= now:

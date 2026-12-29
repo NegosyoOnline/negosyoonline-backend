@@ -15,7 +15,8 @@ logger = logging.getLogger(__name__)
 
 FOLDER = "fraternity/heritage"
 MAX_BYTES = 4 * 1024 * 1024
-MAX_PIXELS = 40_000_000
+MAX_PIXELS = 25_000_000  # a JPEG; refused before decoding
+MAX_PIXELS_FULL = 8_000_000  # a PNG or WebP: always decoded at full size, so it costs far more memory
 MAX_EDGE = 2000
 PDF = "application/pdf"
 ALLOWED = {PHOTO: private_files.IMAGE_TYPES, DOCUMENT: (*private_files.IMAGE_TYPES, PDF)}
@@ -39,14 +40,17 @@ def _refused(message, code="invalid_file"):
     return ApiError(code, message, fields={"file": [message]})
 
 
-def _image(raw):
+def _image(raw, content_type):
     """The picture written again as a JPEG, upright, on white, at most MAX_EDGE on its long side."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
         image = Image.open(io.BytesIO(raw))
-        if image.width * image.height > MAX_PIXELS:
+        limit = MAX_PIXELS if content_type == "image/jpeg" else MAX_PIXELS_FULL
+        if image.width * image.height > limit:
             raise _refused("This picture is too large. Use a smaller one.", "file_too_large")
+        scale = min(1, MAX_EDGE / max(image.size))  # draft wants the picture's own shape, not a square
+        image.draft("RGB", tuple(max(1, round(side * scale)) for side in image.size))  # reduces a JPEG only
         image = ImageOps.exif_transpose(image)
         if image.mode in ("RGBA", "LA", "P"):
             rgba = image.convert("RGBA")
@@ -78,7 +82,7 @@ def prepare(kind, upload):
         raise _refused(f"Use {wanted}.", "invalid_file_type") from None
     if content_type == PDF:
         return raw, PDF
-    return _image(raw), "image/jpeg"
+    return _image(raw, content_type), "image/jpeg"
 
 
 def _folder(site):

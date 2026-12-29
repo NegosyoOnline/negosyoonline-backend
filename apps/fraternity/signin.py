@@ -2,21 +2,20 @@
 member without a password get one answer, after one hash check and the platform's time floor, so
 neither tells a member from a stranger. Mobile never signs in here, and nothing of the platform's
 code sign-in is used but its clock."""
-import hashlib
-
 from django.db import transaction
 from django.utils import timezone
 
 from apps.common import throttle
 from apps.common.errors import ApiError
-from apps.fraternity import passwords, profiles
+from apps.fraternity import limits, passwords, profiles
 from apps.fraternity.models import ACTIVE, FraternityPassword
 from apps.members import contacts, sessions, signin as platform
 from apps.members.models import VERIFIED, Member
 
 WRONG = "That email and password do not match."
 SUSPENDED = "Your account is suspended. Please contact your fraternity administrator."
-EMAIL_LIMIT = ("fraternity-signin-email", 10, 15 * 60)  # per site and email, known or not
+EMAIL_IP_LIMIT = ("fraternity-signin-email-ip", 10, 15 * 60)  # per site, email and visitor's address
+EMAIL_LIMIT = ("fraternity-signin-email", 50, 15 * 60)  # per site and email, all addresses together
 IP_LIMIT = ("fraternity-signin-ip", 30, 10 * 60)
 
 
@@ -29,10 +28,13 @@ def suspended():
 
 
 def _count(site, email, ip):
-    """Before anything is looked up or checked."""
-    if ip:
-        throttle.hit(IP_LIMIT[0], ip, limit=IP_LIMIT[1], window=IP_LIMIT[2])
-    key = f"{site.pk}:{hashlib.sha256(email.encode('utf-8', 'replace')).hexdigest()}"
+    """Before anything is looked up or checked. The order matters: a try one address is refused
+    for is not added to the email's total, so one address cannot fill it."""
+    source = limits.address(ip)
+    if source:
+        throttle.hit(IP_LIMIT[0], source, limit=IP_LIMIT[1], window=IP_LIMIT[2])
+    key = limits.contact_key(site, email)
+    throttle.hit(EMAIL_IP_LIMIT[0], f"{key}:{source}", limit=EMAIL_IP_LIMIT[1], window=EMAIL_IP_LIMIT[2])
     throttle.hit(EMAIL_LIMIT[0], key, limit=EMAIL_LIMIT[1], window=EMAIL_LIMIT[2])
 
 
