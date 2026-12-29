@@ -30,7 +30,8 @@ def locked_profile(site, public_id):
 def _keep_an_admin(profile):
     if profile.role != ADMIN or profile.status != ACTIVE:
         return
-    others = FraternityProfile.objects.filter(site_id=profile.site_id, role=ADMIN, status=ACTIVE).exclude(pk=profile.pk)
+    others = FraternityProfile.objects.filter(
+        site_id=profile.site_id, role=ADMIN, status=ACTIVE, member__deactivated_at__isnull=True).exclude(pk=profile.pk)
     if not others.exists():
         raise ApiError("last_admin", LAST_ADMIN, status=409)
 

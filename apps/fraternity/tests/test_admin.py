@@ -3,6 +3,8 @@ import csv
 import io
 from unittest import mock
 
+from django.utils import timezone
+
 from apps.fraternity import gates, people, web
 from apps.fraternity.models import (
     DRAFT, SUSPENDED, FraternityAnnouncement, FraternityAudit, FraternityBatchChange, FraternityClaim, FraternityEvent,
@@ -162,6 +164,14 @@ class MemberAdminTests(RouteTestCase):
                           400, "invalid_request")
         self.ok(self.as_(admin, "admin/members/role/", id=member.public_id, role="admin"))
         self.ok(self.as_(admin, "admin/members/role/", id=admin.public_id, role="member"))
+
+    def test_a_deactivated_member_is_not_counted_as_another_admin(self):
+        admin, other = self.admin(), self.admin()
+        Member.objects.filter(pk=other.member_id).update(deactivated_at=timezone.now())
+        self.assert_error(self.as_(admin, "admin/members/role/", id=admin.public_id, role="member"),
+                          409, "last_admin")
+        self.assert_error(self.as_(admin, "admin/members/suspend/", id=admin.public_id, reason="r"),
+                          409, "last_admin")
 
     def test_suspend_ends_sessions_and_restore_lets_back_in(self):
         admin, member = self.admin(), self.person()
