@@ -690,12 +690,16 @@ def echo(connection, page_id, psid, mid, tag, body, attachment_types, at):
         message = recipient.picture_message if picture else recipient.message
         unanswered = message is not None and not message.external_id  # the call is over, and was not confirmed
         if message is None:  # the result of the send is not saved yet, or its run died
-            message = InquiryMessage.objects.create(
-                site=connection.site, conversation=recipient.conversation, direction=InquiryMessage.OUT,
-                sender_kind=InquiryMessage.OWNER, body="" if picture else body,
-                attachment_types="image" if picture else attachment_types, external_id=mid,
-                created_at=at, delivery_state="sent",
-            )
+            try:
+                with transaction.atomic():
+                    message = InquiryMessage.objects.create(
+                        site=connection.site, conversation=recipient.conversation, direction=InquiryMessage.OUT,
+                        sender_kind=InquiryMessage.OWNER, body="" if picture else body,
+                        attachment_types="image" if picture else attachment_types, external_id=mid,
+                        created_at=at, delivery_state="sent",
+                    )
+            except IntegrityError:  # stored this moment without our tag: that row is this message
+                message = InquiryMessage.objects.get(site=connection.site, external_id=mid)
             if picture:
                 recipient.picture_message = message
                 recipient.save(update_fields=["picture_message"])

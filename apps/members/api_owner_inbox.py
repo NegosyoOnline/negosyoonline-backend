@@ -44,6 +44,7 @@ from datetime import datetime
 from django.conf import settings
 from ninja.files import UploadedFile
 from ninja import File, Form, Router
+from ninja.decorators import decorate_view
 
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
@@ -138,6 +139,7 @@ class ReplyImageIn(OwnerIn):
 
 
 @router.post("/inquiries/conversations/{ref}/reply-image/")
+@decorate_view(inbox.readable_form)
 def conversation_reply_image(request, ref: str, body: Form[ReplyImageIn], image: File[UploadedFile] = None):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
@@ -364,6 +366,7 @@ class BroadcastPictureIn(OwnerIn):
 
 
 @router.post("/inquiries/messenger/broadcasts/picture/", response={200: dict, 201: dict})
+@decorate_view(inbox.readable_form)
 def broadcast_create_with_picture(request, body: Form[BroadcastPictureIn], image: File[UploadedFile] = None):
     g = Gate(body, _broadcast_on)
     _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
@@ -421,6 +424,7 @@ def broadcast_scheduled_create(request, body: ScheduleIn):
 
 
 @router.post("/inquiries/messenger/broadcasts/scheduled/add-picture/", response={200: dict, 201: dict})
+@decorate_view(inbox.readable_form)
 def broadcast_scheduled_create_with_picture(request, body: Form[SchedulePictureIn], image: File[UploadedFile] = None):
     g = Gate(body, _broadcast_on)
     _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
@@ -434,6 +438,7 @@ def broadcast_scheduled_create_with_picture(request, body: Form[SchedulePictureI
 
 
 @router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/picture/")
+@decorate_view(inbox.readable_form)
 def broadcast_scheduled_picture(request, broadcast_id: str, body: Form[SchedulePictureIn],
                                 image: File[UploadedFile] = None):
     g = Gate(body, _broadcast_on)

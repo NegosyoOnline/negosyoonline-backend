@@ -17,10 +17,12 @@ Nothing here logs or returns a storage key, link, upload id or token."""
 import io
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.db.models.signals import post_delete, pre_delete
 from django.utils import timezone
 from PIL import Image, ImageOps
@@ -39,11 +41,13 @@ logger = logging.getLogger(__name__)
 FOLDER = "inquiries/messenger-images"
 MAX_BYTES = 4 * 1024 * 1024  # ours: the owner's upload passes through Vercel, which stops at 4.5 MB
 MAX_PIXELS = 40_000_000
+MAX_WEBP_PIXELS = 16_000_000  # WebP takes about twice the memory per pixel to decode
 MAX_SIDE = 2048
 ORPHAN_AGE = timedelta(hours=1)  # a picture with no owner this old is an abandoned upload
 STALE = timedelta(seconds=90)  # longer than any live call (messenger.PICTURE_TIMEOUT)
 TAG_RE = re.compile(rf"^im:(imi_[{ALPHABET}]{{{RANDOM_LENGTH}}})$")
 EXT = {"image/jpeg": "jpg", "image/png": "png"}
+_DECODING = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -67,7 +71,8 @@ def unavailable(message="We could not save the picture. Try again."):
 def clean(upload):
     """Cleaned: the upload written again as a JPEG, or as a PNG when it has transparency or was a PNG. Only
     the pixels are kept (no EXIF, GPS, comment or anything after the picture), turned upright, at most
-    MAX_SIDE on the long side and MAX_BYTES long."""
+    MAX_SIDE on the long side and MAX_BYTES long. One picture is decoded at a time in a process, so uploads
+    that arrive together cannot add up their memory."""
     if upload is None:
         raise _invalid("Choose a picture.")
     try:
@@ -77,24 +82,8 @@ def clean(upload):
                        else "Choose a JPEG, PNG or WebP picture.") from None
     too_many = _invalid("That picture has too many pixels. Use a smaller one.")
     try:
-        source = Image.open(io.BytesIO(content), formats=("JPEG", "PNG", "WEBP"))  # reads the header only
-        if source.width * source.height > MAX_PIXELS:
-            raise too_many
-        source.load()
-        image = ImageOps.exif_transpose(source)
-        clear = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
-        image = image.convert("RGBA" if clear else "RGB")
-        image.thumbnail((MAX_SIDE, MAX_SIDE))
-        image.info.clear()  # nothing of the file's own data is written again
-        as_png = clear or content_type == "image/png"
-        data = _encode(image, "PNG") if as_png else b""
-        if not as_png or len(data) > MAX_BYTES:
-            as_png = False
-            if image.mode == "RGBA":
-                white = Image.new("RGB", image.size, (255, 255, 255))
-                white.paste(image, mask=image.getchannel("A"))
-                image = white
-            data = _encode(image, "JPEG", quality=85)
+        with _DECODING:
+            data, out_type, size = _rewrite(content, content_type, too_many)
     except ApiError:
         raise
     except Image.DecompressionBombError:
@@ -103,7 +92,45 @@ def clean(upload):
         raise _invalid("We could not read that picture.") from None
     if len(data) > MAX_BYTES:
         raise _invalid("The picture is at most 4 MB.")
-    return Cleaned(data, "image/png" if as_png else "image/jpeg", *image.size)
+    return Cleaned(data, out_type, *size)
+
+
+def _rewrite(content, content_type, too_many):
+    """(bytes, content type, size). The picture is made small before it is turned or converted."""
+    image = Image.open(io.BytesIO(content), formats=("JPEG", "PNG", "WEBP"))  # reads the header only
+    width, height = image.size  # the limits are judged on the original size
+    if width * height > (MAX_WEBP_PIXELS if image.format == "WEBP" else MAX_PIXELS):
+        raise too_many
+    longest = max(width, height)
+    if image.format == "JPEG" and longest > MAX_SIDE:  # decode at 1/2, 1/4 or 1/8, never below the final size
+        image.draft(None, (-(-width * MAX_SIDE // longest), -(-height * MAX_SIDE // longest)))
+    image.load()
+    clear = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
+    if image.mode == "I" or image.mode.startswith("I;16"):  # 16-bit grey: scale, or it all turns white
+        clear = False
+        wide = image.convert("I")
+        wide.info = dict(image.info)
+        wide.info.pop("transparency", None)
+        image = wide
+        image.thumbnail((MAX_SIDE, MAX_SIDE))
+        image = image.point(lambda value: value * (1 / 256)).convert("L")
+        image.info = wide.info
+    elif image.mode in ("1", "P", "PA") or "transparency" in image.info:  # cannot be resized well as they are
+        image = image.convert("RGBA" if clear else "RGB")
+    image.thumbnail((MAX_SIDE, MAX_SIDE))
+    image = ImageOps.exif_transpose(image)
+    image = image.convert("RGBA" if clear else "RGB")
+    image.info.clear()  # nothing of the file's own data is written again
+    as_png = clear or content_type == "image/png"
+    data = _encode(image, "PNG") if as_png else b""
+    if not as_png or len(data) > MAX_BYTES:
+        as_png = False
+        if image.mode == "RGBA":
+            white = Image.new("RGB", image.size, (255, 255, 255))
+            white.paste(image, mask=image.getchannel("A"))
+            image = white
+        data = _encode(image, "JPEG", quality=85)
+    return data, "image/png" if as_png else "image/jpeg", image.size
 
 
 def _encode(image, fmt, **options):
@@ -126,7 +153,7 @@ def save(site, cleaned):
     try:
         private_files.store().put(key, cleaned.content, cleaned.content_type)
     except Exception:  # noqa: BLE001 - the store's own error is logged there, without the key
-        InquiryMessageImage.objects.filter(pk=image.pk).delete()
+        discard([image.pk])  # it may have been kept even so: delete it, or leave its row for the daily rule
         raise unavailable() from None
     return image
 
@@ -140,8 +167,9 @@ def filename(content_type):
 
 
 def discard(ids):
-    """Remove the pictures in `ids` that nothing holds any more: the file, then the row. Never raises; a file
-    that cannot be deleted keeps its row, which the daily rule tries again. Returns how many went."""
+    """Remove the pictures in `ids` that nothing holds any more: the file, then the row. Never raises. At the
+    first file that cannot be deleted it stops (the store is likely down, and each try can take seconds): the
+    rows left are tried again by the daily rule. Returns how many went."""
     gone = []
     try:
         if not ids or not picture_schema_exists():
@@ -152,7 +180,7 @@ def discard(ids):
                 private_files.delete(key)
             except Exception:  # noqa: BLE001 - never fails the deletion that led here
                 logger.warning("A picture file was not deleted.")
-                continue
+                break
             gone.append(pk)
         if gone:
             orphans.filter(pk__in=gone).delete()
@@ -216,7 +244,7 @@ def finish_reply(reply_pk, code, mid="", *, only_sending=False):
                 message.delivery_state, message.error_code = "sent", ""
                 message.save(update_fields=["external_id", "delivery_state", "error_code"])
             row.state, row.error_code, row.provider_message_ref = InquiryReply.SENT, "", mid
-            InquiryConversation.objects.filter(pk=row.conversation_id).update(last_message_at=now, unread=False)
+            _touch(row.conversation_id, message.created_at if message else row.created_at, now)
         else:
             row.state = InquiryReply.BLOCKED_WINDOW if code == outcomes.WINDOW_CLOSED else (
                 InquiryReply.BLOCKED_RATE if code == outcomes.RATE_LIMITED else InquiryReply.FAILED)
@@ -229,13 +257,33 @@ def finish_reply(reply_pk, code, mid="", *, only_sending=False):
     return row
 
 
+def _touch(conversation_pk, replied_at, now):
+    """The conversation moves up, never back. It counts as read only when the customer wrote nothing after the
+    reply: a late result or echo must not hide a newer message."""
+    conversation = InquiryConversation.objects.filter(pk=conversation_pk)
+    conversation.filter(Q(last_message_at__isnull=True) | Q(last_message_at__lt=now)).update(last_message_at=now)
+    conversation.filter(Q(last_inbound_at__isnull=True) | Q(last_inbound_at__lte=replied_at)).update(unread=False)
+
+
+def _held(site_id, mid, pk):
+    """Another stored message with Meta's id `mid`."""
+    return InquiryMessage.objects.filter(site_id=site_id, external_id=mid).exclude(pk=pk).first()
+
+
 def _take_mid(row, message, mid):
     """Give the message Meta's id. When Meta's echo came without our tag and was stored on its own, that row is
     the message: the picture moves to it and the placeholder goes."""
-    earlier = InquiryMessage.objects.filter(site_id=row.site_id, external_id=mid).exclude(pk=message.pk).first()
+    earlier = _held(row.site_id, mid, message.pk)
     if earlier is None:
-        message.external_id = mid
-        return message
+        try:
+            with transaction.atomic():
+                InquiryMessage.objects.filter(pk=message.pk).update(external_id=mid)
+            message.external_id = mid
+            return message
+        except IntegrityError:  # the webhook stored it just now: that row won
+            earlier = _held(row.site_id, mid, message.pk)
+            if earlier is None:
+                raise
     InquiryMessageImage.objects.filter(message=message).update(message=earlier)
     earlier.attachment_types = "image"
     earlier.save(update_fields=["attachment_types"])

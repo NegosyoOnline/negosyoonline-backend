@@ -72,8 +72,9 @@ def broadcast_tick():
     needs, and one that fails does not stop the others."""
     from apps.inquiries import broadcast, broadcast_schedule, pictures
 
-    for part in (broadcast.tick, broadcast_schedule.start_due, pictures.settle_dead_replies):
+    for name, part in (("tick", broadcast.tick), ("start_due", broadcast_schedule.start_due),
+                       ("settle_dead_replies", pictures.settle_dead_replies)):
         try:
             part()
         except Exception as error:  # noqa: BLE001 - only the part's name and the class
-            logger.error("Broadcast tick part failed part=%s error=%s", part.__name__, type(error).__name__)
+            logger.error("Broadcast tick part failed part=%s error=%s", name, type(error).__name__)

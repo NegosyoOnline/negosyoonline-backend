@@ -151,7 +151,8 @@ def old_pictures(now, dry_run):
         message__isnull=True, broadcast__isnull=True, created_at__lte=now - pictures.ORPHAN_AGE)
     if dry_run:
         return rows.count()
-    ids = list(rows.values_list("pk", flat=True))
+    # in no fixed order: discard stops at a failure, and one file that never goes must not hold back the rest
+    ids = list(rows.order_by("?").values_list("pk", flat=True))
     pictures.discard_after_commit(ids)
     return len(ids)
 

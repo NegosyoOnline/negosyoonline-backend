@@ -54,6 +54,7 @@ read; then the Billing-only rule (403 `billing_only`).
 """
 import logging
 import re
+from functools import wraps
 from datetime import datetime, timezone as dt_timezone
 from types import SimpleNamespace
 
@@ -62,14 +63,17 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
-from django.http import HttpResponse
+from django.core.exceptions import RequestDataTooBig, TooManyFilesSent
+from django.http import HttpResponse, JsonResponse
+from django.http.multipartparser import MultiPartParserError
 from ninja import File, Form, Router, Schema
 from ninja.files import UploadedFile
 from pydantic import ConfigDict
 
 from apps.accounts import reviewer
 from apps.accounts.api import signed_in
-from apps.common.errors import ApiError
+from apps.common.errors import ApiError, error_body
+from apps.common.ids import is_public_id
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
 from apps.inquiries import (
@@ -91,6 +95,31 @@ REF_RE = re.compile(r"^[A-Za-z0-9_.:-]{3,128}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
+UNREADABLE = "We could not read that upload."
+
+
+def read_form(request):
+    """Parse a multipart body here, so one that cannot be read is a 400 and not a 500."""
+    if request.content_type == "multipart/form-data":
+        try:
+            request.POST  # noqa: B018 - reading it parses the body
+        except (MultiPartParserError, TooManyFilesSent, RequestDataTooBig):
+            raise ApiError("invalid_request", UNREADABLE, status=400) from None
+
+
+def readable_form(view):
+    """`read_form` for a route whose sign-in is inside the view (the owner routes), for `decorate_view`."""
+    @wraps(view)
+    def run(request, *args, **kwargs):
+        try:
+            read_form(request)
+        except ApiError as error:
+            return JsonResponse(error_body(error.code, error.message), status=error.status)
+        return view(request, *args, **kwargs)
+
+    return run
+
+
 def inquiries_site(request):
     """The router's sign-in step. It finds the site before any body is read."""
     if not inquiries_on() or not tables_exist():
@@ -100,6 +129,7 @@ def inquiries_site(request):
         site_id = request.resolver_match.kwargs["site_id"]
         site_for(account, site_id, template=templates.SANTE)
         request.inquiry_site = _owner_site(request, site_id)
+        read_form(request)
     return account
 
 
@@ -378,6 +408,8 @@ def reply_image_out(site, account, ref, upload, idempotency_key):
 def image_out(site, image_id):
     """The bytes of one of this store's pictures. Never its storage key or a link."""
     if not _stored_on() or not picture_schema_exists():
+        raise _not_found()
+    if not is_public_id(image_id, "imi"):  # before the database sees it
         raise _not_found()
     row = InquiryMessageImage.objects.filter(site=site, public_id=image_id).first()
     if row is None:

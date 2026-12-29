@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from apps.inquiries.models import InquiryBroadcast, InquiryMessageImage
 from apps.inquiries.tests.picture_base import upload, use_memory_store
+from apps.inquiries.tests.test_picture_review import bodies
 from apps.members.tests.test_owner_broadcast import BASE, OwnerBroadcastCase
 from apps.members.tests.test_owner_inbox import BASE as OWNER_BASE, BEN_HOST, HOST, SECRET
 
@@ -62,3 +63,15 @@ class OwnerPictureBroadcastTests(OwnerBroadcastCase):
         response = self.multipart(SCHEDULED + broadcast_id + "/picture/", token=ben_token, host=BEN_HOST)
         self.assertEqual(response.status_code, 404)
         self.assertEqual((InquiryMessageImage.objects.count(), InquiryBroadcast.objects.count()), (1, 1))
+
+    def test_a_body_that_cannot_be_read_is_400_on_every_upload_route(self):
+        self.client.raise_request_exception = False
+        for tail in ("inquiries/conversations/fm_1/reply-image/", BASE + "picture/", SCHEDULED + "add-picture/",
+                     SCHEDULED + "ibc_" + "a" * 20 + "/picture/"):
+            for name, kind, body in bodies():
+                with self.subTest(tail=tail, name=name):
+                    response = self.client.generic(
+                        "POST", OWNER_BASE + tail, body, content_type=kind, secure=True,
+                        HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+                    self.assertEqual((response.status_code, response.json()["error"]["code"]),
+                                     (400, "invalid_request"), response.content)

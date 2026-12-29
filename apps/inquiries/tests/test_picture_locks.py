@@ -1,10 +1,11 @@
 """A picture reply reached from two connections at once (z8uq9n1h19). Needs real row locks, so PostgreSQL only.
 Meta and the private store are fakes."""
+import threading
 from datetime import timedelta
 from unittest import mock, skipUnless
 
 from django.core.cache import cache
-from django.db import connection
+from django.db import connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -68,3 +69,29 @@ class PictureRaceTests(TransactionTestCase):
         row.refresh_from_db()
         message = InquiryMessage.objects.get()
         self.assertEqual((row.state, message.delivery_state, message.external_id), ("sent", "sent", "m_pic_1"))
+
+    def test_an_untagged_echo_committed_by_another_connection_takes_the_picture(self):
+        real = pictures._held
+        seen = []
+
+        def late(*args):
+            found = real(*args)
+            if not seen:  # the other connection commits its row just after this one looked for it
+                seen.append(1)
+
+                def other():
+                    InquiryMessage.objects.create(
+                        site=self.site, conversation=self.conversation, direction="out", sender_kind="owner",
+                        body="", external_id="m_pic_1")
+                    connections.close_all()
+
+                thread = threading.Thread(target=other)
+                thread.start()
+                thread.join(10)
+            return found
+
+        with mock.patch.object(pictures, "_held", late):
+            self.reply()
+        self.assertEqual(InquiryReply.objects.get().state, "sent")
+        message = InquiryMessage.objects.get()
+        self.assertEqual((message.external_id, message.picture is not None), ("m_pic_1", True))
