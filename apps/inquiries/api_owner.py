@@ -256,15 +256,18 @@ def _stored_on():
     return stored_tables_exist()
 
 
-def _channel(value, messenger_only=False):
+def _channel(value, messenger_only=False, allow_all=False):
     """`channel` (`sms`, `nosms` or `email`; missing or empty is every channel) -> None or the word, else 422.
     `messenger` is a word too, only while the Messenger tab is open (switch.messenger_tab_open). A reviewer's
-    session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are narrowed to "messenger"; `sms` and `email` are a 403."""
+    session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are narrowed to "messenger"; `sms` and `email` are a 403.
+    `all` is a word only where the caller allows it (`allow_all`: the Santé Dashboard owner routes)."""
     if messenger_only and value in (None, "", "nosms"):
         return "messenger"
     if value in (None, ""):
         return None
     if value == "messenger" and messenger_tab_open():
+        return value
+    if value == "all" and allow_all and not messenger_only:
         return value
     if value not in ("sms", "nosms", "email"):
         message = "Channel must be sms, nosms or email."
@@ -341,7 +344,7 @@ def _contact_filters(contact_mobile, contact_email):
 
 
 def conversations_out(site, stored_cursor, q, status, unread, answered, channel, contact_mobile=None, contact_email=None,
-                      messenger_only=False):
+                      messenger_only=False, allow_all=False):
     if stored_cursor and not stored.STORED_CURSOR_RE.match(stored_cursor):
         raise _invalid("stored_cursor", "That cursor does not look right.")
     query = None
@@ -359,7 +362,7 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
     if answered not in (None, "", "all", "answered", "unanswered"):
         message = "Answered must be all, answered or unanswered."
         raise ApiError("invalid_answered", message, status=422, fields={"answered": [message]})
-    channel = _channel(channel, messenger_only)
+    channel = _channel(channel, messenger_only, allow_all)
     mobile, email = _contact_filters(contact_mobile, contact_email)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
@@ -371,8 +374,8 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
             "unread_total": stored.unread_count(site, channel=channel)}
 
 
-def unread_out(site, channel, messenger_only=False):
-    channel = _channel(channel, messenger_only)
+def unread_out(site, channel, messenger_only=False, allow_all=False):
+    channel = _channel(channel, messenger_only, allow_all)
     return _with_tab({"count": stored.unread_count(site, channel=channel) if _stored_on() else 0})
 
 

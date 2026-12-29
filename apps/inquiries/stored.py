@@ -52,6 +52,19 @@ def providers():
     return shown
 
 
+def open_providers():
+    """The providers of `channel=all` (the owner's combined Inbox): SMS while texts are ready, email while Email
+    Marketing is ready, Messenger while the Messenger tab is open. Website chat is never one. The list and the
+    unread count only run once the stored tables are there, so email asks its switch alone: the rest of
+    email_marketing_ready() is that table check, a query of its own."""
+    from apps.inquiries.switch import email_marketing_on, messenger_tab_open, sms_ready
+    return [provider for provider, is_open in (
+        (InquiryConversation.SMS, sms_ready()),
+        (InquiryConversation.EMAIL, email_marketing_on()),
+        (InquiryConversation.MESSENGER, messenger_tab_open()),
+    ) if is_open]
+
+
 def is_stored_ref(ref):
     return ref.startswith(tuple(InquiryConversation.REF_PREFIX.values()))
 
@@ -156,7 +169,10 @@ def _matching(rows, text, site=None):
 def by_channel(rows, channel):
     """`channel` "sms" keeps only text conversations, "nosms" every other channel, "email" or "messenger"
     that one channel ("messenger" is asked for while the Messenger tab is open, or set by the server for a
-    reviewer's session), None all."""
+    reviewer's session), "all" the channels open now (open_providers; only the owner's Santé Dashboard routes pass
+    it), None all."""
+    if channel == "all":
+        return rows.filter(provider__in=open_providers())
     if channel == "sms":
         return rows.filter(provider=InquiryConversation.SMS)
     if channel == "nosms":

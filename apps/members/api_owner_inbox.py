@@ -5,7 +5,8 @@ Each route is a working route of the dash Inbox (apps/inquiries/api_owner.py, ap
 search of apps/members/api_owner.py) with the `sites/{site_id}/` part left out, called with POST because the member
 session token travels in the body: the dash query parameters and JSON fields are body fields next to
 {host, token, visitor_ip}. The answers are the dash's own (the same functions build them),
-`messenger_available` and `channel=messenger` of the Messenger tab included.
+`messenger_available` and `channel=messenger` of the Messenger tab included. One word is these routes' own:
+`channel=all` on conversations/ and unread/ (the dash routes refuse it).
 
     inquiries/conversations/                  {stored_cursor?, q?, status?, unread?, answered?, channel?}
     inquiries/unread/                         {channel?}
@@ -102,19 +103,22 @@ class ReplyIn(OwnerIn):
 
 @router.post("/inquiries/conversations/")
 def conversations(request, body: ListIn):
+    """The dash list; `channel` also takes "all": this store's SMS, email and Messenger conversations in one list,
+    only the channels open now (stored.open_providers). `unread_total` follows it."""
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return inbox.conversations_out(
         g.site, body.stored_cursor, body.q, body.status, body.unread, body.answered, body.channel,
-        body.contact_mobile, body.contact_email,
+        body.contact_mobile, body.contact_email, allow_all=True,
     )
 
 
 @router.post("/inquiries/unread/")
 def unread(request, body: UnreadIn):
+    """The dash unread count; `channel` also takes "all", as the list does."""
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.unread_out(g.site, body.channel)
+    return inbox.unread_out(g.site, body.channel, allow_all=True)
 
 
 @router.post("/inquiries/conversations/{ref}/")
