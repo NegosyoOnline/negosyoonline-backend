@@ -17,7 +17,7 @@ from apps.sites.models import Site
 from apps.storefront import api as storefront
 from apps.storefront.tests.base import SECRET
 
-from .base import BINDING, HOST, NOT_FOUND
+from .base import BINDING, HOST, NOT_FOUND, PASSWORD
 from .helpers import RouteTestCase, png
 
 SANTE_HOST = "anas-store.negosyotest.com"
@@ -76,16 +76,18 @@ class EveryFraternityRouteTests(RouteTestCase):
         text = {"text": "Hello", "audience": "batches", "batches": [33]}
         public = {
             "site/": {},
-            "signin/request/": {"binding": BINDING, "contact": "nobody@example.test"},
-            "signin/resend/": {"binding": BINDING},
-            "signin/verify/": {"binding": BINDING, "code": "000000"},
+            "signin/": {"email": "nobody@example.test", "password": PASSWORD},
+            "password/forgot/": {"binding": BINDING, "email": "nobody@example.test"},
+            "password/resend/": {"binding": BINDING},
+            "password/reset/": {"binding": BINDING, "code": "000000", "password": PASSWORD},
             "claim/start/": {"binding": BINDING, "first_name": "A", "last_name": "B", "batch": 1,
-                             "email": "n@example.test", "mobile": "09175550099", "note": "", "prove": "email"},
+                             "email": "n@example.test", "mobile": "09175550099", "note": "", "password": PASSWORD},
             "claim/resend/": {"binding": BINDING},
             "claim/finish/": {"binding": BINDING, "code": "000000"},
         }
         private = {
             "me/": {}, "me/update/": {"city": "Davao"}, "me/preferences/": {"sms_opt_in": True},
+            "me/password/": {"current_password": PASSWORD, "new_password": f"{PASSWORD}-next"},
             "me/batch/": {"batch": 9}, "me/batch/cancel/": {}, "me/photo/": {}, "me/photo/delete/": {},
             "me/contact/gate-send/": {"kind": "email"}, "me/contact/gate-verify/": {"kind": "email", "code": "1"},
             "me/contact/new-send/": {"kind": "email", "value": "z@example.test"},

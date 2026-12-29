@@ -1,101 +1,81 @@
-"""Sign-in: the platform's member codes (apps/members/signin.py, unchanged) with the fraternity's
-wording. Every request is answered alike, whether or not the contact belongs to anyone.
+"""Sign-in with email and password. A wrong email, a wrong password, an unconfirmed email and a
+member without a password get one answer, after one hash check and the platform's time floor, so
+neither tells a member from a stranger. Mobile never signs in here, and nothing of the platform's
+code sign-in is used but its clock."""
+import hashlib
 
-One rule of its own: no sign-in code is texted to a mobile that is not verified. Nobody has shown that
-such a number is the member's (a claim or the operator only typed it), so it is answered exactly as an
-unknown number. The member signs in by email and confirms the mobile in Account Settings."""
+from django.db import transaction
+from django.utils import timezone
+
+from apps.common import throttle
 from apps.common.errors import ApiError
-from apps.fraternity import gates, profiles
-from apps.fraternity.models import ACTIVE, FraternityProfile
-from apps.members import contacts, otp, sessions
-from apps.members import signin as member_signin
+from apps.fraternity import passwords, profiles
+from apps.fraternity.models import ACTIVE, FraternityPassword
+from apps.members import contacts, sessions, signin as platform
 from apps.members.models import VERIFIED, Member
 
-SENT = "If this matches a member, we sent a code. If none arrives, try your email address."
+WRONG = "That email and password do not match."
 SUSPENDED = "Your account is suspended. Please contact your fraternity administrator."
+EMAIL_LIMIT = ("fraternity-signin-email", 10, 15 * 60)  # per site and email, known or not
+IP_LIMIT = ("fraternity-signin-ip", 30, 10 * 60)
+
+
+def wrong():
+    return ApiError("wrong_credentials", WRONG)
 
 
 def suspended():
     return ApiError("account_suspended", SUSPENDED, status=403)
 
 
-def paced(call):
-    """Run a send step. A code email leaves only after the rows are written, and the answer is then
-    padded to the platform's floor, so neither the answer nor the time tells a member from a stranger."""
-    started = member_signin.clock()
-    deferred = []
-    try:
-        call(deferred.append)
-        for send in deferred:
-            send()
-    finally:
-        member_signin.pad(started)
-    return {"step": "code", "message": SENT, "resend_after_seconds": otp.RESEND_SECONDS}
+def _count(site, email, ip):
+    """Before anything is looked up or checked."""
+    if ip:
+        throttle.hit(IP_LIMIT[0], ip, limit=IP_LIMIT[1], window=IP_LIMIT[2])
+    key = f"{site.pk}:{hashlib.sha256(email.encode('utf-8', 'replace')).hexdigest()}"
+    throttle.hit(EMAIL_LIMIT[0], key, limit=EMAIL_LIMIT[1], window=EMAIL_LIMIT[2])
 
 
-def _unproved_mobile(site, kind, value):
-    """Would the platform text this typed mobile to a member who never proved it? An overseas mobile
-    whose code goes to the verified email is not texted, so it is not one."""
-    if kind != "mobile":
-        return False
-    match = member_signin._match(site, kind, value)
-    return match is not None and match[1] == "sms" and match[0].mobile_state != VERIFIED
-
-
-def _send(site, contact, *, binding, ip, defer):
-    kind, value = contacts.parse_identifier(contact)
-    if not _unproved_mobile(site, kind, value):
-        member_signin.request_code(site, contact, binding_raw=binding, ip=ip, defer=defer, member_flow=False)
-        return
-    # The path of an unknown number in member_signin.request_code, step for step.
-    otp.throttle_signed_out(site, ip)
-    otp.check_send_allowed(site, purpose="signin", requested=value, binding_raw=binding)
-    member_signin._mobile_prechecks(site, value)
-    if member_signin._sms_refused(site):
-        member_signin._offer_without_sending(site, value, None, binding)
-    else:
-        otp.open_challenge(site, purpose="signin", channel="sms", target=value, requested=value,
-                           binding_raw=binding, decoy=True)
-
-
-def request_code(site, contact, *, binding, ip):
-    return paced(lambda defer: _send(site, contact, binding=binding, ip=ip, defer=defer))
-
-
-def resend(site, *, binding, ip):
-    """Not member_signin.resend: that one calls the platform's request_code and would pass the rule by."""
-    def again(defer):
-        last = otp.latest_recent(site, purpose="signin", binding_raw=binding)
-        if last is None:
-            raise otp.error("expired")
-        _send(site, last.requested_contact, binding=binding, ip=ip, defer=defer)
-
-    return paced(again)
-
-
-def _refuse_texted_unproved(site, binding):
-    """The second lock: the platform's verify would confirm the mobile on its first right code, so a
-    texted code of an unconfirmed mobile is withdrawn before it is checked."""
-    row = otp.latest_open(site, purpose="signin", binding_raw=binding)
-    if row is None or row.channel != "sms" or row.member_id is None:
-        return
-    if not Member.objects.filter(pk=row.member_id, site=site, mobile_state=VERIFIED).exists():
-        otp.mark_held(row.pk)
-        raise otp.error("expired")
-
-
-def verify(site, *, binding, code, ip):
+def sign_in(site, *, email, password, ip):
     """{token, me}, or ApiError."""
-    _refuse_texted_unproved(site, binding)
+    started = platform.clock()
     try:
-        member, token = member_signin.verify(site, binding_raw=binding, code=code, ip=ip)
-    except ApiError as error:
-        if error.code == "member_inactive":
-            raise suspended() from None
-        raise
-    profile = FraternityProfile.objects.filter(site=site, member=member).first()
-    if profile is None or profile.status != ACTIVE:
-        sessions.revoke_sessions(member, "sign_out")
-        raise gates.signed_out() if profile is None else suspended()
-    profile.member = member
-    return {"token": token, "me": profiles.me_out(profile)}
+        return _sign_in(site, email=email, password=password, ip=ip)
+    finally:
+        platform.pad(started)
+
+
+def _sign_in(site, *, email, password, ip):
+    email = (email or "").strip().lower()
+    _count(site, email, ip)
+    try:
+        email = contacts.clean_email(email)
+    except ApiError:
+        email = ""
+    member = Member.objects.filter(site=site, email=email, email_state=VERIFIED).first() if email else None
+    row = FraternityPassword.objects.filter(site=site, profile__member=member).first() if member else None
+    encoded = row.password if row else ""
+    right, outdated = passwords.check(password, encoded)
+    if not right:
+        raise wrong()
+    return _open_session(site, member.pk, email=email, encoded=encoded,
+                         upgrade=password if outdated else None, ip=ip)
+
+
+def _open_session(site, member_pk, *, email, encoded, upgrade, ip):
+    """The session, made under the Member row lock after everything the check relied on is read
+    again: a reset, an email change or a suspension that ran meanwhile wins."""
+    with transaction.atomic():
+        profile, member = passwords.lock_person(site, member_pk)
+        if profile is None or member.email != email or member.email_state != VERIFIED:
+            raise wrong()
+        row = FraternityPassword.objects.filter(site=site, profile=profile).first()
+        if row is None or row.password != encoded:
+            raise wrong()
+        if member.deactivated_at is not None or profile.status != ACTIVE:
+            raise suspended()
+        if upgrade is not None:
+            row.password = passwords.hashed(upgrade)
+            row.save(update_fields=["password", "updated_at"])
+        _, token = sessions.create_session(site, member, ip=ip, now=timezone.now())
+        return {"token": token, "me": profiles.me_out(profile)}

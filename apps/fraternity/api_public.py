@@ -1,7 +1,9 @@
 """The signed-out routes. No answer here tells whether a contact belongs to anyone."""
 from typing import Any
 
-from apps.fraternity import claim, gates, signin, web
+from pydantic import SecretStr
+
+from apps.fraternity import claim, gates, reset, signin, web
 from apps.sites.models import SiteBusinessProfile
 
 router = web.router()
@@ -11,8 +13,13 @@ class Bound(web.Body):
     binding: str = ""
 
 
-class SigninRequestIn(Bound):
-    contact: str = ""
+class SigninIn(web.Body):
+    email: str = ""
+    password: SecretStr = SecretStr("")
+
+
+class ForgotIn(Bound):
+    email: str = ""
 
 
 class CodeIn(Bound):
@@ -26,7 +33,11 @@ class ClaimIn(Bound):
     email: str = ""
     mobile: str = ""
     note: str = ""
-    prove: str = ""
+    password: SecretStr = SecretStr("")
+
+
+class ResetIn(CodeIn):
+    password: SecretStr = SecretStr("")
 
 
 def _signed_out_call(body):
@@ -43,29 +54,35 @@ def site(request, body: web.Body):
     }
 
 
-@router.post("/signin/request/")
-def signin_request(request, body: SigninRequestIn):
+@router.post("/signin/")
+def sign_in(request, body: SigninIn):
+    found, ip = gates.served_fraternity_site(body.host), web.ip(body.visitor_ip)
+    return signin.sign_in(found, email=body.email, password=body.password.get_secret_value(), ip=ip)
+
+
+@router.post("/password/forgot/")
+def forgot_password(request, body: ForgotIn):
     found, binding, ip = _signed_out_call(body)
-    return signin.request_code(found, body.contact, binding=binding, ip=ip)
+    return reset.forgot(found, body.email, binding=binding, ip=ip)
 
 
-@router.post("/signin/resend/")
-def signin_resend(request, body: Bound):
+@router.post("/password/resend/")
+def resend_password_code(request, body: Bound):
     found, binding, ip = _signed_out_call(body)
-    return signin.resend(found, binding=binding, ip=ip)
+    return reset.resend(found, binding=binding, ip=ip)
 
 
-@router.post("/signin/verify/")
-def signin_verify(request, body: CodeIn):
+@router.post("/password/reset/")
+def reset_password(request, body: ResetIn):
     found, binding, ip = _signed_out_call(body)
-    return signin.verify(found, binding=binding, code=body.code, ip=ip)
+    return reset.reset(found, binding=binding, code=body.code, password=body.password.get_secret_value(), ip=ip)
 
 
 @router.post("/claim/start/")
 def claim_start(request, body: ClaimIn):
     found, binding, ip = _signed_out_call(body)
-    typed = body.dict(exclude={"host", "visitor_ip", "binding"})
-    return claim.start(found, binding=binding, ip=ip, **typed)
+    typed = body.dict(exclude={"host", "visitor_ip", "binding", "password"})
+    return claim.start(found, binding=binding, ip=ip, password=body.password.get_secret_value(), **typed)
 
 
 @router.post("/claim/resend/")

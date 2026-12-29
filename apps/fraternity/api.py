@@ -3,7 +3,7 @@ apps/storefront/api.py). The interface is API-CONTRACT.md. Every call is a POST 
 server with the server credential; `gates.py` decides who may pass.
 
 One file per area:
-    api_public.py          site, sign-in and claim          (signed out)
+    api_public.py          site, sign-in, password, claim   (signed out)
     api_member.py          me, account, dashboard, directory
     api_admin.py           people: members, roster, claims, batch changes, audit
     api_content.py         announcements, events, RSVP, heritage (member side)

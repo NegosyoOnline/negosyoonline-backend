@@ -7,7 +7,7 @@ from apps.common.errors import ApiError
 from apps.fraternity import audit, gates, matching, people, profiles, provision
 from apps.fraternity.locks import lock_admin
 from apps.fraternity.models import (
-    APPROVED, PENDING, PROVED_EMAIL, REJECTED, FraternityClaim, FraternityRosterEntry,
+    APPROVED, PENDING, PROVED_EMAIL, REJECTED, FraternityClaim, FraternityPassword, FraternityRosterEntry,
 )
 from apps.members import contacts
 from apps.members.models import UNVERIFIED, VERIFIED, Member, MemberContactAudit
@@ -73,8 +73,12 @@ def approve(gate, public_id, roster_id=None):
         entry.profile = profile
         entry.save(update_fields=["profile", "updated_at"])
         claim.match = entry
-    claim.state, claim.decided_at, claim.decided_by = APPROVED, timezone.now(), gate.profile
-    claim.save(update_fields=["match", "state", "decided_at", "decided_by", "updated_at"])
+    if claim.password:  # without one, the member uses "Forgot password"
+        FraternityPassword.objects.create(
+            site=gate.site, profile=profile, password=claim.password, set_at=timezone.now())
+        audit.note(gate.site, gate.profile, "password_set", profile.public_id)
+    claim.state, claim.decided_at, claim.decided_by, claim.password = APPROVED, timezone.now(), gate.profile, ""
+    claim.save(update_fields=["match", "state", "decided_at", "decided_by", "password", "updated_at"])
     audit.note(gate.site, gate.profile, "claim_approved", claim.public_id, member=profile.public_id,
                  roster=entry.public_id if entry else "")
     return profiles.me_out(profile)
@@ -85,6 +89,7 @@ def reject(gate, public_id, reason):
     lock_admin(gate)
     claim = _pending(gate, public_id)
     claim.state, claim.decided_at, claim.decided_by, claim.reason = REJECTED, timezone.now(), gate.profile, reason
-    claim.save(update_fields=["state", "decided_at", "decided_by", "reason", "updated_at"])
+    claim.password = ""
+    claim.save(update_fields=["state", "decided_at", "decided_by", "reason", "password", "updated_at"])
     audit.note(gate.site, gate.profile, "claim_rejected", claim.public_id)
     return claim_out(claim)

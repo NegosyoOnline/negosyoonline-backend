@@ -13,7 +13,7 @@ from apps.members.models import MemberOtpChallenge
 from apps.payments.tests.base import use_local_private_store
 from apps.storefront.tests.base import SECRET
 
-from .base import BASE, HOST, FraternityTestCase
+from .base import BASE, HOST, PASSWORD, FraternityTestCase
 
 
 def png(size=(40, 30)):
@@ -26,7 +26,7 @@ class RouteTestCase(FraternityTestCase):
     def setUp(self):
         super().setUp()
         sleeper = mock.patch.object(signin, "_sleep")
-        sleeper.start()
+        self.slept = sleeper.start()
         self.addCleanup(sleeper.stop)
         self.store = use_local_private_store(self)
         self.texts = []
@@ -50,6 +50,9 @@ class RouteTestCase(FraternityTestCase):
     def age_codes(self, seconds=200):
         for row in MemberOtpChallenge.objects.all():
             MemberOtpChallenge.objects.filter(pk=row.pk).update(created_at=row.created_at - timedelta(seconds=seconds))
+
+    def sign_in(self, email, password=PASSWORD, **extra):
+        return self.post("signin/", email=email, password=password, **extra)
 
     def ok(self, response):
         self.assertEqual(response.status_code, 200, response.content)

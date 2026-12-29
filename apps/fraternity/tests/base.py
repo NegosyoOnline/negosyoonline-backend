@@ -1,10 +1,12 @@
 """Helpers shared by the fraternity tests: two fraternity sites, so a test can always try the other one."""
 import itertools
 
+from django.contrib.auth.hashers import make_password
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.billing.tests.base import make_subscription
-from apps.fraternity.models import FraternityProfile
+from apps.fraternity.models import FraternityPassword, FraternityProfile
 from apps.members import services, sessions
 from apps.members.models import FRATERNITY_CLAIM, PENDING, VERIFIED, Member
 from apps.sites.models import Site
@@ -26,7 +28,11 @@ def make_fraternity(email, name, display_name):
     return site
 
 
-@override_settings(MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True)
+FAST_HASHER = "django.contrib.auth.hashers.MD5PasswordHasher"  # tests only: hashing is not what they time
+PASSWORD = "Sample-Passphrase-4471"  # made up for the tests
+
+
+@override_settings(MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True, PASSWORD_HASHERS=[FAST_HASHER])
 class FraternityTestCase(SurfaceTestCase):
     def setUp(self):
         super().setUp()
@@ -49,6 +55,11 @@ class FraternityTestCase(SurfaceTestCase):
 
     def admin(self, site=None, **kwargs):
         return self.person(site, role="admin", **{"first": "Sample", "last": "Admin", **kwargs})
+
+    def give_password(self, profile, password=PASSWORD):
+        FraternityPassword.objects.create(
+            site=profile.site, profile=profile, password=make_password(password), set_at=timezone.now())
+        return profile
 
     def token(self, profile):
         return sessions.create_session(profile.site, profile.member)[1]

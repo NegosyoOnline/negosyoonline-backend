@@ -4,11 +4,11 @@ from typing import Any
 
 from ninja import File, Form
 from ninja.files import UploadedFile
-from pydantic import StrictBool
+from pydantic import SecretStr, StrictBool
 
 from apps.common import throttle
 from apps.common.errors import ApiError
-from apps.fraternity import account, directory, forms, gates, profiles, web
+from apps.fraternity import account, directory, forms, gates, password_change, profiles, web
 from apps.members import account_settings, contact_gate, sessions
 from apps.members.models import SIGN_OUT, Member
 
@@ -29,6 +29,11 @@ class ProfileIn(web.Private):
 class PreferencesIn(web.Private):
     share_contact: StrictBool | None = None
     sms_opt_in: StrictBool | None = None
+
+
+class PasswordIn(web.Private):
+    current_password: SecretStr = SecretStr("")
+    new_password: SecretStr = SecretStr("")
 
 
 class BatchIn(web.Private):
@@ -152,6 +157,13 @@ def new_verify(request, body: KindCodeIn):
                                    ip=web.ip(body.visitor_ip))
     gate.profile.member = Member.objects.get(pk=gate.member.pk, site=gate.site)
     return {**done, **_me(gate)}
+
+
+@router.post("/me/password/")
+def change_password(request, body: PasswordIn):
+    return {"ended": password_change.change(
+        _gate(body), current=body.current_password.get_secret_value(),
+        new=body.new_password.get_secret_value())}
 
 
 @router.post("/signout/")

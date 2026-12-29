@@ -1,6 +1,9 @@
 """The hidden template, the database rules and the two operator commands."""
+import os
 from io import StringIO
+from unittest import mock
 
+from django.contrib.auth.hashers import check_password
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
@@ -8,7 +11,7 @@ from django.utils import timezone
 
 from apps.common.errors import ApiError
 from apps.fraternity.models import (
-    FraternityBatchChange, FraternityClaim, FraternityProfile, FraternityRosterEntry,
+    FraternityBatchChange, FraternityClaim, FraternityPassword, FraternityProfile, FraternityRosterEntry,
 )
 from apps.members.models import Member
 from apps.sites import services as sites
@@ -16,7 +19,7 @@ from apps.sites import templates
 from apps.sites.models import Site
 from apps.sites.tests.base import make_account
 
-from .base import FraternityTestCase
+from .base import PASSWORD, FraternityTestCase
 
 
 class TemplateTests(TestCase):
@@ -60,6 +63,14 @@ class ConstraintTests(FraternityTestCase):
         FraternityBatchChange.objects.create(site=self.site, profile=profile, from_batch=1, to_batch=2)
         self.refused(lambda: FraternityBatchChange.objects.create(
             site=self.site, profile=profile, from_batch=1, to_batch=3))
+
+    def test_only_a_pending_claim_may_hold_a_password_hash(self):
+        values = dict(site=self.site, first_name="A", last_name="B", batch=1, mobile="+639000000001",
+                      proved_channel="email", proved_at=timezone.now(), password="md5$x$y")
+        FraternityClaim.objects.create(email="a@example.test", state="pending", **values)
+        for state in ("approved", "rejected"):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                FraternityClaim.objects.create(email=f"{state}@example.test", state=state, **values)
 
     def test_roster_contacts_are_unique_per_site_when_given(self):
         def entry(site, **contact):
@@ -138,3 +149,32 @@ class SampleDataTests(FraternityTestCase):
             self.assertTrue(member.email.endswith("@example.test"))
             self.assertTrue(member.mobile.startswith("+63900"))
         self.assertFalse(FraternityProfile.objects.filter(site=self.other_site).exists())
+        self.assertFalse(FraternityPassword.objects.exists())
+
+    @override_settings(DEBUG=True, APP_ENVIRONMENT="")
+    def test_a_password_from_the_environment_lets_the_sample_people_and_the_admin_in(self):
+        boss = self.admin(email="boss@example.test", verified=False)
+        other = self.admin(self.other_site)
+        out = StringIO()
+        with mock.patch.dict(os.environ, {"FRATERNITY_SAMPLE_PASSWORD": PASSWORD}):
+            for _ in range(2):
+                call_command("fraternity_sample_data", "--site", self.site.public_id, stdout=out, stderr=out)
+        self.assertNotIn(PASSWORD, out.getvalue())
+        self.assertNotIn("$", out.getvalue())
+        self.assertEqual(FraternityPassword.objects.filter(site=self.site).count(), 5)
+        self.assertFalse(FraternityPassword.objects.filter(profile=other).exists())
+        claim = FraternityClaim.objects.get(site=self.site)
+        self.assertTrue(check_password(PASSWORD, claim.password))
+        for email in ("boss@example.test", "sample.member1@example.test"):
+            member = Member.objects.get(email=email)
+            self.assertEqual(member.email_state, "verified", email)
+            self.assertTrue(check_password(PASSWORD, member.fraternity_profile.password.password))
+        self.assertEqual(boss.member.pk, Member.objects.get(email="boss@example.test").pk)
+
+    @override_settings(DEBUG=True, APP_ENVIRONMENT="")
+    def test_a_weak_sample_password_is_refused_before_anything_is_written(self):
+        with mock.patch.dict(os.environ, {"FRATERNITY_SAMPLE_PASSWORD": "short1"}):
+            with self.assertRaises(CommandError) as refused:
+                call_command("fraternity_sample_data", "--site", self.site.public_id, stdout=StringIO())
+        self.assertNotIn("short1", str(refused.exception))
+        self.assertFalse(FraternityProfile.objects.exists())
