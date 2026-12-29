@@ -97,6 +97,9 @@ def finish(site, *, binding, code, ip):
                   or (claim.proved_channel == PROVED_MOBILE and claim.mobile == values["mobile"])):
             # Someone who has not proved this email never replaces what is waiting under it.
             claim = None
+        else:
+            # A new id, so an approve or reject from a screen that still shows the old details is a 404.
+            claim.public_id = FraternityClaim._meta.get_field("public_id").get_default()
         if claim is not None:
             for key, value in values.items():
                 setattr(claim, key, value)

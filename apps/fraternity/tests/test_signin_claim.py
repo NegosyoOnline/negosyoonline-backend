@@ -315,3 +315,38 @@ class UnprovedMobileTests(RouteTestCase):
         self.ok(self.post("signin/verify/", binding=BINDING, code=self.mailed_code()))
         member.refresh_from_db()
         self.assertEqual(member.mobile_state, "pending")
+
+
+class SwappedClaimTests(RouteTestCase):
+    def swapped(self):
+        """(admin, the claim as the admin saw it) after the waiting claim was replaced from the same email."""
+        boss = self.admin()
+        self.ok(self.post("claim/start/", binding=BINDING, **CLAIM))
+        self.ok(self.post("claim/finish/", binding=BINDING, code=self.mailed_code()))
+        (seen,) = self.ok(self.as_(boss, "admin/claims/"))["items"]
+        self.age_codes()
+        cache.clear()
+        swap = {**CLAIM, "first_name": "Founder", "last_name": "Impostor", "batch": 1, "mobile": "09175559999"}
+        self.ok(self.post("claim/start/", binding=BINDING, **swap))
+        self.ok(self.post("claim/finish/", binding=BINDING, code=self.mailed_code()))
+        return boss, seen
+
+    def unchanged(self, boss, seen):
+        claim = FraternityClaim.objects.get()
+        self.assertEqual((claim.state, claim.first_name, claim.decided_by_id), ("pending", "Founder", None))
+        self.assertNotEqual(claim.public_id, seen["id"])
+        self.assertEqual(Member.objects.count(), 1)
+        (row,) = self.ok(self.as_(boss, "admin/claims/"))["items"]
+        self.assertEqual((row["id"], row["first_name"]), (claim.public_id, "Founder"))
+
+    def test_approve_from_the_old_screen_changes_nothing(self):
+        boss, seen = self.swapped()
+        response = self.as_(boss, "admin/claims/approve/", id=seen["id"])
+        self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
+        self.unchanged(boss, seen)
+
+    def test_reject_from_the_old_screen_changes_nothing(self):
+        boss, seen = self.swapped()
+        response = self.as_(boss, "admin/claims/reject/", id=seen["id"], reason="Not ours")
+        self.assertEqual((response.status_code, response.json()), (404, NOT_FOUND))
+        self.unchanged(boss, seen)
