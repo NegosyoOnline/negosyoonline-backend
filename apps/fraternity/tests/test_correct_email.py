@@ -153,6 +153,21 @@ class CommandTests(Case):
             self.refused("--actor", actor=actor)
         self.refused("--reason", reason="   ")
 
+    def test_a_reason_that_holds_an_address_is_refused_without_repeating_it(self):
+        for reason in ("asked @ the meeting", f"Lost {OLD_EMAIL}", f"  Now {NEW_EMAIL.upper()}  "):
+            self.refused("no email address", reason=reason)
+            for apply in (False, True):
+                out = StringIO()
+                with self.subTest(apply=apply), self.assertRaises(CommandError) as raised:
+                    call_command(
+                        "fraternity_correct_email", "--site", self.site.public_id,
+                        "--current-email", OLD_EMAIL, "--new-email", NEW_EMAIL,
+                        "--repeat-new-email", NEW_EMAIL, "--actor", "ops1", "--reason", reason,
+                        *(["--apply"] if apply else []), stdout=out, stderr=out)
+                said = (out.getvalue() + str(raised.exception)).lower()
+                for private in (reason.strip().lower(), OLD_EMAIL, NEW_EMAIL, "@"):
+                    self.assertNotIn(private, said)
+
     def test_a_site_that_is_not_a_live_fraternity_site_and_a_santé_member_are_refused(self):
         sante = make_subscription(email="sante@example.test", name="sante-shop").site
         Member.objects.create(site=sante, full_name="Sample Buyer", email="buyer@example.test",

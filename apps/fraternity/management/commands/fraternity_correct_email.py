@@ -33,6 +33,8 @@ class Command(BaseCommand):
             raise CommandError("--actor must be an active staff user.")
         if not reason:
             raise CommandError("--reason must say why, with no personal value.")
+        if "@" in reason:  # it is kept in the operator audit; this covers both emails too
+            raise CommandError("--reason must hold no email address.")
         self.stdout.write(
             "APPLY" if apply else "DRY RUN: nothing is written or sent. Add --apply to write.")
         try:
