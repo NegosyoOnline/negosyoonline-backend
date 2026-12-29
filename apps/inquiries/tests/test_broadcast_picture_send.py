@@ -650,7 +650,7 @@ class LockAndTickTests(SendCase):
 
     def test_a_lock_another_run_has_taken_is_not_refreshed_deleted_or_sent_under(self):
         row = self.two()
-        self.meta.script = [lambda send: cache.set(self.key(row), "another-run", 60)]
+        self.meta.script = [lambda send: cache.set(self.key(row), "another-run", 60) and None]  # redis returns True
         self.assertEqual(self.drain(row)[0], "busy")
         self.assertEqual(self.meta.calls, ["upload", "picture"])
         self.assertEqual(cache.get(self.key(row)), "another-run")

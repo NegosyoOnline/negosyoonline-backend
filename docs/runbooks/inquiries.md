@@ -81,8 +81,10 @@ Code: `apps/inquiries/messenger.py` (every Graph call, one network function), `m
 ### Pictures (task z8uq9n1h19)
 
 - **Switch.** `INQUIRY_MESSENGER_IMAGE_ENABLED=1` (needs the Messenger inbox on and `inquiries.0015`; `check --deploy` reports `inquiries.E014`). Off by default: keep it off until Meta approves the app. It also covers Broadcast and Schedule.
-- Code: `apps/inquiries/pictures.py`. A picture reply is `POST .../conversations/{ref}/reply-image/` (multipart `image`, `idempotency_key`): JPEG, PNG or WebP, at most 4 MB and 40 megapixels, rewritten without its hidden data (long side at most 2048). It needs the private file store (`docs/runbooks/storage.md`).
+- Code: `apps/inquiries/pictures.py`. A picture reply is `POST .../conversations/{ref}/reply-image/` (multipart `image`, `idempotency_key`): JPEG, PNG or WebP, at most 4 MB and 40 megapixels, rewritten without its hidden data (long side at most 2048; WebP at most 16 megapixels). One picture is decoded at a time in a process. It needs the private file store (`docs/runbooks/storage.md`).
 - One call to Meta, with the file and the tag `im:<image id>`. No answer shows as `provider_down` (may have arrived) and is never sent again; Meta's echo of the tag marks it sent. A worker that died during the call leaves `sending`, which `pictures.settle_dead_replies` (from the beat tick) marks the same way.
+- Broadcast and Schedule take one picture, a text, or both (`POST .../messenger/broadcasts/picture/`, `.../scheduled/picture/`, `.../scheduled/{id}/picture/`). The picture is uploaded to Meta once per broadcast; each person gets the picture, then the text, and never the text alone. Nothing is sent twice: no answer is `may have arrived`. With the switch off a picture broadcast that has not finished ends as `picture_switched_off`; a scheduled one ends so when it is due.
+- A file the store will not delete stops that clean-up run; the daily rule `inquiry_pictures` tries the rest.
 - A Messenger reply or broadcast is at most 1999 characters. The quick reply templates (`inquiries/sms/templates/`) also answer while the Messenger inbox is on with SMS off.
 
 ## The live Inbox (server push, task z8uq9mg7ah)
