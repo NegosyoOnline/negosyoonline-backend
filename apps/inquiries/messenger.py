@@ -18,6 +18,7 @@ Page comments (task z8uq9mg9pe; Meta sources checked 2026-11-18, see the comment
 COMMENT_PERMISSIONS)."""
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import re
@@ -211,7 +212,7 @@ def call(method, path, *, params=None, form=None, token=None, timeout=None, priv
     _LAST.code = None
     try:
         status, body = _transport(method, path, params=params, form=form, token=token, **extra)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:  # the last: an answer cut short
         logger.warning("Messenger call failed (%s) %s %s", type(error).__name__, _log_text(method, 10), shown)
         return Result(outcomes.PROVIDER_DOWN)
     if status >= 400 or "error" in body:

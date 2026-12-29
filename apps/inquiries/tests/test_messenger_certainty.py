@@ -1,5 +1,6 @@
 """Messenger sends nobody is sure about are never shown as certain failures, and the answer of a reply names
 its message (z8uq9n1kju). Meta is a fake; every name and id is made up."""
+import http.client
 import logging
 from unittest import mock
 
@@ -8,7 +9,7 @@ from django.db import connection as db
 from django.test.utils import CaptureQueriesContext
 
 from apps.accounts.tests.base import ORIGIN
-from apps.inquiries import api_owner, messenger_inbox
+from apps.inquiries import api_owner, messenger, messenger_inbox
 from apps.inquiries.models import InquiryBroadcast, InquiryMessage, InquiryMessageImage, InquiryReply
 from apps.inquiries.tests.base import WC_REF, make_stored
 from apps.inquiries.tests.broadcast_picture_base import PictureBroadcastCase
@@ -256,6 +257,31 @@ class RateLimitedWordingTests(Replies):
         self.assertEqual(queries(), one)
 
 
+CUT_SHORT = http.client.IncompleteRead(b"{")  # Meta's answer stopped part-way
+
+
+class CutShortAnswerTests(Replies):
+    def check(self, send):
+        self.meta.script = [CUT_SHORT]
+        first = send().json()
+        self.assertEqual((first["state"], first["error_code"]), ("failed", "provider_down"))
+        self.assertEqual(send().json(), first)
+        self.assertEqual(len(self.meta.sends), 1)
+        self.assertEqual([m["error_code"] for m in self.failed()], ["provider_down"])
+
+    def test_a_text_reply_is_uncertain_and_never_sent_again(self):
+        self.check(self.text)
+
+    def test_a_picture_reply_is_uncertain_and_never_sent_again(self):
+        self.check(self.send_picture)
+
+    def test_the_call_answers_with_no_meta_error_code(self):
+        self.meta.script = [UNKNOWN_ERROR, CUT_SHORT]
+        for expected in (("bad_response", 9999), ("provider_down", None)):
+            result = messenger.send_text("1", "made-up-token", "psid-1", "Hi")
+            self.assertEqual((result.code, messenger.last_error_code()), expected)
+
+
 class PictureReadCountTests(Replies):
     def test_a_picture_read_has_its_own_hourly_count(self):
         self.send_picture()
@@ -301,3 +327,14 @@ class BroadcastCodeTests(PictureBroadcastCase):
         self.drain(self.start())
         self.assertEqual(InquiryReply.objects.get().message.conversation, conversation)  # the row that must not count
         self.assertEqual([m["reply_key"] for m in self.thread_of(conversation)["messages"]], [None, None])
+
+    def test_a_cut_short_answer_is_not_sent_again_and_the_next_person_still_gets_it(self):
+        first, second = self.people(2)
+        self.meta.script = [http.client.IncompleteRead(b"{")]
+        row = self.start()
+        self.drain(row)
+        self.drain(row)
+        self.assertEqual([send["psid"] for send in self.meta.sends], ["psid-1", "psid-2"])
+        self.assertEqual(self.outcomes(row), [("failed", "may_have_arrived"), ("sent", "")])
+        self.assertEqual(self.failed(first), ["provider_down"])
+        self.assertEqual(self.failed(second), [])
