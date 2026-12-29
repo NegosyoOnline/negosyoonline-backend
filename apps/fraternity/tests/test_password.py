@@ -475,7 +475,8 @@ class SecrecyTests(Case):
 
 
 @skipUnless(connection.vendor == "postgresql", "row locks need PostgreSQL")
-@override_settings(PASSWORD_HASHERS=[FAST_HASHER], MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True)
+@override_settings(PASSWORD_HASHERS=[FAST_HASHER], MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True,
+                   BILLING_ENABLED=True, SITE_PARENT_HOST="negosyotest.com")
 class RaceTests(TransactionTestCase):
     """A sign-in that has locked the person, against a suspension and against a reset on other
     connections: whatever commits last, no session outlives either."""

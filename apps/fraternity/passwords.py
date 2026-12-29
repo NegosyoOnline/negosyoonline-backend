@@ -58,8 +58,6 @@ def lock_person(site, member_pk):
     member = Member.objects.select_for_update().filter(pk=member_pk, site=site).first()
     if profile is None or member is None:
         return None, None
-    # Read again under the Member lock: a suspension that finished while we waited is seen.
-    profile.refresh_from_db()
     profile.member = member
     return profile, member
 
