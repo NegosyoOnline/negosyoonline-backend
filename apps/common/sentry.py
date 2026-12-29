@@ -14,35 +14,47 @@ MASK = "[masked]"
 # one. No address in an event keeps its query, fragment or user:password; scheme, host and path stay.
 _QUOTED_ADDRESS = re.compile(r"""(['"])((?:/|[A-Za-z][A-Za-z0-9+.-]{0,30}://)(?:(?!\1)[^\n])*)\1""")
 _WORD = re.compile(r"\S+")
-_USERINFO = re.compile(r"""(?<=://)[^\s/?#'"<>]*@""")
+_USERINFO = re.compile(r"""(?<=//)[^\s/?#'"<>]*@""")
 _QUERY_START = re.compile(r"[?#]")
+# A query wherever it stands: `?name=`, `#name=`, `?flag&name=`. No regex syntax such as `(?P<`,
+# `(?:` or `(?=` has this shape.
+_NAMED_QUERY = re.compile(r"[?#][\w.%+$@&;,*~\[\]-]+=")
 _CLOSING = ")]}>'\".,;:!"
 _QUERY_KEYS = {"http.query", "http.fragment", "url.query", "url.fragment", "query_string"}
 _SOURCE_KEYS = {"context_line", "pre_context", "post_context"}  # our source code, not values
 
 
-def _clean_address(address):
-    """One full address, or one bare path such as `/a?b=c`, without query, fragment and userinfo.
-    Closing punctuation after it is kept."""
-    full = "://" in address
-    if full:
-        address = _USERINFO.sub("", address)
-        start = address.find("://") + 3
-    else:
-        start = address.find("/")
-        if start < 0:
-            return address
-    end = len(address.rstrip(_CLOSING))
+def _query_at(address, end):
+    """Where the query or fragment of `address` starts; `end` when it has none."""
+    named = _NAMED_QUERY.search(address)
+    limit = named.start() if named else end
+    # Otherwise, any "?" or "#" from the first "/" on.
+    start = address.find("/")
+    if start < 0:
+        return limit
+    scheme = address.find("://")
     last_equals = address.rfind("=")
-    for match in _QUERY_START.finditer(address, start):
+    for match in _QUERY_START.finditer(address, start, limit):
         at = match.start()
         if at + 1 >= end:
             break
-        # In a bare path, `(?` is a pattern and `#` without `=` is a number, not a fragment.
-        if not full and (address[at - 1] == "(" or (match.group() == "#" and last_equals < at)):
+        # In a bare path (no "://" before this point), `(?` is a pattern and `#` without `=` is a
+        # number, not a fragment.
+        bare = scheme < 0 or at < scheme
+        if bare and (address[at - 1] == "(" or (match.group() == "#" and last_equals < at)):
             continue
-        return address[:at] + address[end:]
-    return address
+        return at
+    return limit
+
+
+def _clean_address(address):
+    """One full address, or one bare path such as `/a?b=c`, without query, fragment and userinfo.
+    Closing punctuation after it is kept."""
+    if "//" in address:
+        address = _USERINFO.sub("", address)
+    end = len(address.rstrip(_CLOSING))
+    at = _query_at(address, end)
+    return address[:at] + address[end:] if at < end else address
 
 
 def strip_addresses(text):

@@ -7,6 +7,7 @@ import json
 import logging
 import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -182,6 +183,18 @@ class SentryAddressTests(SimpleTestCase):
         self.assertIn("'/pay'", first["exception"]["values"][-1]["value"])
         self.assertIn("'/v1/cb'", second["logentry"]["formatted"])
 
+    def test_bare_path_with_an_address_in_its_query(self):
+        for path in (
+            f"/oauth?access_token={SECRET}&redirect_uri=https://foo.test/bar",
+            f"/login?code={SECRET}&next=https://x.test/y",
+        ):
+            with self.assertLogs(logger, "ERROR"):
+                logger.error("Max retries exceeded with url: %s (%r)", path, path)
+        self.assert_no_secret()
+        first, second = self.events()
+        self.assertEqual(first["logentry"]["formatted"], "Max retries exceeded with url: /oauth ('/oauth')")
+        self.assertEqual(second["logentry"]["params"], ["/login", "/login"])
+
     def test_celery_task(self):
         from config.celery import app
 
@@ -265,6 +278,35 @@ class AddressTextTests(SimpleTestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.clean(text), expected)
 
+    def test_query_is_found_wherever_the_scheme_is(self):
+        later = "https://foo.test/bar"
+        for text, expected in (
+            # An address inside the query of a bare path.
+            (f"url: /oauth?access_token={SECRET}&redirect_uri={later}", "url: /oauth"),
+            (f"'/oauth?access_token={SECRET}&redirect_uri={later}'", "'/oauth'"),
+            (f"/login?code={SECRET}&next={later}", "/login"),
+            (f"(/cb#access_token={SECRET}&u={later}).", "(/cb)."),
+            (f"/cb?{SECRET}&u={later}", "/cb"),
+            (f"/cb?a:b={SECRET}&u={later}", "/cb"),
+            (f"'/pay?name=a b&u={later}&key={SECRET}'", "'/pay'"),
+            (f"url=/a?k={SECRET}&u={later}", "url=/a"),
+            # No slash before the query.
+            (f"debug_token?access_token={SECRET}", "debug_token"),
+            (f"debug_token?access_token={SECRET}&u={later}", "debug_token"),
+            (f"me?debug&access_token={SECRET}", "me"),
+            (f"params ?ids[]={SECRET}", "params "),
+            (f"example.test#access_token={SECRET}", "example.test"),
+            # "(?" that is not a pattern.
+            (f"/x(?token={SECRET}", "/x("),
+            # What already worked.
+            (f"url=https://a.test/b?token={SECRET}", "url=https://a.test/b"),
+            (f"see/https://a.test/p#{SECRET}", "see/https://a.test/p"),
+            # Userinfo of an address without a scheme.
+            (f"//user:{SECRET}@a.test/p", "//a.test/p"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.clean(text), expected)
+
     def test_ordinary_text_is_untouched(self):
         for text in (
             "Why? Order #12 of 3/4?",
@@ -272,14 +314,21 @@ class AddressTextTests(SimpleTestCase):
             "Item A/B#2 failed",
             "pattern ^v1/(?P<id>[0-9]+)/$",
             "ratio 1/2 (really?)",
+            "pattern ^/a(?:b=1)(?=c)(?!d=)(?<=e)$",
+            "See https://a.test/p then ask: why?",
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.clean(text), text)
 
     def test_long_text_is_quick(self):
         # The address rules alone: the older email mask is slow on its own on such text.
-        for text in ("a" * 200_000, "a." * 100_000, "'/" * 100_000, "?)" * 100_000, "://" * 60_000):
-            sentry.strip_addresses(text + "/x?k=v")
+        for unit in ("a", "a.", "'/", "?)", "://", "?a", "#&", "(?", "//a", "/(?"):
+            text = unit * (200_000 // len(unit)) + "/x?k=v"
+            with self.subTest(unit=unit):
+                started = time.monotonic()
+                sentry.strip_addresses(text)
+                # Linear work takes milliseconds; quadratic work on this length takes minutes.
+                self.assertLess(time.monotonic() - started, 5)
 
     def test_odd_shapes_do_not_raise(self):
         from sentry_sdk.utils import AnnotatedValue
