@@ -365,6 +365,41 @@ class TicketTests(StoreConnectCase):
         self.assertEqual(self.finish(ticket).status_code, 404)
 
 
+class FinishLimitTests(StoreConnectCase):
+    """`finish/` counts on its own, so a page made to repeat it cannot lock the owner out of the other three."""
+
+    LIMIT = 20  # an hour, per account
+
+    def use_up_finish(self):
+        for _ in range(self.LIMIT):
+            self.assert_code(self.finish("x"), 409, "ticket_expired")
+
+    def test_a_used_up_finish_limit_leaves_start_connect_and_disconnect_alone(self):
+        self.use_up_finish()
+        self.assertEqual(self.m("start/").status_code, 200)
+        self.assert_code(self.m("connect/", page_id=PAGE_A), 409, "pick_expired")
+        self.assertEqual(self.m("disconnect/").status_code, 204)
+
+    def test_the_finish_limit_is_its_own_and_holds(self):
+        for _ in range(5):
+            self.start()
+        self.use_up_finish()
+        self.assert_code(self.finish("x"), 429, "rate_limited")
+
+    def test_a_used_up_write_limit_leaves_finish_alone(self):
+        ticket = self.ticket()
+        for _ in range(self.LIMIT - 1):  # the ticket's own start/ was the first
+            self.start()
+        self.assert_code(self.m("start/"), 429, "rate_limited")
+        self.assertEqual(self.finish(ticket).status_code, 200)
+
+    def test_the_finish_limit_is_counted_per_account(self):
+        self.use_up_finish()
+        other_session = sessions.create_session(self.site, self.owner)[1]
+        self.assert_code(self.finish("x", token=other_session), 429, "rate_limited")
+        self.assert_code(self.finish("x", token=self.ben_token, host=BEN_HOST), 409, "ticket_expired")
+
+
 class CallbackTests(StoreConnectCase):
     def assert_returned_error(self, response, code, host=HOST):
         self.assertEqual(response.status_code, 302, response.content)
