@@ -29,6 +29,7 @@ from ninja import NinjaAPI, Schema
 
 from apps.common.errors import ApiError, error_body, register_error_handlers
 from apps.domains.storefront_api import router as domains_storefront_router
+from apps.fraternity.api import router as fraternity_router
 from apps.inquiries.api_member_sms import router as member_sms_router
 from apps.inquiries.api_storefront import router as inquiries_storefront_router
 from apps.members.api import router as members_router
@@ -103,6 +104,7 @@ api.add_router("/member/", education_router)  # product education (apps/educatio
 api.add_router("/member/pic/", education_pic_router)  # Product Information Center (apps/education/api_pic.py)
 api.add_router("/member/", media_library_router)  # the media library (apps/media_library/api.py)
 api.add_router("/portal/", portal_router)  # the buyer portal for a site that is off (apps/pack/api_portal.py)
+api.add_router("/fraternity/", fraternity_router)  # the fraternity portal (apps/fraternity/api.py)
 
 
 class BusinessOut(Schema):

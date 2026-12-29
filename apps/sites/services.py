@@ -118,9 +118,10 @@ def _locked_record(account):
 
 
 @transaction.atomic
-def create_first_site(account, *, template, subdomain, display_name):
+def create_first_site(account, *, template, subdomain, display_name, allowed=templates.OFFERED):
     """Create the account's first Site with its Subdomain, business profile and Subscription,
-    or nothing."""
+    or nothing. `allowed` is the offered templates for self-service; only an operator command
+    passes another."""
     if account.email_verified_at is None:
         raise ApiError("email_not_verified", "Confirm your email to continue.", status=403)
     record = _locked_record(account)
@@ -133,7 +134,7 @@ def create_first_site(account, *, template, subdomain, display_name):
         )
     if Site.objects.filter(account=account).count() >= settings.SITES_PER_ACCOUNT_LIMIT:
         raise ApiError("site_limit_reached", "You can't add another site yet.", status=409)
-    if template not in templates.TEMPLATES:
+    if template not in allowed:
         raise ApiError(
             "invalid_template", "Choose a site type.", fields={"template": ["Choose a site type."]}
         )

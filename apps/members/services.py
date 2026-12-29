@@ -20,7 +20,7 @@ from . import contacts, holds, hooks
 from .types import AFFILIATE
 from .models import (
     DISTRIBUTOR_RANKS, DistributorInvite,
-    DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
+    DISTRIBUTOR_CLAIM, DISTRIBUTOR_TYPE, FRATERNITY_CLAIM, MEMBER_TYPE, ONBOARDING, PENDING, UNVERIFIED, VERIFIED, Member, MemberAddressEvent, MemberContactAudit,
     MemberOtpChallenge,
 )
 
@@ -126,9 +126,9 @@ def create_member(site, *, full_name, mobile, email, delivery_address=None, sour
     name = (full_name or "").strip()
     if not 1 <= len(name) <= 120:
         raise _invalid("full_name", NAME_ERROR)
-    mobile = contacts.clean_mobile(mobile, international=source == DISTRIBUTOR_CLAIM)  # a claim may carry E.164 (members.0017)
+    mobile = contacts.clean_mobile(mobile, international=source in (DISTRIBUTOR_CLAIM, FRATERNITY_CLAIM))  # a claim may carry E.164 (members.0017)
     email = contacts.clean_email(email)
-    if source not in (ONBOARDING, DISTRIBUTOR_CLAIM):
+    if source not in (ONBOARDING, DISTRIBUTOR_CLAIM, FRATERNITY_CLAIM):
         raise ValueError(f"unknown member source {source!r}")
     if (source == DISTRIBUTOR_CLAIM) != (claim_proof is not None) or (claim_proof is not None and mobile_proof is not None):
         raise ValueError("a distributor claim needs its claim proof, and only it")

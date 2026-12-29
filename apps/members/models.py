@@ -14,9 +14,11 @@ MOBILE_STATES = [(VERIFIED, "Verified"), (PENDING, "Pending verification")]
 EMAIL_STATES = [(VERIFIED, "Verified"), (UNVERIFIED, "Not verified"), (PENDING, "Pending verification")]
 ONBOARDING = "onboarding"
 DISTRIBUTOR_CLAIM = "distributor_claim"
+FRATERNITY_CLAIM = "fraternity_claim"
 SOURCES = [
     (ONBOARDING, "Membership Pack order"),
     (DISTRIBUTOR_CLAIM, "Distributor claim"),
+    (FRATERNITY_CLAIM, "Fraternity claim"),
 ]  # operator_test waits for HQ and a test site
 MEMBER_TYPE, DISTRIBUTOR_TYPE = "member", "distributor"
 AFFILIATE_TYPE = "affiliate"  # = apps.members.types.AFFILIATE
