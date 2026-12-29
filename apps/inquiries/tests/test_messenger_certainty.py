@@ -1,5 +1,7 @@
 """Messenger sends nobody is sure about are never shown as certain failures, and the answer of a reply names
 its message (z8uq9n1kju). Meta is a fake; every name and id is made up."""
+import logging
+
 from django.db import connection as db
 from django.test.utils import CaptureQueriesContext
 
@@ -149,6 +151,88 @@ class MessageIdTests(Replies):
         self.assertEqual(len(seen), 1)
 
 
+class ReplyKeyTests(Replies):
+    def keys(self, ref=None):
+        return [m["reply_key"] for m in self.thread(ref)["messages"] if m["direction"] == "out"]
+
+    def test_text_and_picture_replies_carry_their_request_key_and_nothing_else_does(self):
+        self.text(key="text-key-0001")
+        self.send_picture(key="pic-key-0001")
+        self.hook(event(psid="psid-1", mid="m_elsewhere", text="typed on Facebook", echo=True))
+        messages = self.thread()["messages"]
+        got = {(m["direction"], m["text"]): m["reply_key"] for m in messages}
+        self.assertEqual(got, {("in", "Hello"): None, ("out", "Hi"): "text-key-0001", ("out", ""): "pic-key-0001",
+                               ("out", "typed on Facebook"): None})
+
+    def test_a_picture_still_sending_already_carries_its_key(self):
+        seen = []
+        self.meta.script = [lambda send: seen.append(self.keys()) or None]
+        self.send_picture()
+        self.assertEqual(seen, [["pic-key-0001"]])
+
+    def test_failed_and_uncertain_replies_carry_their_key(self):
+        for key, script in (("text-key-0001", UNKNOWN_ERROR), ("text-key-0002", NO_ID)):
+            self.meta.script = [script]
+            self.text(key=key)
+        self.meta.script = [TimeoutError()]
+        self.send_picture(key="pic-key-0001")
+        self.assertEqual(self.keys(), ["text-key-0001", "text-key-0002", "pic-key-0001"])
+
+    def test_a_reply_that_took_over_the_echoed_row_gives_it_its_key(self):
+        def echo_first(mid, **kind):
+            def answer(send):
+                self.hook(event(psid="psid-1", mid=mid, echo=True, **kind))
+                return 200, {"message_id": mid}
+            return answer
+
+        self.meta.script = [echo_first("m_text", text="Hi")]
+        self.text()
+        self.meta.script = [echo_first("m_picture", text=None, attachments=["image"])]
+        self.send_picture()
+        self.assertEqual(self.keys(), ["text-key-0001", "pic-key-0001"])
+
+    def test_an_old_reply_keeps_its_key_after_more_than_twenty_newer_ones(self):
+        for i in range(22):
+            self.text(f"n{i}", key=f"text-key-{i:04d}")
+        self.assertEqual(self.keys(), [f"text-key-{i:04d}" for i in range(22)])
+
+    def test_another_store_never_sees_this_stores_key(self):
+        ben = self.other_client()
+        ben_id = self.create_site(client=ben, subdomain="bens-store")["id"]
+        ben_site = Site.objects.get(public_id=ben_id)
+        theirs = self.person(2, site=ben_site, row=self.connect_row(site=ben_site, page=PAGE_B, user="fbuser-2"))
+        self.text(key="text-key-mine")
+        self.text(client=ben, site_id=ben_id, ref=theirs.external_id, key="text-key-ben1")
+        mine = InquiryMessage.objects.get(site=self.site, direction="out")
+        # a reply row of another store pointing at my message must not name it
+        InquiryReply.objects.filter(site=ben_site).update(message=mine)
+        InquiryReply.objects.filter(site=self.site).delete()
+        self.assertEqual(self.keys(), [None])
+        self.assertEqual(self.client.get(self.url(theirs.external_id, ben_id), secure=True).status_code, 404)
+
+    def test_other_channels_have_no_reply_key_and_it_is_not_logged(self):
+        with self.assertLogs("apps", "DEBUG") as logs:
+            logging.getLogger("apps").debug("start")
+            self.text(key="text-key-secret")
+            self.thread()
+        self.assertNotIn("text-key-secret", "".join(logs.output))
+        make_stored(self.site)
+        self.text(ref=WC_REF, key="chat-key-0001")
+        self.assertFalse([m for m in self.thread(WC_REF)["messages"] if "reply_key" in m])
+
+    def test_the_number_of_queries_does_not_grow_with_the_messages(self):
+        def queries():
+            with CaptureQueriesContext(db) as seen:
+                self.thread()
+            return len(seen)
+
+        self.text(key="text-key-0001")
+        one = queries()
+        for i in range(2, 8):
+            self.text(key=f"text-key-000{i}")
+        self.assertEqual(queries(), one)
+
+
 class BroadcastCodeTests(PictureBroadcastCase):
     def thread_of(self, conversation):
         url = f"/v1/sites/{self.site_id}/inquiries/conversations/{conversation.external_id}/"
@@ -173,3 +257,9 @@ class BroadcastCodeTests(PictureBroadcastCase):
     def test_a_clearly_refused_text_keeps_its_code(self):
         self.check(self.start, UNKNOWN_ERROR, "bad_response")
         self.assertEqual(InquiryBroadcast.objects.count(), 1)
+
+    def test_a_broadcast_message_has_no_reply_key(self):
+        conversation = self.person(1)
+        self.drain(self.start())
+        self.assertEqual(InquiryReply.objects.get().message.conversation, conversation)  # the row that must not count
+        self.assertEqual([m["reply_key"] for m in self.thread_of(conversation)["messages"]], [None, None])

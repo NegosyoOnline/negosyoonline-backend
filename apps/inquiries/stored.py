@@ -343,7 +343,9 @@ def thread(site, ref):
         out.update(sms_inbox.thread_extras(site, conversation))
     if conversation.provider == InquiryConversation.MESSENGER:
         ids = _picture_ids(latest)
+        keys = _reply_keys(site, latest)
         for item, m in zip(out["messages"], latest):
+            item["reply_key"] = keys.get(m.pk)
             if m.pk in ids:
                 item["image_id"] = ids[m.pk]
             if m.direction == InquiryMessage.OUT and m.delivery_state == "failed":
@@ -353,6 +355,14 @@ def thread(site, ref):
         if is_open and not window["open"]:
             out["reply"] = {"open": False, "reason": outcomes.WINDOW_CLOSED}
     return out
+
+
+def _reply_keys(site, messages):
+    """{message pk: idempotency key} of the messages an Inbox reply of this store made. One query. A broadcast's
+    reply rows are left out: their keys hold a colon, which no request key can (api_owner.KEY_RE)."""
+    ids = [m.pk for m in messages if m.direction == InquiryMessage.OUT]
+    return dict(InquiryReply.objects.filter(site=site, message_id__in=ids)
+                .exclude(idempotency_key__startswith="bc:").values_list("message_id", "idempotency_key"))
 
 
 def _picture_ids(messages):
