@@ -24,6 +24,7 @@ AVATAR_MAX_BYTES = 5 * 1024 * 1024
 AVATAR_EDGE = 512  # the stored picture: a centred square, at most this many pixels a side
 AVATAR_MAX_PIXELS = 40_000_000  # a JPEG; refused before decoding, a decompression-bomb guard
 AVATAR_MAX_PIXELS_FULL = 8_000_000  # a PNG or WebP: always decoded at full size, so it costs far more memory
+AVATAR_MAX_DECODED = 12_000_000  # what a JPEG may still measure once reduced: a long, narrow one is hardly reduced
 AVATAR_TYPES = ("image/jpeg", "image/png", "image/webp")
 DOCUMENTS = tuple(key for key, _ in LEGAL_DOCUMENTS)
 GENDER_KEYS = tuple(key for key, _ in GENDERS)
@@ -216,6 +217,8 @@ def prepare_avatar(upload):
         if image.width * image.height > limit:
             raise _avatar_error("This photo is too large. Use a smaller one.", "image_too_large")
         image.draft("RGB", (2 * AVATAR_EDGE, 2 * AVATAR_EDGE))  # a JPEG is decoded already reduced; else nothing
+        if image.width * image.height > AVATAR_MAX_DECODED:
+            raise _avatar_error("This photo is too large. Use a smaller one.", "image_too_large")
         image = ImageOps.exif_transpose(image)
         if image.mode in ("RGBA", "LA", "P"):
             rgba = image.convert("RGBA")

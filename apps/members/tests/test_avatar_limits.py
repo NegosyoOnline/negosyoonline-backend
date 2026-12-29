@@ -75,6 +75,28 @@ class AvatarPictureLimitTests(PictureTestCase):
                                  {"image": ["This photo is too large. Use a smaller one."]})
                 self.assertEqual(seen, [])
 
+    def test_a_jpeg_is_judged_by_what_it_still_measures_once_reduced(self):
+        # 2047 wide is too narrow to be reduced; 4032 by 3024 is halved.
+        for size in ((2047, 5862), (4032, 3024), (3024, 4032)):
+            with self.subTest(size=size):
+                raw = encode(Image.new("L", size, 90), "JPEG")
+                self.assertEqual(self.made(raw, "JPEG").size, (512, 512))
+
+    def test_a_long_narrow_jpeg_is_refused_before_any_pixel_is_loaded(self):
+        for size in ((2047, 5863), (2047, 19540)):
+            with self.subTest(size=size):
+                raw = encode(Image.new("L", size, 90), "JPEG")
+                with pixel_loads() as seen, self.assertRaises(ApiError) as refused:
+                    account_settings.prepare_avatar(upload(raw, "JPEG"))
+                self.assertEqual(refused.exception.code, "image_too_large")
+                self.assertEqual(seen, [])
+
+    def test_a_png_and_a_webp_just_under_their_limit_still_pass(self):
+        for fmt in ("PNG", "WEBP"):
+            with self.subTest(fmt):
+                raw = encode(Image.new("RGB", (4000, 1999), (90, 90, 90)), fmt)
+                self.assertEqual(self.made(raw, fmt).size, (512, 512))
+
     def test_a_large_jpeg_is_opened_reduced_and_stored_upright(self):
         raw = encode(halves((6000, 4000)), "JPEG", exif=orientation(6))
         with mock.patch.object(ImageOps, "exif_transpose", wraps=ImageOps.exif_transpose) as transpose:
