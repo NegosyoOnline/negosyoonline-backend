@@ -457,6 +457,14 @@ INQUIRY_SMS_ENABLED = os.environ.get("INQUIRY_SMS_ENABLED", "").strip() == "1"
 # under it answers 404. The secret is read here and nowhere else.
 STOREFRONT_ENABLED = os.environ.get("STOREFRONT_ENABLED", "").strip() == "1"
 STOREFRONT_SERVER_SECRET = os.environ.get("STOREFRONT_SERVER_SECRET", "").strip()
+# The fraternity portal (apps/fraternity), on the storefront surface above. "1" turns on its
+# routes; it also needs MEMBERS_ENABLED. Off, every one answers 404. Default off.
+FRATERNITY_ENABLED = os.environ.get("FRATERNITY_ENABLED", "").strip() == "1"
+# "1" would let a fraternity text campaign be really sent (the hand-off to the store bulk SMS).
+# Off, every campaign is a test that sends nothing. Keep it off until that hand-off is approved.
+FRATERNITY_SMS_LIVE_ENABLED = os.environ.get("FRATERNITY_SMS_LIVE_ENABLED", "").strip() == "1"
+# Rejected and unanswered membership claims are deleted after this many days (needs RETENTION_ENABLED).
+FRATERNITY_CLAIM_RETENTION_DAYS = int(os.environ.get("FRATERNITY_CLAIM_RETENTION_DAYS", "180"))
 
 
 # The Financial Accounting System's books (apps/ledger). "1" turns on the ledger app: its
@@ -506,6 +514,7 @@ INSTALLED_APPS = [
     'apps.file_backup',
     'apps.db_backup',
     'apps.domains',
+    'apps.fraternity',
 ]
 
 AUTH_USER_MODEL = "operators.User"

@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db.models import Q
 
 from apps.common import private_files
+from apps.fraternity import retention as fraternity_retention
 from apps.members.models import (
     DistributorInvite, Member, MemberAddressEvent, MemberContactAudit, MemberLegalAcceptance, MemberNotification,
     MemberOtpChallenge, MemberRecoveryCheck, MemberSecurityHold, MemberSession,
@@ -75,6 +76,7 @@ def delete_member(member):
     from apps.inbox import auto_groups  # AUTO-GROUPS (z8uq9mn888): the store contact leaves the linked groups, and stays
 
     auto_groups.member_left(member)
+    counts.update(fraternity_retention.delete_member_rows(member))
     # A claimed distributor invite points at the member (PROTECT). Release it back to unclaimed, so the
     # pre-loaded row survives (unclaimed rows are never deleted) and the member can go.
     counts["distributor_invites_released"] = DistributorInvite.objects.filter(claimed_member=member).update(

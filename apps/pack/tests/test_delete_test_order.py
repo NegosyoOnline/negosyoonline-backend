@@ -77,6 +77,12 @@ RELEASED = {"members.DistributorInvite"} | {
     "inquiries.InquiryMessage", "inquiries.InquirySmsOptOut", "inquiries.SmsQuickReply", "notifications.StoreBulkBatch", "notifications.StoreBulkRecipient",
     # a distributor's own phone (DIST-OWN-PHONE) and their send records: delete_member removes both
     "notifications.SmsDevice", "notifications.SmsMessage",
+    # the fraternity portal's rows (only a fraternity site has them): delete_member removes the person's
+    # (fraternity.retention.delete_member_rows); "author" and "decided by" columns are SET_NULL
+    "fraternity.FraternityProfile", "fraternity.FraternityRosterEntry", "fraternity.FraternityClaim",
+    "fraternity.FraternityBatchChange", "fraternity.FraternityAnnouncement", "fraternity.FraternityRsvp",
+    "fraternity.FraternityAudit", "fraternity.FraternitySmsCampaign", "fraternity.FraternitySmsRecipient",
+    "fraternity.FraternityPassword",
 }
 
 

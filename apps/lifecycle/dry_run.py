@@ -7,6 +7,7 @@ only: never a name, an email, a number, an address or a file key.
 from django.conf import settings
 
 from apps.common import retention
+from apps.fraternity import retention as fraternity_retention
 from apps.inbox import retention as inbox_retention
 from apps.lifecycle import eligibility
 from apps.inquiries import retention as inquiries_retention
@@ -24,7 +25,7 @@ from apps.sites.models import Site, SiteBusinessProfile
 # The counts that are stored files: the private QR and order proof files, and the media library's
 # public objects (G2 ledger). Pack proof files stay (plan D14) and are not counted.
 MEDIA_FILES = "media_files"
-FILE_KEYS = (payment_retention.QR_FILES, shop_retention.PROOF_FILES, MEDIA_FILES)
+FILE_KEYS = (payment_retention.QR_FILES, shop_retention.PROOF_FILES, MEDIA_FILES, fraternity_retention.FILES)
 SEAL_FILES = "site_seal_files"
 
 CATALOG_OWNER, OTHER_LIVE_SITE = "catalog_owner", "other_live_site"
@@ -50,6 +51,7 @@ def planned_counts(site):
         meta_retention.blank_meta(sites, dry_run=True),
         inbox_retention.erase_site_inbox(sites, dry_run=True),
         inquiries_retention.blank_inquiries(sites, dry_run=True),
+        fraternity_retention.blank_sites(sites, dry_run=True),
     ):
         counts.update(part)
     seals = SiteBusinessProfile.objects.filter(site__in=sites).exclude(seal_key="").count()

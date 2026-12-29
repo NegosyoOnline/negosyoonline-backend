@@ -37,8 +37,10 @@ def routes():
 def served_routes():
     """The routes the control expects to answer on a served host. The store owner's Santé Dashboard routes
     (member/owner/) answer 404 to everyone but the linked owner, so they cannot show that the walk is live;
-    they stay in the refused walk above (apps/members/tests/test_owner_*.py cover them served)."""
-    return [(path, name) for path, name in routes() if "/member/owner/" not in path]
+    they stay in the refused walk above (apps/members/tests/test_owner_*.py cover them served).
+    The fraternity routes answer 404 on every Santé host, so they cannot show it either; they stay in
+    the refused walk too (apps/fraternity/tests/test_routes.py covers each of them served)."""
+    return [(path, name) for path, name in routes() if "/member/owner/" not in path and "/fraternity/" not in path]
 
 
 @override_settings(
