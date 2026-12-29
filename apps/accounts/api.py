@@ -6,6 +6,7 @@ from django.conf import settings
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from ninja import Field, Query, Router, Schema
+from pydantic import model_serializer
 
 from apps.accounts import google, mobile, reviewer, services
 from apps.accounts.auth import SessionCookieAuth
@@ -108,6 +109,16 @@ class VerifyOut(Schema):
 
 class MeOut(Schema):
     account: AccountOut
+    # Present (true) only for a reviewer's session (z8uq9myu18): the dash then offers only the Inbox pages. Every
+    # other answer has no such key.
+    inbox_only: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_unset_flag(self, handler):
+        data = handler(self)
+        if data.get("inbox_only") is None:
+            data.pop("inbox_only", None)
+        return data
 
 
 class AccountPatch(Schema):
@@ -258,7 +269,10 @@ def logout(request, response: HttpResponse):
 
 @router.get("/me/", response=MeOut, auth=signed_in)
 def me(request):
-    return {"account": account_out(request.account)}
+    out = {"account": account_out(request.account)}
+    if reviewer.is_reviewer_session(request.account_session):  # already re-checked for this request
+        out["inbox_only"] = True
+    return out
 
 
 @router.get("/account/", response=AccountSettingsOut, auth=signed_in)

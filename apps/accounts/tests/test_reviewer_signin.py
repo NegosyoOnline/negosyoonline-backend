@@ -487,6 +487,19 @@ class DashInboxTests(ReviewerCase):
         with override_settings(META_REVIEWER_SIGNIN_ENABLED=False):
             self.assertEqual(self.get("/v1/sites/", ordinary).content, before)
 
+    def test_me_says_inbox_only_to_a_reviewer_session_alone(self):
+        ordinary = self.ordinary_client()
+        before = self.get("/v1/me/", ordinary).content
+        self.assertEqual(list(json.loads(before)), ["account"])  # absent, not false
+        cache.clear()
+        reviewing = self.signed_in_client()
+        answer = self.get("/v1/me/", reviewing).json()
+        self.assertIs(answer.pop("inbox_only"), True)
+        self.assertEqual(answer, self.get("/v1/me/", ordinary).json())
+        with override_settings(META_REVIEWER_SIGNIN_ENABLED=False):
+            self.assertEqual(self.get("/v1/me/", ordinary).content, before)
+            self.assertEqual(self.get("/v1/me/", reviewing).status_code, 401)
+
     def test_the_reviewer_lists_and_counts_messenger_only(self):
         client = self.signed_in_client()
         for query in ("", "?channel=", "?channel=nosms"):
