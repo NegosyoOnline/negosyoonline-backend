@@ -44,3 +44,4 @@ class Command(BaseCommand):
             self.stdout.write(f"Created site {site.public_id} and admin {profile.public_id}.")
         else:
             self.stdout.write("Everything checked. Nothing was written.")
+            self.stdout.write("Read the admin's email back before --apply: it is how the admin signs in the first time.")

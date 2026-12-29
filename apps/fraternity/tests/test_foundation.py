@@ -92,6 +92,12 @@ class ProvisionTests(TestCase):
         self.assertFalse(Site.objects.exists())
         self.assertFalse(Member.objects.exists())
 
+    def test_the_dry_run_asks_for_the_admin_email_to_be_read_back(self):
+        out = self.run_command()
+        self.assertIn("Read the admin's email back", out)
+        self.assertNotIn("admin@example.test", out)
+        self.assertNotIn("9171112222", out)
+
     def test_apply_makes_the_site_and_its_first_admin(self):
         out = self.run_command("--apply")
         site = Site.objects.get()

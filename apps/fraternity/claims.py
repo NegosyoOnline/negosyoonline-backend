@@ -47,8 +47,8 @@ def approve(gate, public_id, roster_id=None):
     """The Member, the profile, the roster link and the claim's state, or nothing. A contact held
     elsewhere is refused with 409 contact_in_use.
 
-    The contact the claim proved starts confirmed. The other one stays unconfirmed: an email is then
-    not a way to sign in until its owner confirms it; a mobile waits for its first sign-in code."""
+    The contact the claim proved starts confirmed. The other one stays unconfirmed and is not a way to
+    sign in: the member signs in with the proved one and confirms the other in Account Settings."""
     lock_admin(gate)
     claim = _pending(gate, public_id)
     entry = None
