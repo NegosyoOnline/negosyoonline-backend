@@ -321,7 +321,7 @@ class AddressTextTests(SimpleTestCase):
                 self.assertEqual(self.clean(text), text)
 
     def test_long_text_is_quick(self):
-        # The address rules alone: the older email mask is slow on its own on such text.
+        # The address rules alone; the email mask is timed in test_sentry_mask.py.
         for unit in ("a", "a.", "'/", "?)", "://", "?a", "#&", "(?", "//a", "/(?"):
             text = unit * (200_000 // len(unit)) + "/x?k=v"
             with self.subTest(unit=unit):

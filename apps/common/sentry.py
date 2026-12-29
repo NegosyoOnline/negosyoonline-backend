@@ -6,7 +6,10 @@ Celery worker (which loads the same settings) both report.
 import os
 import re
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# The domain is optional so a run with no address is consumed once; requiring it made every start
+# inside the run try again (quadratic). Only a match with a domain is masked. A lookbehind would
+# miss the second of two glued addresses (`a@b.com+x@y.com`).
+_EMAIL = re.compile(r"[\w.+-]+(@[\w-]+(?:\.[\w-]+)+)?")
 _PH_MOBILE = re.compile(r"(?<!\w)(?:\+?63|0)9\d{9}(?!\d)")
 MASK = "[masked]"
 
@@ -84,8 +87,12 @@ def _strip_deep(value):
     return value
 
 
+def _mask_email(match):
+    return MASK if match[1] else match[0]
+
+
 def mask_text(value):
-    return _PH_MOBILE.sub(MASK, _EMAIL.sub(MASK, value))
+    return _PH_MOBILE.sub(MASK, _EMAIL.sub(_mask_email, value))
 
 
 def _mask_deep(value):
