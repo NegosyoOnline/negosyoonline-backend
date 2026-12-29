@@ -9,9 +9,12 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from django.core import signing
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.test import override_settings
 from django.utils import timezone
+from django_redis import get_redis_connection
+from django_redis.cache import RedisCache
 
 from apps.members.models import MemberSession
 from apps.pack import api, constants as C, resolution, return_ref, xendit
@@ -30,6 +33,26 @@ NAMES = {
 }
 PAID_KEYS = {"package_name", "amount_centavos", "order_number", "paid_at"}
 EXPIRED_BODY = {"error": {"code": "checkout_expired", "message": C.MSG_CHECKOUT_EXPIRED}}
+
+
+def stored_in_cache():
+    """What the cache really holds: {raw key: [raw value bytes]}, read past the cache API."""
+    backend = caches["default"]
+    if isinstance(backend, LocMemCache):
+        return {key.encode(): [value] for key, value in backend._cache.items()}  # values are pickles
+    if not isinstance(backend, RedisCache):
+        raise AssertionError(f"cannot read what {type(backend).__name__} stores")
+    redis = get_redis_connection("default")
+    read = {
+        b"none": lambda key: [],  # expired since the scan
+        b"string": lambda key: [redis.get(key) or b""],
+        b"list": lambda key: redis.lrange(key, 0, -1),
+        b"set": lambda key: list(redis.smembers(key)),
+        b"zset": lambda key: redis.zrange(key, 0, -1),
+        b"hash": lambda key: [part for pair in redis.hgetall(key).items() for part in pair],
+        b"stream": lambda key: [part for _, fields in redis.xrange(key) for pair in fields.items() for part in pair],
+    }
+    return {key: read[redis.type(key)](key) for key in redis.scan_iter()}  # every key of this database
 
 
 class Case(XenditPackCase):
@@ -249,7 +272,15 @@ class ByReferenceTests(Case):
             self.ask(ref)
         for line in records + logs.output:
             self.assertNotIn(ref, line)
-        self.assertNotIn(ref, "".join(str(k) for k in cache._cache))
+        stored = stored_in_cache()
+        counted = f"throttle:{C.RETURN_REF_IP_LIMIT[0]}:{VISITOR}".encode()
+        needle = ref.encode()
+        self.assertFalse(any(needle in key for key in stored), "the reference is in a cache key")
+        self.assertFalse(
+            any(needle in value for values in stored.values() for value in values),
+            "the reference is in a cached value",
+        )
+        self.assertTrue(any(key.endswith(counted) and stored[key] for key in stored), "the cache was not read")
 
 
 class TokenAndReferenceTests(Case):
