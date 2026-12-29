@@ -15,6 +15,8 @@
     GET    .../unread/?channel=                 -> {count}  (this site's unread conversations; `channel` as above)
     GET    .../conversations/{ref}/             -> the thread, whether a reply may be sent, the replies sent
     POST   .../conversations/{ref}/reply/       {text, idempotency_key} -> {state, error_code, created_at}
+                                                 (a Messenger conversation's answer, and reply-image's, also
+                                                 carries `message_id`: the stored message's id in the thread, or null)
     GET    .../channels/                        -> {webchat_enabled, email_enabled, paused_until, chat_limit_reached, webchat_available,
                                                  contact_inbox_available}
                                                  (while the Messenger tab is open, switch.messenger_tab_open, this answer and
