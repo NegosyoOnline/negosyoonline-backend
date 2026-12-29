@@ -109,7 +109,7 @@ class LockCase(TransactionTestCase):
 
 @skipUnless(connection.vendor == "postgresql", "row locks need PostgreSQL")
 class ReusedCodeDuringACheckTests(LockCase):
-    """(a1, a2) open_challenge(reuse_code=True) reads the live row before the check commits."""
+    """(a1, a2) open_challenge(reuse_code=True) waits for a running check before it reads the live row."""
 
     def resend_during_check(self, submitted):
         check = self.paused(self.check(submitted), locked_code_row)
@@ -149,7 +149,7 @@ class ReusedCodeDuringACheckTests(LockCase):
 
 @skipUnless(connection.vendor == "postgresql", "row locks need PostgreSQL")
 class BlankMembersLockTests(LockCase):
-    """(b) retention.blank_members deletes codes and sessions before it locks the members."""
+    """(b) retention.blank_members against a code check and a resend."""
 
     def blank(self, lock_site=False):
         def call():

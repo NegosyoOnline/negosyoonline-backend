@@ -1,7 +1,7 @@
 """A new code asked after a code was used (GATES OTP-OLDER-FAULTS a3, a4). No overlapping requests.
 
-a3 (send, resend, verify, ask again) asserts the correct behaviour, so the fault shows as a failure.
-a4 (send, verify, ask again) is today's correct behaviour and must keep passing."""
+After a send and a resend, and after a single send, the next request gets a new code; wrong guesses stay
+counted on an unused one."""
 from datetime import timedelta
 from unittest import mock
 
@@ -59,7 +59,7 @@ class UsedCodeCase(MembersTestCase):
 
 
 class SendResendVerifyAskTests(UsedCodeCase):
-    """(a3) The row the resend superseded is still unused, so it is picked up again."""
+    """(a3) The row the resend superseded is still unused: it must not be picked up again."""
 
     def test_the_code_layer_never_hands_out_a_used_code(self):
         _, first = self.open_code()
