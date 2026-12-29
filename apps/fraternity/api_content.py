@@ -8,9 +8,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.errors import ApiError
-from apps.fraternity import content_out, gates, web
+from apps.fraternity import content_out, gates, heritage, web
 from apps.fraternity.models import (
-    CANCELLED, PUBLISHED, FraternityAnnouncement, FraternityEvent, FraternityRsvp,
+    CANCELLED, PUBLISHED, FraternityAnnouncement, FraternityEvent, FraternityHeritageItem, FraternityRsvp,
 )
 
 router = web.router()
@@ -74,3 +74,20 @@ def rsvp(request, body: RsvpIn):
     gate = gates.member_gate(body.host, body.token)
     event = answer_event(gate.site, gate.profile, body.id, body.answer)
     return {"event": content_out.event_out(event, gate.profile)}
+
+
+@router.post("/heritage/")
+def heritage_items(request, body: web.Private):
+    site = gates.member_gate(body.host, body.token).site
+    rows = FraternityHeritageItem.objects.filter(site=site, state=PUBLISHED).order_by("position", "pk")
+    return {"items": [heritage.item_out(item) for item in rows]}
+
+
+@router.post("/heritage/file/")
+def heritage_file(request, body: web.ById):
+    site = gates.member_gate(body.host, body.token).site
+    item = gates.row(FraternityHeritageItem, site, body.id)
+    content = heritage.read(site, item) if item.state == PUBLISHED else None
+    if content is None:
+        raise gates.not_found()
+    return web.file_response(content, item.content_type, filename=heritage.download_name(item))

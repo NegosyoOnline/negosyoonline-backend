@@ -3,13 +3,16 @@
 from typing import Literal
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
-from ninja import Field
+from ninja import Field, File, Form
+from ninja.files import UploadedFile
 from pydantic import AwareDatetime
 
-from apps.fraternity import audit, content_out, gates, web
+from apps.common import private_files
+from apps.fraternity import audit, content_out, gates, heritage, web
 from apps.fraternity.models import (
-    DRAFT, PUBLISHED, FraternityAnnouncement, FraternityEvent, FraternityRsvp,
+    DRAFT, PUBLISHED, TEXT, FraternityAnnouncement, FraternityEvent, FraternityHeritageItem, FraternityRsvp,
 )
 
 router = web.router()
@@ -50,6 +53,22 @@ class EventStateIn(web.ById):
 class RsvpsIn(web.Paged):
     id: str = ""
     answer: Literal["going", "maybe", "not_going"] | None = None
+
+
+class HeritageIn(web.ById):
+    """The fields of the multipart form; every one arrives as text. No id = a new item."""
+
+    kind: Literal["", "text", "photo", "document"] = ""
+    title: str = Field("", max_length=140)
+    body: str = Field("", max_length=10000)
+
+
+class HeritageStateIn(web.ById):
+    state: Literal["draft", "published", "archived"]
+
+
+class HeritageMoveIn(web.ById):
+    direction: Literal["up", "down"]
 
 
 def _required(field, value):
@@ -183,3 +202,93 @@ def event_export(request, body: web.ById):
     return web.csv_response(
         f"attendance-{event.public_id}.csv", ["name", "batch", "answer", "answered_at"],
         [[row["name"], row["batch"], row["answer"], row["at"]] for row in rows])
+
+
+def _heritage(item):
+    return {"item": heritage.item_out(item)}
+
+
+@router.post("/heritage/")
+def heritage_items(request, body: web.Private):
+    site = gates.admin_gate(body.host, body.token).site
+    rows = FraternityHeritageItem.objects.filter(site=site).order_by("position", "pk")
+    return {"items": [heritage.item_out(item) for item in rows]}
+
+
+@router.post("/heritage/save/")
+def heritage_save(request, body: Form[HeritageIn], file: File[UploadedFile] = None):
+    gate = gates.admin_gate(body.host, body.token)
+    # A form drops unknown names silently, unlike a JSON body, so they are refused here.
+    for name in [*request.POST, *request.FILES]:
+        if name not in (*HeritageIn.model_fields, "file"):
+            raise web.invalid(name, "Unknown field.")
+    title = _required("title", body.title)
+    existing = gates.row(FraternityHeritageItem, gate.site, body.id) if body.id else None
+    if existing is None:
+        kind = _required("kind", body.kind)
+        if file is None and kind != TEXT:
+            raise web.invalid("file", "Choose a file.")
+    else:
+        kind = existing.kind
+        if body.kind and body.kind != kind:
+            raise web.invalid("kind", "The kind of an item cannot change.")
+    new_key, stored = "", {}
+    if file is not None:
+        content, content_type = heritage.prepare(kind, file)
+        new_key = heritage.store(gate.site, content, content_type)
+        stored = {"file_key": new_key, "content_type": content_type, "size": len(content)}
+    try:
+        with transaction.atomic():
+            values = {"title": title, "body": body.body.strip(), **stored}
+            if existing is None:
+                last = FraternityHeritageItem.objects.filter(site=gate.site).aggregate(last=Max("position"))["last"]
+                item = FraternityHeritageItem.objects.create(
+                    site=gate.site, kind=kind, position=(last or 0) + 1, state=DRAFT, **values)
+                action = "heritage_created"
+            else:
+                item = gates.row(FraternityHeritageItem, gate.site, body.id, lock=True)
+                old_key = item.file_key
+                for name, value in values.items():
+                    setattr(item, name, value)
+                item.save(update_fields=[*values, "updated_at"])
+                if new_key and old_key:
+                    transaction.on_commit(lambda: private_files.discard(old_key))
+                action = "heritage_updated"
+            audit.note(gate.site, gate.profile, action, item.public_id, file_replaced=bool(new_key))
+    except BaseException:
+        private_files.discard(new_key)
+        raise
+    return _heritage(item)
+
+
+@router.post("/heritage/state/")
+def heritage_state(request, body: HeritageStateIn):
+    gate = gates.admin_gate(body.host, body.token)
+    with transaction.atomic():
+        item = gates.row(FraternityHeritageItem, gate.site, body.id, lock=True)
+        if item.state != body.state:
+            item.state = body.state
+            item.save(update_fields=["state", "updated_at"])
+            audit.note(gate.site, gate.profile, "heritage_state", item.public_id, state=item.state)
+    return _heritage(item)
+
+
+@router.post("/heritage/move/")
+def heritage_move(request, body: HeritageMoveIn):
+    gate = gates.admin_gate(body.host, body.token)
+    with transaction.atomic():
+        item = gates.row(FraternityHeritageItem, gate.site, body.id)
+        rows = list(FraternityHeritageItem.objects.filter(site=gate.site)
+                    .select_for_update().order_by("position", "pk"))
+        at = next(n for n, row in enumerate(rows) if row.pk == item.pk)
+        to = at - 1 if body.direction == "up" else at + 1
+        if 0 <= to < len(rows):
+            rows[at], rows[to] = rows[to], rows[at]
+            # Numbered again from 1, so that two items with one position cannot stay stuck.
+            for number, row in enumerate(rows, 1):
+                if row.position != number:
+                    row.position = number
+                    row.save(update_fields=["position", "updated_at"])
+            audit.note(gate.site, gate.profile, "heritage_moved", item.public_id, direction=body.direction)
+        item = next(row for row in rows if row.pk == item.pk)
+    return _heritage(item)
