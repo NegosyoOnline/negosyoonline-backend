@@ -33,7 +33,12 @@ def change(gate, *, current, new):
     replacement = passwords.hashed(new)
     with transaction.atomic():
         profile, member = passwords.lock_person(gate.site, gate.member.pk)
-        if member is None or not sessions.recheck(gate.session.pk, member.pk):
+        if member is None:
+            raise gates.signed_out()
+        # Reset codes die with the old password. Before recheck, which raises the Member lock to FOR
+        # UPDATE: a resend holding a code's row would then deadlock waiting for its key share.
+        passwords.drop_reset_codes(gate.site, member, timezone.now())
+        if not sessions.recheck(gate.session.pk, member.pk):
             raise gates.signed_out()
         row = FraternityPassword.objects.filter(site=gate.site, profile=profile).first()
         if row is None or row.password != encoded:

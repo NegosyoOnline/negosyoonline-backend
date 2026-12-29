@@ -22,8 +22,8 @@ def decided():
 
 
 def locked_profile(site, public_id):
-    profile = gates.row(FraternityProfile, site, public_id, lock=True)
-    profile.member = Member.objects.select_for_update().get(pk=profile.member_id, site=site)
+    profile = gates.row(FraternityProfile, site, public_id, lock=True, no_key=True)
+    profile.member = Member.objects.select_for_update(no_key=True).get(pk=profile.member_id, site=site)
     return profile
 
 

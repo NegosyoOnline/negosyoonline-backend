@@ -17,7 +17,7 @@ from apps.billing.tests.base import make_account
 from apps.common import sentry
 from apps.common.errors import ApiError
 from apps.fraternity import api_public, claim as claim_module
-from apps.fraternity import passwords, people, provision, reset, signin
+from apps.fraternity import claims, gates, password_change, passwords, people, provision, reset, signin
 from apps.fraternity.models import FraternityAudit, FraternityClaim, FraternityPassword
 from apps.members import sessions
 from apps.members import signin as member_signin
@@ -476,6 +476,16 @@ class SecrecyTests(Case):
         self.assertNotIn(row.password, repr(row) + str(row))
 
 
+class PasswordChangeCodeTests(Case):
+    def test_a_reset_code_asked_for_before_a_password_change_is_dead_after_it(self):
+        profile = self.member()
+        token = self.token(profile)
+        self.ok(self.forgot(self.email_of(profile)))
+        code = self.mailed_code()
+        self.ok(self.post("me/password/", token=token, current_password=PASSWORD, new_password=NEW))
+        self.assert_error(self.reset_with(code, password="Third-Passphrase-5550"), 400, "code_expired")
+
+
 @skipUnless(connection.vendor == "postgresql", "row locks need PostgreSQL")
 @override_settings(PASSWORD_HASHERS=[FAST_HASHER], MEMBERS_ENABLED=True, FRATERNITY_ENABLED=True,
                    BILLING_ENABLED=True, SITE_PARENT_HOST="negosyotest.com")
@@ -543,3 +553,89 @@ class RaceTests(TransactionTestCase):
         with self.assertRaises(ApiError) as refused:
             signin.sign_in(self.site, email="racer@example.test", password=PASSWORD, ip="")
         self.assertEqual(refused.exception.code, "wrong_credentials")
+
+    def ordered(self, module, name, first, second):
+        """`first` runs up to `module.name` and pauses there holding its locks while `second` starts; both
+        must finish, so neither is a deadlock's loser."""
+        real, reached, results, threads = getattr(module, name), threading.Event(), {}, {}
+
+        def paused(*args, **kwargs):
+            if threading.current_thread() is threads["first"] and not reached.is_set():
+                reached.set()
+                threads["second"].start()
+                threads["second"].join(0.3)
+            return real(*args, **kwargs)
+
+        def run(key, call):
+            try:
+                call()
+                results[key] = "ok"
+            except Exception as error:  # noqa: BLE001 - reported by the test
+                results[key] = repr(error)
+            finally:
+                connections.close_all()
+
+        threads.update(first=threading.Thread(target=run, args=("first", first)),
+                       second=threading.Thread(target=run, args=("second", second)))
+        with mock.patch.object(module, name, paused):
+            threads["first"].start()
+            self.assertTrue(reached.wait(10), results)
+            for thread in threads.values():
+                thread.join(30)
+        self.assertEqual(results, {"first": "ok", "second": "ok"})
+
+    def gate(self, profile):
+        profile.member.refresh_from_db()
+        session, token = sessions.create_session(self.site, profile.member)
+        return gates.Gate(site=self.site, profile=profile, session=session, token=token)
+
+    def approval(self):
+        """(the approving admin's call, the claim), the admin set up to sign in."""
+        Member.objects.filter(pk=self.admin.member_id).update(email_state=VERIFIED)
+        FraternityPassword.objects.create(
+            site=self.site, profile=self.admin, password=make_password(PASSWORD), set_at=timezone.now())
+        claim = FraternityClaim.objects.create(
+            site=self.site, first_name="New", last_name="Claimant", batch=2, email="new@example.test",
+            mobile="09175550999", proved_channel="email", proved_at=timezone.now(), password=make_password(NEW))
+        gate = self.gate(self.admin)
+        return lambda: claims.approve(gate, claim.public_id), claim
+
+    def test_the_approver_signing_in_while_approving(self):
+        approve, claim = self.approval()
+        self.ordered(sessions, "create_session",
+                     lambda: signin.sign_in(self.site, email="boss@example.test", password=PASSWORD, ip=""), approve)
+        claim.refresh_from_db()
+        self.assertEqual(claim.state, "approved")
+
+    def test_the_approver_changing_the_password_while_approving(self):
+        approve, claim = self.approval()
+        gate = self.gate(self.admin)
+        self.ordered(sessions, "revoke_other_sessions",
+                     lambda: password_change.change(gate, current=PASSWORD, new=NEW), approve)
+        claim.refresh_from_db()
+        self.assertEqual(claim.state, "approved")
+
+    def two_reset_codes(self):
+        """A code waiting in each of two browsers, old enough to ask again. The second one's code."""
+        sent = []
+        with mock.patch.object(reset, "_mail", lambda site, challenge, code: sent.append(code)):
+            for binding in (BINDING, OTHER_BINDING):
+                reset.forgot(self.site, "racer@example.test", binding=binding, ip="")
+                MemberOtpChallenge.objects.update(created_at=timezone.now() - timedelta(seconds=90))
+        return sent[1]
+
+    def ask_again(self):
+        with mock.patch.object(reset, "_mail", lambda site, challenge, code: None):
+            reset.resend(self.site, binding=BINDING, ip="")
+
+    def test_a_resend_against_a_reset(self):
+        code = self.two_reset_codes()
+        self.ordered(passwords, "drop_reset_codes",
+                     lambda: reset.reset(self.site, binding=OTHER_BINDING, code=code, password=NEW, ip=""),
+                     self.ask_again)
+
+    def test_a_resend_against_a_password_change(self):
+        self.two_reset_codes()
+        gate = self.gate(self.profile)
+        self.ordered(passwords, "drop_reset_codes",
+                     lambda: password_change.change(gate, current=PASSWORD, new=NEW), self.ask_again)

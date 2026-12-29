@@ -69,11 +69,11 @@ def admin_gate(host, token):
     return gate
 
 
-def row(model, site, public_id, *, lock=False):
+def row(model, site, public_id, *, lock=False, no_key=False):
     """The row of this site with this public id, or 404. Another site's id is 404."""
     rows = model.objects.filter(site=site)
     if lock:
-        rows = rows.select_for_update()
+        rows = rows.select_for_update(no_key=no_key)
     found = rows.filter(public_id=public_id).first() if public_id and len(public_id) <= 40 else None
     if found is None:
         raise not_found()

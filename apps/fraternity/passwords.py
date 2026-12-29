@@ -52,10 +52,11 @@ def check(password, encoded):
 
 def lock_person(site, member_pk):
     """(profile, member), both locked, or (None, None). The profile first and then the Member, the
-    order an admin's suspend takes (people.locked_profile), so the two never deadlock. Call inside a
-    transaction."""
-    profile = FraternityProfile.objects.select_for_update().filter(site=site, member_id=member_pk).first()
-    member = Member.objects.select_for_update().filter(pk=member_pk, site=site).first()
+    order an admin's suspend takes (people.locked_profile), so the two never deadlock. FOR NO KEY
+    UPDATE: another transaction may still take the key share a foreign key to either row needs (an
+    approval naming this admin, a new code for this member). Call inside a transaction."""
+    profile = FraternityProfile.objects.select_for_update(no_key=True).filter(site=site, member_id=member_pk).first()
+    member = Member.objects.select_for_update(no_key=True).filter(pk=member_pk, site=site).first()
     if profile is None or member is None:
         return None, None
     profile.member = member
