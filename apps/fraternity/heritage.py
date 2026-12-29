@@ -112,13 +112,3 @@ def download_name(item):
     if item.kind != DOCUMENT and item.content_type != PDF:
         return None
     return (slugify(item.title)[:60] or item.public_id) + private_files.EXT[item.content_type]
-
-
-def delete_site_files(site):
-    """Remove every heritage file of a site, for the site's erasure. Raises StoreError, so that the
-    erasure can be undone and run again. Returns how many."""
-    keys = list(FraternityHeritageItem.objects.filter(site=site).exclude(file_key="")
-                .values_list("file_key", flat=True))
-    for key in keys:
-        private_files.delete(key)
-    return len(keys)

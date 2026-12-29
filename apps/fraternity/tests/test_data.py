@@ -2,6 +2,7 @@
 and the removal of a test member. A new table has to be named in all of them."""
 import json
 from datetime import timedelta
+from unittest import mock
 
 from django.apps import apps
 from django.db import transaction
@@ -89,6 +90,16 @@ class ErasureTests(DataCase):
         profile = FraternityProfile.objects.get(site=self.site)
         self.assertEqual((profile.share_contact, profile.sms_opt_in, profile.sms_opt_in_at), (False, False, None))
         self.assertEqual(self.rows(self.other_site), other)
+
+    def test_a_file_that_cannot_be_deleted_undoes_the_erasure(self):
+        _, key = self.fill(self.site)
+        before = self.rows(self.site)
+        sites = type(self.site).objects.filter(pk=self.site.pk)
+        with mock.patch.object(private_files, "delete", side_effect=private_files.StoreError("down")):
+            with self.assertRaises(private_files.StoreError), transaction.atomic():
+                fraternity_retention.blank_sites(sites)
+        self.assertEqual(self.rows(self.site), before)
+        self.assertIn(key, stored_files(self.store))
 
     def test_the_erasure_plan_and_audit_names_include_the_fraternity(self):
         self.fill(self.site)

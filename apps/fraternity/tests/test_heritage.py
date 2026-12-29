@@ -180,13 +180,6 @@ class HeritageFileTests(HeritageTestCase):
             self.assertNotIn(key, response.content.decode())
         self.assertNotIn(key, str(list(FraternityAudit.objects.values())))
 
-    def test_erasing_a_site_can_remove_its_files_only(self):
-        self.made(self.admin(), file=upload(picture()))
-        self.ok(self.save(
-            self.admin(self.other_site), host=OTHER_HOST, kind="photo", title="x", file=upload(picture())))
-        self.assertEqual(heritage.delete_site_files(self.site), 1)
-        self.assertEqual(len(self.files()), 1)
-
 
 class HeritageListTests(HeritageTestCase):
     def test_members_see_published_items_by_position_and_moving_works(self):
