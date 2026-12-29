@@ -22,8 +22,9 @@ from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.inquiries import live, outcomes, profile
 from apps.inquiries.models import (
-    InquiryChannelSettings, InquiryConversation, InquiryMessage, InquiryReply,
+    InquiryBroadcastRecipient, InquiryChannelSettings, InquiryConversation, InquiryMessage, InquiryReply,
 )
+from apps.inquiries.switch import broadcast_tables_exist
 
 LIST_LIMIT = 30
 SEARCH_MIN, SEARCH_MAX = 2, 80  # characters of a search text
@@ -180,8 +181,11 @@ FAILED_DELIVERY = ("failed", "bounced")  # a store message in one of these state
 
 def _with_answered(rows):
     """Annotate `answered`: the conversation's latest message (created_at, then pk) is the store's and
-    its delivery did not fail. No messages means unanswered. One subquery, no per-row query."""
+    its delivery did not fail. No messages means unanswered. One subquery, no per-row query.
+    A broadcast's message is left out: a broadcast answers nobody (z8uq9n1e3m)."""
     latest = InquiryMessage.objects.filter(conversation=OuterRef("pk")).order_by("-created_at", "-pk")
+    if broadcast_tables_exist():  # whatever the switch says: an earlier broadcast never answers
+        latest = latest.filter(~Exists(InquiryBroadcastRecipient.objects.filter(message=OuterRef("pk"))))
     return rows.annotate(
         _last_direction=Subquery(latest.values("direction")[:1]),
         _last_delivery=Subquery(latest.values("delivery_state")[:1]),

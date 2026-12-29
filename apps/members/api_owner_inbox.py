@@ -22,6 +22,8 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/sms/templates/{id}/update/      {shortcut?, message?}  (the dash's PATCH)
     inquiries/sms/templates/{id}/delete/      -> 204  (the dash's DELETE; audit `via` is the Santé Dashboard label)
     inquiries/email/status/ | settings/ | settings/update/ {from_address, from_name?, bcc_sender?} | compose/   {email, subject, text, idempotency_key}  (EMAIL_MARKETING_ENABLED)
+    inquiries/messenger/broadcasts/audience/ | broadcasts/ {list_id, request_id, text, all_except | only} | broadcasts/latest/
+    inquiries/messenger/broadcasts/{id}/ | broadcasts/{id}/stop/   the Messenger broadcast (INQUIRY_MESSENGER_BROADCAST_ENABLED)
     inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
     members/                                  {q?}  the plain member search of the New text picker
 
@@ -39,8 +41,8 @@ from ninja import Router
 
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
-from apps.inquiries import api_comments as comment_routes, api_owner as inbox, messenger
-from apps.inquiries.switch import comment_tables_exist, comments_on, inquiries_on, tables_exist
+from apps.inquiries import api_broadcast, api_comments as comment_routes, api_owner as inbox, broadcast, messenger
+from apps.inquiries.switch import broadcast_ready, comment_tables_exist, comments_on, inquiries_on, tables_exist
 
 from . import api_owner as member_routes, owner_link
 from .api_owner_orders import Gate, need
@@ -287,6 +289,60 @@ def members_search(request, body: MembersIn):
     hit(member_routes.SEARCH_LIMIT[0], g.account.pk, limit=member_routes.SEARCH_LIMIT[1],
         window=member_routes.SEARCH_LIMIT[2])
     return member_routes.search_out(g.site, body.q)
+
+
+# --- Messenger broadcast (z8uq9n1e3m) ----------------------------------------------------------
+
+def _broadcast_on():
+    return _inbox_on() and broadcast_ready()
+
+
+class BroadcastIn(OwnerIn):
+    list_id: str | None = None  # optional in the schema so the gate answers 404 first
+    request_id: str | None = None
+    text: str | None = None
+    all_except: list[str] | None = None
+    only: list[str] | None = None
+
+
+@router.post("/inquiries/messenger/broadcasts/audience/")
+def broadcast_audience(request, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast.audience(g.site)
+
+
+@router.post("/inquiries/messenger/broadcasts/", response={200: dict, 201: dict})
+def broadcast_create(request, body: BroadcastIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(list_id=body.list_id, request_id=body.request_id, text=body.text)
+    data, created = broadcast.create(
+        g.site, g.account, list_id=body.list_id, request_id=body.request_id, text=body.text,
+        all_except=body.all_except, only=body.only, via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+@router.post("/inquiries/messenger/broadcasts/latest/")
+def broadcast_latest(request, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return {"broadcast": broadcast.latest(g.site)}
+
+
+@router.post("/inquiries/messenger/broadcasts/{broadcast_id}/")
+def broadcast_detail(request, broadcast_id: str, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast.get(g.site, broadcast_id)
+
+
+@router.post("/inquiries/messenger/broadcasts/{broadcast_id}/stop/")
+def broadcast_stop(request, broadcast_id: str, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return broadcast.stop(g.site, g.account, broadcast_id, via=owner_link.AUDIT_LABEL)
 
 
 # --- Facebook comments ------------------------------------------------------------------------

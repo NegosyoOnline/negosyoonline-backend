@@ -1,5 +1,6 @@
 """Inquiry background work: a Messenger customer's name and photo (apps/inquiries/profile.py)."""
 from celery import shared_task
+from django.conf import settings
 
 from apps.inquiries import comment_media, profile
 
@@ -44,3 +45,24 @@ def store_bulk_start_due():
     Does nothing while the store bulk switches are off."""
     from apps.inquiries import store_bulk_schedule
     store_bulk_schedule.start_due()
+
+
+@shared_task(name="inquiries.broadcast_drain", ignore_result=True)
+def broadcast_drain(broadcast_pk):
+    """Send one Messenger broadcast for about ten seconds, then queue the next run, so other work gets
+    the worker in between. The argument is a table id."""
+    from apps.inquiries import broadcast
+
+    eager = getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)  # no broker (local work): no countdown
+    result, delay = broadcast.drain(broadcast_pk)
+    while eager and result == broadcast.MORE:
+        result, delay = broadcast.drain(broadcast_pk)
+    if not eager and (result == broadcast.MORE or (result == broadcast.WAIT and delay)):
+        broadcast_drain.apply_async(args=[broadcast_pk], countdown=delay or 1)
+
+
+@shared_task(name="inquiries.broadcast_tick", ignore_result=True)
+def broadcast_tick():
+    """The beat tick: see apps/inquiries/broadcast.py `tick`."""
+    from apps.inquiries import broadcast
+    broadcast.tick()

@@ -372,12 +372,17 @@ def profile(psid, page_token):
 
 # -- sending --------------------------------------------------------------------------------
 
-def send_text(page_id, page_token, psid, text):
-    """Send API reply inside the standard window. Result(ok, Meta's message id)."""
+def send_text(page_id, page_token, psid, text, *, messaging_type="RESPONSE", private=None, metadata=""):
+    """Send API message inside the standard window. Result(ok, Meta's message id). A broadcast sends
+    `UPDATE`, with a `private` label so a refusal logs codes only (see call) and a `metadata` tag that Meta's
+    echo of the message brings back (https://developers.facebook.com/docs/messenger-platform/reference/webhook-events/message-echoes)."""
+    message = {"text": text[:MAX_TEXT]}
+    if metadata:
+        message["metadata"] = metadata
     result = call("POST", f"/{page_id}/messages", form={
-        "recipient": json.dumps({"id": psid}), "messaging_type": "RESPONSE",
-        "message": json.dumps({"text": text[:MAX_TEXT]}), "appsecret_proof": _proof(page_token),
-    }, token=page_token)
+        "recipient": json.dumps({"id": psid}), "messaging_type": messaging_type,
+        "message": json.dumps(message), "appsecret_proof": _proof(page_token),
+    }, token=page_token, private=private)
     if not result.ok:
         return result
     mid = result.value.get("message_id")

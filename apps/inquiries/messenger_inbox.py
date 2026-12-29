@@ -14,8 +14,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.inquiries import comment_media, comments, crypto, limiter, live, messenger, outcomes, profile
-from apps.inquiries.models import InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply
-from apps.inquiries.switch import comment_tables_exist, comments_on
+from apps.inquiries.models import (
+    InquiryBroadcast, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
+)
+from apps.inquiries.switch import broadcast_tables_exist, comment_tables_exist, comments_on
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +182,11 @@ def _store_event(connection, page_id, event, now):
     if InquiryMessage.objects.filter(site=connection.site, external_id=mid).exists():
         return DUPLICATE  # Meta retries: the message id is the idempotency key
     at = _when(event.get("timestamp"), now)
+    if echo and message.get("metadata"):  # a broadcast's own echo is never an ordinary reply
+        from apps.inquiries import broadcast
+        taken = broadcast.echo(connection, page_id, psid, mid, message["metadata"], text, attachments, at)
+        if taken:
+            return taken
     try:
         with transaction.atomic():
             conversation = _conversation(connection, psid, now, page_id)
@@ -444,6 +451,8 @@ def erase_user(meta_user_id):
             comment_media.forget(list(doomed.values_list("pk", flat=True)))  # the cached photos go too
             doomed.delete()
             InquiryPost.objects.filter(connection__in=[c.pk for c in connections]).delete()
+        if broadcast_tables_exist():  # the broadcasts from these Pages go too, with their recipients
+            InquiryBroadcast.objects.filter(connection__in=[c.pk for c in connections]).delete()
         InquiryMessage.objects.filter(conversation_id__in=ids).delete()
         InquiryConversation.objects.filter(pk__in=ids, replies__isnull=True).delete()
         InquiryConversation.objects.filter(pk__in=ids).update(

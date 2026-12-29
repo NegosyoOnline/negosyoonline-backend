@@ -75,8 +75,8 @@ from apps.inquiries import (
 )
 from apps.inquiries.models import InquirySmsSettings
 from apps.inquiries.switch import (
-    contact_inbox_on, email_marketing_ready, inquiries_on, messenger_tab_open, quick_reply_table_exists, sms_ready, store_bulk_ready,
-    stored_tables_exist, tables_exist,
+    broadcast_ready, contact_inbox_on, email_marketing_ready, inquiries_on, messenger_tab_open, quick_reply_table_exists,
+    sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
@@ -740,6 +740,8 @@ def channels_read(site, account, reviewer_session=False):
     """The channels answer for `account`: the signed-in one on the dash, the store's own on the Santé Dashboard."""
     _need_stored()
     data = _with_tab(_channels_out(site))
+    if broadcast_ready() and not reviewer_session:
+        data["messenger_broadcast_available"] = True
     if messenger_tab_open() and not reviewer_session:
         data.update(_messenger_state(site, account))
     return data
