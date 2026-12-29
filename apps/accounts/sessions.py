@@ -8,6 +8,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.accounts.models import Session
+from apps.common.errors import ApiError
 
 SESSION_LIFETIME = timedelta(days=30)
 TOUCH_INTERVAL = timedelta(minutes=10)  # how stale last_used_at may get before it is rewritten
@@ -117,11 +118,28 @@ def cookie_tokens(request):
 
 
 def find_request_session(request):
-    """The first live session among the request's session cookie values, or None."""
+    """The first live session among the request's session cookie values, or None.
+
+    The one place every owner request resolves its session, so the reviewer-session rules
+    (apps/accounts/reviewer.py) are applied here: a marked session that no longer passes is no
+    session, and a request outside its allowlist is a 403 before any handler runs.
+    """
+    from apps.accounts import reviewer  # it imports this module
+
     for token in cookie_tokens(request):
         session = find_session(token)
-        if session is not None:
-            return session
+        if session is None:
+            continue
+        if reviewer.is_reviewer_session(session):
+            cfg = reviewer.config()
+            if not reviewer.session_valid(session, cfg):
+                continue
+            if not reviewer.request_allowed(request, cfg):
+                raise ApiError(
+                    "forbidden", "This sign-in cannot do that.", status=403,
+                    event="reviewer_refused", reason="not_allowed",
+                )
+        return session
     return None
 
 
