@@ -235,6 +235,27 @@ class ReplyKeyTests(Replies):
         self.assertEqual(queries(), one)
 
 
+class RateLimitedWordingTests(Replies):
+    def test_a_rate_limited_messenger_reply_never_carries_the_email_text(self):
+        self.meta.script = [(429, {"error": {"code": 613}})]
+        for answer in (self.text().json(), self.text().json(), self.thread()["replies"][0]):
+            self.assertEqual(answer["error_code"], "rate_limited")
+            self.assertNotIn("message", answer)
+
+    def test_the_thread_takes_no_query_per_failed_reply(self):
+        def queries():
+            with CaptureQueriesContext(db) as seen:
+                self.thread()
+            return len(seen)
+
+        self.meta.script = [UNKNOWN_ERROR] * 4
+        self.text(key="text-key-0001")
+        one = queries()
+        for i in range(2, 5):
+            self.text(key=f"text-key-000{i}")
+        self.assertEqual(queries(), one)
+
+
 class PictureReadCountTests(Replies):
     def test_a_picture_read_has_its_own_hourly_count(self):
         self.send_picture()

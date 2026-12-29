@@ -275,7 +275,8 @@ def _reply_out(reply):
     specific = reply.message.error_code if reply.message_id else ""
     if specific:  # an email reply that did not go: the specific code and its fixed text
         out["error_code"] = specific
-        out["message"] = outcomes.EMAIL_TEXTS.get(specific, "")
+        if reply.conversation.provider != InquiryConversation.MESSENGER:  # the texts are email's own
+            out["message"] = outcomes.EMAIL_TEXTS.get(specific, "")
     return out
 
 
@@ -297,7 +298,7 @@ def thread(site, ref):
         InquiryMessage.objects.filter(conversation=conversation).order_by("-created_at", "-pk")[:THREAD_LIMIT]
     )
     latest.reverse()
-    replies = InquiryReply.objects.filter(conversation=conversation).select_related("message")[:RECENT_REPLIES]
+    replies = InquiryReply.objects.filter(conversation=conversation).select_related("conversation", "message")[:RECENT_REPLIES]
     is_open = conversation.status == InquiryConversation.OPEN
     window = None
     if conversation.provider == InquiryConversation.MESSENGER:
