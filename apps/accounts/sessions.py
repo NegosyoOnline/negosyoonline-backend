@@ -121,8 +121,11 @@ def find_request_session(request):
     """The first live session among the request's session cookie values, or None.
 
     The one place every owner request resolves its session, so the reviewer-session rules
-    (apps/accounts/reviewer.py) are applied here: a marked session that no longer passes is no
-    session, and a request outside its allowlist is a 403 before any handler runs.
+    (apps/accounts/reviewer.py) are applied here: a marked session that no longer passes is revoked
+    and is no session, and a request outside its allowlist is a 403 before any handler runs.
+
+    An error while checking (database, for one) is raised, not read as a refusal. There is no
+    ATOMIC_REQUESTS and no caller opens a transaction, so the revocation is committed at once.
     """
     from apps.accounts import reviewer  # it imports this module
 
@@ -133,6 +136,7 @@ def find_request_session(request):
         if reviewer.is_reviewer_session(session):
             cfg = reviewer.config()
             if not reviewer.session_valid(session, cfg):
+                revoke_session(session)  # for good: putting the setting back must not revive it
                 continue
             if not reviewer.request_allowed(request, cfg):
                 raise ApiError(

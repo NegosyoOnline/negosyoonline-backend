@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 from django.core import mail
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import RequestFactory, override_settings
 from django.urls import URLResolver, get_resolver, resolve
 from django.utils import timezone
@@ -320,7 +321,6 @@ class AccountCheckTests(ReviewerCase):
 
 class SessionRuleTests(ReviewerCase):
     def test_ac7_switch_off_expiry_and_changed_settings_end_sessions_on_the_next_request(self):
-        client = self.signed_in_client()
         for broken in (
             {"META_REVIEWER_SIGNIN_ENABLED": False},
             {"META_REVIEWER_EXPIRES_AT": stamp(seconds=-1)},
@@ -329,10 +329,13 @@ class SessionRuleTests(ReviewerCase):
             {"META_REVIEWER_EMAIL_SECRET": ""},
             {"APP_ENVIRONMENT": "production"},
         ):
+            cache.clear()
+            client = self.signed_in_client()
             with override_settings(**broken):
                 self.assertEqual(self.get("/v1/me/", client).status_code, 401, broken)
                 self.assertEqual(self.send("post", "/v1/auth/logout/", client=client).status_code, 401, broken)
-        self.assertEqual(self.get("/v1/me/", client).status_code, 200)
+            self.assertEqual(self.get("/v1/me/", client).status_code, 401, broken)
+        self.assertFalse(Session.objects.filter(revoked_at__isnull=True).exists())
 
     def test_ac7_the_session_never_outlives_the_expiry(self):
         expires = stamp(hours=2)
@@ -392,6 +395,115 @@ class SessionRuleTests(ReviewerCase):
         self.assertEqual(refused.exception.status, 403)
         fetch.assert_not_called()
         self.assertEqual(ExternalIdentity.objects.count(), 0)
+
+
+class RevokeOnRefusalTests(ReviewerCase):
+    """META-LOGIN-REVOKE-ON-REFUSAL: a reviewer session that fails its check is revoked there and then."""
+
+    def setUp(self):
+        super().setUp()
+        self.ordinary = self.client_class()
+        self.sign_in(EMAIL, client=self.ordinary)
+        self.ordinary_session = Session.objects.get()
+        cache.clear()
+        self.reviewing = self.signed_in_client()
+        self.session = Session.objects.exclude(pk=self.ordinary_session.pk).get()
+
+    def revoked_at(self, session):
+        return Session.objects.values_list("revoked_at", flat=True).get(pk=session.pk)
+
+    def me(self, client):
+        return self.get("/v1/me/", client).status_code
+
+    def both(self, first, second):
+        return "; ".join(f"no_session={client.cookies['no_session'].value}" for client in (first, second))
+
+    def off(self):
+        return override_settings(META_REVIEWER_SIGNIN_ENABLED=False)
+
+    def test_off_one_request_on_again_the_session_stays_refused(self):
+        with self.off():
+            self.assertEqual(self.me(self.reviewing), 401)
+        self.assertIsNotNone(self.revoked_at(self.session))
+        self.assertEqual(self.me(self.reviewing), 401)
+
+    def test_a_past_expiry_then_a_future_one_does_not_bring_the_session_back(self):
+        with override_settings(META_REVIEWER_EXPIRES_AT=stamp(seconds=-1)):
+            self.assertEqual(self.me(self.reviewing), 401)
+        with override_settings(META_REVIEWER_EXPIRES_AT=stamp(days=30)):
+            self.assertEqual(self.me(self.reviewing), 401)
+
+    def test_a_failed_account_check_that_is_put_right_does_not_bring_the_session_back(self):
+        second = Site.objects.create(account=self.account, template=templates.SANTE, display_name="Two")
+        self.assertEqual(self.me(self.reviewing), 401)
+        second.delete()
+        self.assertEqual(self.me(self.reviewing), 401)
+
+    def test_an_ordinary_session_on_the_same_account_is_not_revoked(self):
+        with self.off():
+            self.assertEqual(self.me(self.reviewing), 401)
+            self.assertEqual(self.me(self.ordinary), 200)
+        self.assertIsNone(self.revoked_at(self.ordinary_session))
+
+    def test_both_cookies_in_one_request_revoke_the_reviewer_session_only(self):
+        with self.off():
+            response = self.client_class().get(
+                "/v1/me/", secure=True, HTTP_COOKIE=self.both(self.reviewing, self.ordinary)
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("inbox_only", response.json())
+        self.assertIsNotNone(self.revoked_at(self.session))
+        self.assertIsNone(self.revoked_at(self.ordinary_session))
+
+    def test_the_revocation_stays_when_the_request_then_rolls_back(self):
+        from django.db import connection, transaction
+
+        def fail(*args, **kwargs):
+            with transaction.atomic():
+                raise ApiError("invalid_request", "No.")
+
+        self.assertFalse(connection.settings_dict["ATOMIC_REQUESTS"])  # the sign-in step is in no transaction
+        with self.off(), mock.patch("apps.accounts.api.services.update_account", side_effect=fail):
+            response = self.client_class().patch(
+                "/v1/account/", data=json.dumps({"name": "New"}), content_type="application/json", secure=True,
+                HTTP_ORIGIN=ORIGIN, HTTP_COOKIE=self.both(self.reviewing, self.ordinary),
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNotNone(self.revoked_at(self.session))
+
+    def test_a_403_from_the_allowlist_does_not_revoke(self):
+        response = self.send("patch", "/v1/account/", {"name": "New"}, client=self.reviewing)
+        self.assertEqual(response.status_code, 403)
+        self.assertIsNone(self.revoked_at(self.session))
+        self.assertEqual(self.me(self.reviewing), 200)
+
+    def test_the_live_feed_revokes_a_refused_session_and_not_a_valid_one(self):
+        url = f"/v1/sites/{self.site.public_id}/inquiries/stream/"
+        self.assertEqual(self.get(url, self.reviewing).status_code, 403)
+        self.assertIsNone(self.revoked_at(self.session))
+        with self.off():
+            self.assertEqual(self.get(url, self.reviewing).status_code, 401)
+        self.assertIsNotNone(self.revoked_at(self.session))
+        self.assertEqual(self.me(self.reviewing), 401)
+
+    def test_an_error_while_checking_is_not_a_refusal(self):
+        self.reviewing.raise_request_exception = False
+        with mock.patch("apps.accounts.reviewer.account_refusal", side_effect=OperationalError("down")):
+            self.assertEqual(self.me(self.reviewing), 500)
+        self.assertIsNone(self.revoked_at(self.session))
+        self.assertEqual(self.me(self.reviewing), 200)
+
+    def test_known_limit_a_session_that_made_no_request_while_off_works_again(self):
+        with self.off():
+            pass
+        self.assertEqual(self.me(self.reviewing), 200)
+
+    def test_a_full_email_code_sign_in_ends_every_session_of_the_account(self):
+        with self.off():
+            self.assertEqual(self.sign_in(EMAIL, client=self.client_class()).status_code, 200)
+        self.assertIsNotNone(self.revoked_at(self.session))
+        self.assertIsNotNone(self.revoked_at(self.ordinary_session))
+        self.assertEqual(self.me(self.reviewing), 401)
 
 
 class MessengerAllowlistTests(ReviewerCase):

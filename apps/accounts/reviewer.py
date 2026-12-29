@@ -205,7 +205,8 @@ def is_reviewer_session(session: Session):
 
 
 def session_valid(session, cfg):
-    """Whether a marked session still counts. Asked on every request it makes."""
+    """Whether a marked session still counts. Asked on every request it makes; False gets it revoked, so it
+    must mean a real refusal. A failure to find out has to stay an exception."""
     return (
         cfg is not None
         and not cfg.refusal
