@@ -2,7 +2,7 @@
 alone. The password travels with the claim as a hash and only becomes a way in at approval."""
 from unittest import mock
 
-from django.contrib.auth.hashers import check_password
+from django.contrib.auth.hashers import MD5PasswordHasher, check_password
 from django.core import mail
 from django.core.cache import cache
 
@@ -11,6 +11,7 @@ from apps.fraternity import claim as claim_module
 from apps.fraternity.models import (
     FraternityClaim, FraternityPassword, FraternityProfile, FraternityRosterEntry,
 )
+from apps.members import otp
 from apps.members.models import Member, MemberContactAudit
 
 from .base import BINDING, NOT_FOUND, OTHER_HOST, PASSWORD
@@ -80,6 +81,23 @@ class ClaimTests(RouteTestCase):
         self.ok(self.start(password="  spaced  "))  # never trimmed
         self.ok(self.finish(self.mailed_code()))
         self.assertTrue(check_password("  spaced  ", FraternityClaim.objects.get().password))
+
+    def test_a_rate_limited_start_spends_no_hash(self):
+        limit = otp.IP_SEND_LIMIT[1]
+        real = MD5PasswordHasher.encode
+        with mock.patch.object(MD5PasswordHasher, "encode", autospec=True, side_effect=real) as hashed:
+            codes = [self.post("claim/start/", binding=f"{BINDING}{n}", **{**CLAIM, "email": f"c{n}@example.test"})
+                     .status_code for n in range(limit + 5)]
+        self.assertEqual(codes, [200] * limit + [429] * 5)  # counted once a call, not twice
+        self.assertEqual(hashed.call_count, limit)
+
+    def test_start_and_resend_each_count_once(self):
+        with mock.patch.object(otp, "throttle_signed_out", wraps=otp.throttle_signed_out) as counted:
+            self.ok(self.start())
+            self.assertEqual(counted.call_count, 1)
+            self.age_codes()
+            self.ok(self.post("claim/resend/", binding=BINDING))
+            self.assertEqual(counted.call_count, 2)
 
     def test_a_replacing_claim_replaces_the_password(self):
         self.ok(self.start())

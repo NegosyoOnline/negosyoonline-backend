@@ -32,9 +32,9 @@ def _details(first_name, last_name, batch, email, mobile, note):
     }
 
 
-def _send(site, details, *, binding, ip):
+def _send(site, details, *, binding):
+    """The caller has already counted the call against the address limit."""
     target = details["email"]
-    otp.throttle_signed_out(site, ip)
     challenge, code = otp.open_challenge(
         site, purpose=PURPOSE, channel="email", target=target, binding_raw=binding, reuse_code=True)
     cache.set(_key(site, binding), details, KEPT_SECONDS)
@@ -50,8 +50,9 @@ def start(site, *, binding, ip, password, **typed):
     details = _details(**typed)
     passwords.validate("password", password, first_name=details["first_name"], last_name=details["last_name"],
                        email=details["email"])
+    otp.throttle_signed_out(site, ip)  # before hashing: a refused call must cost no hash
     details["password"] = passwords.hashed(password)
-    return _send(site, details, binding=binding, ip=ip)
+    return _send(site, details, binding=binding)
 
 
 def _waiting(site, binding):
@@ -62,7 +63,9 @@ def _waiting(site, binding):
 
 
 def resend(site, *, binding, ip):
-    return _send(site, _waiting(site, binding), binding=binding, ip=ip)
+    details = _waiting(site, binding)
+    otp.throttle_signed_out(site, ip)
+    return _send(site, details, binding=binding)
 
 
 def finish(site, *, binding, code, ip):
