@@ -39,9 +39,9 @@ class UsedCodeCase(MembersTestCase):
 
     # -- at the otp level -------------------------------------------------------------------------
 
-    def open_code(self):
+    def open_code(self, **extra):
         return otp.open_challenge(self.site, purpose="signin", channel="email", target=EMAIL,
-                                  binding_raw=BINDING, member=self.member, reuse_code=True)
+                                  binding_raw=BINDING, member=self.member, reuse_code=True, **extra)
 
     def check(self, code):
         return otp.verify_challenge(self.site, purpose="signin", binding_raw=BINDING, code=code)
@@ -94,6 +94,40 @@ class SendResendVerifyAskTests(UsedCodeCase):
             f"the used code was texted again; entering it answered {replay.status_code} "
             f"{sorted(replay.json())}; the new row expires in "
             f"{int((self.newest().expires_at - timezone.now()).total_seconds())} s")
+
+
+class OutOfOrderSendTests(UsedCodeCase):
+    """open_challenge takes `now` before it takes the contact lock, so the send that writes second can carry the
+    earlier time. The later row is still the live one."""
+
+    def send_and_resend_out_of_order(self):
+        at = timezone.now()
+        _, first = self.open_code(now=at + timedelta(seconds=1))
+        second, resent = self.open_code(now=at, resend_wait=False)
+        self.assertEqual(resent, first)
+        return second, first
+
+    def test_a_used_code_is_never_handed_out_again(self):
+        second, code = self.send_and_resend_out_of_order()
+        self.assertEqual(self.check(code).pk, second.pk)
+        self.later(120)
+
+        _, new_code = self.open_code()
+
+        self.assertNotEqual(new_code, code, "the used code was handed out again")
+
+    def test_the_wrong_guesses_stay_counted(self):
+        _, code = self.send_and_resend_out_of_order()
+        for _ in range(2):
+            with self.assertRaises(ApiError):
+                self.check("000000" if code != "000000" else "111111")
+        self.later(120)
+
+        third, new_code = self.open_code()
+
+        third.refresh_from_db()
+        self.assertEqual(new_code, code, "an unused series keeps its code")
+        self.assertEqual(third.attempts, 2, "the wrong guesses are missing from the new row")
 
 
 class SendVerifyAskTests(UsedCodeCase):
