@@ -173,6 +173,7 @@ class Migration(migrations.Migration):
                 ('note', models.CharField(blank=True, max_length=500)),
                 ('proved_channel', models.CharField(choices=[('email', 'Email'), ('mobile', 'Mobile')], max_length=8)),
                 ('proved_at', models.DateTimeField()),
+                ('password', models.CharField(blank=True, max_length=128)),
                 ('state', models.CharField(choices=[('pending', 'Pending'), ('approved', 'Approved'), ('rejected', 'Rejected')], default='pending', max_length=10)),
                 ('decided_at', models.DateTimeField(blank=True, null=True)),
                 ('reason', models.CharField(blank=True, max_length=200)),
@@ -358,5 +359,24 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name='fraternitysmsrecipient',
             constraint=models.UniqueConstraint(fields=('campaign', 'profile'), name='fraternity_sms_recipient_once'),
+        ),
+        migrations.CreateModel(
+            name='FraternityPassword',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('created_at', models.DateTimeField(default=django.utils.timezone.now, editable=False)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('password', models.CharField(max_length=128)),
+                ('set_at', models.DateTimeField()),
+                ('profile', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='password', to='fraternity.fraternityprofile')),
+                ('site', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='fraternity_passwords', to='sites.site')),
+            ],
+            options={
+                'abstract': False,
+            },
+        ),
+        migrations.AddConstraint(
+            model_name='fraternityclaim',
+            constraint=models.CheckConstraint(condition=models.Q(('state', 'pending'), ('password', ''), _connector='OR'), name='fraternity_claim_password_pending'),
         ),
     ]

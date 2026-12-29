@@ -11,8 +11,8 @@ from django.db.models import Q
 from apps.common import private_files, retention
 from apps.fraternity.models import (
     PENDING, REJECTED, FraternityAnnouncement, FraternityAudit, FraternityBatchChange, FraternityClaim,
-    FraternityEvent, FraternityHeritageItem, FraternityProfile, FraternityRosterEntry, FraternityRsvp,
-    FraternitySmsCampaign, FraternitySmsRecipient,
+    FraternityEvent, FraternityHeritageItem, FraternityPassword, FraternityProfile, FraternityRosterEntry,
+    FraternityRsvp, FraternitySmsCampaign, FraternitySmsRecipient,
 )
 from apps.sites.models import Site
 
@@ -32,6 +32,7 @@ PERSONAL_DATA = {
     FraternityClaim: ("fraternity_claims", DELETE),
     FraternityRosterEntry: ("fraternity_roster", DELETE),
     FraternityBatchChange: ("fraternity_batch_changes", DELETE),
+    FraternityPassword: ("fraternity_passwords", DELETE),
     # The row stays, like its Member; the audit holds only ids, codes and counts.
     FraternityProfile: ("fraternity_profiles", BLANK),
     FraternityAudit: ("fraternity_audit", KEEP),
@@ -111,6 +112,7 @@ def delete_member_rows(member):
     remove("fraternity_sms_recipients", FraternitySmsRecipient.objects.filter(profile=profile))
     remove("fraternity_batch_changes", FraternityBatchChange.objects.filter(profile=profile))
     remove("fraternity_audit", FraternityAudit.objects.filter(actor=profile))
+    remove("fraternity_passwords", FraternityPassword.objects.filter(profile=profile))
     profile.delete()  # the roster link and "decided by" / "author" columns are cleared by the database rule
     counts["fraternity_profiles"] = 1
     return counts
@@ -120,7 +122,8 @@ def _value(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
-# The fields of each table in an account's export. Never a file key or a row number.
+# The fields of each table in an account's export. Never a file key or a row number. The password
+# table is deliberately absent, and so is a claim's waiting hash.
 EXPORTED = {
     FraternityProfile: ("public_id", "first_name", "last_name", "batch", "role", "status", "status_reason",
                         "city", "profession", "business", "link", "share_contact", "sms_opt_in",

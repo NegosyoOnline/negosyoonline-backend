@@ -134,6 +134,16 @@ class FraternityProfile(_Row):
         return f"{self.first_name} {self.last_name}".strip()
 
 
+class FraternityPassword(_Row):
+    """A member's way in: the Django password hash and nothing else. No row until the person has set
+    one. Never exported, answered or logged."""
+
+    site = _site("fraternity_passwords")
+    profile = models.OneToOneField(FraternityProfile, on_delete=models.CASCADE, related_name="password")
+    password = models.CharField(max_length=128)  # Django's encoded hash, never the password
+    set_at = models.DateTimeField()
+
+
 class FraternityRosterEntry(_Row):
     """A person on the organisation's own list. It gives no access by itself."""
 
@@ -171,6 +181,7 @@ class FraternityClaim(_Row):
     note = models.CharField(max_length=500, blank=True)
     proved_channel = models.CharField(max_length=8, choices=PROVED)
     proved_at = models.DateTimeField()
+    password = models.CharField(max_length=128, blank=True)  # Django hash waiting for approval; pending only
     match = models.ForeignKey(
         FraternityRosterEntry, null=True, blank=True, on_delete=models.SET_NULL, related_name="claims")
     state = models.CharField(max_length=10, choices=REVIEW_STATES, default=PENDING)
@@ -187,6 +198,8 @@ class FraternityClaim(_Row):
             _choice_check("proved_channel", PROVED, "fraternity_claim_proved"),
             models.UniqueConstraint(
                 fields=["site", "email"], condition=Q(state=PENDING), name="fraternity_claim_one_pending"),
+            models.CheckConstraint(
+                condition=Q(state=PENDING) | Q(password=""), name="fraternity_claim_password_pending"),
         ]
 
 

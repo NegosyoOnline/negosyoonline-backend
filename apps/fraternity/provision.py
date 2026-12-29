@@ -17,7 +17,7 @@ def add_profile(site, *, first_name, last_name, batch, email, mobile, role="memb
                 email_state=PENDING):
     """A new Member of this fraternity site and its profile, or neither. Contacts start unconfirmed
     (`email_state=PENDING`: a sign-in code to the email confirms it).
-    Raises ApiError (contact_in_use for a contact held here or on another site)."""
+    Raises ApiError (contact_in_use for a contact held here or on another fraternity site)."""
     with transaction.atomic():
         member = members.create_member(
             site, full_name=f"{first_name} {last_name}", mobile=mobile, email=email,
