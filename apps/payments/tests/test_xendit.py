@@ -57,11 +57,9 @@ class ReadTests(XenditApiCase):
         self.assertEqual(body["enabled"], {"direct": True, "xendit": False})
         self.assertEqual(body["available"], {"direct": False, "xendit": False})
 
-    def test_a_site_that_is_not_a_sante_site_reads_as_before(self):
+    def test_a_site_that_is_not_a_sante_site_has_no_payments_page(self):
         retemplate(self.site)
-        body = self.read()
-        self.assertNotIn("offered", body["xendit"])
-        self.assertFalse(body["xendit"]["configured"])
+        self.error(self.get(self.url), 404, "not_found")
 
     def test_the_read_after_a_save_has_the_mode_the_url_and_never_a_secret(self):
         body = self.saved()

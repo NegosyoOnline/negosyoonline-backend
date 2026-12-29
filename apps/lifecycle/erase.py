@@ -19,6 +19,7 @@ from apps.accounts.models import Account
 from apps.billing import usage
 from apps.billing.models import Subscription
 from apps.common import retention
+from apps.fraternity import retention as fraternity_retention
 from apps.inbox import retention as inbox_retention
 from apps.inquiries import retention as inquiries_retention
 from apps.lifecycle import dry_run, eligibility
@@ -173,6 +174,8 @@ def erase_item(batch, item, now):
     counts.update(meta_retention.blank_meta(sites))
     counts.update(inbox_retention.erase_site_inbox(sites))
     counts.update(inquiries_retention.blank_inquiries(sites))
+    fraternity_blanked = fraternity_retention.blanked(sites)  # read before the rows go
+    counts.update(fraternity_retention.blank_sites(sites))
     if seals:
         counts[dry_run.SEAL_FILES] = seals
     # The media library's public objects: removed from the store, their ledger rows closed and
@@ -195,7 +198,7 @@ def erase_item(batch, item, now):
             "deletion_due_at": item.deletion_due_at.isoformat(),
             "counts": counts,
             "files_deleted": files,
-            "blanked": BLANKED,
+            "blanked": {**BLANKED, **fraternity_blanked},
             "account_disposed": disposed,
             **({"account_kept": kept} if kept else {}),
         },

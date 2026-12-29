@@ -46,11 +46,21 @@ class ReadTests(PaymentsApiTestCase):
         self.assertEqual(self.read(), EMPTY)
         self.assertEqual(payment_rows(), ([], []))
 
-    def test_a_site_of_another_template_is_served_too(self):
-        retemplate(self.site)
-        self.assertEqual(self.read(), EMPTY)
-        self.assertEqual(self.added()["kind"], "bank")
-        self.assertTrue(self.read()["available"]["direct"])
+    def test_every_route_of_a_fraternity_site_is_404_to_its_own_owner(self):
+        account = make_payment_account(self.site)
+        retemplate(self.site, "fraternity")
+        before = payment_rows()
+        key = {"api_key": "xnd_development_x", "webhook_token": "t" * 32}
+        calls = [(method, "/v1" + path.replace("{site_id}", self.site_id).replace("{account_id}", account.public_id))
+                 for method, path in ROUTES]
+        for method, url in calls:
+            with self.subTest(method=method, url=url):
+                self.error(payments_call(self, method, url), 404, "not_found")
+        xendit = self.url + "xendit/"
+        with override_settings(XENDIT_ENABLED=True):
+            self.error(self.send("put", xendit, key), 404, "not_found")
+            self.error(self.send("delete", xendit), 404, "not_found")
+        self.assertEqual(payment_rows(), before)
 
     def test_the_answer_carries_the_owners_full_numbers_in_the_order_added(self):
         first = self.added()
