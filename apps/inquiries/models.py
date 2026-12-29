@@ -577,3 +577,78 @@ class SmsQuickReply(models.Model):
         return f"<SmsQuickReply site={self.site_id} pk={self.pk}>"
 
     __str__ = __repr__
+
+
+class InquiryBroadcast(models.Model):
+    """One text a store owner sends to everyone whose Messenger 24-hour window is open (z8uq9n1e3m).
+    Deleted 180 days after it was made (apps/inquiries/retention.py), and with the site's data."""
+
+    WAITING, SENDING, FINISHED, STOPPED, ENDED = "waiting", "sending", "finished", "stopped", "ended"
+    STATES = [(WAITING, "Waiting"), (SENDING, "Sending"), (FINISHED, "Finished"), (STOPPED, "Stopped"), (ENDED, "Ended")]
+    ACTIVE = (WAITING, SENDING)
+
+    public_id = models.CharField(max_length=40, unique=True, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="inquiry_broadcasts")
+    created_by = models.ForeignKey("accounts.Account", on_delete=models.PROTECT, related_name="+")
+    connection = models.ForeignKey(InquiryConnection, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    page_id = models.CharField(max_length=64)  # the Page it was confirmed for: nothing goes out from another
+    request_id = models.CharField(max_length=64)
+    text = models.TextField()  # at most messenger.MAX_TEXT, checked in apps/inquiries/broadcast.py
+    state = models.CharField(max_length=10, choices=STATES, default=WAITING)
+    end_reason = models.CharField(max_length=30, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    sent = models.PositiveIntegerField(default=0)
+    skipped = models.PositiveIntegerField(default=0)
+    failed = models.PositiveIntegerField(default=0)
+    slow_downs = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+    retry_at = models.DateTimeField(null=True, blank=True)
+    progress_at = models.DateTimeField(null=True, blank=True)  # the latest send that went out
+    stopped_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["site", "request_id"], name="inquiry_broadcast_site_request_uniq"),
+            models.UniqueConstraint(
+                fields=["site"], condition=Q(state__in=("waiting", "sending")), name="inquiry_broadcast_one_active",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.public_id:
+            self.public_id = new_public_id("ibc")
+        super().save(*args, **kwargs)
+
+    def __repr__(self):
+        return f"<InquiryBroadcast site={self.site_id} pk={self.pk} state={self.state}>"
+
+    __str__ = __repr__
+
+
+class InquiryBroadcastRecipient(models.Model):
+    """One person of a broadcast. No name and no customer id is copied: both live on the conversation."""
+
+    WAITING, SENDING, SENT, SKIPPED, FAILED = "waiting", "sending", "sent", "skipped", "failed"
+    STATES = [(WAITING, "Waiting"), (SENDING, "Sending"), (SENT, "Sent"), (SKIPPED, "Skipped"), (FAILED, "Failed")]
+
+    broadcast = models.ForeignKey(InquiryBroadcast, on_delete=models.CASCADE, related_name="recipients")
+    position = models.PositiveIntegerField()
+    conversation = models.ForeignKey(InquiryConversation, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    message = models.ForeignKey(InquiryMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    state = models.CharField(max_length=10, choices=STATES, default=WAITING)
+    reason = models.CharField(max_length=40, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    done_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["broadcast", "position"], name="inquiry_broadcast_position_uniq"),
+            models.UniqueConstraint(fields=["broadcast", "conversation"], name="inquiry_broadcast_person_uniq"),
+        ]
+        indexes = [models.Index(fields=["broadcast", "state", "position"], name="inquiry_broadcast_next")]
+
+    def __repr__(self):
+        return f"<InquiryBroadcastRecipient broadcast={self.broadcast_id} pk={self.pk} state={self.state}>"
+
+    __str__ = __repr__

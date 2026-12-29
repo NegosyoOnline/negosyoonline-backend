@@ -438,6 +438,10 @@ META_MESSENGER_CONFIG_ID = os.environ.get("META_MESSENGER_CONFIG_ID", "").strip(
 # The Messenger tab of every store's Inbox (switch.messenger_tab_open; docs/runbooks/messenger-tab.md).
 # "1" turns it on; it counts only while the Messenger inbox is on too. Off, no answer changes.
 INQUIRY_MESSENGER_TAB_ENABLED = os.environ.get("INQUIRY_MESSENGER_TAB_ENABLED", "").strip() == "1"
+# Messenger broadcast (z8uq9n1e3m): one text to everyone whose 24-hour window is open. "1" turns it on, only
+# together with INQUIRY_MESSENGER_ENABLED (`check --deploy` reports inquiries.E011 otherwise). Set the same value
+# on api, worker and beat. Off, its routes answer 404 and the channels answer has no key for it.
+INQUIRY_MESSENGER_BROADCAST_ENABLED = os.environ.get("INQUIRY_MESSENGER_BROADCAST_ENABLED", "").strip() == "1"
 # Facebook Page comments in the Inbox (apps/inquiries/comments.py). "1" turns it on, and only
 # together with INQUIRY_MESSENGER_ENABLED (`check --deploy` reports inquiries.E006 otherwise). Off,
 # the comments routes answer 404, feed webhook events are dropped and nothing is sent to Meta.
@@ -694,6 +698,13 @@ CELERY_BEAT_SCHEDULE = {
     # reads also do). Does nothing while the store bulk switches are off.
     "inquiries-store-bulk-start-due": {
         "task": "inquiries.store_bulk_start_due",
+        "schedule": 60,
+        "options": {"expires": 60},
+    },
+    # Messenger broadcast (z8uq9n1e3m): picks up a lost or waiting run and settles a send whose worker died.
+    # Does nothing until there is a broadcast; with the switch off it only ends the active ones.
+    "inquiries-broadcast-tick": {
+        "task": "inquiries.broadcast_tick",
         "schedule": 60,
         "options": {"expires": 60},
     },

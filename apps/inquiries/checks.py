@@ -145,3 +145,17 @@ def check_site_incoming_dependencies(app_configs, **kwargs):
         hint="A store phone's replies are kept in the store Inbox through the SMS inbox and the store's own line: turn those on, or turn this off.",
         id="inquiries.E010",
     )]
+
+
+@register(deploy=True)
+def check_broadcast_dependencies(app_configs, **kwargs):
+    if not settings.INQUIRY_MESSENGER_BROADCAST_ENABLED:
+        return []
+    missing = [name for name in ("INQUIRIES_ENABLED", "INQUIRY_MESSENGER_ENABLED") if not getattr(settings, name)]
+    if not missing:
+        return []
+    return [Error(
+        f"INQUIRY_MESSENGER_BROADCAST_ENABLED is on but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off.",
+        hint="A broadcast goes out through the Messenger inbox: turn that on (on api, worker and beat), or turn this off.",
+        id="inquiries.E011",
+    )]

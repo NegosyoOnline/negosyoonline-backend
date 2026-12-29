@@ -185,3 +185,31 @@ def email_marketing_on():
 def email_marketing_ready():
     """The switches are on and the stored tables are there: the only state in which an email route works."""
     return email_marketing_on() and stored_tables_exist()
+
+
+BROADCAST_TABLES = ("inquiries_inquirybroadcast", "inquiries_inquirybroadcastrecipient")
+_BROADCAST_SEEN = False
+
+
+def broadcast_tables_exist():
+    """True once inquiries.0014 (the Messenger broadcast tables) is applied. A positive answer is
+    remembered for the life of the process."""
+    global _BROADCAST_SEEN
+    if _BROADCAST_SEEN:
+        return True
+    names = connection.introspection.table_names()
+    _BROADCAST_SEEN = all(table in names for table in BROADCAST_TABLES)
+    return _BROADCAST_SEEN
+
+
+def broadcast_on():
+    """INQUIRY_MESSENGER_BROADCAST_ENABLED (z8uq9n1e3m): one text to everyone whose 24-hour window is open.
+    Only while the Messenger inbox is on too."""
+    return bool(settings.INQUIRY_MESSENGER_BROADCAST_ENABLED and messenger_on())
+
+
+def broadcast_ready():
+    """The switches are on, Messenger is configured and the tables are there: the only state in which a
+    broadcast route works and `messenger_broadcast_available` is sent."""
+    from apps.inquiries import messenger
+    return broadcast_on() and messenger.configured() and broadcast_tables_exist()
