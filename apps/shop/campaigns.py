@@ -27,6 +27,11 @@ class Bundle:
     retail_centavos: int
     price_centavos: int
     gifts: tuple = ()  # of (gift code, qty): free, stock-counted, written to the order at 0
+    line_name: str = ""  # the order line's name when it must say more than `name`
+
+    @property
+    def order_line_name(self):
+        return self.line_name or self.name
 
     @property
     def savings_centavos(self):
@@ -46,10 +51,19 @@ class Campaign:
     msg_ended: str
     bundles: tuple
     gift_names: tuple = ()  # of (gift code, name)
+    # Bundles no longer sold, kept as they were: existing orders store only the line code, so their stock is
+    # counted from here. Never listed, quoted or placed.
+    retired: tuple = ()
 
     @property
     def by_id(self):
+        """The bundles on sale."""
         return {b.id: b for b in self.bundles}
+
+    @property
+    def held_by_id(self):
+        """Every bundle an order may hold: on sale or retired."""
+        return {b.id: b for b in (*self.bundles, *self.retired)}
 
     @property
     def gift_name(self):
@@ -57,13 +71,13 @@ class Campaign:
 
     @property
     def component_codes(self):
-        """The catalog products the bundles are made of."""
-        return tuple(dict.fromkeys(code for b in self.bundles for code, _ in b.components))
+        """The catalog products the bundles are made of, retired ones included."""
+        return tuple(dict.fromkeys(code for b in self.held_by_id.values() for code, _ in b.components))
 
     @property
     def stock_codes(self):
         """Every code this campaign holds stock for: components, then gifts."""
-        gifts = (code for b in self.bundles for code, _ in b.gifts)
+        gifts = (code for b in self.held_by_id.values() for code, _ in b.gifts)
         return tuple(dict.fromkeys((*self.component_codes, *gifts)))
 
     def state(self, at=None):
@@ -123,13 +137,20 @@ YEAR_END_2026 = Campaign(
     invoice_seconds=2 * 3600, return_path=C.YEAR_END_RETURN_PATH,
     msg_not_started="The Year-End Mega Clearance Sale starts on December 26.",
     msg_ended="Year-End Clearance Sale Has Ended.",
-    bundles=(
+    bundles=(  # YE-A6 and YE-B3 replaced YE-A and YE-B (YEAR-END-BUNDLES-AB-UPDATE, 2026-12-28)
+        Bundle("YE-A6", "Bundle A", "Barley 10's Stock-Up Pack", "6 Boxes of SB 10's",
+               ((BOX, 6),), 444000, 111000, line_name="Barley 10's Stock-Up Pack (6 Boxes of SB 10's)"),
+        Bundle("YE-B3", "Bundle B", "Barley Combo Pack", "1 SB Canister + 3 Boxes of SB 10's",
+               ((CANISTER, 1), (BOX, 3)), 502000, 125500,
+               line_name="Barley Combo Pack (1 SB Canister + 3 Boxes of SB 10's)"),
+        Bundle("YE-C", "Bundle C", "Canister Duo Pack", "2 SB Canisters",
+               ((CANISTER, 2),), 560000, 140000),
+    ),
+    retired=(
         Bundle("YE-A", "Bundle A", "Barley 10's Stock-Up Pack", "4 Boxes of SB 10's",
                ((BOX, 4),), 296000, 74000),
         Bundle("YE-B", "Bundle B", "Barley Combo Pack", "1 SB Canister + 2 Boxes of SB 10's",
                ((CANISTER, 1), (BOX, 2)), 428000, 107000),
-        Bundle("YE-C", "Bundle C", "Canister Duo Pack", "2 SB Canisters",
-               ((CANISTER, 2),), 560000, 140000),
     ),
 )
 
