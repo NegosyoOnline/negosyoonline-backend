@@ -236,7 +236,13 @@ def new_verify(site, member, session, raw, kind, *, code, ip=None):
     signed_out_others, notice = 0, None
     try:
         with transaction.atomic():
-            m = Member.objects.select_for_update().get(pk=member.pk, site=site)
+            # Lock order: member, challenges, sessions. A gate resend holds its code rows and then needs a key share on
+            # the member, so: NO KEY here, and take the rows before a save of the mobile or email raises the lock.
+            m = Member.objects.select_for_update(no_key=True).get(pk=member.pk, site=site)
+            gate_rows = MemberOtpChallenge.objects.filter(
+                site=site, member=m, purpose=GATE_PURPOSE[kind], replacement_for=GATE_FOR[kind],
+                binding_hash=otp.binding_hash(raw), superseded_at__isnull=True)
+            list(gate_rows.select_for_update().order_by("pk").values_list("pk", flat=True))
             if not sessions.recheck(session.pk, m.pk, now=now):
                 raise _signed_out()
             if kind == "alt_email":
@@ -267,9 +273,7 @@ def new_verify(site, member, session, raw, kind, *, code, ip=None):
                     notice = ("contact", audit, prior)
                     if kind == "mobile":
                         members._auto_groups(m, old)
-            MemberOtpChallenge.objects.filter(
-                site=site, member=m, purpose=GATE_PURPOSE[kind], replacement_for=GATE_FOR[kind],
-                binding_hash=otp.binding_hash(raw), superseded_at__isnull=True).update(superseded_at=now)
+            gate_rows.update(superseded_at=now)
     except IntegrityError as exc:
         err = members.in_use_error(exc, "value")
         if err is not None:

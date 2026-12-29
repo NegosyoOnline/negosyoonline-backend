@@ -207,6 +207,7 @@ class NewVerifyLockTests(LockCase):
     passed gate_send's checks before the first code was verified; one of them stays in flight to the end."""
 
     NEW = {"mobile": "09181234567", "email": "maria.new@buyer.test", "alt_email": "maria.alt@buyer.test"}
+    OTHER = {"mobile": "09191234567", "email": "maria.other@buyer.test", "alt_email": "maria.alt2@buyer.test"}
 
     def setUp(self):
         super().setUp()
@@ -244,6 +245,52 @@ class NewVerifyLockTests(LockCase):
         outcome = f"change={describe(change.result)} resend={describe(resends[1].result)}"
         self.assertIsInstance(change.result, dict, outcome)
         self.assertIsInstance(resends[1].result, dict, outcome)
+
+    def two_changes(self, kind):
+        """A second new_verify, with its own newer code, while the first holds the member."""
+        args = (self.site, self.member, self.session, self.raw, kind)
+        first = contact_gate.gate_send(*args)
+        contact_gate.gate_verify(self.site, self.member, self.raw, kind, code=self.sent_code(first["channel"]))
+        sent = contact_gate.new_send(*args, raw_value=self.NEW[kind])
+        first_code = self.sent_code(sent["channel"])
+        change = self.paused(lambda: contact_gate.new_verify(*args, code=first_code), nth_member_lock(2))
+        self.age(181)
+        newer = self.start(Request(lambda: contact_gate.new_send(*args, raw_value=self.OTHER[kind])))
+        newer.join(30)
+        self.assertIsInstance(newer.result, dict, describe(newer.result))
+        second_code = self.sent_code(sent["channel"])
+        second = self.start(Request(lambda: contact_gate.new_verify(*args, code=second_code)))
+        waited = waiting_for_lock(second)
+        self.finish(change, second)
+
+        outcome = f"first={describe(change.result)} second={describe(second.result)}"
+        self.assertTrue(waited, "the second change did not wait for the first: " + outcome)
+        self.assertIsInstance(change.result, dict, outcome)
+        self.assertIsInstance(second.result, ApiError, outcome)
+        self.assertEqual(second.result.code, "current_proof_required", outcome)  # the first spent the proof
+
+    def test_two_mobile_changes_take_turns(self):
+        self.two_changes("mobile")
+
+    def test_two_email_changes_take_turns(self):
+        self.two_changes("email")
+
+    def test_two_alt_email_changes_take_turns(self):
+        self.two_changes("alt_email")
+
+    def test_a_change_on_a_revoked_session_still_answers_signed_out(self):
+        args = (self.site, self.member, self.session, self.raw, "mobile")
+        first = contact_gate.gate_send(*args)
+        contact_gate.gate_verify(self.site, self.member, self.raw, "mobile", code=self.sent_code(first["channel"]))
+        sent = contact_gate.new_send(*args, raw_value=self.NEW["mobile"])
+        sessions.revoke_session(self.session)
+
+        with self.assertRaises(ApiError) as raised:
+            contact_gate.new_verify(*args, code=self.sent_code(sent["channel"]))
+
+        self.assertEqual((raised.exception.code, raised.exception.message), ("signed_out", "Please sign in again."))
+        self.assertEqual(MemberOtpChallenge.objects.filter(replacement_for="mobile", purpose="current_proof",
+                                                           superseded_at__isnull=True).count(), 1)
 
     def test_a_mobile_change_during_a_late_gate_resend_never_deadlocks(self):
         self.overlap("mobile")
