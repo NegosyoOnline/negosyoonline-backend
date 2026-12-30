@@ -237,6 +237,15 @@ class PaymentProblemTests(OwnerTestCase):
         self.error(res, 422, "invalid_contact")
         self.assertEqual(set(res.json()["error"]["fields"]), {"new_mobile", "new_email"})
 
+    def test_contact_fix_refuses_an_overseas_mobile(self):
+        """ORDER-CONTACT-COUNTRY widened the order popup only; this route stays Philippine-only."""
+        order = problem_order(self.site, C.CASE_CONTACT)
+        res = self.act(order, "contact", new_mobile="+14155550123")  # made-up
+        self.error(res, 422, "invalid_contact")
+        self.assertEqual(set(res.json()["error"]["fields"]), {"new_mobile"})
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, C.XENDIT_MISMATCH)
+
     def test_contact_refused_for_an_amount_case(self):
         order = problem_order(self.site)
         self.error(self.act(order, "contact", new_email="a@buyer.test"), 409, "wrong_case")
