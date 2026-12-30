@@ -47,9 +47,9 @@ router = Router()
 class Gate:
     """The owner's call, past the S0 gate: the site, the Account that acts, and the audit label."""
 
-    def __init__(self, body, switch):
+    def __init__(self, body, switch, site_switch=None):
         self.site, self.member = owner_context(body)
-        if not switch():
+        if not switch() or (site_switch and not site_switch(self.site)):
             raise ApiError("not_found", "Not found.", status=404)
         if billing.position(self.site).billing_only:  # the dash's _owner_site rule
             raise ApiError(

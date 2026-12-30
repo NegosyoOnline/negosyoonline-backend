@@ -37,6 +37,24 @@ def messenger_tab_open():
     return bool(settings.INQUIRY_MESSENGER_TAB_ENABLED and messenger_on())
 
 
+# INQUIRY_MESSENGER_LIMIT_SITES (z8uq9n25hg) limits the Messenger tab and Broadcast to the listed stores.
+# messenger_tab_open, broadcast_on and broadcast_ready are the switches alone and know no store: whatever answers
+# or acts for a store asks the `_for` function, or `messenger_listed` together with broadcast_ready.
+
+def messenger_listed_id(site_public_id):
+    """Whether the store may have the Messenger tab and Broadcast. An empty list is every store."""
+    listed = settings.INQUIRY_MESSENGER_LIMIT_SITES
+    return not listed or site_public_id in listed
+
+
+def messenger_listed(site):
+    return messenger_listed_id(site.public_id)
+
+
+def messenger_tab_open_for(site):
+    return messenger_tab_open() and messenger_listed(site)
+
+
 def comments_on():
     """INQUIRY_COMMENTS_ENABLED: Facebook Page comments. Only while the Messenger inbox is on too."""
     return bool(settings.INQUIRY_COMMENTS_ENABLED and messenger_on())
@@ -206,6 +224,10 @@ def broadcast_on():
     """INQUIRY_MESSENGER_BROADCAST_ENABLED (z8uq9n1e3m): one text to everyone whose 24-hour window is open.
     Only while the Messenger inbox is on too."""
     return bool(settings.INQUIRY_MESSENGER_BROADCAST_ENABLED and messenger_on())
+
+
+def broadcast_on_for(site):
+    return broadcast_on() and messenger_listed(site)
 
 
 def broadcast_ready():

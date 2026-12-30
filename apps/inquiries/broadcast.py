@@ -50,7 +50,7 @@ from apps.inquiries.adapters.base import Result
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
 )
-from apps.inquiries.switch import broadcast_on, broadcast_schema_exists, picture_on, picture_schema_exists
+from apps.inquiries.switch import broadcast_on_for, broadcast_schema_exists, picture_on, picture_schema_exists
 
 logger = logging.getLogger(__name__)
 
@@ -481,7 +481,7 @@ def _finish_if_done(broadcast, now):
 def _end_reason(broadcast):
     """Why an active broadcast must end now, or ""."""
     site = broadcast.site
-    if not broadcast_on():
+    if not broadcast_on_for(site):
         return "switched_off"
     if _held(site):
         return "site_held"

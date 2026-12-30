@@ -46,7 +46,7 @@ from apps.inquiries import (
 )
 from apps.inquiries.models import InquiryConnection
 from apps.inquiries.switch import (
-    comment_tables_exist, comments_on, messenger_on, messenger_tab_open, stored_tables_exist,
+    comment_tables_exist, comments_on, messenger_on, messenger_tab_open_for, stored_tables_exist,
 )
 from apps.sites import templates
 from apps.sites.models import Site
@@ -371,7 +371,7 @@ def callback(request, code: str = "", state: str = "", error: str = ""):
         site_for(account, site.public_id, template=templates.SANTE)
     except ApiError:
         return _reply("state_invalid", "site")
-    named = site if messenger_tab_open() else None  # the dash opens the oldest store without it
+    named = site if messenger_tab_open_for(site) else None  # the dash opens the oldest store without it
     outcome, detail, pick = _gather(request, code, error, wants_comments)
     if pick is not None:
         cache.set(messenger_inbox.pick_key(site, account), pick, messenger_inbox.PICK_SECONDS)

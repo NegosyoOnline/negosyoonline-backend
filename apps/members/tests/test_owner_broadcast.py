@@ -144,6 +144,19 @@ class LimitSitesOwnerBroadcastTests(OwnerInboxCase):
         self.lists = self.listed()
         self.active_id = self.o(BASE, **self.body(self.lists, request_id="key-00000002")).json()["id"]
 
+    def fields_for(self, url):
+        """Exactly what this route's schema takes, so the answer comes from the gate and not from the schema."""
+        when = (timezone.now() + timedelta(minutes=30)).isoformat()
+        send = {"list_id": self.lists["list_id"], "request_id": "key-00000009", "text": "x"}
+        later = {"request_id": "sch-00000009", "text": "x", "scheduled_at": when}
+        tail = url.split("messenger/broadcasts/")[1]
+        fields = {
+            "": {**send, "all_except": []}, "picture/": {**send, "all_except": "[]"}, "scheduled/add/": later,
+            "scheduled/add-picture/": later, f"scheduled/{self.scheduled_id}/picture/": {"text": "changed"},
+            f"scheduled/{self.scheduled_id}/update/": {"text": "changed"},
+        }.get(tail, {})
+        return {"host": HOST, "token": self.token, **fields}
+
     def requests(self):
         paths = broadcast_paths(MEMBER_BASE)
         self.assertGreaterEqual(len(paths), 13, paths)
@@ -154,32 +167,27 @@ class LimitSitesOwnerBroadcastTests(OwnerInboxCase):
             for method in METHODS:
                 yield method, url
 
-    def answer(self, method, url, fields):
+    def answer(self, method, url):
         extra = {"secure": True, "HTTP_AUTHORIZATION": f"Bearer {SECRET}", "HTTP_X_REAL_IP": "198.51.100.200"}
-        if "picture/" in url:  # multipart, as the route reads it
+        if url.endswith("picture/"):  # multipart, as the route reads it
             if method == "post":
-                extra["data"] = {**fields, "all_except": "[]",
+                extra["data"] = {**self.fields_for(url),
                                  "image": SimpleUploadedFile("a.png", b"png", content_type="image/png")}
         elif method != "get":
-            data = {**fields, "all_except": []}
-            extra.update(data=json.dumps(data), content_type="application/json")
+            extra.update(data=json.dumps(self.fields_for(url)), content_type="application/json")
         response = getattr(self.client, method)(url, **extra)
         return response.status_code, response.content
 
-    def fields_for(self, **changes):
-        return {"host": HOST, "token": self.token, "list_id": self.lists["list_id"], "request_id": "key-00000009",
-                "text": "x", "scheduled_at": (timezone.now() + timedelta(minutes=30)).isoformat(), **changes}
-
     def test_every_route_answers_as_off_and_nothing_is_written_or_sent(self):
-        requests, fields = list(self.requests()), self.fields_for()
+        requests = list(self.requests())
         with override_settings(INQUIRY_MESSENGER_BROADCAST_ENABLED=False):
-            off = [self.answer(*request, fields) for request in requests]
+            off = [self.answer(*request) for request in requests]
+        self.assertEqual({status for status, _ in off} - {404, 405}, set())  # every body reached the gate
         before = broadcast_counts()
         with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=UNLISTED):
             for request, expected in zip(requests, off):
                 with self.subTest(method=request[0], url=request[1]):
-                    self.assertEqual(self.answer(*request, fields), expected)
-        self.assertEqual({status for status, _ in off} - {404, 405}, set())
+                    self.assertEqual(self.answer(*request), expected)
         self.assertEqual(broadcast_counts(), before)
 
     def test_a_listed_store_answers_as_today(self):

@@ -52,16 +52,16 @@ def providers():
     return shown
 
 
-def open_providers():
+def open_providers(site):
     """The providers of `channel=all` (the owner's combined Inbox): SMS while texts are ready, email while Email
-    Marketing is ready, Messenger while the Messenger tab is open. Website chat is never one. The list and the
+    Marketing is ready, Messenger while the Messenger tab is open for this store. Website chat is never one. The list and the
     unread count only run once the stored tables are there, so email asks its switch alone: the rest of
     email_marketing_ready() is that table check, a query of its own."""
-    from apps.inquiries.switch import email_marketing_on, messenger_tab_open, sms_ready
+    from apps.inquiries.switch import email_marketing_on, messenger_tab_open_for, sms_ready
     return [provider for provider, is_open in (
         (InquiryConversation.SMS, sms_ready()),
         (InquiryConversation.EMAIL, email_marketing_on()),
-        (InquiryConversation.MESSENGER, messenger_tab_open()),
+        (InquiryConversation.MESSENGER, messenger_tab_open_for(site)),
     ) if is_open]
 
 
@@ -166,13 +166,13 @@ def _matching(rows, text, site=None):
     )
 
 
-def by_channel(rows, channel):
+def by_channel(rows, channel, site):
     """`channel` "sms" keeps only text conversations, "nosms" every other channel, "email" or "messenger"
     that one channel ("messenger" is asked for while the Messenger tab is open, or set by the server for a
     reviewer's session), "all" the channels open now (open_providers; only the owner's Santé Dashboard routes pass
     it), None all."""
     if channel == "all":
-        return rows.filter(provider__in=open_providers())
+        return rows.filter(provider__in=open_providers(site))
     if channel == "sms":
         return rows.filter(provider=InquiryConversation.SMS)
     if channel == "nosms":
@@ -190,7 +190,7 @@ def unread_count(site, channel=None):
     return by_channel(InquiryConversation.objects.filter(
         site=site, provider__in=providers(), stores_history=True, unread=True, member__isnull=True,
         status=InquiryConversation.OPEN,
-    ), channel).count()
+    ), channel, site).count()
 
 
 FAILED_DELIVERY = ("failed", "bounced")  # a store message in one of these states did not reach the customer
@@ -226,7 +226,7 @@ def list_items(site, limit=LIST_LIMIT, after=None, query=None, status=None, unre
     rows = InquiryConversation.objects.filter(
         site=site, provider__in=providers(), stores_history=True, member__isnull=True,  # a distributor's are theirs
     ).order_by(F("last_message_at").desc(nulls_last=True), "-pk")
-    rows = by_channel(rows, channel)  # `channel`: "sms", "nosms" or None (see by_channel)
+    rows = by_channel(rows, channel, site)  # `channel`: "sms", "nosms" or None (see by_channel)
     if contact_mobile:  # exact match on the stored number (+639...), already normalised by the caller
         rows = rows.filter(contact_mobile=contact_mobile)
     if contact_email:  # exact match, lower-cased by the caller

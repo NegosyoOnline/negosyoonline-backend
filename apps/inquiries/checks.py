@@ -204,3 +204,15 @@ def check_messenger_image_dependencies(app_configs, **kwargs):
         hint="A picture goes out through the Messenger inbox and is kept in the private file store: set those up, or turn this off.",
         id="inquiries.E014",
     )]
+
+
+@register(deploy=True)
+def check_messenger_limit_sites(app_configs, **kwargs):
+    wrong = sum(not re.fullmatch(r"site_[0-9a-z]{20}", item) for item in settings.INQUIRY_MESSENGER_LIMIT_SITES)
+    if not wrong:
+        return []
+    return [Error(
+        f"INQUIRY_MESSENGER_LIMIT_SITES has {wrong} entr{'y' if wrong == 1 else 'ies'} that is not a site id.",
+        hint="Comma-separated site public ids (site_ and 20 letters or digits). A wrong entry matches no store.",
+        id="inquiries.E015",
+    )]

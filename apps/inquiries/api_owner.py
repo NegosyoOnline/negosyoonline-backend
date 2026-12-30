@@ -19,7 +19,7 @@
                                                  carries `message_id`: the stored message's id in the thread, or null)
     GET    .../channels/                        -> {webchat_enabled, email_enabled, paused_until, chat_limit_reached, webchat_available,
                                                  contact_inbox_available}
-                                                 (while the Messenger tab is open, switch.messenger_tab_open, this answer and
+                                                 (while the Messenger tab is open, switch.messenger_tab_open_for, this answer and
                                                  every `unread/` answer also carry `messenger_available: true`, and `channel`
                                                  also takes `messenger`. This answer then also carries
                                                  `messenger_connection` (`unset`, `active` or `invalid`) and, only for an account
@@ -83,7 +83,8 @@ from apps.inquiries import (
 )
 from apps.inquiries.models import InquiryConversation, InquiryMessageImage, InquirySmsSettings
 from apps.inquiries.switch import (
-    broadcast_ready, contact_inbox_on, email_marketing_ready, inquiries_on, messenger_on, messenger_tab_open, picture_on,
+    broadcast_ready, contact_inbox_on, email_marketing_ready, inquiries_on, messenger_listed, messenger_on, messenger_tab_open_for,
+    picture_on,
     picture_schema_exists, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
@@ -259,16 +260,16 @@ def _stored_on():
     return stored_tables_exist()
 
 
-def _channel(value, messenger_only=False, allow_all=False):
+def _channel(value, site, messenger_only=False, allow_all=False):
     """`channel` (`sms`, `nosms` or `email`; missing or empty is every channel) -> None or the word, else 422.
-    `messenger` is a word too, only while the Messenger tab is open (switch.messenger_tab_open). A reviewer's
+    `messenger` is a word too, only while the Messenger tab is open (switch.messenger_tab_open_for). A reviewer's
     session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are narrowed to "messenger"; `sms` and `email` are a 403.
     `all` is a word only where the caller allows it (`allow_all`: the Santé Dashboard owner routes)."""
     if messenger_only and value in (None, "", "nosms"):
         return "messenger"
     if value in (None, ""):
         return None
-    if value == "messenger" and messenger_tab_open():
+    if value == "messenger" and messenger_tab_open_for(site):
         return value
     if value == "all" and allow_all and not messenger_only:
         return value
@@ -365,7 +366,7 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
     if answered not in (None, "", "all", "answered", "unanswered"):
         message = "Answered must be all, answered or unanswered."
         raise ApiError("invalid_answered", message, status=422, fields={"answered": [message]})
-    channel = _channel(channel, messenger_only, allow_all)
+    channel = _channel(channel, site, messenger_only, allow_all)
     mobile, email = _contact_filters(contact_mobile, contact_email)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
@@ -378,13 +379,13 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
 
 
 def unread_out(site, channel, messenger_only=False, allow_all=False):
-    channel = _channel(channel, messenger_only, allow_all)
-    return _with_tab({"count": stored.unread_count(site, channel=channel) if _stored_on() else 0})
+    channel = _channel(channel, site, messenger_only, allow_all)
+    return _with_tab({"count": stored.unread_count(site, channel=channel) if _stored_on() else 0}, site)
 
 
-def _with_tab(data):
+def _with_tab(data, site):
     """`messenger_available` is there only while the Messenger tab is open; otherwise the answer has no such key."""
-    if messenger_tab_open():
+    if messenger_tab_open_for(site):
         data["messenger_available"] = True
     return data
 
@@ -832,10 +833,10 @@ def channels_read(site, account, reviewer_session=False, in_store=False):
     """The channels answer for `account`: the signed-in one on the dash, the store's own on the Santé Dashboard
     (`in_store`)."""
     _need_stored()
-    data = _with_tab(_channels_out(site))
-    if broadcast_ready() and not reviewer_session:
+    data = _with_tab(_channels_out(site), site)
+    if broadcast_ready() and messenger_listed(site) and not reviewer_session:
         data["messenger_broadcast_available"] = True
-    if messenger_tab_open() and not reviewer_session:
+    if messenger_tab_open_for(site) and not reviewer_session:
         data.update(_messenger_state(site, account, in_store))
     return data
 

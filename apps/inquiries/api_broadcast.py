@@ -16,7 +16,7 @@ The Santé Dashboard's are in apps/members/api_owner_inbox.py and call the same 
     POST  scheduled/{id}/cancel/  -> the broadcast
 
 While INQUIRY_MESSENGER_BROADCAST_ENABLED (with the Messenger switches) is off, or the Meta app values are not
-set, every route answers 404. A reviewer's session is refused (403): the session layer's default deny, and
+set, every route answers 404, as for a store left out of INQUIRY_MESSENGER_LIMIT_SITES. A reviewer's session is refused (403): the session layer's default deny, and
 again in the service. The work is in apps/inquiries/broadcast.py and broadcast_schedule.py."""
 import json
 
@@ -27,15 +27,17 @@ from pydantic import ConfigDict
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.inquiries import api_owner, broadcast, broadcast_schedule
-from apps.inquiries.switch import broadcast_ready
+from apps.inquiries.switch import broadcast_ready, messenger_listed_id
 
 BASE = "/sites/{site_id}/inquiries/messenger/broadcasts/"
 CREATE_LIMIT = 30  # confirms per account per hour
 
 
 def broadcast_site(request):
-    """The router's sign-in step: closed unless the broadcast is on and Messenger is configured."""
-    if not broadcast_ready():
+    """The router's sign-in step: closed unless the broadcast is on and Messenger is configured, and for a store
+    that is not listed (INQUIRY_MESSENGER_LIMIT_SITES). Both are read before anyone is signed in, so the two
+    refusals are the same."""
+    if not broadcast_ready() or not messenger_listed_id(request.resolver_match.kwargs["site_id"]):
         raise ApiError("not_found", "Not found.", status=404)
     return api_owner.inquiries_site(request)
 
