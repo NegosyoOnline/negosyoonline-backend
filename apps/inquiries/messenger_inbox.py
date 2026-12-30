@@ -77,18 +77,25 @@ def unsubscribe_row(row):
 
 def disconnect(site):
     """Unsubscribe the Page (best effort) and delete the token. The conversations and their
-    messages stay (they keep their own retention); the Page is free for another site."""
+    messages stay (they keep their own retention); the Page is free for another site. The
+    connecting person's id stays, so that Meta's deletion request can still find them."""
     row = connection_of(site)
     if row is None:
         return
     unsubscribe_row(row)
-    clear_connection(row, InquiryConnection.UNSET)
+    clear_connection(row, InquiryConnection.UNSET, keep_user_id=True)
 
 
-def clear_connection(row, status):
+def clear_connection(row, status, *, keep_user_id=False):
+    """Drop the token and the Page. With `keep_user_id` the stored id is not written at all; the
+    inquiry_connection_ids retention rule blanks it once the row holds nothing more."""
     row.token_encrypted, row.status = "", status
-    row.external_page_id = row.label = row.meta_user_id = ""
-    row.save(update_fields=["token_encrypted", "status", "external_page_id", "label", "meta_user_id", "updated_at"])
+    row.external_page_id = row.label = ""
+    fields = ["token_encrypted", "status", "external_page_id", "label", "updated_at"]
+    if not keep_user_id:
+        row.meta_user_id = ""
+        fields.append("meta_user_id")
+    row.save(update_fields=fields)
     if comment_tables_exist():  # the Page is gone: its feed subscription no longer counts
         from apps.inquiries.models import InquiryComment, InquiryCommentSettings
         comment_media.forget(list(InquiryComment.objects.filter(connection=row).values_list("pk", flat=True)))
@@ -496,11 +503,13 @@ def _store_reply(site, conversation, text, row, result, now):
 # -- Meta's callbacks -------------------------------------------------------------------------
 
 def deauthorize(meta_user_id):
-    """The person removed the app: every Page they connected is invalid and its token is gone."""
-    rows = list(InquiryConnection.objects.filter(provider=PROVIDER, meta_user_id=meta_user_id))
+    """The person removed the app: every Page they connected is invalid and its token is gone. A row
+    the store already disconnected stays `unset`."""
+    rows = list(InquiryConnection.objects.filter(provider=PROVIDER, meta_user_id=meta_user_id).exclude(
+        status=InquiryConnection.UNSET))
     for row in rows:
         # No unsubscribe here: the person already removed the app, so Meta has dropped the subscription.
-        clear_connection(row, InquiryConnection.INVALID)
+        clear_connection(row, InquiryConnection.INVALID, keep_user_id=True)
     profile.forget(InquiryConversation.objects.filter(
         provider=PROVIDER, connection__in=[r.pk for r in rows]).values_list("pk", flat=True))
     return len(rows)
@@ -534,7 +543,11 @@ def erase_user(meta_user_id):
         InquiryConversation.objects.filter(pk__in=ids).update(
             status=InquiryConversation.CLOSED, unread=False, **{f: "" for f in PERSONAL},
         )
-        for row in connections:
+        # Read again under a lock, so a Page connected by another person since the first read is not cleared.
+        # Locked here, not at the start: a broadcast also takes its own row before the connection's.
+        for row in InquiryConnection.objects.select_for_update(no_key=True).filter(
+            pk__in=[c.pk for c in connections], meta_user_id=meta_user_id,
+        ):
             clear_connection(row, InquiryConnection.UNSET)
     profile.forget(ids)  # the cached photos go with the rest
     return len(ids)
