@@ -192,7 +192,8 @@ def signin_resend(request, body: BindingIn):
 @router.post("/signin/accept-email/", response=MemberAnswerOut)
 def signin_accept_email(request, body: BindingIn):
     site, binding, ip = _site(body.host), _binding(body.binding), _ip(body.visitor_ip)
-    return _paced(lambda defer: signin.accept_email(site, binding_raw=binding, ip=ip, defer=defer), member=True)
+    return _paced(lambda defer: signin.accept_email(site, binding_raw=binding, ip=ip, defer=defer, member_flow=True),
+                  member=True)
 
 
 class VerifyIn(Schema):
@@ -210,7 +211,7 @@ class VerifyOut(Schema):
 @router.post("/signin/verify/", response=VerifyOut)
 def signin_verify(request, body: VerifyIn):
     site, binding = _site(body.host), _binding(body.binding)
-    member, token = signin.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip))
+    member, token = signin.verify(site, binding_raw=binding, code=body.code, ip=_ip(body.visitor_ip), member_flow=True)
     return {"token": token, "member": _member_out(member)}
 
 
