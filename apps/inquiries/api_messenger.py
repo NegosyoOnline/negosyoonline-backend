@@ -17,14 +17,16 @@ Public routes:
     POST   /v1/webhooks/messenger/                  Meta's events (X-Hub-Signature-256)
     POST   /v1/webhooks/messenger/deauthorize/      signed_request
     POST   /v1/webhooks/messenger/data-deletion/    signed_request -> {url, confirmation_code}
-    GET    /v1/webhooks/messenger/data-deletion/{code}/
+    GET    /v1/webhooks/messenger/data-deletion/{code}/   the HTML page the person reads
 
 While INQUIRY_MESSENGER_ENABLED (with INQUIRIES_ENABLED) is off, or the Meta app values are not
 set, every owner route answers 404. The webhook GET answers while the switch is off (Meta checks it
 when the app is set up); a POST is signature-checked, then dropped. The two callbacks work whenever
 the app secret is set: a deletion request must be honoured whatever the switch says."""
+import base64
 import hmac
 import hashlib
+import html
 import json
 import logging
 import re
@@ -34,6 +36,7 @@ from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseRedirect
+from django.utils.crypto import salted_hmac
 from ninja import Router, Schema
 from pydantic import ConfigDict
 
@@ -440,10 +443,6 @@ class DeletionOut(Schema):
     confirmation_code: str
 
 
-class DeletionStatusOut(Schema):
-    status: str
-
-
 def _signed_user(request):
     """The Facebook user id of Meta's signed_request, or an ApiError. 404 until the secret is set."""
     if not settings.META_MESSENGER_APP_SECRET or not stored_tables_exist():
@@ -466,18 +465,104 @@ def deauthorize(request):
     return {}
 
 
+# -- the data deletion confirmation code and its page -----------------------------------------
+# A code is a random nonce and 128 bits of its HMAC, in hex: letters and numbers only, and nothing is
+# stored. Codes issued before 2026-12-31 are django.core.signing values and still open the page.
+
+CODE_NONCE_BYTES = 8
+CODE_MAC_CHARS = 32  # 128 bits
+CODE_RE = re.compile(r"[0-9a-f]{%d}" % (2 * CODE_NONCE_BYTES + CODE_MAC_CHARS))
+
+
+def _code_mac(nonce, secret):
+    return salted_hmac(DELETION_SALT + ".code", nonce, secret=secret, algorithm="sha256").hexdigest()[:CODE_MAC_CHARS]
+
+
+def deletion_code(nonce):
+    return nonce + _code_mac(nonce, settings.SECRET_KEY)
+
+
+def _code_ok(code):
+    if CODE_RE.fullmatch(code):
+        nonce, mac = code[:2 * CODE_NONCE_BYTES], code[2 * CODE_NONCE_BYTES:]
+        return any(
+            hmac.compare_digest(mac, _code_mac(nonce, secret))
+            for secret in (settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS)
+        )
+    try:
+        signing.loads(code, salt=DELETION_SALT)
+    except signing.BadSignature:
+        return False
+    return True
+
+
+# The page's words, approved by the Manager (z8uq9n2e64): change them only with a new approval.
+DONE_TITLE = "Your data deletion request is complete"
+DONE_ASKED = "You asked Facebook to have NegosyoOnline delete your data. We received the request and completed it."
+DONE_DELETED = (
+    "We disconnected every Facebook Page that our records showed as connected to a store’s Inbox with your "
+    "Facebook account. We deleted the Messenger messages, customer details, Page comments and broadcasts we held "
+    "for those connections, together with the Page access and your Facebook user ID stored with them. If our "
+    "records showed no such Page, there was nothing to delete."
+)
+DONE_BACKUPS = "Our encrypted backups may hold a copy for a limited time, until those backups are deleted."
+DONE_ACCOUNT = (
+    "This request does not delete a NegosyoOnline account. To ask for that, or if you have a question, email "
+    "{email} and include your confirmation code."
+)
+DONE_LINK_TEXT, DONE_LINK = "Data Deletion", "https://www.negosyoonline.com/data-deletion"
+DONE_CODE_LABEL = "Confirmation code: "
+UNKNOWN_TITLE = "We could not find this request"
+UNKNOWN_TEXT = "Check that you opened the full link from Facebook, or email {email}."
+SUPPORT_EMAIL = "support@negosyoonline.com"
+
+PAGE_STYLE = (
+    "body{font-family:sans-serif;line-height:1.5;max-width:32rem;margin:2rem auto;padding:0 1rem;"
+    "overflow-wrap:anywhere}h1{font-size:1.4rem;line-height:1.3}"
+)
+PAGE_CSP = (
+    "default-src 'none'; style-src 'sha256-"
+    + base64.b64encode(hashlib.sha256(PAGE_STYLE.encode()).digest()).decode()
+    + "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+
+def _words(text):
+    """Escaped, with the support address as a mail link."""
+    link = f'<a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a>'
+    return html.escape(text, quote=False).replace("{email}", link)
+
+
+def _deletion_page(status, code=None):
+    """The page of a known request (`code` is shown) or, with none, of an unknown one."""
+    if code is None:
+        title, body = UNKNOWN_TITLE, f"<p>{_words(UNKNOWN_TEXT)}</p>"
+    else:
+        title = DONE_TITLE
+        body = "".join(f"<p>{_words(text)}</p>" for text in (DONE_ASKED, DONE_DELETED, DONE_BACKUPS, DONE_ACCOUNT))
+        body += f'<p><a href="{DONE_LINK}">{DONE_LINK_TEXT}</a></p>'
+        body += f"<p>{DONE_CODE_LABEL}{html.escape(code)}</p>"
+    response = HttpResponse(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
+        f"<title>{title}</title><style>{PAGE_STYLE}</style></head><body><h1>{title}</h1>{body}</body></html>",
+        status=status, content_type="text/html; charset=utf-8",
+    )
+    response["Cache-Control"] = "no-store"
+    response["Referrer-Policy"] = "no-referrer"
+    response["Content-Security-Policy"] = PAGE_CSP
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @public.post("/webhooks/messenger/data-deletion/", response=DeletionOut)
 def data_deletion(request):
     user_id = _signed_user(request)
     messenger_inbox.erase_user(user_id)  # the same answer whether or not we knew the user
-    code = signing.dumps(secrets.token_hex(8), salt=DELETION_SALT)
+    code = deletion_code(secrets.token_hex(CODE_NONCE_BYTES))
     return {"url": request.build_absolute_uri(f"{DELETION_PATH}{code}/"), "confirmation_code": code}
 
 
-@public.get("/webhooks/messenger/data-deletion/{code}/", response=DeletionStatusOut)
+@public.get("/webhooks/messenger/data-deletion/{code}/")
 def data_deletion_status(request, code: str):
-    try:
-        signing.loads(code, salt=DELETION_SALT)
-    except signing.BadSignature:
-        raise ApiError("not_found", "No such request.", status=404) from None
-    return {"status": "completed"}
+    return _deletion_page(200, code) if _code_ok(code) else _deletion_page(404)
