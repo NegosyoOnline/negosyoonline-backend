@@ -531,6 +531,8 @@ class MessengerAllowlistTests(ReviewerCase):
         self.assertEqual(self.get(self.base + "/messenger/connection/", self.client_r).status_code, 200)
         self.assertEqual(self.get(self.base + "/messenger/start/", self.client_r).status_code, 302)
         self.assertEqual(self.get(self.base + "/messenger/pages/", self.client_r).status_code, 410)
+        latest = self.get(self.base + "/messenger/latest-post/", self.client_r)
+        self.assertEqual((latest.status_code, latest.json()), (200, {"status": "unavailable", "post": None}))
         self.assertEqual(self.get(self.base + f"/conversations/{ref}/", self.client_r).status_code, 200)
         for action in ("read", "close", "reopen"):
             self.assertEqual(self.call(f"/conversations/{ref}/{action}/").status_code, 200, action)
@@ -823,7 +825,7 @@ _V1 = "sites/{site_id}/inquiries/"
 ALLOWED_READS = {
     "me/", "sites/", "account/setup/", "inquiries/messenger/callback/",
     _V1 + "channels/", _V1 + "messenger/start/", _V1 + "messenger/pages/", _V1 + "messenger/connection/",
-    _V1 + "conversations/", _V1 + "unread/", _V1 + "conversations/{ref}/",
+    _V1 + "messenger/latest-post/", _V1 + "conversations/", _V1 + "unread/", _V1 + "conversations/{ref}/",
 }
 # Reads with no session sign-in: anyone may make them. A new one must be added here on purpose.
 PUBLIC_READS = {
@@ -929,8 +931,8 @@ class ReadWalkTests(ReviewerCase):
     def test_ac6_another_site_id_cannot_be_read(self):
         client = self.signed_in_client()
         base = "/v1/sites/site_other/inquiries/"
-        for path in ("channels/", "messenger/connection/", "messenger/pages/", "messenger/start/", "conversations/",
-                     "unread/", "conversations/fm_0123456789abcdef01234567/", "stream/"):
+        for path in ("channels/", "messenger/connection/", "messenger/latest-post/", "messenger/pages/",
+                     "messenger/start/", "conversations/", "unread/", "conversations/fm_0123456789abcdef01234567/", "stream/"):
             with self.subTest(path=path):
                 self.assertEqual(self.get(base + path, client).status_code, 403)
 
@@ -939,7 +941,7 @@ class ReadWalkTests(ReviewerCase):
         client = self.signed_in_client()
         base = f"/v1/sites/{self.site.public_id}/inquiries/"
         for url in ("/v1/me/", "/v1/sites/", "/v1/account/setup/", base + "channels/", base + "conversations/",
-                    base + "unread/", base + "messenger/connection/"):
+                    base + "unread/", base + "messenger/connection/", base + "messenger/latest-post/"):
             with self.subTest(url=url):
                 self.assertEqual(self.get(url, client).status_code, 200)
         preflight = client.options("/v1/me/", secure=True, HTTP_ORIGIN=ORIGIN,
