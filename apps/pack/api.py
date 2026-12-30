@@ -465,6 +465,8 @@ def _state(site, token, order, member, *, with_held=False):
     if with_held and reg is not None and (panels.erased_hold(reg) or reg.status == "cancelled"):
         held = {"label": panels.MEMBER_REG_LABELS[reg.status], "line": panels.member_reg_line(reg)}
     token.refresh_from_db()
+    held_address = order.delivery_address or registration.address_prefill(
+        order, member, name=member.full_name, mobile=member.mobile)
     return {
         "step": _step(member, order), "order_number": order.order_number,
         "buyer_first_name": member.full_name.split(" ")[0],
@@ -476,9 +478,9 @@ def _state(site, token, order, member, *, with_held=False):
             "resend_in": resend_in(open_email), "attempts_left": attempts_left(open_email),
         },
         # the order's own address; with none, the held one (account or another order) only pre-fills the step
-        "address": {"country": "Philippines", "receiver_name": member.full_name, "receiver_mobile": member.mobile,
-                    **(order.delivery_address or registration.address_prefill(
-                        order, member, name=member.full_name, mobile=member.mobile))},
+        "address": {"country": "Philippines", "receiver_name": member.full_name, **held_address,
+                    "receiver_mobile": registration.ph_receiver_prefill(
+                        held_address.get("receiver_mobile", member.mobile))},
         "details_erased": panels.details_erased(reg), "registration_held": held,
         "payment_method_label": panels.method_label(order),
         "payment_verified": order.payment_status == C.VERIFIED, "expires_at": token.expires_at.isoformat(),

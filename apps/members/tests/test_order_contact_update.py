@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 
-from apps.members import contacts, recovery, sessions
+from apps.members import contacts, hooks, recovery, sessions
 from apps.members.models import Member, MemberContactAudit, MemberSecurityHold
 from apps.members.tests.test_owner_orders import HOST, SECRET, OwnerOrdersCase
 from apps.members.tests.test_owner_routes import new_member
@@ -15,6 +15,7 @@ from apps.pack.models import PackOrder
 from apps.pack.tests.owner_base import make_order
 
 SALES = "/storefront/v1/member/sales/"
+OVERSEAS, OVERSEAS_2 = "+14155550123", "+14155550124"  # made-up (555-01xx)
 NOT_FOUND = {"error": {"code": "not_found", "message": "Not found."}}
 
 
@@ -307,3 +308,129 @@ class ContactUpdateClosedOnceShippedTests(OwnerOrdersCase):
             self.assertEqual(res.status_code, 200, res.content)
         detail = self.get(f"/v1/sites/{self.site_id}/pack/orders/{order.public_id}/").json()
         self.assertIs(detail["contact_update_allowed"], True)
+
+
+@override_settings(PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True, MEMBERS_ENABLED=True, STOREFRONT_ENABLED=True,
+                   STOREFRONT_SERVER_SECRET=SECRET)
+class OverseasOrderContactTests(OwnerOrdersCase):
+    """ORDER-CONTACT-COUNTRY (Coach Ed, 2026-12-31): the order popup also takes an overseas mobile (E.164)."""
+
+    dash_contact, app, sales, credit, err, assert_saved = (
+        OrderContactUpdateTests.dash_contact, OrderContactUpdateTests.app, OrderContactUpdateTests.sales,
+        OrderContactUpdateTests.credit, OrderContactUpdateTests.err, OrderContactUpdateTests.assert_saved)
+
+    def setUp(self):
+        super().setUp()
+        self.order, _ = make_order(self.site, status=PC.VERIFIED)
+        self.member = self.order.member
+        Member.objects.filter(pk=self.member.pk).update(email_state="verified", mobile_state="verified")
+        self.member.refresh_from_db()
+        self.old_email, self.old_mobile = self.member.email, self.member.mobile
+        mail.outbox.clear()
+
+    def routes(self):
+        self.credit(self.buyer)  # for the sales route
+        return (("dash", self.dash_contact), ("app", self.app), ("sales", self.sales))
+
+    def assert_nothing_saved(self):
+        self.member.refresh_from_db()
+        self.assertEqual((self.member.email, self.member.mobile), (self.old_email, self.old_mobile))
+        self.assertFalse(MemberContactAudit.objects.exists())
+        self.assertFalse(MemberSecurityHold.objects.exists())
+
+    def test_an_overseas_mobile_is_saved_as_e164_and_pending_on_all_three_routes(self):
+        self.credit(self.buyer)
+        for route, typed, stored in (("dash_contact", "+1 (415) 555-0123", OVERSEAS),
+                                     ("app", "001 415 555 0124", OVERSEAS_2),
+                                     ("sales", "+14155550125", "+14155550125")):
+            with self.subTest(route=route):
+                order, _ = make_order(self.site, status=PC.VERIFIED)
+                self.credit(self.buyer, order)
+                res = getattr(self, route)(order, new_mobile=typed)
+                self.assertEqual(res.status_code, 200, res.content)
+                m = order.member
+                m.refresh_from_db()
+                self.assertEqual((m.mobile, m.mobile_state, m.mobile_verified_at), (stored, "pending", None))
+                self.assertEqual(res.json()["mobile"], stored)
+
+    def test_the_hold_notice_audit_and_session_ending_apply_to_an_overseas_save(self):
+        session, _ = sessions.create_session(self.site, self.member)
+        res = self.dash_contact(new_mobile=OVERSEAS)
+        self.assert_saved(res, "subscriber", self.site.account.email, mobile=OVERSEAS)
+        session.refresh_from_db()
+        self.assertEqual(session.revoke_reason, "recovery")
+        self.assertEqual(mail.outbox[-1].to, [self.old_email])
+        self.assertNotIn(OVERSEAS, mail.outbox[-1].body)
+
+    def test_the_daily_limit_counts_overseas_saves(self):
+        cache.clear()
+        for i in range(20):
+            self.assertEqual(self.dash_contact(new_mobile=f"+141555501{i:02d}").status_code, 200)
+        self.err(self.dash_contact(new_mobile=OVERSEAS), 429, "rate_limited")
+
+    def test_philippine_forms_are_stored_as_before_on_all_three_routes(self):
+        for route, send in self.routes():
+            for i, typed in enumerate(("0918 111 2220", "9181112221", "639181112222", "+63 (918) 111-2223",
+                                       "0063 918 111 2224")):
+                with self.subTest(route=route, typed=typed):
+                    Member.objects.filter(pk=self.member.pk).update(mobile=self.old_mobile)
+                    cache.clear()
+                    res = send(new_mobile=typed)
+                    if typed.startswith("0063"):  # never a Philippine input form, before or now
+                        error = self.err(res, 422, "invalid_request")
+                        self.assertIn("new_mobile", error["fields"])
+                        continue
+                    self.assertEqual(res.status_code, 200, res.content)
+                    self.assertEqual(res.json()["mobile"], f"+63918111222{i}")
+
+    def test_an_invalid_overseas_or_philippine_number_is_422_and_saves_nothing(self):
+        for route, send in self.routes():
+            for typed in ("+1 415", "+0123456789", "+1234567890123456", "14155550123", "+63 2 8123 4567",
+                          "+63 817 111 2222"):
+                with self.subTest(route=route, typed=typed):
+                    error = self.err(send(new_mobile=typed), 422, "invalid_request")
+                    self.assertIn("new_mobile", error["fields"])
+        self.assert_nothing_saved()
+
+    def test_an_overseas_number_held_by_another_member_is_refused(self):
+        new_member(self.site, email="abroad@buyer.test", mobile=OVERSEAS)
+        for route, send in self.routes():
+            with self.subTest(route=route):
+                error = self.err(send(new_mobile=OVERSEAS), 409, "contact_in_use")
+                self.assertIn("new_mobile", error["fields"])
+        self.assert_nothing_saved()
+
+    def test_a_signed_in_member_is_still_refused_on_the_sales_route(self):
+        self.credit(self.buyer)
+        Member.objects.filter(pk=self.member.pk).update(first_signed_in_at=timezone.now())
+        self.err(self.sales(new_mobile=OVERSEAS), 409, "member_signed_in")
+        self.assert_nothing_saved()
+
+    # --- what such a member then gets at sign-in (the real member route). Today's behaviour, recorded. ---
+    def sign_in_after(self, **saved):
+        texts = []
+        hooks.register_sms_transport(available=lambda: True, precheck=None,
+                                     deliver_code=lambda ch, code, category: texts.append(ch.target) or "queued")
+        self.addCleanup(hooks._sms_transport.clear)
+        self.assertEqual(self.dash_contact(**saved).status_code, 200)
+        mail.outbox.clear()  # the change notice
+        data = {"host": HOST, "binding": "browser-binding-0123456789abcdef", "contact": saved["new_mobile"],
+                "visitor_ip": "203.0.113.50"}
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post("/storefront/v1/member/signin/request/", data, content_type="application/json",
+                                   secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}", HTTP_X_REAL_IP="198.51.100.200")
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json(), texts
+
+    def test_never_signed_in_with_an_overseas_mobile_and_a_pending_email_gets_no_email(self):
+        body, texts = self.sign_in_after(new_mobile=OVERSEAS, new_email="abroad@buyer.test")
+        self.assertEqual((body["next"], texts, mail.outbox), ("no_email", [], []))
+
+    def test_signed_in_before_with_an_overseas_mobile_and_a_new_pending_email_gets_no_email(self):
+        Member.objects.filter(pk=self.member.pk).update(first_signed_in_at=timezone.now())
+        body, texts = self.sign_in_after(new_mobile=OVERSEAS, new_email="abroad@buyer.test")
+        self.assertEqual((body["next"], texts, mail.outbox), ("no_email", [], []))
+
+    def test_an_overseas_mobile_with_the_email_left_verified_is_sent_the_code_by_email(self):
+        body, texts = self.sign_in_after(new_mobile=OVERSEAS)
+        self.assertEqual((body["next"], texts, [m.to for m in mail.outbox]), ("code_sent", [], [[self.old_email]]))
