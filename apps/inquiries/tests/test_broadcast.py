@@ -22,6 +22,7 @@ from apps.inquiries.checks import check_broadcast_dependencies
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
 )
+from apps.inquiries.switch import messenger_listed_id
 from apps.inquiries.tests.base import KEY
 from apps.inquiries.tests.test_messenger import PAGE_A, PAGE_B, PAGE_TOKEN, FakeMeta, MessengerTestCase, event
 from apps.members.models import Member
@@ -1154,3 +1155,30 @@ class LimitSitesCheckTests(SimpleTestCase):
                         used.setdefault(name, set()).add(path.relative_to(apps_dir).as_posix())
         self.assertEqual(used, {"broadcast_ready": {
             "inquiries/api_owner.py", "inquiries/api_broadcast.py", "members/api_owner_inbox.py"}})
+
+
+class LimitSitesBlankValueTests(SimpleTestCase):
+    """INQUIRY_MESSENGER_LIMIT_SITES set to only commas and spaces (z8uq9n25ne)."""
+
+    def test_only_a_value_with_no_id_in_it_counts_as_blank(self):
+        from config.settings import set_without_site_id
+        for raw in (" ", ",", " , ,", "\t,\n"):
+            with self.subTest(raw=raw):
+                self.assertIs(set_without_site_id(raw), True)
+        for raw in (None, "", "site_" + "a" * 20, f" , site_{'a' * 20} ,, ", "not-an-id"):
+            with self.subTest(raw=raw):
+                self.assertIs(set_without_site_id(raw), False)
+
+    def test_a_blank_value_is_reported_without_its_value_and_still_means_every_store(self):
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(), INQUIRY_MESSENGER_LIMIT_SITES_BLANK=False):
+            self.assertEqual(checks.check_messenger_limit_sites(None), [])
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(), INQUIRY_MESSENGER_LIMIT_SITES_BLANK=True):
+            errors = checks.check_messenger_limit_sites(None)
+            self.assertIs(messenger_listed_id("site_" + "a" * 20), True)
+        self.assertEqual([e.id for e in errors], ["inquiries.E016"])
+        self.assertIn("INQUIRY_MESSENGER_LIMIT_SITES", errors[0].msg)
+        self.assertNotIn(",,", errors[0].msg + errors[0].hint)
+
+    def test_the_check_is_part_of_the_deploy_checks(self):
+        from django.core.checks import registry
+        self.assertIn(checks.check_messenger_limit_sites, registry.registry.get_checks(include_deployment_checks=True))

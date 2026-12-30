@@ -4,6 +4,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import DatabaseError, connection
 from django.test import override_settings
 from django.utils import timezone
@@ -498,3 +499,78 @@ class LimitSitesReviewerTests(ReviewerCase):
         today = answers()
         with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site.public_id,)):
             self.assertEqual(answers(), today)
+
+
+@override_settings(**CONFIGURED, INQUIRIES_CREDENTIALS_KEY=KEY)
+@switched_on
+@messenger_on
+class LimitSitesCallbackTests(MessengerTestCase):
+    """The return from Facebook under INQUIRY_MESSENGER_LIMIT_SITES (z8uq9n25ne)."""
+
+    def setUp(self):
+        super().setUp()
+        self.newer = Site.objects.create(account=self.site.account, template=templates.SANTE, display_name="Second")
+
+    def returns(self):
+        """Where Facebook's return sends the newer store: after a pick, a cancel and a missing permission."""
+        def one(**extra):
+            start = self.get(f"/v1/sites/{self.newer.public_id}/inquiries/messenger/start/")
+            state = parse_qs(urlparse(start["Location"]).query)["state"][0]
+            return self.client.get("/v1/inquiries/messenger/callback/",
+                                   {"state": state, "code": "AUTHCODE", **extra}, secure=True)["Location"]
+
+        out = [one(), one(error="access_denied")]
+        granted, self.meta.permissions = self.meta.permissions, []
+        out.append(one())
+        self.meta.permissions = granted
+        return out
+
+    def test_an_unlisted_store_returns_as_with_the_tab_off_and_a_listed_one_with_its_site(self):
+        done = f"{DASH}/settings/inbox/?messenger="
+        plain = [f"{done}pick", f"{done}error&code=cancelled", f"{done}error&code=permission_missing"]
+        with TAB_OFF:
+            off = self.returns()
+        self.assertEqual(off, plain)
+        # another store of the same account is listed, this one is not
+        with TAB_ON, override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site.public_id,)):
+            self.assertEqual(self.returns(), off)
+        with TAB_ON, override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.newer.public_id,)):
+            self.assertEqual(self.returns(), [f"{url}&site={self.newer.public_id}" for url in plain])
+
+
+@override_settings(**CONFIGURED, INQUIRIES_CREDENTIALS_KEY=KEY, INQUIRY_MESSENGER_BROADCAST_ENABLED=True)
+class UnlistedReviewerStoreTests(ReviewerCase):
+    """A reviewer's session on a store that INQUIRY_MESSENGER_LIMIT_SITES leaves out (z8uq9n25ne)."""
+
+    def test_an_unlisted_reviewer_store_answers_as_with_the_tab_off(self):
+        ref = conversation(self.site, MESSENGER, "a")
+        client = self.signed_in_client()
+        base = f"/v1/sites/{self.site.public_id}/inquiries/"
+        tails = ["channels/", f"conversations/{ref}/", "messenger/connection/"]
+        tails += [f"{route}/{query}" for route in ("unread", "conversations")
+                  for query in ("", "?channel=", "?channel=nosms", "?channel=messenger", "?channel=sms")]
+
+        def answers():
+            cache.clear()  # the callback below leaves a pick list behind, which connection/ would report
+            out = {}
+            for tail in tails:
+                response = self.get(base + tail, client)
+                out[tail] = (response.status_code, response.json())
+            with mock.patch.object(messenger, "_transport", FakeMeta()):
+                start = self.get(base + "messenger/start/", client)
+                state = parse_qs(urlparse(start["Location"]).query)["state"][0]
+                back = self.get(f"/v1/inquiries/messenger/callback/?code=c&state={state}", client)
+            out["callback"] = (back.status_code, back["Location"])
+            return out
+
+        with TAB_OFF:
+            off = answers()
+        with TAB_ON, UNLISTED:
+            self.assertEqual(answers(), off)
+        with TAB_ON, override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site.public_id,)):
+            listed = answers()
+        # the comparison above means something: the same requests differ for a listed store
+        differ = {name for name in off if listed[name] != off[name]}
+        self.assertEqual(differ, {
+            "channels/", "callback", "unread/", "unread/?channel=", "unread/?channel=nosms",
+            "unread/?channel=messenger", "conversations/?channel=messenger"})

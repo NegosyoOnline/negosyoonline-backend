@@ -208,6 +208,12 @@ def check_messenger_image_dependencies(app_configs, **kwargs):
 
 @register(deploy=True)
 def check_messenger_limit_sites(app_configs, **kwargs):
+    if settings.INQUIRY_MESSENGER_LIMIT_SITES_BLANK:
+        return [Error(
+            "INQUIRY_MESSENGER_LIMIT_SITES is set but holds no site id, so every store gets the Messenger tab and Broadcast.",
+            hint="List comma-separated site public ids, or unset the variable to mean every store.",
+            id="inquiries.E016",
+        )]
     wrong = sum(not re.fullmatch(r"site_[0-9a-z]{20}", item) for item in settings.INQUIRY_MESSENGER_LIMIT_SITES)
     if not wrong:
         return []

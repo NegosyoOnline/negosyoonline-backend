@@ -868,6 +868,11 @@ def parse_site_id_list(raw):
     return tuple(part.strip() for part in (raw or "").split(",") if part.strip())
 
 
+def set_without_site_id(raw):
+    """A list variable that has a value but no entry in it: only commas and spaces."""
+    return bool(raw) and not parse_site_id_list(raw)
+
+
 XENDIT_LIVE_KEY_SITES = parse_site_id_list(os.environ.get("XENDIT_LIVE_KEY_SITES", ""))
 
 # Messenger settings in the store's own dashboard (z8uq9n1e5e; apps/inquiries/messenger_store.py): site public
@@ -883,6 +888,8 @@ INQUIRY_MESSENGER_STORE_CONNECT_SITES = parse_site_id_list(
 # off, and an entry that is not a site id matches no store (`check --deploy` reports inquiries.E015). Set the same
 # value on the api, worker and beat services.
 INQUIRY_MESSENGER_LIMIT_SITES = parse_site_id_list(os.environ.get("INQUIRY_MESSENGER_LIMIT_SITES", ""))
+# A value of only commas and spaces reads as empty, so as every store (`check --deploy` reports inquiries.E016).
+INQUIRY_MESSENGER_LIMIT_SITES_BLANK = set_without_site_id(os.environ.get("INQUIRY_MESSENGER_LIMIT_SITES", ""))
 
 # Custom domains (apps/domains; ClickUp z8uq9mhgn7, design z8uq9mcyu0). Everything is off by
 # default: with DOMAINS_ENABLED unset no table is read and no provider is called. DOMAINS_PROVIDER

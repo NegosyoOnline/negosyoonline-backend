@@ -24,6 +24,7 @@ switches nothing on by itself. No migration.
   they ignore the limit, and with a different value they end a listed store's broadcast.
 - Save it together with, or before, the tab and broadcast switches, never after.
 - An entry that is not a site id matches no store (`check --deploy`: `inquiries.E015`).
+- A value of only commas or spaces counts as empty, so every store (`check --deploy`: `inquiries.E016`).
 - Taking a store off the list: its running broadcast ends at the next send step and sends nothing more, as
   "switched_off". A scheduled one stays scheduled until it is due, then ends the same way without sending; if the
   store is listed again before then, it is sent as planned.
