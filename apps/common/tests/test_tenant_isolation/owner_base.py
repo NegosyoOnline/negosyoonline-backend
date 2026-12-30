@@ -304,6 +304,7 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/inquiries/messenger/start/"): 302,
     ("GET", "/sites/{site_id}/inquiries/messenger/connection/"): 200,
     ("DELETE", "/sites/{site_id}/inquiries/messenger/connection/"): 204,
+    ("GET", "/sites/{site_id}/inquiries/messenger/latest-post/"): 200,  # the fixture Page has no token
     ("GET", "/sites/{site_id}/inquiries/messenger/pages/"): 410,  # no pick list yet
     ("POST", "/sites/{site_id}/inquiries/messenger/connect/"): 410,
     # Messenger broadcast (needs INQUIRY_MESSENGER_BROADCAST_ENABLED too). The fixture Page has no token, so the

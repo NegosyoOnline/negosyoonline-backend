@@ -358,6 +358,7 @@ class ReviewerOwnerSessionTests(ReviewerCase):
                     ("GET", "v1/me/"), ("GET", "v1/sites/"), ("GET", "v1/account/setup/"), ("GET", inbox + "channels/"),
                     ("GET", inbox + "messenger/start/"), ("GET", "v1/inquiries/messenger/callback/"),
                     ("GET", inbox + "messenger/pages/"), ("GET", inbox + "messenger/connection/"),
+                    ("GET", inbox + "messenger/latest-post/"),
                     ("GET", inbox + "conversations/"), ("GET", inbox + "unread/"),
                     ("GET", inbox + "conversations/<ref>/"),
                 })
