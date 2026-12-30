@@ -599,7 +599,8 @@ def messenger_start(request, body: OwnerIn):
 
 @router.post("/inquiries/messenger/finish/")
 def messenger_finish(request, body: TicketIn):
-    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    # its own bucket: a page made to repeat this must not stop the owner connecting or disconnecting
+    g = _messenger_gate(body, "inq-finish", inbox.WRITE_LIMIT)
     need(ticket=body.ticket)
     return api_messenger.store_finish_out(g.site, g.account, sessions.token_hash(body.token), body.ticket)
 
