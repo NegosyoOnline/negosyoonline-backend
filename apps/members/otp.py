@@ -163,15 +163,30 @@ def _series_code(site, purpose, bhash, requested, series_expiry):
     return "%06d" % (int.from_bytes(digest[:8], "big") % 10 ** 6)
 
 
-def _reusable_series(site, purpose, bhash, requested, member, now):
+def _may_follow(row_channel, row_target, channel, target, member):
+    """May a code already sent to `row_target` be sent to `target`? By the same channel only to the same target. Between
+    channels only between the member's own mobile and VERIFIED email: a pending email never takes a code sent
+    elsewhere, nor passes its own on."""
+    if row_channel == channel:
+        return row_target == target
+    sent = {row_channel: row_target, channel: target}
+    return (member is not None and member.email_state == "verified" and sent.get("email") == member.email
+            and sent.get("sms") == member.mobile)
+
+
+def _reusable_series(site, purpose, bhash, requested, member, channel, target, now):
     """(expires_at, guesses so far) of this binding's live series, or None: the newest real challenge for the same
     member with REUSE_MIN_LEFT left, not used, and with fewer than MAX_GUESSES wrong guesses across the whole series
-    (carried forward on each row, so counted from the newest one)."""
-    last = (MemberOtpChallenge.objects.filter(site=site, purpose=purpose, binding_hash=bhash, requested_contact=requested,
-                                              member=member, expires_at__gt=now + REUSE_MIN_LEFT)
-            # pk is the true order: `now` (so created_at) is taken before the contact lock.
-            .exclude(code_hash__startswith=DECOY_PREFIX).order_by("-pk").first())
+    (carried forward on each row, so counted from the newest one). None too when any real row of the series went to a
+    contact whose code may not be sent to this one (_may_follow): the new series gets its own expiry, so its own code."""
+    real = (MemberOtpChallenge.objects.filter(site=site, purpose=purpose, binding_hash=bhash, requested_contact=requested,
+                                              member=member).exclude(code_hash__startswith=DECOY_PREFIX))
+    # pk is the true order: `now` (so created_at) is taken before the contact lock.
+    last = real.filter(expires_at__gt=now + REUSE_MIN_LEFT).order_by("-pk").first()
     if last is None or last.used_at is not None:  # a used code ends its series, older unused rows and all
+        return None
+    sent = real.filter(expires_at=last.expires_at).values_list("channel", "target")  # the whole series, no row lock
+    if not all(_may_follow(row_channel, row_target, channel, target, member) for row_channel, row_target in sent):
         return None
     guesses = last.attempts  # every new row is created carrying the series total, so the newest row's count is the series'
     return (last.expires_at, guesses) if guesses < MAX_GUESSES else None
@@ -194,7 +209,8 @@ def open_challenge(site, *, purpose, channel, target, binding_raw, requested=Non
     """(challenge, code); code is None for a decoy, including a real request turned into a decoy by the silent
     target bucket. Callers send only when code is not None. Supersedes this binding's open challenges of the purpose.
     channel_wait refuses a send by a channel that sent inside the last 60 seconds. reuse_code keeps the live code
-    (and its wrong-guess count) for a resend or channel switch, until REUSE_MIN_LEFT before it expires."""
+    (and its wrong-guess count) for a resend or channel switch, until REUSE_MIN_LEFT before it expires; never for a
+    contact the series' code may not follow (_may_follow)."""
     now = now or timezone.now()
     requested = requested or target
     bhash = binding_hash(binding_raw)
@@ -215,7 +231,8 @@ def open_challenge(site, *, purpose, channel, target, binding_raw, requested=Non
             if not decoy:
                 if reuse_code:  # wait out a running check first, so its guess or use is read below
                     list(_open_qs(site, purpose, bhash).select_for_update(no_key=True).order_by("pk"))
-                live = _reusable_series(site, purpose, bhash, requested, member, now) if reuse_code else None
+                live = (_reusable_series(site, purpose, bhash, requested, member, channel, target, now)
+                        if reuse_code else None)
                 if live:
                     expires_at, attempts = live
                 code = _series_code(site, purpose, bhash, requested, expires_at) if reuse_code else "%06d" % secrets.randbelow(10 ** 6)
