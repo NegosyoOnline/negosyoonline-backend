@@ -1,6 +1,7 @@
 """The data deletion status page and its confirmation code (task z8uq9n2e64)."""
 import base64
 import hashlib
+import hmac
 import html
 import re
 from urllib.parse import urlparse
@@ -134,6 +135,27 @@ class DeletionPageTests(MessengerTestCase):
         self.assertEqual(text_of(response)[-1], f"Confirmation code: {code}")
         # whatever is shown is escaped
         self.assertEqual(api_messenger._deletion_page(200, "<b>&\"").content.decode().count("<b>"), 0)
+
+    @override_settings(SECRET_KEY="fixed-secret-for-the-code-test-" + "s" * 30)
+    def test_the_code_is_an_hmac_under_its_own_fixed_salt(self):
+        # worked out with the standard library, as django.utils.crypto.salted_hmac does it
+        salt = b"inquiries.messenger.data-deletion.code"
+        key = hashlib.sha256(salt + settings.SECRET_KEY.encode()).digest()
+        nonce = "0123456789abcdef"
+        expected = nonce + hmac.new(key, nonce.encode(), hashlib.sha256).hexdigest()[:32]
+        self.assertEqual(api_messenger.deletion_code(nonce), expected)
+        self.assertEqual(self.page(expected).status_code, 200)
+
+    def test_the_content_security_policy_is_exact_and_allows_only_the_served_style(self):
+        for code in (self.new_code(), "forged"):
+            response = self.page(code)
+            [style] = re.findall(r"<style>(.*?)</style>", response.content.decode(), re.S)
+            digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+            self.assertEqual(
+                response["Content-Security-Policy"],
+                f"default-src 'none'; style-src 'sha256-{digest}'; base-uri 'none'; form-action 'none'; "
+                "frame-ancestors 'none'",
+            )
 
     def test_other_methods_are_refused_as_before(self):
         code = self.new_code()

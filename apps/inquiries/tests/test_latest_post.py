@@ -2,9 +2,10 @@
 import json
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import override_settings
 
-from apps.inquiries import messenger
+from apps.inquiries import api_owner, messenger
 from apps.inquiries.models import InquiryConnection, InquiryConversation, InquiryMessage
 from apps.inquiries.tests.test_messenger import PAGE_A, PAGE_TOKEN, MessengerTestCase
 
@@ -181,6 +182,20 @@ class LatestPostTests(MessengerTestCase):
         ben_site = self.create_site(client=ben, subdomain="ben-store")["id"]
         response = self.get(f"/v1/sites/{ben_site}/inquiries/messenger/latest-post/", client=ben)
         self.assertEqual(json.loads(response.content), UNAVAILABLE)
+        self.assertEqual(self.calls, [])
+
+    def test_over_the_inbox_read_limit_it_answers_429_like_the_connection_route(self):
+        cache.set(f"throttle:inq-read:{self.account.pk}", api_owner.READ_LIMIT, api_owner.WINDOW)
+        neighbour, latest = self.get(self.base + "connection/"), self.get(self.url)
+        self.assertEqual((latest.status_code, latest.json()["error"]["code"]), (429, "rate_limited"))
+        self.assertEqual((latest.status_code, latest.content), (neighbour.status_code, neighbour.content))
+        self.assertEqual(self.calls, [])
+
+    def test_without_the_stored_tables_it_answers_like_the_connection_route(self):
+        with mock.patch.object(api_owner, "stored_tables_exist", return_value=False):
+            neighbour, latest = self.get(self.base + "connection/"), self.get(self.url)
+        self.assertEqual(latest.status_code, 404)
+        self.assertEqual((latest.status_code, latest.content), (neighbour.status_code, neighbour.content))
         self.assertEqual(self.calls, [])
 
     def test_404_while_the_switch_is_off(self):
