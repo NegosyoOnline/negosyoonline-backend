@@ -62,14 +62,22 @@ class DeletionPageTests(MessengerTestCase):
         response = self.page(code)
         self.assertEqual(response.status_code, 200)
         self.assert_page_headers(response)
-        self.assertIn("<title>Your data deletion request is complete</title>", response.content.decode())
+        self.assertIn("<title>Your data deletion request has been processed</title>", response.content.decode())
         self.assertEqual(text_of(response), [
-            "Your data deletion request is complete",
-            "You asked Facebook to have NegosyoOnline delete your data. We received the request and completed it.",
-            "We disconnected every Facebook Page that our records showed as connected to a store’s Inbox with your "
-            "Facebook account. We deleted the Messenger messages, customer details, Page comments and broadcasts "
-            "we held for those connections, together with the Page access and your Facebook user ID stored with "
-            "them. If our records showed no such Page, there was nothing to delete.",
+            "Your data deletion request has been processed",
+            "You asked Facebook to have NegosyoOnline delete your data. We received the request and processed it as "
+            "described here.",
+            "We looked for store Inbox connections recorded with your Facebook user ID. For each one we found, we "
+            "removed the Facebook Page connection and deleted the Messenger messages, customer details, Page "
+            "comments and broadcasts we held for it, together with the Page access and your Facebook user ID stored "
+            "with it.",
+            "We keep a record that replies were sent, without their text or the customer’s details. If a picture "
+            "file could not be deleted at once, a copy may stay in our file storage until it is removed. If you "
+            "signed in with Facebook but did not finish choosing a Page, that list of Pages expires by itself within "
+            "30 minutes.",
+            "We may not find an older connection that no longer carries your Facebook user ID, for example because "
+            "another person later connected a Page to the same store. If you think we still hold your data, email "
+            "support@negosyoonline.com and include your confirmation code.",
             "Our encrypted backups may hold a copy for a limited time, until those backups are deleted.",
             "This request does not delete a NegosyoOnline account. To ask for that, or if you have a question, "
             "email support@negosyoonline.com and include your confirmation code.",
@@ -77,7 +85,7 @@ class DeletionPageTests(MessengerTestCase):
             f"Confirmation code: {code}",
         ])
         source = response.content.decode()
-        self.assertIn('<a href="mailto:support@negosyoonline.com">support@negosyoonline.com</a>', source)
+        self.assertEqual(source.count('<a href="mailto:support@negosyoonline.com">support@negosyoonline.com</a>'), 2)
         self.assertIn('<a href="https://www.negosyoonline.com/data-deletion">Data Deletion</a>', source)
 
     def test_the_page_needs_no_session_and_no_switch_or_app_secret(self):
