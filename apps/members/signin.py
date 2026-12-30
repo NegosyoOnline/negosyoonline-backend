@@ -7,8 +7,8 @@ pending (an unverified email is no channel) and gets an email; a mobile gets an 
 email offered only if the SMS fails. An onboarding member's unconfirmed number is texted too: the
 first correct code verifies it. The SMS branch is the hook the SMS slice fills (hooks.register_sms_transport).
 
-On the member sign-in only (member_flow), one pending email gets the code for an overseas mobile: the one the order
-"Update contact" popup set (recovery.popup_email_signin, z8uq9n2e0a). The pack buyer portal does not follow it.
+On the member sign-in only (member_flow), one pending email gets the code for an overseas mobile: the one store staff's
+order "Update contact" popup set (recovery.popup_email_signin, z8uq9n2e0a). The pack buyer portal does not follow it.
 """
 import time
 from dataclasses import dataclass
@@ -78,8 +78,8 @@ def _member_by_mobile(site, value):
 
 
 def _match(site, kind, value, member_flow=False):
-    """(member, channel, target, sms_category) or None. An unverified email is no channel, except the popup's pending
-    email on the member sign-in (recovery.popup_email_signin)."""
+    """(member, channel, target, sms_category) or None. An unverified email is no channel, except the staff popup's
+    pending email on the member sign-in (recovery.popup_email_signin)."""
     if kind == "email":
         m = Member.objects.filter(site=site, email=value, email_state__in=("verified", "pending")).first()
         return (m, "email", m.email, None) if m else None
@@ -289,7 +289,7 @@ def text_instead(site, *, binding_raw, ip=None):
 
 def accept_email(site, *, binding_raw, ip=None, defer=None, member_flow=False):
     """The email offer accepted: a fresh email challenge to the verified email (a decoy when there is none). On the
-    member sign-in the popup's pending email counts too (recovery.popup_email_signin)."""
+    member sign-in the staff popup's pending email counts too (recovery.popup_email_signin)."""
     ch = otp.latest_recent(site, purpose="signin", binding_raw=binding_raw)
     if ch is None:
         raise otp.error("expired")
@@ -316,8 +316,9 @@ def verify(site, *, binding_raw, code, ip=None, member_flow=False):
     session row is created inside the member-locked transaction; the storefronts server only puts
     the token in its cookie. Never call it inside an atomic block: a wrong guess must stay counted.
 
-    On the member sign-in, a code emailed for a typed MOBILE to a still-pending email is the popup rule's, so the rule
-    is asked again here: if it no longer holds (email changed, mobile now Philippine) the code signs nobody in."""
+    On the member sign-in, a code emailed for a typed MOBILE to a still-pending email is the staff popup
+    rule's, so the rule is asked again here: if it no longer holds (email changed, mobile now Philippine) the code signs
+    nobody in."""
     otp.throttle_verify(ip)
     ch = otp.verify_challenge(site, purpose="signin", binding_raw=binding_raw, code=code)
     field = "email" if ch.channel == "email" else "mobile"

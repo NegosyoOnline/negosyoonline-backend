@@ -98,6 +98,9 @@ def assert_open(member):
 
 
 POPUP_EMAIL_ACTION = "members_popup_email_set"  # OVERSEAS-POPUP-EMAIL-CODE (z8uq9n2e0a)
+# OVERSEAS-POPUP-EMAIL-STAFF-ONLY: the popup actors that are store staff (pack.review.subscriber_actor, the dash and
+# owner-app routes). The referring member ("member") and any other actor get no mark and no retype.
+POPUP_STAFF_ACTORS = ("subscriber",)
 
 
 def _latest_email_audit(member):
@@ -107,8 +110,8 @@ def _latest_email_audit(member):
 
 def popup_email_signin(site, member):
     """True when the member sign-in may email a code to this member's PENDING email: the account mobile is overseas
-    and the order "Update contact" popup made the member's latest email change (its operator audit row names that
-    contact audit row). Every other pending or unverified email is False. Only the member sign-in asks."""
+    and store staff's order "Update contact" popup made the member's latest email change (its operator audit row names
+    that contact audit row). Every other pending or unverified email is False. Only the member sign-in asks."""
     if (member.site_id != site.pk or member.email_state != "pending" or is_ph_mobile(member.mobile)
             or member.deactivated_at is not None or is_closed(member)):
         return False
@@ -203,9 +206,12 @@ def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_ty
     overseas mobile; without it the mobile must be Philippine. `notify_on_commit` (a caller inside its own transaction) sends the notice and runs the
     follow-ups only once the outermost transaction commits, so a rolled-back edit notifies nobody.
 
-    `popup_order` (the order "Update contact" popup only, z8uq9n2e0a): an email saved here is marked in the operator
-    audit log, in this transaction, so the member sign-in can email an overseas member's code to it while it is
-    pending; and the member's own UNCONFIRMED email may be typed again when the resulting mobile is overseas."""
+    `popup_order` (the order "Update contact" popup only, z8uq9n2e0a) counts only from store staff
+    (POPUP_STAFF_ACTORS), never from the referring member's popup: an email saved there is marked in the operator audit
+    log, in this transaction, so the member sign-in can email an overseas member's code to it while it is pending; and
+    the member's own UNCONFIRMED email may be typed again when the resulting mobile is overseas."""
+    if actor_type not in POPUP_STAFF_ACTORS:
+        popup_order = None
     wanted = {}
     try:
         if (new_mobile or "").strip():

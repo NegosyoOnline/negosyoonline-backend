@@ -1,6 +1,6 @@
 """OVERSEAS-POPUP-EMAIL-CODE (ClickUp z8uq9n2e0a, Coach Ed 2026-12-31): a member with an overseas mobile whose current
-email was set through the order "Update contact" popup, and is still pending, gets the member sign-in code at that
-email. Every other pending or unverified email is answered as before. Made-up contacts only."""
+email was set through store staff's order "Update contact" popup, and is still pending, gets the member sign-in code at
+that email (OVERSEAS-POPUP-EMAIL-STAFF-ONLY: never the referring member's popup). Every other pending or unverified email is answered as before. Made-up contacts only."""
 import re
 from datetime import timedelta
 from unittest import mock
@@ -14,7 +14,7 @@ from apps.accounts.tests.base import ORIGIN
 from apps.common.errors import ApiError
 from apps.members import holds, hooks, recovery, services, sessions, signin
 from apps.members.models import (
-    DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge, MemberSecurityHold,
+    DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge, MemberSecurityHold, MemberSession,
 )
 from apps.members.tests import test_order_contact_update as popup
 from apps.members.tests.test_order_contact_update import OVERSEAS, OVERSEAS_2
@@ -26,6 +26,7 @@ from apps.pack.tests.owner_base import make_order
 
 SIGNIN = "/storefront/v1/member/signin/"
 ACTION = "members_popup_email_set"
+STAFF_ROUTES = ("dash_contact", "app")  # "sales" is the referring member's
 EMAIL = "abroad@buyer.test"
 PH = "+639181112222"
 BINDING = "browser-binding-0123456789abcdef"
@@ -103,8 +104,8 @@ class PopupSigninCase(OwnerOrdersCase):
 
 
 class PopupEmailSigninTests(PopupSigninCase):
-    def test_each_route_new_email_and_overseas_mobile_signs_in_by_email(self):
-        for i, route in enumerate(("dash_contact", "app", "sales")):
+    def test_each_staff_route_new_email_and_overseas_mobile_signs_in_by_email(self):
+        for i, route in enumerate(STAFF_ROUTES):
             with self.subTest(route=route):
                 order, _ = make_order(self.site, status=PC.VERIFIED)
                 self.credit(self.buyer, order)
@@ -386,7 +387,7 @@ class PopupEmailSigninRefusedTests(PopupSigninCase):
 
 
 class PopupEmailRetypeTests(PopupSigninCase):
-    """The order popup only: the member's own UNCONFIRMED email typed again for an overseas mobile."""
+    """Store staff's order popup only: the member's own UNCONFIRMED email typed again for an overseas mobile."""
 
     def held(self, mobile=OVERSEAS, email_state="pending", email=EMAIL):
         """A member as left before this release: the email is there, no mark."""
@@ -401,8 +402,8 @@ class PopupEmailRetypeTests(PopupSigninCase):
         self.assertFalse(MemberContactAudit.objects.exists())
         self.assertFalse(MemberSecurityHold.objects.exists())
 
-    def test_a_retype_on_each_route_signs_in_by_email(self):
-        for i, route in enumerate(("dash_contact", "app", "sales")):
+    def test_a_retype_on_each_staff_route_signs_in_by_email(self):
+        for i, route in enumerate(STAFF_ROUTES):
             with self.subTest(route=route):
                 order, _ = make_order(self.site, status=PC.VERIFIED)
                 self.credit(self.buyer, order)
@@ -491,3 +492,92 @@ class PopupEmailSigninSalesTests(PopupSigninCase):
                                        email_state="pending")
         Member.objects.filter(pk=other.pk).update(mobile=OVERSEAS_2)
         self.assert_no_email(OVERSEAS_2, binding="other-member-binding-0123456789abcdef")
+
+    # --- OVERSEAS-POPUP-EMAIL-STAFF-ONLY: the referring member's popup makes no mark ---
+    THEIRS = "referrer@buyer.test"
+
+    def assert_nobody_signed_in(self):
+        self.member.refresh_from_db()
+        self.assertIsNone(self.member.first_signed_in_at)
+        self.assertEqual(self.member.email_state, "pending")
+        self.assertFalse(MemberSession.objects.filter(member=self.member).exists())
+
+    def test_a_referring_members_change_saves_as_before_with_no_mark_and_no_code(self):
+        self.credit(self.buyer)
+        response = self.sales(new_mobile=OVERSEAS, new_email=self.THEIRS)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.member.refresh_from_db()
+        self.assertEqual((self.member.mobile, self.member.email, self.member.mobile_state, self.member.email_state),
+                         (OVERSEAS, self.THEIRS, "pending", "pending"))
+        audits = MemberContactAudit.objects.filter(member=self.member)
+        self.assertEqual(sorted(audits.values_list("field", "actor_type", "actor_ref")),
+                         [("email", "member", self.buyer.pk), ("mobile", "member", self.buyer.pk)])
+        self.assertEqual(MemberSecurityHold.objects.filter(member=self.member, kind="recovery").count(), 1)
+        self.assertFalse(self.marks().exists())
+        self.assert_no_email()
+
+    def test_a_referring_members_retype_is_refused(self):
+        self.credit(self.buyer)
+        for n, state in enumerate(("pending", "unverified")):
+            with self.subTest(email_state=state):
+                Member.objects.filter(pk=self.member.pk).update(
+                    mobile=OVERSEAS, mobile_state="pending", email=EMAIL, email_state=state)
+                error = self.err(self.sales(new_email=EMAIL), 422, "same_contact")
+                self.assertEqual(list(error["fields"]), ["new_email"])
+                self.assertFalse(self.marks().exists())
+                self.assertFalse(MemberContactAudit.objects.exists())
+                self.assertFalse(MemberSecurityHold.objects.exists())
+                self.assert_no_email(binding=f"retype-{n}-binding-0123456789abcdef")
+
+    def test_the_takeover_by_the_overseas_mobile_gets_no_email_and_no_session(self):
+        """A referrer puts an overseas mobile and their own email on a member who never signed in."""
+        self.credit(self.buyer)
+        self.assertIsNone(self.member.first_signed_in_at)
+        self.save("sales", new_mobile=OVERSEAS, new_email=self.THEIRS)
+        self.assert_no_email()
+        for path in ("resend/", "accept-email/"):
+            with self.subTest(path=path):
+                self.age()
+                response = self.signin_post(path)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(mail.outbox, [])
+        self.assertEqual(self.texts, [])
+        self.assert_nobody_signed_in()
+
+    def test_the_takeover_by_text_instead_emails_nothing(self):
+        """No route calls text_instead. As before this task, it texts the account mobile; it never emails."""
+        self.credit(self.buyer)
+        self.save("sales", new_mobile=OVERSEAS, new_email=self.THEIRS)
+        self.assert_no_email()
+        self.age()
+        signin.text_instead(self.site, binding_raw=BINDING)
+        self.assertEqual((mail.outbox, self.texts), ([], [OVERSEAS]))
+        self.assert_nobody_signed_in()
+
+    def test_a_referring_members_later_email_change_ends_the_staff_mark(self):
+        self.credit(self.buyer)
+        self.save(new_mobile=OVERSEAS, new_email=EMAIL)
+        self.assert_code_emailed(self.ask())
+        code = self.code()
+        self.save("sales", new_email=self.THEIRS)
+        self.assertEqual(self.marks().count(), 1)  # the staff one stays, and names the old change
+        self.err(self.signin_post("verify/", code=code), 400, "code_expired")
+        self.assert_no_email(binding="after-change-binding-0123456789abcdef")
+        self.age()
+        self.signin_post("accept-email/", binding="after-change-binding-0123456789abcdef")
+        self.assertEqual(mail.outbox, [])
+        self.assert_nobody_signed_in()
+
+    def test_only_the_staff_actor_type_makes_a_mark_or_may_retype(self):
+        for n, actor_type in enumerate(("member", "operator", "system", "partner", "")):
+            with self.subTest(actor_type=actor_type):
+                update = lambda **body: recovery.update_order_member_contact(  # noqa: E731
+                    self.site, self.order, actor_type=actor_type, actor_ref=n, actor_label="x",
+                    **{"new_mobile": None, "new_email": None, **body})
+                Member.objects.filter(pk=self.member.pk).update(
+                    mobile=OVERSEAS, mobile_state="pending", email=EMAIL, email_state="pending")
+                with self.assertRaises(ApiError) as caught:
+                    update(new_email=EMAIL)
+                self.assertEqual(caught.exception.code, "same_contact")
+                update(new_email=f"new{n}@buyer.test")
+                self.assertFalse(self.marks().exists())
