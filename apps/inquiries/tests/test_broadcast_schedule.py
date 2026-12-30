@@ -503,3 +503,23 @@ class ReviewerScheduleTests(ReviewerCase):
             with self.assertRaises(Exception) as caught:
                 call()
             self.assertEqual(caught.exception.status, 403)
+
+
+class LimitSitesScheduleTests(ScheduleCase):
+    """INQUIRY_MESSENGER_LIMIT_SITES (z8uq9n25hg): a scheduled one of a store taken off the list."""
+
+    def test_it_stays_until_due_then_ends_as_switched_off_and_sends_nothing(self):
+        self.people(2)
+        row = self.scheduled()
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=("site_" + "z" * 20,)):
+            self.tick(row, minutes=1)
+            self.assertEqual(row.state, "scheduled")
+            self.tick(row)
+        self.ended(row, "switched_off")
+
+    def test_a_listed_store_starts_as_today(self):
+        self.people(2)
+        row = self.scheduled()
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site_id,)):
+            self.tick(row)
+        self.assertEqual((row.state, row.size), ("waiting", 2))

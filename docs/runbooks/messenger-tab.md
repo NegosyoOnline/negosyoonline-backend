@@ -1,7 +1,7 @@
 # The Messenger tab of the store Inbox (ClickUp z8uq9myugw)
 
 The Santé Dashboard's store Inbox shows a Messenger tab beside SMS and Email when the server says so.
-`INQUIRY_MESSENGER_TAB_ENABLED` is that switch. It is off by default and is the same for every store.
+`INQUIRY_MESSENGER_TAB_ENABLED` is that switch. It is off by default and is the same for every store, unless the stores are limited (below).
 
 ## Switching on and off
 
@@ -12,6 +12,24 @@ and no worker variable is added by this switch.
 
 To switch off, unset it or set anything other than `1`. Nothing is deleted: Page connections and Messenger
 conversations stay.
+
+## Limiting the stores (ClickUp z8uq9n25hg)
+
+`INQUIRY_MESSENGER_LIMIT_SITES` is a comma-separated list of site ids. Empty, the default, is every store. Not
+empty, only the listed stores get the Messenger tab and Messenger Broadcast; any other store answers as with those
+switches off (no key in the answers, `channel=messenger` 422, no Messenger in `all`, every broadcast route 404). It
+switches nothing on by itself. No migration.
+
+- **Set the same value on `api`, `worker` and `beat`.** The worker and beat send the broadcasts: without it there
+  they ignore the limit, and with a different value they end a listed store's broadcast.
+- Save it together with, or before, the tab and broadcast switches, never after.
+- An entry that is not a site id matches no store (`check --deploy`: `inquiries.E015`).
+- Taking a store off the list: its running broadcast ends at the next send step and sends nothing more, as
+  "switched_off". A scheduled one stays scheduled until it is due, then ends the same way without sending; if the
+  store is listed again before then, it is sent as planned.
+- Emptying the list opens both to every store: to switch off, turn the switches off first and remove the limit last.
+- Conversations, Page connections and `INQUIRY_MESSENGER_STORE_CONNECT_SITES` are not affected. A reviewer's store
+  follows the same list.
 
 ## What each state shows
 

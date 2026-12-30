@@ -878,6 +878,12 @@ XENDIT_LIVE_KEY_SITES = parse_site_id_list(os.environ.get("XENDIT_LIVE_KEY_SITES
 INQUIRY_MESSENGER_STORE_CONNECT_SITES = parse_site_id_list(
     os.environ.get("INQUIRY_MESSENGER_STORE_CONNECT_SITES", ""))
 
+# Which stores get the Messenger tab and Broadcast (z8uq9n25hg; apps/inquiries/switch.py): site public ids
+# (comma-separated). Empty (the default) is every store. Not empty, any other store answers as with those switches
+# off, and an entry that is not a site id matches no store (`check --deploy` reports inquiries.E015). Set the same
+# value on the api, worker and beat services.
+INQUIRY_MESSENGER_LIMIT_SITES = parse_site_id_list(os.environ.get("INQUIRY_MESSENGER_LIMIT_SITES", ""))
+
 # Custom domains (apps/domains; ClickUp z8uq9mhgn7, design z8uq9mcyu0). Everything is off by
 # default: with DOMAINS_ENABLED unset no table is read and no provider is called. DOMAINS_PROVIDER
 # is "off" (default), "fake" (in-process fakes, DEBUG only) or "real" (the worker container only).
