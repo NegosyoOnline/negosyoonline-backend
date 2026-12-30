@@ -491,6 +491,32 @@ def post_text(post_id, page_token):
     )
 
 
+# -- the Page's latest post (task z8uq9n2e64; Meta docs checked 2026-12-31) ---------------------
+# * GET /{page-id}/published_posts is the edge for the Page's own posts. /feed also holds visitors'
+#   posts and needs pages_read_user_content, which we do not have.
+#   https://developers.facebook.com/docs/graph-api/reference/page/published_posts/
+#   https://developers.facebook.com/docs/graph-api/reference/page/feed/
+# * The page calls the posts "ranked" and documents no sort order, so the caller picks the newest itself.
+# * `message` can be missing (a photo-only post). `created_time` is shown as
+#   "2019-05-17T16:24:04+0000", and one table says UNIX time, so both are accepted.
+#   https://developers.facebook.com/docs/graph-api/reference/post/
+# NOT confirmed: the docs do not state plainly that pages_read_engagement alone is enough for this
+# call. A refusal is shown as "unavailable"; no other permission is asked for.
+POST_FIELDS = "id,message,created_time,permalink_url,is_published"
+
+
+def published_posts(page_id, page_token):
+    """Result(ok, {"data": [...]}): up to five of the Page's own published posts, read with the Page's
+    own token. The Page id is in the path, so the call logs a fixed label and codes only."""
+    if not PAGE_ID_RE.match(str(page_id)):
+        return Result(outcomes.NOT_FOUND)
+    return call(
+        "GET", f"/{page_id}/published_posts",
+        params={"fields": POST_FIELDS, "limit": "5", "appsecret_proof": _proof(page_token)},
+        token=page_token, timeout=PROFILE_TIMEOUT, private="/{page}/published_posts", cut_is_down=True,
+    )
+
+
 def hide_comment(page_token, comment_id):
     """Hide a comment on Facebook (it is not deleted). Result(ok)."""
     if not COMMENT_ID_RE.match(str(comment_id)):

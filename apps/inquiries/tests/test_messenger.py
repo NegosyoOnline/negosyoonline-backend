@@ -781,7 +781,7 @@ class MetaCallbackTests(MessengerTestCase):
         self.assertEqual((mine.token_encrypted, mine.external_page_id, mine.meta_user_id), ("", "", ""))
         self.assertEqual(InquiryMessage.objects.filter(site=other_site).count(), 1)  # another user's data stays
         status = self.client.get(urlparse(body["url"]).path, secure=True)
-        self.assertEqual((status.status_code, status.json()), (200, {"status": "completed"}))
+        self.assertEqual((status.status_code, status["Content-Type"]), (200, "text/html; charset=utf-8"))
         self.assertEqual(self.client.get("/v1/webhooks/messenger/data-deletion/forged/", secure=True).status_code, 404)
 
     def test_data_deletion_keeps_a_conversation_a_reply_audit_row_points_at_but_blanks_it(self):

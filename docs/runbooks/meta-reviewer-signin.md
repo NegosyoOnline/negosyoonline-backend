@@ -95,6 +95,7 @@ data. Routes with a site in the path answer only for the test store.
 | `account/setup/` | the dash home |
 | `sites/{site}/inquiries/channels/` | the Inbox and Inbox Settings |
 | `.../messenger/start/`, `pages/`, `connection/`, and `inquiries/messenger/callback/` | Messenger connect, page choice, return and status |
+| `.../messenger/latest-post/` | the connected Page's latest post in Inbox Settings |
 | `.../inquiries/conversations/`, `unread/` | Messenger conversations only, totals too |
 | `.../inquiries/conversations/{ref}/` | `fm_` (Messenger) refs only |
 
@@ -146,7 +147,8 @@ Anyone who knows or guesses the address is signed in with no code. They can:
 - see the reviewer account's id, email, name and creation date; the test store's name, addresses,
   business name, public contact email, mobile and social links, and its setup state;
 - see the Inbox channel settings, the connected Facebook Page's id and name, and every Messenger
-  conversation of the test store: customer names, pictures and messages (and search them);
+  conversation of the test store: customer names, pictures and messages (and search them); see the text
+  and link of the connected Page's latest published post;
 - reply to customers as the Page (a real Messenger message), mark read, close and reopen;
 - disconnect the Page, and connect a Page of their own through their own Facebook login. Messages to
   their Page are then stored on the test store, and the earlier conversations stay listed;
