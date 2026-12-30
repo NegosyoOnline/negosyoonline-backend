@@ -4,10 +4,11 @@ chat) and the conversation's personal fields are deleted or blanked MESSAGE_RETE
 conversation's last message. The reply rule waits for INQUIRIES_ENABLED; the message rule only
 deletes, so it runs whatever that switch says (stored text must not outlive its period), and
 both wait for RETENTION_ENABLED and for the tables to exist. Account and site disposal and site erasure blank the connection token, the customer names
-and everything personal a stored channel holds."""
+and everything personal a stored channel holds. A disconnected Messenger row keeps the connecting person's id
+(for Meta's deletion request) only until nothing of that row is left."""
 from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 
 from apps.common import retention
@@ -101,6 +102,28 @@ def old_comments(now, dry_run):
     return count
 
 
+@retention.behind_switch
+def old_connection_ids(now, dry_run):
+    """Blank the Facebook user id kept on a Messenger row without a token (a disconnect or deauthorize keeps it
+    so that Meta's deletion request still works) once the row has no message, customer detail, comment, post or
+    broadcast left. The rules above empty those on their own clocks."""
+    if not stored_tables_exist():
+        return 0
+    customers = InquiryConversation.objects.filter(connection=OuterRef("pk")).filter(
+        Q(messages__isnull=False) | _personal_left())
+    # one UPDATE with the no-token condition in its own WHERE: a row connected at the same moment is left alone
+    rows = InquiryConnection.objects.filter(~Exists(customers), provider="messenger", token_encrypted="").exclude(
+        meta_user_id="")
+    if comment_tables_exist():
+        rows = rows.filter(
+            ~Exists(InquiryComment.objects.filter(connection=OuterRef("pk"))),
+            ~Exists(InquiryPost.objects.filter(connection=OuterRef("pk"))),
+        )
+    if broadcast_schema_exists():
+        rows = rows.filter(~Exists(InquiryBroadcast.objects.filter(connection=OuterRef("pk"))))
+    return rows.count() if dry_run else rows.update(meta_user_id="")
+
+
 EMAIL_CATEGORY = "inquiry_reply"  # the category of an email reply (stored.EMAIL_CATEGORY)
 
 
@@ -164,6 +187,7 @@ retention.register("inquiry_replies", old_replies)
 retention.register("inquiry_messages", old_messages)
 retention.register("inquiry_email_records", old_email_records)
 retention.register("inquiry_comments", old_comments)
+retention.register("inquiry_connection_ids", old_connection_ids)  # after the rules that empty a row
 
 
 # -- account disposal (called by apps.accounts.retention) ---------------------------------------
@@ -205,7 +229,10 @@ def blank_inquiries(sites, dry_run=False):
     if not tables_exist():
         return {}
     stored = stored_tables_exist()  # inquiries.0002 may not be applied where this code already runs
-    connections = InquiryConnection.objects.filter(site__in=sites).exclude(token_encrypted="")
+    connections = InquiryConnection.objects.filter(site__in=sites)
+    # a disconnected row has no token and may still hold the user id (a column of 0004)
+    connections = connections.exclude(token_encrypted="", meta_user_id="") if stored else connections.exclude(
+        token_encrypted="")
     conversations = InquiryConversation.objects.filter(site__in=sites)
     conversations = conversations.filter(_personal_left()) if stored else conversations.exclude(display_name="")
     counts = {CONNECTIONS: connections.count(), CONVERSATIONS: conversations.count()}
