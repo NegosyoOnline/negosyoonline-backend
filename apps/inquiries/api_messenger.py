@@ -497,13 +497,25 @@ def _code_ok(code):
 
 
 # The page's words, approved by the Manager (z8uq9n2e64): change them only with a new approval.
-DONE_TITLE = "Your data deletion request is complete"
-DONE_ASKED = "You asked Facebook to have NegosyoOnline delete your data. We received the request and completed it."
+DONE_TITLE = "Your data deletion request has been processed"
+DONE_ASKED = (
+    "You asked Facebook to have NegosyoOnline delete your data. We received the request and processed it as "
+    "described here."
+)
 DONE_DELETED = (
-    "We disconnected every Facebook Page that our records showed as connected to a store’s Inbox with your "
-    "Facebook account. We deleted the Messenger messages, customer details, Page comments and broadcasts we held "
-    "for those connections, together with the Page access and your Facebook user ID stored with them. If our "
-    "records showed no such Page, there was nothing to delete."
+    "We looked for store Inbox connections recorded with your Facebook user ID. For each one we found, we removed "
+    "the Facebook Page connection and deleted the Messenger messages, customer details, Page comments and broadcasts "
+    "we held for it, together with the Page access and your Facebook user ID stored with it."
+)
+DONE_KEPT = (
+    "We keep a record that replies were sent, without their text or the customer’s details. If a picture file could "
+    "not be deleted at once, a copy may stay in our file storage until it is removed. If you signed in with Facebook "
+    "but did not finish choosing a Page, that list of Pages expires by itself within 30 minutes."
+)
+DONE_OLDER = (
+    "We may not find an older connection that no longer carries your Facebook user ID, for example because another "
+    "person later connected a Page to the same store. If you think we still hold your data, email {email} and "
+    "include your confirmation code."
 )
 DONE_BACKUPS = "Our encrypted backups may hold a copy for a limited time, until those backups are deleted."
 DONE_ACCOUNT = (
@@ -539,7 +551,8 @@ def _deletion_page(status, code=None):
         title, body = UNKNOWN_TITLE, f"<p>{_words(UNKNOWN_TEXT)}</p>"
     else:
         title = DONE_TITLE
-        body = "".join(f"<p>{_words(text)}</p>" for text in (DONE_ASKED, DONE_DELETED, DONE_BACKUPS, DONE_ACCOUNT))
+        body = "".join(f"<p>{_words(text)}</p>" for text in (
+            DONE_ASKED, DONE_DELETED, DONE_KEPT, DONE_OLDER, DONE_BACKUPS, DONE_ACCOUNT))
         body += f'<p><a href="{DONE_LINK}">{DONE_LINK_TEXT}</a></p>'
         body += f"<p>{DONE_CODE_LABEL}{html.escape(code)}</p>"
     response = HttpResponse(
