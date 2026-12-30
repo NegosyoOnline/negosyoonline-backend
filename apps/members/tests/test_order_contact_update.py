@@ -406,7 +406,7 @@ class OverseasOrderContactTests(OwnerOrdersCase):
         self.err(self.sales(new_mobile=OVERSEAS), 409, "member_signed_in")
         self.assert_nothing_saved()
 
-    # --- what such a member then gets at sign-in (the real member route). Today's behaviour, recorded. ---
+    # --- what such a member then gets at sign-in (the real member route) ---
     def sign_in_after(self, **saved):
         texts = []
         hooks.register_sms_transport(available=lambda: True, precheck=None,
@@ -422,14 +422,18 @@ class OverseasOrderContactTests(OwnerOrdersCase):
         self.assertEqual(res.status_code, 200, res.content)
         return res.json(), texts
 
-    def test_never_signed_in_with_an_overseas_mobile_and_a_pending_email_gets_no_email(self):
+    # OVERSEAS-POPUP-EMAIL-CODE (z8uq9n2e0a) replaced "no_email" for an email typed here; the rest is in
+    # test_popup_email_signin.py.
+    def test_never_signed_in_with_an_overseas_mobile_and_a_typed_email_is_sent_the_code_by_email(self):
         body, texts = self.sign_in_after(new_mobile=OVERSEAS, new_email="abroad@buyer.test")
-        self.assertEqual((body["next"], texts, mail.outbox), ("no_email", [], []))
+        self.assertEqual((body["next"], texts, [m.to for m in mail.outbox]),
+                         ("code_sent", [], [["abroad@buyer.test"]]))
 
-    def test_signed_in_before_with_an_overseas_mobile_and_a_new_pending_email_gets_no_email(self):
+    def test_signed_in_before_with_an_overseas_mobile_and_a_typed_email_is_sent_the_code_by_email(self):
         Member.objects.filter(pk=self.member.pk).update(first_signed_in_at=timezone.now())
         body, texts = self.sign_in_after(new_mobile=OVERSEAS, new_email="abroad@buyer.test")
-        self.assertEqual((body["next"], texts, mail.outbox), ("no_email", [], []))
+        self.assertEqual((body["next"], texts, [m.to for m in mail.outbox]),
+                         ("code_sent", [], [["abroad@buyer.test"]]))
 
     def test_an_overseas_mobile_with_the_email_left_verified_is_sent_the_code_by_email(self):
         body, texts = self.sign_in_after(new_mobile=OVERSEAS)
