@@ -193,3 +193,16 @@ class ReviewerAllTests(ReviewerCase):
         for tail in ("conversations/", "unread/"):
             response = self.get(f"/v1/sites/{self.site.public_id}/inquiries/{tail}?channel=all")
             self.assertEqual((response.status_code, response.json()), (422, OLD_REFUSAL), tail)
+
+
+class LimitSitesAllTests(AllChannelsCase):
+    """INQUIRY_MESSENGER_LIMIT_SITES (z8uq9n25hg): `all` of a store that is not listed."""
+
+    def test_all_has_no_messenger_and_the_count_follows(self):
+        self.assertEqual(self.count(), 3)
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=("site_" + "z" * 20,)):
+            listed = self.listed()
+            self.assertEqual([i["ref"] for i in listed["items"]], [self.refs[EMAIL], self.refs[SMS]])
+            self.assertEqual((listed["unread_total"], self.count()), (2, 2))
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site_id,)):
+            self.assertEqual((len(self.listed_refs()), self.count()), (3, 3))

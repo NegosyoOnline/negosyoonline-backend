@@ -431,3 +431,70 @@ class TwoStoreAccountTests(MessengerTestCase):
         response = self.client.get("/v1/inquiries/messenger/callback/",
                                    {"state": "garbage", "code": "c", "site": self.newer.public_id}, secure=True)
         self.assertEqual(response["Location"], f"{DASH}/settings/inbox/?messenger=error&code=state_invalid")
+
+
+# -- INQUIRY_MESSENGER_LIMIT_SITES (z8uq9n25hg) ---------------------------------------------------
+
+UNLISTED = override_settings(INQUIRY_MESSENGER_LIMIT_SITES=("site_" + "z" * 20,))
+WRONG_ID = override_settings(INQUIRY_MESSENGER_LIMIT_SITES=("not-a-site-id",))
+
+
+@override_settings(DASHBOARD_URL=DASH, META_MESSENGER_APP_ID="123", META_MESSENGER_APP_SECRET="test-app-secret",
+                   INQUIRY_MESSENGER_BROADCAST_ENABLED=True)
+class LimitSitesTabTests(OwnerInboxCase):
+    def setUp(self):
+        super().setUp()
+        self.fm = conversation(self.site, MESSENGER, "a")
+
+    def answers(self):
+        """(status, body) of every channels, unread and list answer, on both owner surfaces."""
+        out = {}
+        for tail in ("channels/", "unread/"):
+            out["dash " + tail] = self.dash_get("inquiries/" + tail)
+            out["store " + tail] = self.o("inquiries/" + tail)
+        for channel in ("messenger", "nosms", "sms", "email", ""):
+            out["dash unread " + channel] = self.dash_get(f"inquiries/unread/?channel={channel}")
+            out["dash list " + channel] = self.dash_get(f"inquiries/conversations/?channel={channel}")
+        for channel in ("messenger", "all", "nosms", ""):
+            out["store unread " + channel] = self.o("inquiries/unread/", channel=channel)
+            out["store list " + channel] = self.o("inquiries/conversations/", channel=channel)
+        return {name: (r.status_code, r.json()) for name, r in out.items()}
+
+    def test_an_unlisted_store_and_a_wrong_id_answer_as_with_the_switches_off(self):
+        with TAB_OFF, override_settings(INQUIRY_MESSENGER_BROADCAST_ENABLED=False):
+            off = self.answers()
+        for name, limit in (("unlisted", UNLISTED), ("wrong id", WRONG_ID)):
+            with self.subTest(name), TAB_ON, limit:
+                got = self.answers()
+                self.assertEqual(got, off)
+                self.assertNotIn("messenger_available", got["store unread "][1])
+                self.assertNotIn("messenger_broadcast_available", got["store channels/"][1])
+                self.assertEqual(got["dash list messenger"], (422, OLD_REFUSAL))
+                self.assertEqual(got["store list all"][1]["items"], [
+                    i for i in got["store list "][1]["items"] if i["channel"] == SMS])
+
+    @TAB_ON
+    def test_a_listed_store_answers_as_with_an_empty_list(self):
+        today = self.answers()
+        self.assertIs(today["store channels/"][1]["messenger_broadcast_available"], True)
+        self.assertIn(self.fm, [i["ref"] for i in today["store list all"][1]["items"]])
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site_id,)):
+            self.assertEqual(self.answers(), today)
+
+
+class LimitSitesReviewerTests(ReviewerCase):
+    @TAB_ON
+    def test_a_listed_reviewer_store_is_unchanged(self):
+        ref = conversation(self.site, MESSENGER, "a")
+        client = self.signed_in_client()
+        base = f"/v1/sites/{self.site.public_id}/inquiries/"
+
+        def answers():
+            return [(r.status_code, r.json()) for r in (
+                self.get(base + tail, client) for tail in (
+                    "channels/", "unread/", "unread/?channel=messenger", "conversations/",
+                    "conversations/?channel=nosms", f"conversations/{ref}/"))]
+
+        today = answers()
+        with override_settings(INQUIRY_MESSENGER_LIMIT_SITES=(self.site.public_id,)):
+            self.assertEqual(answers(), today)

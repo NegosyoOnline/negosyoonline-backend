@@ -54,7 +54,9 @@ from apps.inquiries import (
     api_broadcast, api_comments as comment_routes, api_messenger, api_owner as inbox, broadcast, broadcast_schedule, messenger,
     messenger_inbox, messenger_store,
 )
-from apps.inquiries.switch import broadcast_ready, comment_tables_exist, comments_on, inquiries_on, tables_exist
+from apps.inquiries.switch import (
+    broadcast_ready, comment_tables_exist, comments_on, inquiries_on, messenger_listed, tables_exist,
+)
 
 from . import api_owner as member_routes, owner_link, sessions
 from .api_owner_orders import Gate, need
@@ -335,6 +337,11 @@ def _broadcast_on():
     return _inbox_on() and broadcast_ready()
 
 
+def _broadcast_gate(body):
+    """The gate of every broadcast route: a store that is not listed answers as with the broadcast off."""
+    return Gate(body, _broadcast_on, site_switch=messenger_listed)
+
+
 class BroadcastIn(OwnerIn):
     list_id: str | None = None  # optional in the schema so the gate answers 404 first
     request_id: str | None = None
@@ -345,14 +352,14 @@ class BroadcastIn(OwnerIn):
 
 @router.post("/inquiries/messenger/broadcasts/audience/")
 def broadcast_audience(request, body: OwnerIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return broadcast.audience(g.site)
 
 
 @router.post("/inquiries/messenger/broadcasts/", response={200: dict, 201: dict})
 def broadcast_create(request, body: BroadcastIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
     need(list_id=body.list_id, request_id=body.request_id, text=body.text)
     data, created = broadcast.create(
@@ -373,7 +380,7 @@ class BroadcastPictureIn(OwnerIn):
 @router.post("/inquiries/messenger/broadcasts/picture/", response={200: dict, 201: dict})
 @decorate_view(inbox.readable_form)
 def broadcast_create_with_picture(request, body: Form[BroadcastPictureIn], image: File[UploadedFile] = None):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
     _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
     need(list_id=body.list_id, request_id=body.request_id)
@@ -411,21 +418,21 @@ class SchedulePictureIn(OwnerIn):
 # The `list/` and `scheduled/` routes are registered before `{broadcast_id}/`, so they win.
 @router.post("/inquiries/messenger/broadcasts/list/")
 def broadcast_list(request, body: ScheduleListIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return broadcast.list_all(g.site, cursor=body.cursor or "", limit=body.limit)
 
 
 @router.post("/inquiries/messenger/broadcasts/scheduled/")
 def broadcast_scheduled_list(request, body: ScheduleListIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return broadcast_schedule.list_scheduled(g.site, cursor=body.cursor or "", limit=body.limit)
 
 
 @router.post("/inquiries/messenger/broadcasts/scheduled/add/", response={200: dict, 201: dict})
 def broadcast_scheduled_create(request, body: ScheduleIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
     need(request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text)
     data, created = broadcast_schedule.create(
@@ -438,7 +445,7 @@ def broadcast_scheduled_create(request, body: ScheduleIn):
 @router.post("/inquiries/messenger/broadcasts/scheduled/add-picture/", response={200: dict, 201: dict})
 @decorate_view(inbox.readable_form)
 def broadcast_scheduled_create_with_picture(request, body: Form[SchedulePictureIn], image: File[UploadedFile] = None):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
     _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
     need(request_id=body.request_id, scheduled_at=body.scheduled_at)
@@ -453,7 +460,7 @@ def broadcast_scheduled_create_with_picture(request, body: Form[SchedulePictureI
 @decorate_view(inbox.readable_form)
 def broadcast_scheduled_picture(request, broadcast_id: str, body: Form[SchedulePictureIn],
                                 image: File[UploadedFile] = None):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
     changes = {k: v for k, v in (("text", body.text), ("scheduled_at", body.scheduled_at)) if v is not None}
     return broadcast_schedule.set_picture(
@@ -462,7 +469,7 @@ def broadcast_scheduled_picture(request, broadcast_id: str, body: Form[ScheduleP
 
 @router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/update/")
 def broadcast_scheduled_edit(request, broadcast_id: str, body: ScheduleEditIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-status", inbox.REPLY_LIMIT)
     data = {key: value for key, value in (
         ("text", body.text), ("scheduled_at", body.scheduled_at), ("remove_picture", body.remove_picture))
@@ -472,28 +479,28 @@ def broadcast_scheduled_edit(request, broadcast_id: str, body: ScheduleEditIn):
 
 @router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/cancel/")
 def broadcast_scheduled_cancel(request, broadcast_id: str, body: OwnerIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-status", inbox.REPLY_LIMIT)
     return broadcast_schedule.cancel(g.site, g.account, broadcast_id, via=owner_link.AUDIT_LABEL)
 
 
 @router.post("/inquiries/messenger/broadcasts/latest/")
 def broadcast_latest(request, body: OwnerIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return {"broadcast": broadcast.latest(g.site), "messenger_image_available": broadcast.picture_available()}
 
 
 @router.post("/inquiries/messenger/broadcasts/{broadcast_id}/")
 def broadcast_detail(request, broadcast_id: str, body: OwnerIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return broadcast.get(g.site, broadcast_id)
 
 
 @router.post("/inquiries/messenger/broadcasts/{broadcast_id}/stop/")
 def broadcast_stop(request, broadcast_id: str, body: OwnerIn):
-    g = Gate(body, _broadcast_on)
+    g = _broadcast_gate(body)
     _throttle(g, "inq-status", inbox.REPLY_LIMIT)
     return broadcast.stop(g.site, g.account, broadcast_id, via=owner_link.AUDIT_LABEL)
 

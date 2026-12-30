@@ -1,18 +1,23 @@
 """Messenger broadcast (ClickUp z8uq9n1e3m): one text to everyone whose 24-hour window is open. Meta is faked at
 `messenger._transport`; every name, id and text is made up. `AC<n>` names the task's acceptance point."""
+import ast
 import json
+import re
 from datetime import timedelta
+from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, override_settings
+from django.urls import URLResolver, get_resolver
 from django.utils import timezone
 
 from apps.accounts.models import AccountAuditEvent
+from apps.accounts.tests.base import ORIGIN
 from apps.accounts.tests.test_reviewer_signin import ReviewerCase
-from apps.inquiries import broadcast, limiter, messenger, messenger_inbox, retention, stored
+from apps.inquiries import broadcast, checks, limiter, messenger, messenger_inbox, retention, stored
 from apps.inquiries.checks import check_broadcast_dependencies
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryBroadcastRecipient, InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply,
@@ -974,3 +979,178 @@ class DefaultsTests(SimpleTestCase):
         self.assertIs(settings.INQUIRY_MESSENGER_BROADCAST_ENABLED, False)
         self.assertEqual(settings.CELERY_BEAT_SCHEDULE["inquiries-broadcast-tick"],
                          {"task": "inquiries.broadcast_tick", "schedule": 60, "options": {"expires": 60}})
+
+
+# -- INQUIRY_MESSENGER_LIMIT_SITES (z8uq9n25hg) ---------------------------------------------------
+
+LIMIT = "INQUIRY_MESSENGER_LIMIT_SITES"
+UNLISTED = ("site_" + "z" * 20,)  # a list that is not empty and names no store of these tests
+METHODS = ("get", "post", "put", "patch", "delete")
+
+
+def broadcast_paths(prefix):
+    """Every broadcast address under `prefix`, read from the URL table, so a new route cannot be missed."""
+    def walk(patterns, head=""):
+        for pattern in patterns:
+            route = head + str(pattern.pattern)
+            if isinstance(pattern, URLResolver):
+                yield from walk(pattern.url_patterns, route)
+            elif "messenger/broadcasts/" in route:
+                yield "/" + route
+
+    return sorted({route for route in walk(get_resolver().url_patterns) if route.startswith(prefix)})
+
+
+def broadcast_counts():
+    return (
+        list(InquiryBroadcast.objects.order_by("pk").values_list("pk", "state", "end_reason", "text", "scheduled_at")),
+        InquiryBroadcastRecipient.objects.count(), InquiryMessage.objects.count(), InquiryReply.objects.count(),
+        AccountAuditEvent.objects.filter(event__startswith="messenger_broadcast").count(),
+    )
+
+
+class LimitSitesRouteTests(BroadcastCase):
+    """Every dash broadcast route of a store that is not listed answers as with the switch off."""
+
+    def setUp(self):
+        super().setUp()
+        self.people(2)
+        done = self.start()
+        self.drain(done)
+        response = self.post(self.url + "scheduled/", {
+            "request_id": "sch-00000001", "text": TEXT,
+            "scheduled_at": (timezone.now() + timedelta(minutes=20)).isoformat()})
+        self.assertEqual(response.status_code, 201, response.content)
+        self.scheduled_id = response.json()["id"]
+        self.listed = self.audience()
+        self.active = self.start(key="key-00000002")
+        self.meta.sends.clear()
+
+    def requests(self):
+        """(method, address, body) for every method of every broadcast address of the dash API."""
+        paths = broadcast_paths("/v1/")
+        self.assertGreaterEqual(len(paths), 11, paths)
+        when = (timezone.now() + timedelta(minutes=30)).isoformat()
+        body = {"list_id": self.listed["list_id"], "request_id": "key-00000009", "text": "x", "all_except": []}
+        for path in paths:
+            ident = self.scheduled_id if "/scheduled/<" in path else self.active.public_id
+            url = re.sub(r"<(?:\w+:)?broadcast_id>", ident, re.sub(r"<(?:\w+:)?site_id>", self.site_id, path))
+            self.assertNotIn("<", url)
+            data = body
+            if url.endswith("/scheduled/"):
+                data = {"request_id": "sch-00000009", "text": "x", "scheduled_at": when}
+            elif "/scheduled/" in url:
+                data = {"text": "changed"}
+            elif url.endswith(("/audience/", "/stop/")):
+                data = {}
+            for method in METHODS:
+                yield method, url, data
+
+    def answer(self, method, url, data, client=None):
+        client = client or self.client
+        extra = {"secure": True, "HTTP_ORIGIN": ORIGIN}
+        if method != "get":
+            extra.update(data=json.dumps(data), content_type="application/json")
+        token = client.cookies.get(settings.CSRF_COOKIE_NAME)
+        if token:
+            extra["HTTP_X_CSRFTOKEN"] = token.value
+        response = getattr(client, method)(url, **extra)
+        return response.status_code, response.content
+
+    def test_every_route_answers_as_off_and_nothing_is_written_or_sent(self):
+        requests = list(self.requests())
+        with override_settings(INQUIRY_MESSENGER_BROADCAST_ENABLED=False):
+            off = [self.answer(*request) for request in requests]
+        before = broadcast_counts()
+        with override_settings(**{LIMIT: UNLISTED}):
+            for request, expected in zip(requests, off):
+                with self.subTest(method=request[0], url=request[1]):
+                    self.assertEqual(self.answer(*request), expected)
+        self.assertIn(404, [status for status, _ in off])
+        self.assertEqual({status for status, _ in off} - {404, 405}, set())
+        self.assertEqual((broadcast_counts(), self.meta.sends), (before, []))
+
+    def test_a_listed_store_answers_as_today(self):
+        reads = [r for r in self.requests() if r[0] == "get"]
+        today = [self.answer(*request) for request in reads]
+        with override_settings(**{LIMIT: (self.site_id,)}):
+            self.assertEqual([self.answer(*request) for request in reads], today)
+            self.assertEqual(self.post(self.url + self.active.public_id + "/stop/").status_code, 200)
+        self.assertIn(200, [status for status, _ in today])
+
+    def test_another_owner_and_a_signed_out_caller_on_a_listed_store_answer_as_today(self):
+        other = self.other_client()
+        self.create_site(client=other, subdomain="ben-store")
+        for client in (other, self.client_class()):
+            reads = [r for r in self.requests() if r[0] == "get"]
+            today = [self.answer(*request, client=client)[0] for request in reads]
+            with override_settings(**{LIMIT: (self.site_id,)}):
+                self.assertEqual([self.answer(*request, client=client)[0] for request in reads], today)
+
+
+class LimitSitesSendTests(BroadcastCase):
+    def other_store(self):
+        client = self.other_client()
+        self.create_site(client=client, subdomain="ben-store")
+        site = Site.objects.exclude(pk=self.site.pk).get()
+        row = self.connect_row(site=site, page=PAGE_B, user="fbuser-2")
+        for n in (11, 12):
+            self.person(n, site=site, row=row)
+        url = f"/v1/sites/{site.public_id}/inquiries/messenger/broadcasts/"
+        listed = self.audience(client, url)
+        response = self.post(url, {"list_id": listed["list_id"], "request_id": "key-ben-0001", "text": "Ben",
+                                   "all_except": []}, client=client)
+        self.assertEqual(response.status_code, 201, response.content)
+        return site, InquiryBroadcast.objects.get(public_id=response.json()["id"])
+
+    def test_a_store_taken_off_the_list_ends_and_sends_nothing(self):
+        self.people(2)
+        with override_settings(**{LIMIT: (self.site_id,)}):
+            row = self.start()
+        with override_settings(**{LIMIT: UNLISTED}):
+            self.drain(row)
+        self.assertEqual((row.state, row.end_reason, row.sent, self.meta.sends), ("ended", "switched_off", 0, []))
+
+    def test_an_unlisted_store_does_not_affect_a_listed_one_and_the_reverse(self):
+        self.people(2)
+        mine = self.start()
+        site, theirs = self.other_store()
+        for listed, sends, stays in ((site, theirs, mine), (self.site, mine, theirs)):
+            InquiryBroadcast.objects.update(state="waiting", end_reason="", finished_at=None)
+            InquiryBroadcastRecipient.objects.update(state="waiting", claimed_at=None, done_at=None)
+            InquiryReply.objects.all().delete()
+            self.meta.sends.clear()
+            with self.subTest(listed=listed.pk), override_settings(**{LIMIT: (listed.public_id,)}):
+                self.drain(sends)
+                self.assertEqual((sends.state, sends.sent), ("finished", 2))
+                self.assertEqual({s["page"] for s in self.meta.sends}, {sends.page_id})
+                self.drain(stays)
+                self.assertEqual((stays.state, stays.end_reason, stays.sent), ("ended", "switched_off", 0))
+                self.assertEqual(len(self.meta.sends), 2)
+
+
+class LimitSitesCheckTests(SimpleTestCase):
+    def test_a_wrong_entry_is_reported_without_its_value(self):
+        for listed in ((), ("site_" + "a" * 20,)):
+            with override_settings(**{LIMIT: listed}):
+                self.assertEqual(checks.check_messenger_limit_sites(None), [])
+        with override_settings(**{LIMIT: ("site_" + "a" * 20, "wrong-value-1", "SITE_X")}):
+            errors = checks.check_messenger_limit_sites(None)
+        self.assertEqual([e.id for e in errors], ["inquiries.E015"])
+        self.assertIn("2 entries", errors[0].msg)
+        self.assertNotIn("wrong-value-1", errors[0].msg + errors[0].hint)
+
+    def test_the_global_switch_functions_are_only_used_where_the_store_is_checked_too(self):
+        """A new caller of a switch function without a store would ignore the list."""
+        apps_dir = Path(settings.BASE_DIR) / "apps"
+        used = {}
+        for path in apps_dir.rglob("*.py"):
+            if "tests" in path.parts or "migrations" in path.parts or path.name == "switch.py":
+                continue
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Call):
+                    name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+                    if name in ("messenger_tab_open", "broadcast_on", "broadcast_ready"):
+                        used.setdefault(name, set()).add(path.relative_to(apps_dir).as_posix())
+        self.assertEqual(used, {"broadcast_ready": {
+            "inquiries/api_owner.py", "inquiries/api_broadcast.py", "members/api_owner_inbox.py"}})
