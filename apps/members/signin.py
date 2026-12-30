@@ -6,6 +6,9 @@ The channel rule: the code goes to the contact typed. An email matches only whil
 pending (an unverified email is no channel) and gets an email; a mobile gets an SMS, with the verified
 email offered only if the SMS fails. An onboarding member's unconfirmed number is texted too: the
 first correct code verifies it. The SMS branch is the hook the SMS slice fills (hooks.register_sms_transport).
+
+On the member sign-in only (member_flow), one pending email gets the code for an overseas mobile: the one the order
+"Update contact" popup set (recovery.popup_email_signin, z8uq9n2e0a). The pack buyer portal does not follow it.
 """
 import time
 from dataclasses import dataclass
@@ -17,7 +20,7 @@ from django.utils import timezone
 from apps.common.masking import mask_email
 from apps.common.phones import is_ph_mobile
 from apps.common.errors import ApiError
-from apps.members import contacts, hooks, messaging, otp, sessions
+from apps.members import contacts, hooks, messaging, otp, recovery, sessions
 from apps.members.models import DistributorInvite, Member, MemberContactAudit
 
 GENERIC = "If this matches a member of this store, we sent a code."
@@ -74,8 +77,9 @@ def _member_by_mobile(site, value):
     return m if m is not None else claimed
 
 
-def _match(site, kind, value):
-    """(member, channel, target, sms_category) or None. An unverified email is no channel."""
+def _match(site, kind, value, member_flow=False):
+    """(member, channel, target, sms_category) or None. An unverified email is no channel, except the popup's pending
+    email on the member sign-in (recovery.popup_email_signin)."""
     if kind == "email":
         m = Member.objects.filter(site=site, email=value, email_state__in=("verified", "pending")).first()
         return (m, "email", m.email, None) if m else None
@@ -86,6 +90,8 @@ def _match(site, kind, value):
         # OVERSEAS mobile (not +63) with a verified email: the code ALWAYS goes to the verified email, even when the
         # mobile was typed (Coach Ed, 2026-12-07, AFFILIATES-INTL-MIGRATIONS-OK). The answer stays the neutral line.
         return m, "email", m.email, None
+    if member_flow and recovery.popup_email_signin(site, m):
+        return m, "email", m.email, None
     # An onboarding member's pending mobile IS texted (ClickUp z8uq9mt8kh, Coach Ed 2026-12-12): onboarding has no
     # code step, so the first sign-in code proves the number (verify() flips pending to verified). One member holds a
     # mobile per site (unique), so no pending duplicate can exist; a verified holder (account or claimed invite) wins in
@@ -95,11 +101,11 @@ def _match(site, kind, value):
     return m, "sms", m.mobile, ("otp_email_fallback" if m.email_state == "verified" else "otp_no_fallback")
 
 
-def _member_for(site, requested):
+def _member_for(site, requested, member_flow=False):
     """'Text me' and the accept-email step resolve the member afresh from the typed contact with
     the same rule, never from challenge.member (null when the target cap wrote a decoy)."""
     kind = "email" if "@" in requested else "mobile"
-    match = _match(site, kind, requested)
+    match = _match(site, kind, requested, member_flow)
     return match[0] if match else None
 
 
@@ -203,7 +209,7 @@ def request_code(site, raw, *, binding_raw, ip=None, defer=None, member_flow=Fal
         # an SMS outage must not block it.
         _mobile_prechecks(site, value)
         refused = _sms_refused(site)
-    match = _match(site, kind, value)
+    match = _match(site, kind, value, member_flow)
     if member_flow and match is None and not _member_holds(site, kind, value):
         return _legacy_answer(site, kind, value, binding_raw)
     if member_flow and kind == "mobile" and not is_ph_mobile(account_mobile) and (match is None or match[1] != "email"):
@@ -249,8 +255,9 @@ def text_instead(site, *, binding_raw, ip=None):
     refused = _sms_refused(site)  # before any member lookup, the same for every input
     member = _member_for(site, ch.requested_contact)  # never ch.member
     answer = Answer("code", OFFER_EMAIL, offer_email=True, next="sms_down") if refused else Answer("code", GENERIC)
-    if member is not None and not is_ph_mobile(member.mobile) and member.email_state == "verified":
-        # An overseas mobile is never texted: the code goes to the verified email, and the answer is the
+    if member is not None and not is_ph_mobile(member.mobile) and (
+            member.email_state == "verified" or recovery.popup_email_signin(site, member)):
+        # An overseas mobile is never texted: the code goes to the email, and the answer is the
         # one every other input gets here (the throttle above was counted once).
         new, code = otp.open_challenge(site, purpose="signin", channel="email", target=member.email,
                                        requested=ch.requested_contact, binding_raw=binding_raw, member=member,
@@ -280,14 +287,16 @@ def text_instead(site, *, binding_raw, ip=None):
     return Answer("code", GENERIC)  # refused_not_test_number answers like a decoy
 
 
-def accept_email(site, *, binding_raw, ip=None, defer=None):
-    """The email offer accepted: a fresh email challenge to the verified email (a decoy when there is none)."""
+def accept_email(site, *, binding_raw, ip=None, defer=None, member_flow=False):
+    """The email offer accepted: a fresh email challenge to the verified email (a decoy when there is none). On the
+    member sign-in the popup's pending email counts too (recovery.popup_email_signin)."""
     ch = otp.latest_recent(site, purpose="signin", binding_raw=binding_raw)
     if ch is None:
         raise otp.error("expired")
     otp.throttle_signed_out(site, ip)
-    member = _member_for(site, ch.requested_contact)  # never ch.member
-    if member is not None and member.email_state == "verified":
+    member = _member_for(site, ch.requested_contact, member_flow)  # never ch.member
+    if member is not None and (member.email_state == "verified"
+                               or (member_flow and recovery.popup_email_signin(site, member))):
         new, code = otp.open_challenge(site, purpose="signin", channel="email", target=member.email,
                                        requested=ch.requested_contact, binding_raw=binding_raw, member=member,
                                        resend_wait=False, channel_wait=hooks.sign_in_sms_first(site), reuse_code=True)
@@ -301,11 +310,14 @@ def accept_email(site, *, binding_raw, ip=None, defer=None):
     return Answer("code", GENERIC)
 
 
-def verify(site, *, binding_raw, code, ip=None):
+def verify(site, *, binding_raw, code, ip=None, member_flow=False):
     """(member, raw session token), or ApiError. A pending target's first code verifies it (an onboarding member's
     first SMS sign-in marks the mobile verified; the code alone is enough). The
     session row is created inside the member-locked transaction; the storefronts server only puts
-    the token in its cookie. Never call it inside an atomic block: a wrong guess must stay counted."""
+    the token in its cookie. Never call it inside an atomic block: a wrong guess must stay counted.
+
+    On the member sign-in, a code emailed for a typed MOBILE to a still-pending email is the popup rule's, so the rule
+    is asked again here: if it no longer holds (email changed, mobile now Philippine) the code signs nobody in."""
     otp.throttle_verify(ip)
     ch = otp.verify_challenge(site, purpose="signin", binding_raw=binding_raw, code=code)
     field = "email" if ch.channel == "email" else "mobile"
@@ -318,6 +330,9 @@ def verify(site, *, binding_raw, code, ip=None):
             from apps.members import activation
             raise activation.refused()
         state = getattr(m, f"{field}_state")
+        if (member_flow and field == "email" and state == "pending" and "@" not in ch.requested_contact
+                and not recovery.popup_email_signin(site, m)):
+            raise otp.error("expired")
         if state == "pending":
             setattr(m, f"{field}_state", "verified")
             setattr(m, f"{field}_verified_at", now)

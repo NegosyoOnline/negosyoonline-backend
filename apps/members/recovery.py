@@ -12,9 +12,11 @@ from django.utils import timezone
 
 from apps.common.errors import ApiError
 from apps.common.masking import mask_email
-from apps.common.phones import normalise_ph_mobile
+from apps.common.phones import is_ph_mobile, normalise_ph_mobile
 from apps.common import throttle
 from apps.common.throttle import hit
+from apps.operators import audit as operator_audit
+from apps.operators.models import OperatorAuditEntry
 
 from . import contacts, holds, hooks, messaging, services as members, sessions
 from .models import Member, MemberContactAudit, MemberRecoveryCheck
@@ -95,6 +97,36 @@ def assert_open(member):
         raise ApiError("member_closed", "This member's account is closed.", status=409)
 
 
+POPUP_EMAIL_ACTION = "members_popup_email_set"  # OVERSEAS-POPUP-EMAIL-CODE (z8uq9n2e0a)
+
+
+def _latest_email_audit(member):
+    """The member's last written email change (by pk: two rows may carry the same time)."""
+    return MemberContactAudit.objects.filter(site_id=member.site_id, member=member, field="email").order_by("-pk").first()
+
+
+def popup_email_signin(site, member):
+    """True when the member sign-in may email a code to this member's PENDING email: the account mobile is overseas
+    and the order "Update contact" popup made the member's latest email change (its operator audit row names that
+    contact audit row). Every other pending or unverified email is False. Only the member sign-in asks."""
+    if (member.site_id != site.pk or member.email_state != "pending" or is_ph_mobile(member.mobile)
+            or member.deactivated_at is not None or is_closed(member)):
+        return False
+    change = _latest_email_audit(member)
+    # The masked address must still be the one that change wrote (a later write that left no audit row).
+    if change is None or change.new_masked != contacts.mask("email", member.email):
+        return False
+    mark = (OperatorAuditEntry.objects
+            .filter(action=POPUP_EMAIL_ACTION, target_type="member", target_id=member.public_id)
+            .order_by("-pk").first())
+    if mark is None:
+        return False
+    detail = mark.detail
+    return (isinstance(detail, dict) and set(detail) == {"site", "member", "order", "audit"}
+            and detail["site"] == site.public_id and detail["member"] == member.public_id and bool(detail["order"])
+            and type(detail["audit"]) is int and detail["audit"] == change.pk)
+
+
 def record_checklist(account, site, member, submitted):
     applicable = applicable_for(member)
     if set(submitted) != set(applicable) or any(v not in ANSWERS for v in submitted.values()):
@@ -156,7 +188,7 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
     actor_key = f"{actor_type}:{actor_ref}"
     throttle.check(UPDATE_LIMIT[0], actor_key, limit=UPDATE_LIMIT[1])  # only successful updates count
     result = update_contact(site, order.member_id, new_mobile=new_mobile, new_email=new_email, actor_type=actor_type,
-                            actor_ref=actor_ref, actor_label=actor_label, ip=ip, international=True)
+                            actor_ref=actor_ref, actor_label=actor_label, ip=ip, international=True, popup_order=order)
     if result is None:
         raise ApiError("not_found", "Not found.", status=404)
     throttle.tally(UPDATE_LIMIT[0], actor_key, window=UPDATE_LIMIT[2])
@@ -164,12 +196,16 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
 
 
 def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None,
-                   international=False, notify_on_commit=False):
+                   international=False, notify_on_commit=False, popup_order=None):
     """(member, hold), or None when the member is not this site's. No checklist: who may call it is the caller's
     gate. The new value is pending until the member verifies it at their next sign-in. `international` (the order
     contact update, ORDER-CONTACT-COUNTRY, and the Legacy subscribers owner override, z8uq9mw4py) also takes an E.164
     overseas mobile; without it the mobile must be Philippine. `notify_on_commit` (a caller inside its own transaction) sends the notice and runs the
-    follow-ups only once the outermost transaction commits, so a rolled-back edit notifies nobody."""
+    follow-ups only once the outermost transaction commits, so a rolled-back edit notifies nobody.
+
+    `popup_order` (the order "Update contact" popup only, z8uq9n2e0a): an email saved here is marked in the operator
+    audit log, in this transaction, so the member sign-in can email an overseas member's code to it while it is
+    pending; and the member's own UNCONFIRMED email may be typed again when the resulting mobile is overseas."""
     wanted = {}
     try:
         if (new_mobile or "").strip():
@@ -188,7 +224,9 @@ def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_ty
             return None
         assert_open(m)
         for field, value in wanted.items():
-            if value == getattr(m, field):
+            retyped = (field == "email" and popup_order is not None and m.email_state != "verified"
+                       and not is_ph_mobile(wanted.get("mobile", m.mobile)))
+            if value == getattr(m, field) and not retyped:
                 raise ApiError("same_contact", SAME[field], status=422, fields={f"new_{field}": [SAME[field]]})
             if members.contact_taken(site, field, value, exclude=m):
                 raise members.contact_in_use(field, f"new_{field}")
@@ -211,6 +249,11 @@ def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_ty
             new_masked=contacts.mask(field, wanted[field]), actor_type=actor_type, actor_ref=actor_ref,
             actor_label=(actor_label or "")[:254], ip_advisory=(ip or "")[:45])
             for field in wanted]
+        if popup_order is not None and "email" in wanted:
+            operator_audit.record(
+                None, "members_popup_email_set", target_type="member", target_id=m.public_id,
+                detail={"site": site.public_id, "member": m.public_id, "order": popup_order.public_id,
+                        "audit": next(a.pk for a in audits if a.field == "email")})
         hold = holds.start_recovery_hold(m, audits[0], now=now)
         sessions.revoke_sessions(m, "recovery", now=now)
     def after():

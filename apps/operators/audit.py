@@ -64,6 +64,9 @@ ACTIONS = {
     "members_distributor_rank_changed": KEPT,  # invite public_id and old/new rank codes only
     "members_distributor_edited": KEPT,  # invite public_id and the changed field names only; never the mobile or name
     "members_upline_changed": KEPT,  # person and site public ids, field (sponsor|diamond), old and new usernames, via; never a mobile
+    # The order "Update contact" popup set this email (z8uq9n2e0a): site, member and order public ids and the contact
+    # audit row's pk. No address or number. The member sign-in reads it (apps.members.recovery.popup_email_signin).
+    "members_popup_email_set": KEPT,
     # One-off link of a store owner to their own unclaimed Legacy invite (members_link_owner_invite): site, invite and member
     # public ids, the as_claim flag and the member-side previous/new values needed to reverse it. No name, mobile or email.
     "members_distributor_owner_linked": KEPT,
