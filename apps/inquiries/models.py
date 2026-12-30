@@ -577,3 +577,115 @@ class SmsQuickReply(models.Model):
         return f"<SmsQuickReply site={self.site_id} pk={self.pk}>"
 
     __str__ = __repr__
+
+
+class InquiryBroadcast(models.Model):
+    """One text a store owner sends to everyone whose Messenger 24-hour window is open (z8uq9n1e3m).
+    Deleted 180 days after it was made (apps/inquiries/retention.py), and with the site's data."""
+
+    WAITING, SENDING, FINISHED, STOPPED, ENDED = "waiting", "sending", "finished", "stopped", "ended"
+    STATES = [(WAITING, "Waiting"), (SENDING, "Sending"), (FINISHED, "Finished"), (STOPPED, "Stopped"), (ENDED, "Ended"),
+              ("scheduled", "Scheduled"), ("cancelled", "Cancelled")]
+    SCHEDULED, CANCELLED = "scheduled", "cancelled"  # a scheduled one holds no recipients until it starts
+    ACTIVE = (WAITING, SENDING)
+
+    public_id = models.CharField(max_length=40, unique=True, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="inquiry_broadcasts")
+    created_by = models.ForeignKey("accounts.Account", on_delete=models.PROTECT, related_name="+")
+    connection = models.ForeignKey(InquiryConnection, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    page_id = models.CharField(max_length=64)  # the Page it was confirmed for: nothing goes out from another
+    request_id = models.CharField(max_length=64)
+    text = models.TextField()  # at most messenger.MAX_TEXT, checked in apps/inquiries/broadcast.py
+    state = models.CharField(max_length=10, choices=STATES, default=WAITING)
+    end_reason = models.CharField(max_length=30, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    sent = models.PositiveIntegerField(default=0)
+    skipped = models.PositiveIntegerField(default=0)
+    failed = models.PositiveIntegerField(default=0)
+    slow_downs = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+    retry_at = models.DateTimeField(null=True, blank=True)
+    progress_at = models.DateTimeField(null=True, blank=True)  # the latest send that went out
+    stopped_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)  # set only for a scheduled one
+    # PROTECT: a picture can never vanish from a broadcast and leave it text only.
+    image = models.OneToOneField(
+        "InquiryMessageImage", null=True, blank=True, on_delete=models.PROTECT, related_name="broadcast")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["site", "request_id"], name="inquiry_broadcast_site_request_uniq"),
+            models.UniqueConstraint(
+                fields=["site"], condition=Q(state__in=("waiting", "sending")), name="inquiry_broadcast_one_active",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.public_id:
+            self.public_id = new_public_id("ibc")
+        super().save(*args, **kwargs)
+
+    def __repr__(self):
+        return f"<InquiryBroadcast site={self.site_id} pk={self.pk} state={self.state}>"
+
+    __str__ = __repr__
+
+
+class InquiryBroadcastRecipient(models.Model):
+    """One person of a broadcast. No name and no customer id is copied: both live on the conversation."""
+
+    WAITING, SENDING, SENT, SKIPPED, FAILED = "waiting", "sending", "sent", "skipped", "failed"
+    STATES = [(WAITING, "Waiting"), (SENDING, "Sending"), (SENT, "Sent"), (SKIPPED, "Skipped"), (FAILED, "Failed")]
+
+    broadcast = models.ForeignKey(InquiryBroadcast, on_delete=models.CASCADE, related_name="recipients")
+    position = models.PositiveIntegerField()
+    conversation = models.ForeignKey(InquiryConversation, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    message = models.ForeignKey(InquiryMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    state = models.CharField(max_length=10, choices=STATES, default=WAITING)
+    reason = models.CharField(max_length=40, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    done_at = models.DateTimeField(null=True, blank=True)
+    # The picture of a broadcast made with one: "" (none), waiting, sending, sent or failed. `message` is the text.
+    picture_state = models.CharField(max_length=10, blank=True, default="", db_default="")
+    picture_message = models.ForeignKey(
+        InquiryMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["broadcast", "position"], name="inquiry_broadcast_position_uniq"),
+            models.UniqueConstraint(fields=["broadcast", "conversation"], name="inquiry_broadcast_person_uniq"),
+        ]
+        indexes = [models.Index(fields=["broadcast", "state", "position"], name="inquiry_broadcast_next")]
+
+    def __repr__(self):
+        return f"<InquiryBroadcastRecipient broadcast={self.broadcast_id} pk={self.pk} state={self.state}>"
+
+    __str__ = __repr__
+
+
+def new_message_image_id():
+    return new_public_id("imi")
+
+
+class InquiryMessageImage(models.Model):
+    """A picture the store sends on Messenger (z8uq9n1e3m). The file is private (apps/common/private_files.py);
+    only its key is here. It belongs to a reply's message, or to a broadcast (InquiryBroadcast.image); with neither
+    it is an orphan, to be removed with its file."""
+
+    public_id = models.CharField(max_length=40, unique=True, default=new_message_image_id, editable=False)
+    site = models.ForeignKey("sites.Site", on_delete=models.PROTECT, related_name="inquiry_message_images")
+    message = models.OneToOneField(
+        InquiryMessage, null=True, blank=True, on_delete=models.SET_NULL, related_name="picture")
+    storage_key = models.CharField(max_length=200, unique=True)
+    content_type = models.CharField(max_length=20)
+    size = models.PositiveIntegerField()
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    meta_attachment_id = models.CharField(max_length=64, blank=True, default="", db_default="")  # Meta's upload id
+    created_at = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+
+    def __repr__(self):
+        return f"<InquiryMessageImage site={self.site_id} pk={self.pk}>"
+
+    __str__ = __repr__

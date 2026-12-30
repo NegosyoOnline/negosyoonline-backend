@@ -13,11 +13,19 @@ RATE = 4  # calls per second per connection
 MAX_WAIT = 1.0  # seconds a web worker may wait for a permit
 
 
-def acquire(connection_pk, *, now=time.time, sleep=time.sleep):
-    """True once a permit is held, False if none became free within MAX_WAIT."""
+def acquire_bulk(connection_pk, *, now=time.time, sleep=time.sleep):
+    """A permit for a broadcast: only every second slot, so at most RATE / 2 calls a second, and every
+    other slot stays free for replies. True once held, False if none became free within MAX_WAIT."""
+    return acquire(connection_pk, now=now, sleep=sleep, every=2)
+
+
+def acquire(connection_pk, *, now=time.time, sleep=time.sleep, every=1):
+    """True once a permit is held, False if none became free within MAX_WAIT. `every` > 1 takes only
+    the slots whose number divides by it (acquire_bulk)."""
     width = 1.0 / RATE
     started = now()
     slot = int(started / width)
+    slot += -slot % every
     while True:
         key = f"inq:rl:{connection_pk}:{slot}"
         cache.add(key, 0, 3)
@@ -31,6 +39,6 @@ def acquire(connection_pk, *, now=time.time, sleep=time.sleep):
             if wait > 0:
                 sleep(wait)
             return True
-        slot += 1
+        slot += every
         if (slot * width) - started > MAX_WAIT:
             return False

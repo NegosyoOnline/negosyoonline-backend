@@ -22,8 +22,10 @@ from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.inquiries import live, outcomes, profile
 from apps.inquiries.models import (
-    InquiryChannelSettings, InquiryConversation, InquiryMessage, InquiryReply,
+    InquiryBroadcastRecipient, InquiryChannelSettings, InquiryConversation, InquiryMessage, InquiryMessageImage,
+    InquiryReply,
 )
+from apps.inquiries.switch import broadcast_tables_exist, picture_schema_exists
 
 LIST_LIMIT = 30
 SEARCH_MIN, SEARCH_MAX = 2, 80  # characters of a search text
@@ -48,6 +50,19 @@ def providers():
     if not sms_ready():  # texts need their switches and tables (inquiries.0010)
         shown = tuple(p for p in shown if p != InquiryConversation.SMS)
     return shown
+
+
+def open_providers():
+    """The providers of `channel=all` (the owner's combined Inbox): SMS while texts are ready, email while Email
+    Marketing is ready, Messenger while the Messenger tab is open. Website chat is never one. The list and the
+    unread count only run once the stored tables are there, so email asks its switch alone: the rest of
+    email_marketing_ready() is that table check, a query of its own."""
+    from apps.inquiries.switch import email_marketing_on, messenger_tab_open, sms_ready
+    return [provider for provider, is_open in (
+        (InquiryConversation.SMS, sms_ready()),
+        (InquiryConversation.EMAIL, email_marketing_on()),
+        (InquiryConversation.MESSENGER, messenger_tab_open()),
+    ) if is_open]
 
 
 def is_stored_ref(ref):
@@ -153,7 +168,11 @@ def _matching(rows, text, site=None):
 
 def by_channel(rows, channel):
     """`channel` "sms" keeps only text conversations, "nosms" every other channel, "email" or "messenger"
-    that one channel ("messenger" is set by the server for a reviewer's session only), None all."""
+    that one channel ("messenger" is asked for while the Messenger tab is open, or set by the server for a
+    reviewer's session), "all" the channels open now (open_providers; only the owner's Santé Dashboard routes pass
+    it), None all."""
+    if channel == "all":
+        return rows.filter(provider__in=open_providers())
     if channel == "sms":
         return rows.filter(provider=InquiryConversation.SMS)
     if channel == "nosms":
@@ -179,8 +198,14 @@ FAILED_DELIVERY = ("failed", "bounced")  # a store message in one of these state
 
 def _with_answered(rows):
     """Annotate `answered`: the conversation's latest message (created_at, then pk) is the store's and
-    its delivery did not fail. No messages means unanswered. One subquery, no per-row query."""
+    its delivery did not fail. No messages means unanswered. One subquery, no per-row query.
+    A broadcast's messages (text and picture) are left out: a broadcast answers nobody (z8uq9n1e3m)."""
     latest = InquiryMessage.objects.filter(conversation=OuterRef("pk")).order_by("-created_at", "-pk")
+    if broadcast_tables_exist():  # whatever the switch says: an earlier broadcast never answers
+        sent = Q(message=OuterRef("pk"))
+        if picture_schema_exists():  # picture_message is a column of inquiries.0015
+            sent |= Q(picture_message=OuterRef("pk"))
+        latest = latest.filter(~Exists(InquiryBroadcastRecipient.objects.filter(sent)))
     return rows.annotate(
         _last_direction=Subquery(latest.values("direction")[:1]),
         _last_delivery=Subquery(latest.values("delivery_state")[:1]),
@@ -250,7 +275,17 @@ def _reply_out(reply):
     specific = reply.message.error_code if reply.message_id else ""
     if specific:  # an email reply that did not go: the specific code and its fixed text
         out["error_code"] = specific
-        out["message"] = outcomes.EMAIL_TEXTS.get(specific, "")
+        if reply.conversation.provider != InquiryConversation.MESSENGER:  # the texts are email's own
+            out["message"] = outcomes.EMAIL_TEXTS.get(specific, "")
+    return out
+
+
+def _posted(reply):
+    """The answer of the owner's reply POSTs. Messenger also names the stored message by the id the thread
+    gives it (`message_id`), or null when none was stored."""
+    out = _reply_out(reply)
+    if reply.conversation.provider == InquiryConversation.MESSENGER:
+        out["message_id"] = str(reply.message_id) if reply.message_id else None
     return out
 
 
@@ -263,7 +298,7 @@ def thread(site, ref):
         InquiryMessage.objects.filter(conversation=conversation).order_by("-created_at", "-pk")[:THREAD_LIMIT]
     )
     latest.reverse()
-    replies = InquiryReply.objects.filter(conversation=conversation).select_related("message")[:RECENT_REPLIES]
+    replies = InquiryReply.objects.filter(conversation=conversation).select_related("conversation", "message")[:RECENT_REPLIES]
     is_open = conversation.status == InquiryConversation.OPEN
     window = None
     if conversation.provider == InquiryConversation.MESSENGER:
@@ -307,6 +342,15 @@ def thread(site, ref):
             if sms_inbox.message_error(m):
                 item["error_code"], item["error_message"] = m.error_code, sms_inbox.message_error(m)
         out.update(sms_inbox.thread_extras(site, conversation))
+    if conversation.provider == InquiryConversation.MESSENGER:
+        ids = _picture_ids(latest)
+        keys = _reply_keys(site, latest)
+        for item, m in zip(out["messages"], latest):
+            item["reply_key"] = keys.get(m.pk)
+            if m.pk in ids:
+                item["image_id"] = ids[m.pk]
+            if m.direction == InquiryMessage.OUT and m.delivery_state == "failed":
+                item["error_code"] = m.error_code or None  # on the message, so it outlives `replies`
     if window is not None:  # Messenger only: Meta's 24-hour window since the customer's last message
         out["reply_window"] = window
         if is_open and not window["open"]:
@@ -314,10 +358,50 @@ def thread(site, ref):
     return out
 
 
+def _reply_keys(site, messages):
+    """{message pk: idempotency key} of the messages an Inbox reply of this store made. One query. A broadcast's
+    reply rows are left out: their keys hold a colon, which no request key can (api_owner.KEY_RE)."""
+    ids = [m.pk for m in messages if m.direction == InquiryMessage.OUT]
+    return dict(InquiryReply.objects.filter(site=site, message_id__in=ids)
+                .exclude(idempotency_key__startswith="bc:").values_list("message_id", "idempotency_key"))
+
+
+def _picture_ids(messages):
+    """{message pk: picture id} of the messages that show a stored picture: a reply's, or a broadcast's."""
+    ids = [m.pk for m in messages if "image" in m.attachment_types]
+    if not ids or not picture_schema_exists():
+        return {}
+    found = dict(InquiryMessageImage.objects.filter(message_id__in=ids).values_list("message_id", "public_id"))
+    found.update(InquiryBroadcastRecipient.objects.filter(
+        picture_message_id__in=ids, broadcast__image__isnull=False,
+    ).values_list("picture_message_id", "broadcast__image__public_id"))
+    return found
+
+
+def reply_picture(site, account, ref, upload, idempotency_key):
+    """Send one picture on a stored conversation; the codes are those of `reply`. Messenger only."""
+    conversation = find(site, ref)
+    if conversation is None:
+        return outcomes.NOT_FOUND, None
+    existing = (
+        InquiryReply.objects.filter(site=site, idempotency_key=idempotency_key)
+        .select_related("conversation", "message").first()
+    )
+    if existing:
+        return _earlier(existing, ref)
+    if conversation.provider != InquiryConversation.MESSENGER:
+        message = "Pictures can be sent on Messenger only."
+        raise ApiError("invalid", message, status=422, fields={"image": [message]})
+    if conversation.status != InquiryConversation.OPEN:
+        return CLOSED_CODE, None
+    from apps.inquiries import messenger_inbox
+    return messenger_inbox.reply_picture(site, account, conversation, upload, idempotency_key)
+
+
 def _earlier(existing, ref):
     if existing.conversation.external_id != ref:
         return "idempotency_conflict", None
-    return outcomes.OK, _reply_out(existing)
+    return outcomes.OK, _posted(existing)
 
 
 def reply(site, account, ref, text, idempotency_key):

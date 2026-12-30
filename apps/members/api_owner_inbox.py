@@ -4,7 +4,9 @@
 Each route is a working route of the dash Inbox (apps/inquiries/api_owner.py, api_comments.py and the member
 search of apps/members/api_owner.py) with the `sites/{site_id}/` part left out, called with POST because the member
 session token travels in the body: the dash query parameters and JSON fields are body fields next to
-{host, token, visitor_ip}. The answers are the dash's own (the same functions build them).
+{host, token, visitor_ip}. The answers are the dash's own (the same functions build them),
+`messenger_available` and `channel=messenger` of the Messenger tab included. One word is these routes' own:
+`channel=all` on conversations/ and unread/ (the dash routes refuse it).
 
     inquiries/conversations/                  {stored_cursor?, q?, status?, unread?, answered?, channel?}
     inquiries/unread/                         {channel?}
@@ -16,11 +18,18 @@ session token travels in the body: the dash query parameters and JSON fields are
     inquiries/channels/                       the dash's GET: the channel switches, SMS included (sms_available, sms_enabled)
     inquiries/channels/update/                {webchat_enabled?, email_enabled?, sms_enabled?, paused_until?}  the dash's PUT
     inquiries/sms/status/ | inquiries/sms/compose/
+    inquiries/messenger/start/                -> {url}  (Facebook Login; only the stores listed for connecting here)
+    inquiries/messenger/finish/               {ticket} -> {items: [{id, name}]}  (409 ticket_expired)
+    inquiries/messenger/connection/           the dash's GET
+    inquiries/messenger/pages/ | connect/ {page_id} | disconnect/ -> 204   the dash's routes; 410 is 409, 502 is 503
     inquiries/sms/templates/                  the store's quick reply templates (z8uq9mtbu8): the dash's GET -> {templates, max}
     inquiries/sms/templates/add/              {shortcut, message} -> {id, shortcut, message}  (the dash's POST, 201)
     inquiries/sms/templates/{id}/update/      {shortcut?, message?}  (the dash's PATCH)
     inquiries/sms/templates/{id}/delete/      -> 204  (the dash's DELETE; audit `via` is the Santé Dashboard label)
     inquiries/email/status/ | settings/ | settings/update/ {from_address, from_name?, bcc_sender?} | compose/   {email, subject, text, idempotency_key}  (EMAIL_MARKETING_ENABLED)
+    inquiries/messenger/broadcasts/audience/ | broadcasts/ {list_id, request_id, text, all_except | only} | broadcasts/latest/
+    inquiries/messenger/broadcasts/list/ {cursor?, limit?}  (the dash's GET broadcasts/)
+    inquiries/messenger/broadcasts/{id}/ | broadcasts/{id}/stop/   the Messenger broadcast (INQUIRY_MESSENGER_BROADCAST_ENABLED)
     inquiries/comments/status/ | comments/ | comments/{ref}/ | .../read|reply|private-reply|hide/
     members/                                  {q?}  the plain member search of the New text picker
 
@@ -31,17 +40,23 @@ dash records for an Inbox reply (the author is the Account; there is no label co
 conversations are never reached: the shared functions keep them out as the dash does. Every answer is
 Cache-Control: no-store (the surface wrapper sets it).
 """
+from contextlib import contextmanager
 from datetime import datetime
 
 from django.conf import settings
-from ninja import Router
+from ninja.files import UploadedFile
+from ninja import File, Form, Router
+from ninja.decorators import decorate_view
 
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
-from apps.inquiries import api_comments as comment_routes, api_owner as inbox, messenger
-from apps.inquiries.switch import comment_tables_exist, comments_on, inquiries_on, tables_exist
+from apps.inquiries import (
+    api_broadcast, api_comments as comment_routes, api_messenger, api_owner as inbox, broadcast, broadcast_schedule, messenger,
+    messenger_inbox, messenger_store,
+)
+from apps.inquiries.switch import broadcast_ready, comment_tables_exist, comments_on, inquiries_on, tables_exist
 
-from . import api_owner as member_routes, owner_link
+from . import api_owner as member_routes, owner_link, sessions
 from .api_owner_orders import Gate, need
 from .api_owner_store import OwnerIn
 
@@ -89,19 +104,22 @@ class ReplyIn(OwnerIn):
 
 @router.post("/inquiries/conversations/")
 def conversations(request, body: ListIn):
+    """The dash list; `channel` also takes "all": this store's SMS, email and Messenger conversations in one list,
+    only the channels open now (stored.open_providers). `unread_total` follows it."""
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
     return inbox.conversations_out(
         g.site, body.stored_cursor, body.q, body.status, body.unread, body.answered, body.channel,
-        body.contact_mobile, body.contact_email,
+        body.contact_mobile, body.contact_email, allow_all=True,
     )
 
 
 @router.post("/inquiries/unread/")
 def unread(request, body: UnreadIn):
+    """The dash unread count; `channel` also takes "all", as the list does."""
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.unread_out(g.site, body.channel)
+    return inbox.unread_out(g.site, body.channel, allow_all=True)
 
 
 @router.post("/inquiries/conversations/{ref}/")
@@ -117,6 +135,29 @@ def conversation_reply(request, ref: str, body: ReplyIn):
     _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
     need(text=body.text, idempotency_key=body.idempotency_key)
     return inbox.reply_out(g.site, g.account, ref, body.text, body.idempotency_key)
+
+
+# --- Messenger pictures (z8uq9n1h19) -------------------------------------------------------------
+
+class ReplyImageIn(OwnerIn):
+    idempotency_key: str | None = None
+
+
+@router.post("/inquiries/conversations/{ref}/reply-image/")
+@decorate_view(inbox.readable_form)
+def conversation_reply_image(request, ref: str, body: Form[ReplyImageIn], image: File[UploadedFile] = None):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-reply", inbox.REPLY_LIMIT)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    need(idempotency_key=body.idempotency_key)
+    return inbox.reply_image_out(g.site, g.account, ref, image, body.idempotency_key)
+
+
+@router.post("/inquiries/messenger/images/{image_id}/")
+def messenger_image(request, image_id: str, body: OwnerIn):
+    g = Gate(body, _inbox_on)
+    _throttle(g, "inq-picture-read", inbox.PICTURE_READ_LIMIT)
+    return inbox.image_out(g.site, image_id)
 
 
 @router.post("/inquiries/conversations/{ref}/close/")
@@ -155,7 +196,7 @@ def conversation_read(request, ref: str, body: OwnerIn):
 def channels(request, body: OwnerIn):
     g = Gate(body, _inbox_on)
     _throttle(g, "inq-read", inbox.READ_LIMIT)
-    return inbox.channels_read(g.site)
+    return inbox.channels_read(g.site, g.account, in_store=True)
 
 
 class ChannelsUpdateIn(OwnerIn):
@@ -288,6 +329,175 @@ def members_search(request, body: MembersIn):
     return member_routes.search_out(g.site, body.q)
 
 
+# --- Messenger broadcast (z8uq9n1e3m) ----------------------------------------------------------
+
+def _broadcast_on():
+    return _inbox_on() and broadcast_ready()
+
+
+class BroadcastIn(OwnerIn):
+    list_id: str | None = None  # optional in the schema so the gate answers 404 first
+    request_id: str | None = None
+    text: str | None = None
+    all_except: list[str] | None = None
+    only: list[str] | None = None
+
+
+@router.post("/inquiries/messenger/broadcasts/audience/")
+def broadcast_audience(request, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast.audience(g.site)
+
+
+@router.post("/inquiries/messenger/broadcasts/", response={200: dict, 201: dict})
+def broadcast_create(request, body: BroadcastIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(list_id=body.list_id, request_id=body.request_id, text=body.text)
+    data, created = broadcast.create(
+        g.site, g.account, list_id=body.list_id, request_id=body.request_id, text=body.text,
+        all_except=body.all_except, only=body.only, via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+class BroadcastPictureIn(OwnerIn):
+    list_id: str | None = None
+    request_id: str | None = None
+    text: str | None = None
+    all_except: str | None = None  # a JSON array of refs, as `only`
+    only: str | None = None
+
+
+@router.post("/inquiries/messenger/broadcasts/picture/", response={200: dict, 201: dict})
+@decorate_view(inbox.readable_form)
+def broadcast_create_with_picture(request, body: Form[BroadcastPictureIn], image: File[UploadedFile] = None):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(list_id=body.list_id, request_id=body.request_id)
+    data, created = broadcast.create(
+        g.site, g.account, list_id=body.list_id, request_id=body.request_id, text=body.text,
+        all_except=api_broadcast.refs_field("all_except", body.all_except),
+        only=api_broadcast.refs_field("only", body.only), upload=image, picture=True, via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+class ScheduleListIn(OwnerIn):  # the pages of list/ too
+    cursor: str | None = None
+    limit: int | None = None
+
+
+class ScheduleIn(OwnerIn):
+    request_id: str | None = None
+    scheduled_at: str | None = None
+    text: str | None = None
+
+
+class ScheduleEditIn(OwnerIn):
+    scheduled_at: str | None = None
+    text: str | None = None
+    remove_picture: bool | None = None
+
+
+class SchedulePictureIn(OwnerIn):
+    request_id: str | None = None
+    scheduled_at: str | None = None
+    text: str | None = None
+
+
+# The `list/` and `scheduled/` routes are registered before `{broadcast_id}/`, so they win.
+@router.post("/inquiries/messenger/broadcasts/list/")
+def broadcast_list(request, body: ScheduleListIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast.list_all(g.site, cursor=body.cursor or "", limit=body.limit)
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/")
+def broadcast_scheduled_list(request, body: ScheduleListIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast_schedule.list_scheduled(g.site, cursor=body.cursor or "", limit=body.limit)
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/add/", response={200: dict, 201: dict})
+def broadcast_scheduled_create(request, body: ScheduleIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text)
+    data, created = broadcast_schedule.create(
+        g.site, g.account, request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text,
+        via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/add-picture/", response={200: dict, 201: dict})
+@decorate_view(inbox.readable_form)
+def broadcast_scheduled_create_with_picture(request, body: Form[SchedulePictureIn], image: File[UploadedFile] = None):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    _throttle(g, "inq-broadcast", api_broadcast.CREATE_LIMIT)
+    need(request_id=body.request_id, scheduled_at=body.scheduled_at)
+    data, created = broadcast_schedule.create(
+        g.site, g.account, request_id=body.request_id, scheduled_at=body.scheduled_at, text=body.text,
+        upload=image, picture=True, via=owner_link.AUDIT_LABEL,
+    )
+    return (201 if created else 200), data
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/picture/")
+@decorate_view(inbox.readable_form)
+def broadcast_scheduled_picture(request, broadcast_id: str, body: Form[SchedulePictureIn],
+                                image: File[UploadedFile] = None):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-picture", inbox.PICTURE_LIMIT)
+    changes = {k: v for k, v in (("text", body.text), ("scheduled_at", body.scheduled_at)) if v is not None}
+    return broadcast_schedule.set_picture(
+        g.site, g.account, broadcast_id, image, changes, via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/update/")
+def broadcast_scheduled_edit(request, broadcast_id: str, body: ScheduleEditIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    data = {key: value for key, value in (
+        ("text", body.text), ("scheduled_at", body.scheduled_at), ("remove_picture", body.remove_picture))
+        if value is not None}
+    return broadcast_schedule.edit(g.site, g.account, broadcast_id, data, via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/inquiries/messenger/broadcasts/scheduled/{broadcast_id}/cancel/")
+def broadcast_scheduled_cancel(request, broadcast_id: str, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return broadcast_schedule.cancel(g.site, g.account, broadcast_id, via=owner_link.AUDIT_LABEL)
+
+
+@router.post("/inquiries/messenger/broadcasts/latest/")
+def broadcast_latest(request, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return {"broadcast": broadcast.latest(g.site), "messenger_image_available": broadcast.picture_available()}
+
+
+@router.post("/inquiries/messenger/broadcasts/{broadcast_id}/")
+def broadcast_detail(request, broadcast_id: str, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-read", inbox.READ_LIMIT)
+    return broadcast.get(g.site, broadcast_id)
+
+
+@router.post("/inquiries/messenger/broadcasts/{broadcast_id}/stop/")
+def broadcast_stop(request, broadcast_id: str, body: OwnerIn):
+    g = Gate(body, _broadcast_on)
+    _throttle(g, "inq-status", inbox.REPLY_LIMIT)
+    return broadcast.stop(g.site, g.account, broadcast_id, via=owner_link.AUDIT_LABEL)
+
+
 # --- Facebook comments ------------------------------------------------------------------------
 
 class CommentListIn(OwnerIn):
@@ -346,3 +556,81 @@ def comment_private_reply(request, ref: str, body: ReplyIn):
 def comment_hide(request, ref: str, body: OwnerIn):
     g = _comment_gate(body, "inq-reply", inbox.REPLY_LIMIT)
     return comment_routes.hide_out(g.site, g.account, ref)
+
+
+# --- Messenger settings, for the stores listed for connecting here (apps/inquiries/messenger_store.py) ----
+
+# The storefronts proxy hides 410 and 502: these routes answer the same code with a status it passes on.
+_PROXY_STATUS = {410: 409, 502: 503}
+
+
+@contextmanager
+def _passed_on():
+    try:
+        yield
+    except ApiError as error:
+        if error.status not in _PROXY_STATUS:
+            raise
+        raise ApiError(error.code, error.message, status=_PROXY_STATUS[error.status]) from None
+
+
+def _messenger_gate(body, scope, limit):
+    """The owner gate (404, then Billing-only 403), then: a listed store whose Account may connect."""
+    g = Gate(body, _inbox_on)
+    if not messenger_store.open_for(g.site) or not inbox._may_connect(g.site, g.account):
+        raise ApiError("not_found", "Not found.", status=404)
+    _throttle(g, scope, limit)
+    return g
+
+
+class TicketIn(OwnerIn):
+    ticket: str | None = None
+
+
+class PageIn(OwnerIn):
+    page_id: str | None = None
+
+
+@router.post("/inquiries/messenger/start/")
+def messenger_start(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    return api_messenger.store_start_out(request, g.site, g.account, sessions.token_hash(body.token))
+
+
+@router.post("/inquiries/messenger/finish/")
+def messenger_finish(request, body: TicketIn):
+    # its own bucket: a page made to repeat this must not stop the owner connecting or disconnecting
+    g = _messenger_gate(body, "inq-finish", inbox.WRITE_LIMIT)
+    need(ticket=body.ticket)
+    return api_messenger.store_finish_out(g.site, g.account, sessions.token_hash(body.token), body.ticket)
+
+
+@router.post("/inquiries/messenger/connection/")
+def messenger_connection(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-read", inbox.READ_LIMIT)
+    inbox._need_stored()
+    return messenger_inbox.connection_out(g.site, g.account)
+
+
+@router.post("/inquiries/messenger/pages/")
+def messenger_pages(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-read", inbox.READ_LIMIT)
+    with _passed_on():
+        return api_messenger.pages_out(g.site, g.account)
+
+
+@router.post("/inquiries/messenger/connect/")
+def messenger_connect(request, body: PageIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    need(page_id=body.page_id)
+    inbox._need_stored()
+    with _passed_on():
+        return api_messenger.connect_out(g.site, g.account, body.page_id, comments_on())
+
+
+@router.post("/inquiries/messenger/disconnect/", response={204: None})
+def messenger_disconnect(request, body: OwnerIn):
+    g = _messenger_gate(body, "inq-write", inbox.WRITE_LIMIT)
+    inbox._need_stored()
+    api_messenger.disconnect_out(g.site, g.account)
+    return 204, None

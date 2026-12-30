@@ -64,6 +64,10 @@ def run(site, *orders, flags=(), actor=None):
     return out.getvalue()
 
 RELEASED = {"members.DistributorInvite"} | {
+    # a broadcast's recipient points at a conversation and a message with SET_NULL, and is never a distributor's
+    "inquiries.InquiryBroadcastRecipient",
+    # a reply's picture points at its message with SET_NULL; a distributor's (SMS) conversations never have one
+    "inquiries.InquiryMessageImage",
     # a referral link to the deleted member (referred_by, PackVisit.referrer, PackOrder.referred_by) is SET_NULL
     "members.Member",
     # the SNS list's member rows (z8uq9muqqw): ON DELETE CASCADE on the member, a list keeps no other personal data

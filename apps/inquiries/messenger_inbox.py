@@ -14,8 +14,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.inquiries import comment_media, comments, crypto, limiter, live, messenger, outcomes, profile
-from apps.inquiries.models import InquiryConnection, InquiryConversation, InquiryMessage, InquiryReply
-from apps.inquiries.switch import comment_tables_exist, comments_on
+from apps.inquiries.models import (
+    InquiryBroadcast, InquiryConnection, InquiryConversation, InquiryMessage, InquiryMessageImage, InquiryReply,
+)
+from apps.inquiries.switch import broadcast_schema_exists, comment_tables_exist, comments_on
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +38,14 @@ def pick_key(site, account):
     return f"inq:fm:pick:{site.pk}:{account.pk}"
 
 
+def status_of(row):
+    """"unset", "active" or "invalid" for the site's connection row (None when there is none)."""
+    return row.status if row and row.status in (InquiryConnection.ACTIVE, InquiryConnection.INVALID) else "unset"
+
+
 def connection_out(site, account):
     row = connection_of(site)
-    status = row.status if row and row.status in (InquiryConnection.ACTIVE, InquiryConnection.INVALID) else "unset"
+    status = status_of(row)
     shown = status != "unset"
     return {
         "status": status,
@@ -175,6 +182,14 @@ def _store_event(connection, page_id, event, now):
     if InquiryMessage.objects.filter(site=connection.site, external_id=mid).exists():
         return DUPLICATE  # Meta retries: the message id is the idempotency key
     at = _when(event.get("timestamp"), now)
+    if echo and message.get("metadata"):  # a broadcast's own echo is never an ordinary reply
+        from apps.inquiries import broadcast
+        taken = broadcast.echo(connection, page_id, psid, mid, message["metadata"], text, attachments, at)
+        if not taken:  # or a picture reply's
+            from apps.inquiries import pictures
+            taken = pictures.echo(connection, psid, mid, message["metadata"])
+        if taken:
+            return taken
     try:
         with transaction.atomic():
             conversation = _conversation(connection, psid, now, page_id)
@@ -326,13 +341,7 @@ def reply(site, account, conversation, text, key):
 
     now = timezone.now()
     connection = conversation.connection
-    blocked = ""
-    if not window_of(conversation, now)["open"]:
-        blocked = outcomes.WINDOW_CLOSED
-    elif connection is None or connection.site_id != site.pk or connection.status != InquiryConnection.ACTIVE \
-            or not connection.token_encrypted or not messenger.configured() \
-            or conversation.page_id != connection.external_page_id:  # the connection was switched to another Page
-        blocked = outcomes.TOKEN_INVALID if connection and connection.status == InquiryConnection.INVALID else outcomes.NOT_CONFIGURED
+    blocked = _blocked(site, conversation, now)
     if blocked:
         row = _audit(site, account, conversation, key, text, state=(
             InquiryReply.BLOCKED_WINDOW if blocked == outcomes.WINDOW_CLOSED else InquiryReply.FAILED), code=blocked)
@@ -350,6 +359,8 @@ def reply(site, account, conversation, text, key):
     if isinstance(row, tuple):
         return _done(row)
     result = messenger.send_text(connection.external_page_id, token, conversation.psid, text)
+    if result.code == outcomes.BAD_RESPONSE and messenger.last_error_code() is None:
+        result = messenger.Result(outcomes.PROVIDER_DOWN)  # neither a message id nor an error: it may have arrived
     if result.ok:
         row.state, row.provider_message_ref = InquiryReply.SENT, result.value
         row.error_code = ""
@@ -367,14 +378,85 @@ def reply(site, account, conversation, text, key):
     if result.ok:
         InquiryConversation.objects.filter(pk=conversation.pk).update(last_message_at=now, unread=False)
     live.publish(site, conversation.external_id, live.KIND_MESSAGE, now if result.ok else conversation.last_message_at)
-    return outcomes.OK, stored._reply_out(row)
+    return outcomes.OK, stored._posted(row)
+
+
+def _blocked(site, conversation, now):
+    """Why nothing can be sent on this conversation, or ""."""
+    connection = conversation.connection
+    if not window_of(conversation, now)["open"]:
+        return outcomes.WINDOW_CLOSED
+    if connection is None or connection.site_id != site.pk or connection.status != InquiryConnection.ACTIVE \
+            or not connection.token_encrypted or not messenger.configured() \
+            or conversation.page_id != connection.external_page_id:  # the connection was switched to another Page
+        return outcomes.TOKEN_INVALID if connection and connection.status == InquiryConnection.INVALID \
+            else outcomes.NOT_CONFIGURED
+    return ""
+
+
+def reply_picture(site, account, conversation, upload, key):
+    """Send one picture on a Messenger conversation, at most once for a key. Nothing is saved unless it is about
+    to be sent. The message and the key are saved before the call, so a worker that dies leaves a row that
+    pictures.settle_dead_replies marks as may-have-arrived; it is never sent again. Returns (OK, reply dict)."""
+    from apps.inquiries import pictures, stored
+
+    earlier = InquiryReply.objects.select_related("conversation", "message").filter(
+        site=site, idempotency_key=key).first()
+    if earlier:
+        return stored._earlier(earlier, conversation.external_id)
+    now = timezone.now()
+    connection = conversation.connection
+
+    def refused(state, code):
+        return _done(_audit(site, account, conversation, key, "", state=state, code=code))
+
+    blocked = _blocked(site, conversation, now)
+    if blocked:
+        return refused(
+            InquiryReply.BLOCKED_WINDOW if blocked == outcomes.WINDOW_CLOSED else InquiryReply.FAILED, blocked)
+    cleaned = pictures.clean(upload)
+    if not limiter.acquire(connection.pk):
+        return refused(InquiryReply.BLOCKED_RATE, outcomes.RATE_LIMITED)
+    try:
+        token = crypto.decrypt(connection.token_encrypted)
+    except crypto.TokenKeyError:
+        return refused(InquiryReply.FAILED, outcomes.NOT_CONFIGURED)
+    image = pictures.save(site, cleaned)
+    try:
+        with transaction.atomic():
+            message = InquiryMessage.objects.create(
+                site=site, conversation=conversation, direction=InquiryMessage.OUT, sender_kind=InquiryMessage.OWNER,
+                body="", attachment_types="image", created_at=now,
+            )
+            row = InquiryReply.objects.create(
+                site=site, conversation=conversation, author=account, idempotency_key=key, body_length=0,
+                state=InquiryReply.SENDING, message=message,
+            )
+            InquiryMessageImage.objects.filter(pk=image.pk).update(message=message)
+    except IntegrityError:  # the same key arrived twice at once: the first one wins, this file goes
+        pictures.discard([image.pk])
+        earlier = InquiryReply.objects.select_related("conversation", "message").get(site=site, idempotency_key=key)
+        return stored._earlier(earlier, conversation.external_id)
+    result = messenger.send_image(
+        connection.external_page_id, token, conversation.psid, metadata=pictures.tag_of(image),
+        file=(pictures.filename(cleaned.content_type), cleaned.content, cleaned.content_type))
+    code = result.code
+    if code == outcomes.BAD_RESPONSE and messenger.last_error_code() is None:
+        code = outcomes.PROVIDER_DOWN  # neither a message id nor an error: it may have arrived
+    if code in outcomes.CREDENTIAL_FAILURES:
+        InquiryConnection.objects.filter(pk=connection.pk).update(
+            status=InquiryConnection.INVALID, last_test_at=now, last_test_outcome=code,
+        )
+    pictures.finish_reply(row.pk, code, result.value if result.ok else "")
+    row = InquiryReply.objects.select_related("conversation", "message").get(pk=row.pk)
+    return outcomes.OK, stored._posted(row)
 
 
 def _done(row):
     from apps.inquiries import stored
     if isinstance(row, tuple):
         return stored._earlier(*row)
-    return outcomes.OK, stored._reply_out(row)
+    return outcomes.OK, stored._posted(row)
 
 
 def _audit(site, account, conversation, key, text, *, state, code):
@@ -398,11 +480,17 @@ def _store_reply(site, conversation, text, row, result, now):
         earlier = InquiryMessage.objects.filter(site=site, external_id=mid).first()
         if earlier:
             return earlier
-    return InquiryMessage.objects.create(
-        site=site, conversation=conversation, direction=InquiryMessage.OUT, sender_kind=InquiryMessage.OWNER,
-        body=text, external_id=mid, created_at=now,
-        delivery_state="sent" if result.ok else "failed", error_code="" if result.ok else result.code,
-    )
+    try:
+        with transaction.atomic():
+            return InquiryMessage.objects.create(
+                site=site, conversation=conversation, direction=InquiryMessage.OUT, sender_kind=InquiryMessage.OWNER,
+                body=text, external_id=mid, created_at=now,
+                delivery_state="sent" if result.ok else "failed", error_code="" if result.ok else result.code,
+            )
+    except IntegrityError:  # the echo arrived between the two statements
+        if not mid:
+            raise
+        return InquiryMessage.objects.get(site=site, external_id=mid)
 
 
 # -- Meta's callbacks -------------------------------------------------------------------------
@@ -439,6 +527,8 @@ def erase_user(meta_user_id):
             comment_media.forget(list(doomed.values_list("pk", flat=True)))  # the cached photos go too
             doomed.delete()
             InquiryPost.objects.filter(connection__in=[c.pk for c in connections]).delete()
+        if broadcast_schema_exists():  # the broadcasts from these Pages go too, with their recipients
+            InquiryBroadcast.objects.filter(connection__in=[c.pk for c in connections]).delete()
         InquiryMessage.objects.filter(conversation_id__in=ids).delete()
         InquiryConversation.objects.filter(pk__in=ids, replies__isnull=True).delete()
         InquiryConversation.objects.filter(pk__in=ids).update(

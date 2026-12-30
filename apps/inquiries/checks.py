@@ -1,8 +1,11 @@
 """The inquiries switch needs a valid credential encryption key. Website chat needs the
 inquiries and storefront switches."""
+import re
+
 from django.conf import settings
 from django.core.checks import Error, register
 
+from apps.common import private_files
 from apps.inquiries import crypto
 
 
@@ -144,4 +147,60 @@ def check_site_incoming_dependencies(app_configs, **kwargs):
         f"SMS_SITE_INCOMING_ENABLED is on but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off.",
         hint="A store phone's replies are kept in the store Inbox through the SMS inbox and the store's own line: turn those on, or turn this off.",
         id="inquiries.E010",
+    )]
+
+
+@register(deploy=True)
+def check_broadcast_dependencies(app_configs, **kwargs):
+    if not settings.INQUIRY_MESSENGER_BROADCAST_ENABLED:
+        return []
+    missing = [name for name in ("INQUIRIES_ENABLED", "INQUIRY_MESSENGER_ENABLED") if not getattr(settings, name)]
+    if not missing:
+        return []
+    return [Error(
+        f"INQUIRY_MESSENGER_BROADCAST_ENABLED is on but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off.",
+        hint="A broadcast goes out through the Messenger inbox: turn that on (on api, worker and beat), or turn this off.",
+        id="inquiries.E011",
+    )]
+
+
+@register(deploy=True)
+def check_messenger_store_connect(app_configs, **kwargs):
+    listed = settings.INQUIRY_MESSENGER_STORE_CONNECT_SITES
+    if not listed:
+        return []
+    found = []
+    missing = [
+        name for name in ("INQUIRIES_ENABLED", "INQUIRY_MESSENGER_ENABLED", "STOREFRONT_ENABLED", "MEMBERS_ENABLED")
+        if not getattr(settings, name)
+    ]
+    if missing:
+        found.append(Error(
+            f"INQUIRY_MESSENGER_STORE_CONNECT_SITES is set but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off.",
+            hint="A store connects its Page from its own dashboard through the Messenger inbox and the member routes: turn those on, or empty the list.",
+            id="inquiries.E012",
+        ))
+    wrong = sum(not re.fullmatch(r"site_[0-9a-z]{20}", item) for item in listed)
+    if wrong:
+        found.append(Error(
+            f"INQUIRY_MESSENGER_STORE_CONNECT_SITES has {wrong} entr{'y' if wrong == 1 else 'ies'} that is not a site id.",
+            hint="Comma-separated site public ids (site_ and 20 letters or digits).",
+            id="inquiries.E013",
+        ))
+    return found
+
+
+@register(deploy=True)
+def check_messenger_image_dependencies(app_configs, **kwargs):
+    if not settings.INQUIRY_MESSENGER_IMAGE_ENABLED:
+        return []
+    missing = [name for name in ("INQUIRIES_ENABLED", "INQUIRY_MESSENGER_ENABLED") if not getattr(settings, name)]
+    if not private_files.available():
+        missing.append("PRIVATE_BLOB_READ_WRITE_TOKEN")
+    if not missing:
+        return []
+    return [Error(
+        f"INQUIRY_MESSENGER_IMAGE_ENABLED is on but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off or unset.",
+        hint="A picture goes out through the Messenger inbox and is kept in the private file store: set those up, or turn this off.",
+        id="inquiries.E014",
     )]
