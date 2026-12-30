@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.billing import services as billing
 from apps.common.errors import ApiError
+from apps.common.phones import is_ph_mobile, normalise_mobile
 from apps.members import contacts, referral, services as member_services, types as member_types
 from apps.pack import address_zip, constants as C, notices, order_state, records, registration_rules as rules
 from apps.pack.models import (
@@ -214,16 +215,26 @@ def save_delivery(site, member, order, data):
 PREFILL_KEYS = ("line", "barangay", "city", "province", "landmark", "zip")
 
 
+def ph_receiver_prefill(number):
+    """`number` when it is a Philippine mobile, else "". The delivery forms keep the last ten digits after +63, so an
+    overseas number would become somebody else's Philippine one (ClickUp z8uq9n2dy1)."""
+    try:
+        return number if is_ph_mobile(normalise_mobile(number)) else ""
+    except ValueError:
+        return ""
+
+
 def address_prefill(order, member, *, name="", mobile=""):
     """What the delivery form opens with (ClickUp z8uq9mt5z9): the address held for the order (the
     order's own, else the account's, else another order's) under the receiver's name and mobile, which
     default to `name` and `mobile` (the member's, or the order's buyer) where the held address has none.
-    It only pre-fills; it never counts as delivery details."""
+    The receiver's mobile is filled only when it is a Philippine one. It only pre-fills; it never counts
+    as delivery details."""
     _, held = _held_address(order, member) if member is not None else (None, order.delivery_address or {})
     held = held if isinstance(held, dict) else {}
     out = {
         "receiver_name": str(held.get("receiver_name") or name or "").strip(),
-        "receiver_mobile": str(held.get("receiver_mobile") or mobile or "").strip(),
+        "receiver_mobile": ph_receiver_prefill(str(held.get("receiver_mobile") or mobile or "").strip()),
     }
     for key in PREFILL_KEYS:
         out[key] = str(held.get(key) or "").strip()

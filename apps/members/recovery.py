@@ -156,7 +156,7 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
     actor_key = f"{actor_type}:{actor_ref}"
     throttle.check(UPDATE_LIMIT[0], actor_key, limit=UPDATE_LIMIT[1])  # only successful updates count
     result = update_contact(site, order.member_id, new_mobile=new_mobile, new_email=new_email, actor_type=actor_type,
-                            actor_ref=actor_ref, actor_label=actor_label, ip=ip)
+                            actor_ref=actor_ref, actor_label=actor_label, ip=ip, international=True)
     if result is None:
         raise ApiError("not_found", "Not found.", status=404)
     throttle.tally(UPDATE_LIMIT[0], actor_key, window=UPDATE_LIMIT[2])
@@ -166,9 +166,9 @@ def update_order_member_contact(site, order, *, new_mobile, new_email, actor_typ
 def update_contact(site, member_id, *, new_mobile=None, new_email=None, actor_type, actor_ref, actor_label, ip=None,
                    international=False, notify_on_commit=False):
     """(member, hold), or None when the member is not this site's. No checklist: who may call it is the caller's
-    gate. The new value is pending until the member verifies it at their next sign-in. `international` (the Legacy
-    subscribers owner override, z8uq9mw4py) also takes an E.164 overseas mobile; the order-contact callers keep the
-    Philippine-only rule. `notify_on_commit` (a caller inside its own transaction) sends the notice and runs the
+    gate. The new value is pending until the member verifies it at their next sign-in. `international` (the order
+    contact update, ORDER-CONTACT-COUNTRY, and the Legacy subscribers owner override, z8uq9mw4py) also takes an E.164
+    overseas mobile; without it the mobile must be Philippine. `notify_on_commit` (a caller inside its own transaction) sends the notice and runs the
     follow-ups only once the outermost transaction commits, so a rolled-back edit notifies nobody."""
     wanted = {}
     try:
