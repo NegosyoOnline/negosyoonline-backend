@@ -15,8 +15,16 @@
     GET    .../unread/?channel=                 -> {count}  (this site's unread conversations; `channel` as above)
     GET    .../conversations/{ref}/             -> the thread, whether a reply may be sent, the replies sent
     POST   .../conversations/{ref}/reply/       {text, idempotency_key} -> {state, error_code, created_at}
+                                                 (a Messenger conversation's answer, and reply-image's, also
+                                                 carries `message_id`: the stored message's id in the thread, or null)
     GET    .../channels/                        -> {webchat_enabled, email_enabled, paused_until, chat_limit_reached, webchat_available,
                                                  contact_inbox_available}
+                                                 (while the Messenger tab is open, switch.messenger_tab_open, this answer and
+                                                 every `unread/` answer also carry `messenger_available: true`, and `channel`
+                                                 also takes `messenger`. This answer then also carries
+                                                 `messenger_connection` (`unset`, `active` or `invalid`) and, only for an account
+                                                 that may connect a Page while the state is not `active`,
+                                                 `messenger_connect_url`; neither for a reviewer's session)
     PUT    .../channels/                        {webchat_enabled?, email_enabled?, paused_until?}  (null clears the pause)
     POST   .../conversations/{ref}/close/       -> {ref, status, unread}
     POST   .../conversations/{ref}/reopen/      -> {ref, status, unread}
@@ -46,34 +54,73 @@ not. The site is found in the router's sign-in step through site_for(account, si
 template=SANTE), so a missing, removed, foreign or non-Santé site answers 404 before any body is
 read; then the Billing-only rule (403 `billing_only`).
 """
+import logging
 import re
+from functools import wraps
 from datetime import datetime, timezone as dt_timezone
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db import transaction
 from django.utils import timezone
-from ninja import Router, Schema
+from django.core.exceptions import RequestDataTooBig, TooManyFilesSent
+from django.http import HttpResponse, JsonResponse
+from django.http.multipartparser import MultiPartParserError
+from ninja import File, Form, Router, Schema
+from ninja.files import UploadedFile
 from pydantic import ConfigDict
 
 from apps.accounts import reviewer
 from apps.accounts.api import signed_in
-from apps.common.errors import ApiError
+from apps.common.errors import ApiError, error_body
+from apps.common.ids import is_public_id
 from apps.common.phones import normalise_ph_mobile
 from apps.common.throttle import hit
-from apps.inquiries import email_inbox, outcomes, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored
-from apps.inquiries.models import InquirySmsSettings
+from apps.inquiries import (
+    email_inbox, messenger, messenger_inbox, messenger_store, outcomes, pictures, sms_inbox, sms_templates, store_bulk, store_bulk_schedule, stored,
+)
+from apps.inquiries.models import InquiryConversation, InquiryMessageImage, InquirySmsSettings
 from apps.inquiries.switch import (
-    contact_inbox_on, email_marketing_ready, inquiries_on, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
+    broadcast_ready, contact_inbox_on, email_marketing_ready, inquiries_on, messenger_on, messenger_tab_open, picture_on,
+    picture_schema_exists, quick_reply_table_exists, sms_ready, store_bulk_ready, stored_tables_exist, tables_exist,
 )
 from apps.sites import templates
 from apps.sites.api import _owner_site
 from apps.sites.services import site_for
 
 WRITE_LIMIT, READ_LIMIT, REPLY_LIMIT, WINDOW = 20, 1200, 120, 3600  # per account per hour
+PICTURE_LIMIT = 30  # picture uploads per account per hour: one `inq-picture` bucket for every upload route
+PICTURE_READ_LIMIT = 1200  # picture reads per account per hour: `inq-picture-read`, so they leave `inq-read` to the Inbox
 MAX_REPLY = 2000
 REF_RE = re.compile(r"^[A-Za-z0-9_.:-]{3,128}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+UNREADABLE = "We could not read that upload."
+
+
+def read_form(request):
+    """Parse a multipart body here, so one that cannot be read is a 400 and not a 500."""
+    if request.content_type == "multipart/form-data":
+        try:
+            request.POST  # noqa: B018 - reading it parses the body
+        except (MultiPartParserError, TooManyFilesSent, RequestDataTooBig):
+            raise ApiError("invalid_request", UNREADABLE, status=400) from None
+
+
+def readable_form(view):
+    """`read_form` for a route whose sign-in is inside the view (the owner routes), for `decorate_view`."""
+    @wraps(view)
+    def run(request, *args, **kwargs):
+        try:
+            read_form(request)
+        except ApiError as error:
+            return JsonResponse(error_body(error.code, error.message), status=error.status)
+        return view(request, *args, **kwargs)
+
+    return run
 
 
 def inquiries_site(request):
@@ -85,6 +132,7 @@ def inquiries_site(request):
         site_id = request.resolver_match.kwargs["site_id"]
         site_for(account, site_id, template=templates.SANTE)
         request.inquiry_site = _owner_site(request, site_id)
+        read_form(request)
     return account
 
 
@@ -179,6 +227,9 @@ class ChannelsIn(Schema):
 
 
 BULK_CLOSE_MAX = 100
+CONNECT_PATH = "/inbox/settings/"  # the dashboard page that connects a Facebook Page
+
+logger = logging.getLogger(__name__)
 
 
 class QuickReplyIn(Schema):
@@ -208,14 +259,19 @@ def _stored_on():
     return stored_tables_exist()
 
 
-def _channel(value, messenger_only=False):
-    """`channel` (`sms` or `nosms`; missing or empty is every channel) -> None, "sms" or "nosms", else 422.
-    A reviewer's session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks
-    for it), are narrowed to "messenger", which nobody can ask for by name; `sms` and `email` are a 403."""
+def _channel(value, messenger_only=False, allow_all=False):
+    """`channel` (`sms`, `nosms` or `email`; missing or empty is every channel) -> None or the word, else 422.
+    `messenger` is a word too, only while the Messenger tab is open (switch.messenger_tab_open). A reviewer's
+    session (`messenger_only`) sees Messenger alone: no channel, and `nosms` (the dash Inbox asks for it), are narrowed to "messenger"; `sms` and `email` are a 403.
+    `all` is a word only where the caller allows it (`allow_all`: the Santé Dashboard owner routes)."""
     if messenger_only and value in (None, "", "nosms"):
         return "messenger"
     if value in (None, ""):
         return None
+    if value == "messenger" and messenger_tab_open():
+        return value
+    if value == "all" and allow_all and not messenger_only:
+        return value
     if value not in ("sms", "nosms", "email"):
         message = "Channel must be sms, nosms or email."
         raise ApiError("invalid_channel", message, status=422, fields={"channel": [message]})
@@ -247,7 +303,21 @@ def unread(request, site_id: str, channel: str | None = None):
 @router.get("/sites/{site_id}/inquiries/conversations/{ref}/")
 def conversation_thread(request, site_id: str, ref: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
-    return thread_out(request.inquiry_site, ref)
+    return thread_out(request.inquiry_site, ref, reviewer_session=_messenger_only(request))
+
+
+@router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply-image/")
+def conversation_reply_image(request, site_id: str, ref: str, idempotency_key: Form[str] = "",
+                             image: File[UploadedFile] = None):
+    hit("inq-reply", request.account.pk, limit=REPLY_LIMIT, window=WINDOW)
+    hit("inq-picture", request.account.pk, limit=PICTURE_LIMIT, window=WINDOW)
+    return reply_image_out(request.inquiry_site, request.account, ref, image, idempotency_key)
+
+
+@router.get("/sites/{site_id}/inquiries/messenger/images/{image_id}/")
+def messenger_image(request, site_id: str, image_id: str):
+    hit("inq-picture-read", request.account.pk, limit=PICTURE_READ_LIMIT, window=WINDOW)
+    return image_out(request.inquiry_site, image_id)
 
 
 @router.post("/sites/{site_id}/inquiries/conversations/{ref}/reply/")
@@ -277,7 +347,7 @@ def _contact_filters(contact_mobile, contact_email):
 
 
 def conversations_out(site, stored_cursor, q, status, unread, answered, channel, contact_mobile=None, contact_email=None,
-                      messenger_only=False):
+                      messenger_only=False, allow_all=False):
     if stored_cursor and not stored.STORED_CURSOR_RE.match(stored_cursor):
         raise _invalid("stored_cursor", "That cursor does not look right.")
     query = None
@@ -295,7 +365,7 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
     if answered not in (None, "", "all", "answered", "unanswered"):
         message = "Answered must be all, answered or unanswered."
         raise ApiError("invalid_answered", message, status=422, fields={"answered": [message]})
-    channel = _channel(channel, messenger_only)
+    channel = _channel(channel, messenger_only, allow_all)
     mobile, email = _contact_filters(contact_mobile, contact_email)
     if not _stored_on():
         return {"items": [], "stored_next_cursor": None, "unread_total": 0}
@@ -307,17 +377,57 @@ def conversations_out(site, stored_cursor, q, status, unread, answered, channel,
             "unread_total": stored.unread_count(site, channel=channel)}
 
 
-def unread_out(site, channel, messenger_only=False):
-    channel = _channel(channel, messenger_only)
-    return {"count": stored.unread_count(site, channel=channel) if _stored_on() else 0}
+def unread_out(site, channel, messenger_only=False, allow_all=False):
+    channel = _channel(channel, messenger_only, allow_all)
+    return _with_tab({"count": stored.unread_count(site, channel=channel) if _stored_on() else 0})
 
 
-def thread_out(site, ref):
+def _with_tab(data):
+    """`messenger_available` is there only while the Messenger tab is open; otherwise the answer has no such key."""
+    if messenger_tab_open():
+        data["messenger_available"] = True
+    return data
+
+
+def thread_out(site, ref, reviewer_session=False):
     _check_ref(ref)
     data = stored.thread(site, ref) if stored.is_stored_ref(ref) and _stored_on() else None
     if data is None:
         raise _not_found()
+    if data["channel"] == InquiryConversation.MESSENGER:
+        data["messenger_image_available"] = bool(picture_on() and picture_schema_exists() and not reviewer_session)
     return data
+
+
+def reply_image_out(site, account, ref, upload, idempotency_key):
+    _check_ref(ref)
+    # The conversation first: another store's ref is a 404 whatever the switch says.
+    if not stored.is_stored_ref(ref) or not _stored_on() or stored.find(site, ref) is None:
+        raise _not_found()
+    if not (picture_on() and picture_schema_exists()):
+        raise ApiError("pictures_off", "Sending pictures is turned off.", status=409)
+    if not KEY_RE.match(idempotency_key or ""):
+        raise _invalid("idempotency_key", "That key does not look right.")
+    return _reply_answer(*stored.reply_picture(site, account, ref, upload, idempotency_key))
+
+
+def image_out(site, image_id):
+    """The bytes of one of this store's pictures. Never its storage key or a link."""
+    if not _stored_on() or not picture_schema_exists():
+        raise _not_found()
+    if not is_public_id(image_id, "imi"):  # before the database sees it
+        raise _not_found()
+    row = InquiryMessageImage.objects.filter(site=site, public_id=image_id).first()
+    if row is None:
+        raise _not_found()
+    try:
+        content = pictures.read(row)
+    except Exception:  # noqa: BLE001 - the store's own error is logged there, without the key
+        raise pictures.unavailable("We could not load the picture. Try again.") from None
+    response = HttpResponse(content, content_type=row.content_type)
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def reply_out(site, account, ref, text, idempotency_key):
@@ -325,13 +435,19 @@ def reply_out(site, account, ref, text, idempotency_key):
     text = text.strip()
     if not text:
         raise _invalid("text", "Write a reply first.")
-    if len(text) > MAX_REPLY:
-        raise _invalid("text", f"A reply is at most {MAX_REPLY} characters.")
+    limit = MAX_REPLY
+    if ref.startswith(InquiryConversation.REF_PREFIX[InquiryConversation.MESSENGER]):
+        limit = messenger.MAX_TEXT
+    if len(text) > limit:
+        raise _invalid("text", f"A reply is at most {limit} characters.")
     if not KEY_RE.match(idempotency_key):
         raise _invalid("idempotency_key", "That key does not look right.")
     if not stored.is_stored_ref(ref) or not _stored_on():
         raise _not_found()
-    code, data = stored.reply(site, account, ref, text, idempotency_key)
+    return _reply_answer(*stored.reply(site, account, ref, text, idempotency_key))
+
+
+def _reply_answer(code, data):
     if code == stored.CLOSED_CODE:
         raise ApiError("closed", "This conversation is closed. Reopen it to reply.", status=409)
     if code == "idempotency_conflict":
@@ -406,8 +522,8 @@ def sms_templates_list(request, site_id: str):
 
 
 def _need_templates():
-    _need_sms()
-    if not quick_reply_table_exists():
+    """The quick replies serve text and Messenger conversations: either one being on opens them."""
+    if not (_stored_on() and (sms_ready() or messenger_on())) or not quick_reply_table_exists():
         raise _not_found()
 
 
@@ -709,12 +825,55 @@ def _need_stored():
 @router.get("/sites/{site_id}/inquiries/channels/")
 def channels_detail(request, site_id: str):
     hit("inq-read", request.account.pk, limit=READ_LIMIT, window=WINDOW)
-    return channels_read(request.inquiry_site)
+    return channels_read(request.inquiry_site, request.account, reviewer_session=_messenger_only(request))
 
 
-def channels_read(site):
+def channels_read(site, account, reviewer_session=False, in_store=False):
+    """The channels answer for `account`: the signed-in one on the dash, the store's own on the Santé Dashboard
+    (`in_store`)."""
     _need_stored()
-    return _channels_out(site)
+    data = _with_tab(_channels_out(site))
+    if broadcast_ready() and not reviewer_session:
+        data["messenger_broadcast_available"] = True
+    if messenger_tab_open() and not reviewer_session:
+        data.update(_messenger_state(site, account, in_store))
+    return data
+
+
+def _messenger_state(site, account, in_store=False):
+    """`messenger_connection` and, for an account that may connect while it is not active, `messenger_connect_url`,
+    or in its place `messenger_connect_here: true` on the store dashboard of a store listed for connecting there
+    (messenger_store) that has a usable address.
+    Neither when a read fails: the channels answer is given without them."""
+    try:
+        with transaction.atomic():  # a failed query must not spoil the request's transaction
+            status = messenger_inbox.status_of(messenger_inbox.connection_of(site))
+            out = {"messenger_connection": status}
+            base = (settings.DASHBOARD_URL or "").strip().rstrip("/")
+            if status != "active":
+                here = in_store and messenger_store.open_for(site) and messenger_store.return_url(site) is not None
+                if (here or base) and _may_connect(site, account):
+                    if here:
+                        out["messenger_connect_here"] = True
+                    else:  # without `site` the dash picks the oldest
+                        out["messenger_connect_url"] = f"{base}{CONNECT_PATH}?site={site.public_id}"
+    except Exception as error:  # noqa: BLE001 - only the class name, never the values
+        logger.warning("Messenger state unavailable (%s)", type(error).__name__)
+        return {}
+    return out
+
+
+def _may_connect(site, account):
+    """The checks of the dash connect route (api_messenger.messenger_site) on this account and store: Messenger
+    configured, the account open (no session is found for a closed one), its own Santé site, not Billing-only."""
+    if not messenger.configured() or account.closed_at is not None:
+        return False
+    try:
+        site_for(account, site.public_id, template=templates.SANTE)
+        _owner_site(SimpleNamespace(account=account), site.public_id)
+    except ApiError:
+        return False
+    return True
 
 
 @router.put("/sites/{site_id}/inquiries/channels/")

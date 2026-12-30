@@ -18,9 +18,11 @@ Page comments (task z8uq9mg9pe; Meta sources checked 2026-11-18, see the comment
 COMMENT_PERMISSIONS)."""
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import re
+import secrets
 import threading
 import urllib.error
 import urllib.parse
@@ -42,7 +44,8 @@ TIMEOUT = 10  # seconds
 SCOPES = "pages_show_list,pages_manage_metadata,pages_messaging,pages_read_engagement"  # exactly the four App Review covers
 REQUIRED_PERMISSIONS = ("pages_messaging", "pages_manage_metadata", "pages_show_list", "pages_read_engagement")
 SUBSCRIBED_FIELDS = "messages,messaging_postbacks,message_echoes,message_deliveries,message_reads"
-MAX_TEXT = 2000
+MAX_TEXT = 1999  # a Messenger reply or broadcast; Meta takes "less than 2000 characters"
+PICTURE_TIMEOUT = 30  # seconds: an upload or a send with a file
 MAX_GRANTED_PAGES = 100  # cap on Page ids taken from debug_token's granular scopes
 PAGE_ID_RE = re.compile(r"^[0-9]{1,64}$")
 
@@ -101,14 +104,31 @@ def _proof(token):
     return hmac.new(app_secret().encode(), token.encode(), hashlib.sha256).hexdigest()
 
 
-def _transport(method, path, *, params=None, form=None, token=None, timeout=TIMEOUT):
+def _multipart(form, files):
+    """(body, content type) of a multipart/form-data request: `files` is {field: (name, bytes, type)}."""
+    boundary = secrets.token_hex(16)
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+             for name, value in form.items()]
+    for name, (filename, content, content_type) in files.items():
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+            f'Content-Type: {content_type}\r\n\r\n'.encode() + content + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def _transport(method, path, *, params=None, form=None, token=None, timeout=TIMEOUT, files=None):
     """The one network call: (http_status, parsed JSON or {}). Never raises for an HTTP error status;
     raises OSError for no answer. The token goes in the Authorization header."""
     url = f"{GRAPH_URL}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
-    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    data, content_type = (urllib.parse.urlencode(form).encode() if form is not None else None), ""
+    if files:
+        data, content_type = _multipart(form or {}, files)
     request = urllib.request.Request(url, data=data, method=method)
+    if content_type:
+        request.add_header("Content-Type", content_type)
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     try:
@@ -180,17 +200,23 @@ def _log_error_fields(body):
     )
 
 
-def call(method, path, *, params=None, form=None, token=None, timeout=None, private=None):
-    """Result(code, body): `ok` with the parsed body, or a fixed outcome code. Never raises.
+def call(method, path, *, params=None, form=None, token=None, timeout=None, private=None, files=None,
+         cut_is_down=False):
+    """Result(code, body): `ok` with the parsed body, or a fixed outcome code.
     `timeout` (seconds) replaces the default for this call. `private` is a fixed label for a path
     that holds a customer id: it is logged instead of the path, and a refusal logs codes only
-    (Graph's message and trace id can quote the id)."""
+    (Graph's message and trace id can quote the id). `cut_is_down` (the Inbox sends only): an answer cut short
+    is `provider_down` too. Every other caller gets the HTTPException, so its claim on the send stays (a comment's
+    one private reply is not freed for a second one)."""
     extra = {"timeout": timeout} if timeout is not None else {}
+    if files is not None:
+        extra["files"] = files
     shown = private or _path_template(path)
+    unanswered = (OSError, ValueError, http.client.HTTPException) if cut_is_down else (OSError, ValueError)
     _LAST.code = None
     try:
         status, body = _transport(method, path, params=params, form=form, token=token, **extra)
-    except (OSError, ValueError) as error:
+    except unanswered as error:
         logger.warning("Messenger call failed (%s) %s %s", type(error).__name__, _log_text(method, 10), shown)
         return Result(outcomes.PROVIDER_DOWN)
     if status >= 400 or "error" in body:
@@ -372,12 +398,49 @@ def profile(psid, page_token):
 
 # -- sending --------------------------------------------------------------------------------
 
-def send_text(page_id, page_token, psid, text):
-    """Send API reply inside the standard window. Result(ok, Meta's message id)."""
+def send_text(page_id, page_token, psid, text, *, messaging_type="RESPONSE", private=None, metadata=""):
+    """Send API message inside the standard window. Result(ok, Meta's message id). A broadcast sends
+    `UPDATE`, with a `private` label so a refusal logs codes only (see call) and a `metadata` tag that Meta's
+    echo of the message brings back (https://developers.facebook.com/docs/messenger-platform/reference/webhook-events/message-echoes)."""
+    message = {"text": text[:MAX_TEXT]}
+    if metadata:
+        message["metadata"] = metadata
     result = call("POST", f"/{page_id}/messages", form={
-        "recipient": json.dumps({"id": psid}), "messaging_type": "RESPONSE",
-        "message": json.dumps({"text": text[:MAX_TEXT]}), "appsecret_proof": _proof(page_token),
-    }, token=page_token)
+        "recipient": json.dumps({"id": psid}), "messaging_type": messaging_type,
+        "message": json.dumps(message), "appsecret_proof": _proof(page_token),
+    }, token=page_token, private=private, cut_is_down=True)
+    if not result.ok:
+        return result
+    mid = result.value.get("message_id")
+    return Result(outcomes.OK, str(mid)[:128]) if mid else Result(outcomes.BAD_RESPONSE)
+
+
+def upload_image(page_id, page_token, file):
+    """Upload one picture to the Page for later sends. `file` is (name, bytes, type). Result(ok, the
+    attachment id). The id is never logged (https://developers.facebook.com/docs/messenger-platform/send-messages/saving-assets)."""
+    result = call("POST", f"/{page_id}/message_attachments", form={
+        "message": json.dumps({"attachment": {"type": "image", "payload": {"is_reusable": True}}}),
+        "appsecret_proof": _proof(page_token),
+    }, files={"filedata": file}, token=page_token, timeout=PICTURE_TIMEOUT, private="/{page}/message_attachments",
+        cut_is_down=True)
+    if not result.ok:
+        return result
+    attachment = result.value.get("attachment_id")
+    return Result(outcomes.OK, str(attachment)[:64]) if attachment else Result(outcomes.BAD_RESPONSE)
+
+
+def send_image(page_id, page_token, psid, *, file=None, attachment_id="", messaging_type="RESPONSE", metadata=""):
+    """One picture inside the standard window: the file itself, or an earlier upload's attachment id.
+    Result(ok, Meta's message id). A refusal logs codes only."""
+    payload = {"attachment_id": attachment_id} if attachment_id else {"is_reusable": False}
+    message = {"attachment": {"type": "image", "payload": payload}}
+    if metadata:
+        message["metadata"] = metadata
+    result = call("POST", f"/{page_id}/messages", form={
+        "recipient": json.dumps({"id": psid}), "messaging_type": messaging_type,
+        "message": json.dumps(message), "appsecret_proof": _proof(page_token),
+    }, files={"filedata": file} if file else None, token=page_token, timeout=PICTURE_TIMEOUT,
+        private="/{page}/messages", cut_is_down=True)
     if not result.ok:
         return result
     mid = result.value.get("message_id")

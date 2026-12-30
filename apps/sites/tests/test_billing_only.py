@@ -144,6 +144,7 @@ TURNED_OFF = [
     ("GET", "/sites/{site_id}/inquiries/conversations/"),
     ("GET", "/sites/{site_id}/inquiries/conversations/{ref}/"),
     ("GET", "/sites/{site_id}/inquiries/unread/"),
+    ("GET", "/sites/{site_id}/inquiries/messenger/images/{image_id}/"),
     ("GET", "/sites/{site_id}/inquiries/sms/status/"),
     ("POST", "/sites/{site_id}/inquiries/sms/compose/"),
     ("GET", "/sites/{site_id}/inquiries/sms/templates/"),
@@ -173,6 +174,7 @@ TURNED_OFF = [
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/read/"),
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reopen/"),
     ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reply/"),
+    ("POST", "/sites/{site_id}/inquiries/conversations/{ref}/reply-image/"),
 ]
 # These answer 201 when they work.
 CREATED = [

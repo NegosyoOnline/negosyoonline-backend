@@ -8,16 +8,18 @@ and everything personal a stored channel holds."""
 from datetime import timedelta
 
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 
 from apps.common import retention
-from apps.inquiries import comment_media, profile
+from apps.inquiries import comment_media, pictures, profile
 from apps.inquiries.models import (
-    InquiryChannelSettings, InquiryComment, InquiryCommentSettings, InquiryConnection, InquiryConversation,
-    InquiryMessage, InquiryPost, InquiryReply, InquirySmsOptOut, InquirySmsSettings,
+    InquiryBroadcast, InquiryChannelSettings, InquiryComment, InquiryCommentSettings, InquiryConnection,
+    InquiryConversation, InquiryMessage, InquiryMessageImage, InquiryPost, InquiryReply, InquirySmsOptOut, InquirySmsSettings,
 )
 from apps.notifications.models import EmailMessage, StoreBulkBatch
 from apps.inquiries.switch import (
-    comment_tables_exist, inquiries_on, sms_tables_exist, store_bulk_tables_exist, stored_tables_exist, tables_exist,
+    broadcast_schema_exists, comment_tables_exist, inquiries_on, picture_schema_exists, sms_tables_exist,
+    store_bulk_tables_exist, stored_tables_exist, tables_exist,
 )
 from apps.sites.models import Site
 
@@ -26,6 +28,8 @@ REPLY_RETENTION = timedelta(days=365)
 MESSAGE_RETENTION = timedelta(days=180)
 COMMENT_RETENTION = timedelta(days=180)  # counted from the comment's time (Meta's created_time)
 STORE_BULK_RETENTION = timedelta(days=180)  # a store's bulk batch (its text and recipients), from when it was confirmed
+# A Messenger broadcast (its text, picture and recipients), from its last successful send (old_broadcasts).
+BROADCAST_RETENTION = timedelta(days=180)
 
 # The personal fields of a stored conversation, blanked together.
 PERSONAL = ("display_name", "contact_name", "contact_email", "contact_mobile", "visitor_hash", "pack_visitor_ref", "thread_token", "psid")
@@ -60,7 +64,9 @@ def old_messages(now, dry_run):
     """Delete the messages of every stored conversation 180 days after its last message, blank its
     personal fields, and delete the conversation unless a reply audit row still points at it (that
     row has its own, longer rule). The count is the messages plus the conversations dealt with."""
-    if not stored_tables_exist():  # no INQUIRIES_ENABLED gate: this rule only deletes
+    # No INQUIRIES_ENABLED gate: this rule only deletes. Deleting a message needs the picture table and column
+    # (inquiries.0015), so it waits for them.
+    if not (stored_tables_exist() and picture_schema_exists()):
         return 0
     conversations = list(_expired_stored(now).values_list("pk", flat=True))
     messages = InquiryMessage.objects.filter(conversation_id__in=conversations)
@@ -118,6 +124,41 @@ def store_bulk_batches(now, dry_run):
     return retention.remove(rows, dry_run)
 
 
+@retention.behind_switch
+def old_broadcasts(now, dry_run):
+    """Messenger broadcasts that are over, 180 days after their last successful send (`progress_at`: a scheduled
+    one's start when nothing was sent), or after they were made when they never started or never sent: the text,
+    the picture, the counts and the recipients go together. An active or scheduled one is never deleted. Like the
+    message rule it waits for RETENTION_ENABLED only (not for the broadcast switch): it only deletes. It must stay
+    behind the same switch as that rule: a broadcast's messages are told apart by its recipients, so deleting it
+    while they remain would make an old broadcast start counting as an answer."""
+    if not broadcast_schema_exists():
+        return 0
+    rows = InquiryBroadcast.objects.annotate(clock=Coalesce("progress_at", "created_at")).filter(
+        clock__lte=now - BROADCAST_RETENTION,
+    ).exclude(state__in=(*InquiryBroadcast.ACTIVE, InquiryBroadcast.SCHEDULED))
+    return retention.remove(rows, dry_run)
+
+
+@retention.behind_switch
+def old_pictures(now, dry_run):
+    """Pictures no message and no broadcast holds, older than an hour: an abandoned upload, or a file that could
+    not be deleted when its message or broadcast went. The files go after this rule's commit; a file that still
+    cannot be deleted keeps its row for the next run. Counts the pictures it tries."""
+    if not picture_schema_exists():
+        return 0
+    rows = InquiryMessageImage.objects.filter(
+        message__isnull=True, broadcast__isnull=True, created_at__lte=now - pictures.ORPHAN_AGE)
+    if dry_run:
+        return rows.count()
+    # in no fixed order: discard stops at a failure, and one file that never goes must not hold back the rest
+    ids = list(rows.order_by("?").values_list("pk", flat=True))
+    pictures.discard_after_commit(ids)
+    return len(ids)
+
+
+retention.register("inquiry_pictures", old_pictures)
+retention.register("inquiry_broadcasts", old_broadcasts)
 retention.register("store_bulk_batches", store_bulk_batches)
 retention.register("inquiry_replies", old_replies)
 retention.register("inquiry_messages", old_messages)
@@ -133,6 +174,7 @@ EMAIL_RECORDS = "inquiry_email_records"
 COMMENTS = "inquiry_comments"
 SMS_OPTOUTS = "inquiry_sms_optouts"
 STORE_BULK = "store_bulk_batches"
+BROADCASTS = "inquiry_broadcasts"
 
 
 def blanked():
@@ -147,6 +189,7 @@ def blanked():
         CHANNELS: ["email_route_token", "webchat_enabled", "email_enabled", "paused_until"],
         SMS_OPTOUTS: ["all rows deleted; the store's text switch turned off"],
         STORE_BULK: ["all batches and their recipients deleted"],
+        BROADCASTS: ["all broadcasts and their recipients deleted"],
     }
 
 
@@ -196,11 +239,18 @@ def blank_inquiries(sites, dry_run=False):
         found = bulk.count()
         if found:  # a site with no bulk batches keeps the report's shape as it was
             counts[STORE_BULK] = found
+    broadcasts = InquiryBroadcast.objects.filter(site__in=sites) if broadcast_schema_exists() else None
+    if broadcasts is not None:
+        found = broadcasts.count()
+        if found:  # a site with no broadcasts keeps the report's shape as it was
+            counts[BROADCASTS] = found
     if not any(counts.values()):
         return {}
     if not dry_run:
         if bulk is not None:
             bulk.delete()  # the recipients go with them
+        if broadcasts is not None:
+            broadcasts.delete()  # the recipients go with them
         if optouts is not None:
             optouts.delete()
             InquirySmsSettings.objects.filter(site__in=sites).update(enabled=False)

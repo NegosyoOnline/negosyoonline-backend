@@ -31,6 +31,12 @@ def messenger_on():
     return bool(settings.INQUIRY_MESSENGER_ENABLED and settings.INQUIRIES_ENABLED)
 
 
+def messenger_tab_open():
+    """INQUIRY_MESSENGER_TAB_ENABLED: the Messenger tab of every store's Inbox (`messenger_available` and
+    `channel=messenger`). Only while the Messenger inbox is on too."""
+    return bool(settings.INQUIRY_MESSENGER_TAB_ENABLED and messenger_on())
+
+
 def comments_on():
     """INQUIRY_COMMENTS_ENABLED: Facebook Page comments. Only while the Messenger inbox is on too."""
     return bool(settings.INQUIRY_COMMENTS_ENABLED and messenger_on())
@@ -179,3 +185,56 @@ def email_marketing_on():
 def email_marketing_ready():
     """The switches are on and the stored tables are there: the only state in which an email route works."""
     return email_marketing_on() and stored_tables_exist()
+
+
+BROADCAST_TABLES = ("inquiries_inquirybroadcast", "inquiries_inquirybroadcastrecipient")
+_BROADCAST_SEEN = False
+
+
+def broadcast_tables_exist():
+    """True once inquiries.0014 (the Messenger broadcast tables) is applied. A positive answer is
+    remembered for the life of the process."""
+    global _BROADCAST_SEEN
+    if _BROADCAST_SEEN:
+        return True
+    names = connection.introspection.table_names()
+    _BROADCAST_SEEN = all(table in names for table in BROADCAST_TABLES)
+    return _BROADCAST_SEEN
+
+
+def broadcast_on():
+    """INQUIRY_MESSENGER_BROADCAST_ENABLED (z8uq9n1e3m): one text to everyone whose 24-hour window is open.
+    Only while the Messenger inbox is on too."""
+    return bool(settings.INQUIRY_MESSENGER_BROADCAST_ENABLED and messenger_on())
+
+
+def broadcast_ready():
+    """The switches are on, Messenger is configured and the tables are there: the only state in which a
+    broadcast route works and `messenger_broadcast_available` is sent."""
+    from apps.inquiries import messenger
+    return broadcast_on() and messenger.configured() and broadcast_schema_exists()
+
+
+_PICTURE_SEEN = False
+
+
+def picture_schema_exists():
+    """True once inquiries.0015 (the picture table, and the schedule and picture columns of the broadcast tables)
+    is applied. The code is released before its migration, so everything that reads or deletes those tables asks
+    this first. A positive answer is remembered for the life of the process."""
+    global _PICTURE_SEEN
+    if _PICTURE_SEEN:
+        return True
+    _PICTURE_SEEN = "inquiries_inquirymessageimage" in connection.introspection.table_names()
+    return _PICTURE_SEEN
+
+
+def broadcast_schema_exists():
+    """The broadcast tables (0014) with their 0015 columns: what every ORM read of a broadcast row needs."""
+    return broadcast_tables_exist() and picture_schema_exists()
+
+
+def picture_on():
+    """INQUIRY_MESSENGER_IMAGE_ENABLED: pictures in a Messenger reply, broadcast and schedule. Only while the
+    Messenger inbox is on too."""
+    return bool(settings.INQUIRY_MESSENGER_IMAGE_ENABLED and messenger_on())
