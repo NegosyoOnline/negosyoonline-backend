@@ -55,6 +55,7 @@ ALLOWED_READS = frozenset({
     ("GET", "v1/inquiries/messenger/callback/"),  # ... back from Facebook (no site in the path)
     ("GET", _SITE + "messenger/pages/"),  # ... page choice
     ("GET", _SITE + "messenger/connection/"),  # ... status
+    ("GET", _SITE + "messenger/latest-post/"),  # Inbox Settings: the Page's latest post
     ("GET", _SITE + "conversations/"),  # Messenger conversations only (apps/inquiries/api_owner.py)
     ("GET", _SITE + "unread/"),  # Messenger only
     ("GET", _SITE + "conversations/<ref>/"),  # fm_ refs only

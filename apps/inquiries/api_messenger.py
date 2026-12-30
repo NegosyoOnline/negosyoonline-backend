@@ -7,6 +7,7 @@ Owner routes (the session cookie and the site ownership of the other inquiry rou
     GET    pages/        {items: [{id, name}]} from the server-side pick list (410 pick_expired)
     POST   connect/      {page_id} -> the same shape as connection/
     DELETE connection/   204
+    GET    latest-post/  {status: ok|none|unavailable, post: {text, created_at, permalink} or null}
 The store owner's own dashboard has the same steps (apps/members/api_owner_inbox.py, messenger_store.py);
 they call the `*_out` functions below.
 Public routes:
@@ -42,7 +43,8 @@ from apps.accounts.models import Account
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.inquiries import (
-    api_owner, comments as comment_logic, crypto, messenger, messenger_inbox, messenger_store, outcomes,
+    api_owner, comments as comment_logic, crypto, latest_post, messenger, messenger_inbox, messenger_store,
+    outcomes,
 )
 from apps.inquiries.models import InquiryConnection
 from apps.inquiries.switch import (
@@ -120,6 +122,13 @@ def connection(request, site_id: str):
     hit("inq-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
     api_owner._need_stored()
     return messenger_inbox.connection_out(request.inquiry_site, request.account)
+
+
+@owner.get("/sites/{site_id}/inquiries/messenger/latest-post/")
+def latest(request, site_id: str):
+    hit("inq-read", request.account.pk, limit=api_owner.READ_LIMIT, window=api_owner.WINDOW)
+    api_owner._need_stored()
+    return latest_post.latest(request.inquiry_site)
 
 
 @owner.delete("/sites/{site_id}/inquiries/messenger/connection/", response={204: None})
