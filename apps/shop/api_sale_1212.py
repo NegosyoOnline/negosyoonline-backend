@@ -9,6 +9,7 @@
     POST orders/place/    multipart: host, token, visitor_ip, lines (JSON), address (JSON), receiver_name,
                           receiver_mobile, contact_email, fingerprint, submit_key
                                                                       -> {order_id, order_number, replay, invoice_url}
+                          January only: "earlier": "paid" | "open" when the page's first order stands (sale_order._retry)
     POST orders/{order}/pay/  {host, token, visitor_ip}               -> {invoice_url}
     POST orders/          {host, token, visitor_ip}                   -> {orders}  (the member's own sale orders)
     POST orders/{order}/  {host, token, visitor_ip}                   -> the order (also after the sale has ended)
@@ -68,7 +69,8 @@ def make_router(cp):
         )
         return {
             "order_id": placed.order.public_id, "order_number": placed.order.order_number,
-            "replay": placed.replay, "invoice_url": xendit.continue_url(placed.order),
+            "replay": placed.replay, "invoice_url": None if placed.earlier else xendit.continue_url(placed.order),
+            **({"earlier": placed.earlier} if placed.earlier else {}),
         }
 
     @router.post("/orders/{order_id}/pay/", operation_id=f"{cp.slug}_order_pay")

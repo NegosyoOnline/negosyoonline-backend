@@ -65,7 +65,7 @@ def instant(value):
     XENDIT_ENABLED=True, XENDIT_FAKE=True, PAYMENT_CREDENTIALS_KEY=FERNET_KEY,
     SALE_1212_TEST_NOW=DURING, SALE_1212_ALLOW_TEST_NOW=True,
 )
-class SaleJanuaryTests(ShopTestCase):
+class JanuaryCase(ShopTestCase):
     def setUp(self):
         super().setUp()
         fake_xendit.reset()
@@ -93,18 +93,21 @@ class SaleJanuaryTests(ShopTestCase):
     def quote(self, cart, member=None):
         return self.call("quote/", member or self.buyer, lines=cart)
 
-    def place_as(self, member, cart, key="k1", fingerprint=None):
+    def place_as(self, member, cart, key="k1", fingerprint=None, **fields):
         token = self.token(member) if member is not None else ""
         if fingerprint is None:
             fingerprint = self.post("sale-january/quote/", token=token, lines=cart).json().get("fingerprint", "")
-        body = {
+        body = {**self.place_body(token, cart, fingerprint, key), **fields}
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post("/storefront/v1/sale-january/orders/place/", body, secure=True, **self.headers())
+
+    def place_body(self, token, cart, fingerprint, key):
+        return {
             "host": HOST, "visitor_ip": "203.0.113.50", "token": token, "lines": json.dumps(cart),
             "address": json.dumps(MANILA_ADDRESS), "receiver_name": "Lola Receiver",
             "receiver_mobile": "09171112222", "contact_email": "lola@example.test",
             "fingerprint": fingerprint, "submit_key": key,
         }
-        with self.captureOnCommitCallbacks(execute=True):
-            return self.client.post("/storefront/v1/sale-january/orders/place/", body, secure=True, **self.headers())
 
     def placed(self, cart, key="k1", **kw):
         response = self.place_as(self.buyer, cart, key=key, **kw)
@@ -128,6 +131,12 @@ class SaleJanuaryTests(ShopTestCase):
     def error(self, response):
         return response.status_code, response.json()["error"]["code"]
 
+
+@override_settings(
+    XENDIT_ENABLED=True, XENDIT_FAKE=True, PAYMENT_CREDENTIALS_KEY=FERNET_KEY,
+    SALE_1212_TEST_NOW=DURING, SALE_1212_ALLOW_TEST_NOW=True,
+)
+class SaleJanuaryTests(JanuaryCase):
     # -- the campaign
     def test_prices_are_exactly_40_and_30_percent_of_srp(self):
         for moment, prices, percent, gifts in (
@@ -286,7 +295,7 @@ class SaleJanuaryTests(ShopTestCase):
         kept = self.rows(order)
         for moment in (SWITCH, AFTER):
             with at(moment):
-                again = self.place_as(self.buyer, lines(a=2), key="same", fingerprint="x").json()
+                again = self.place_as(self.buyer, lines(a=2), key="same", fingerprint=order.quote_fingerprint).json()
             self.assertEqual((again["replay"], again["order_id"], again["invoice_url"]),
                              (True, first["order_id"], first["invoice_url"]))
         order.refresh_from_db()
@@ -520,3 +529,31 @@ class SaleJanuaryConcurrencyTests(TransactionTestCase):
         self.assertEqual([getattr(r, "code", None) for r in results if not isinstance(r, placement.Placed)],
                          ["sold_out"])
         self.assertEqual(sale_stock.units_left(self.site, JAN), {BOX: 94, CAN: 100, SHAKER: 0})
+
+    def test_two_changed_requests_at_once_place_one_new_order(self):
+        ShopCampaignStock.objects.filter(component_code=SHAKER).update(units_left=10)
+        token = self.buyer("a@example.test", "09171234567")
+        url = mock.patch.object(xendit, "return_url", lambda order: "https://shop.example.test/return/")
+        url.start()  # the bare test site has no public host, and without one no invoice is made
+        self.addCleanup(url.stop)
+
+        def place(cart):
+            return sale_order.place(
+                JAN, Site.objects.get(pk=self.site.pk), lines=cart, token=token, address=MANILA_ADDRESS,
+                receiver={"receiver_name": "Maria Santos", "receiver_mobile": "09171234567",
+                          "contact_email": "maria@example.test"},
+                fingerprint=sale_order.quote_cart(JAN, self.site, cart, token)["fingerprint"], submit_key="same")
+
+        first = place(lines(a=1)).order
+        results = run_together(lambda: place(lines(b=1)), lambda: place(lines(c=1)))
+        self.assertTrue(all(isinstance(r, placement.Placed) for r in results), results)
+        first.refresh_from_db()
+        self.assertEqual(first.payment_status, "xendit_expired")
+        live = ShopOrder.objects.filter(payment_status="awaiting_xendit")
+        self.assertEqual(live.count(), 1)
+        self.assertLessEqual(ShopOrder.objects.count(), 3)
+        need = sale_stock.order_need(live.get(), JAN)
+        self.assertEqual(
+            sale_stock.units_left(self.site, JAN),
+            {code: start - need.get(code, 0) for code, start in ((BOX, 100), (CAN, 100), (SHAKER, 10))})
+        self.assertEqual(sum(d["status"] == "PENDING" for d in fake_xendit._invoices.values()), 1)

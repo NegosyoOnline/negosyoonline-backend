@@ -14,6 +14,7 @@ import secrets
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 
 from apps.billing import services as billing
@@ -179,70 +180,191 @@ def quote_cart(cp, site, raw_lines, token):
 
 
 def place(cp, site, *, lines, token, address, receiver, fingerprint, submit_key, ip=None):
-    """Place one sale order. Returns placement.Placed. Raises ApiError."""
+    """Place one sale order. Returns placement.Placed. Raises ApiError. A repeat of `submit_key` answers the
+    first order, unless the campaign `replaces_changed_retry` (see `_retry`)."""
     key = placement.idempotency_key(submit_key)
-    first = placement._replay(site, key)
-    if first is not None:
-        return placement.Placed(first, "", True)
+    posted = {"lines": lines, "token": token, "address": address, "receiver": receiver, "fingerprint": fingerprint}
+    # More than one pass only when another request takes or moves the key while this one is working.
+    for _ in range(3):
+        first = placement._replay(site, key)
+        if first is None:
+            placed = _place_new(cp, site, key, **posted)
+        elif cp.replaces_changed_retry and first.campaign == cp.key:
+            placed = _retry(cp, site, key, first, **posted)
+        else:
+            return placement.Placed(first, "", True)
+        if placed is not None:
+            break
+    else:  # the key kept changing hands: answer what holds it now
+        first = placement._replay(site, key)
+        if first is None:
+            raise ApiError("invoice_busy", C.MSG_INVOICE_BUSY, status=409)
+        return _earlier(first, "open")
+    if not placed.replay:  # the hosted invoice, after the commit; a failure leaves the order awaiting (Try again)
+        try:
+            order = xendit.ensure_invoice(placed.order.pk)
+        except ApiError:
+            order = placed.order
+            order.refresh_from_db()
+        placed = placement.Placed(order, placed.view_token, False)
+    return placed
+
+
+def _check_request(cp, site, *, lines, token, address, receiver):
+    """(at, member, receiver, delivery address): the refusals that need no lock."""
     at = campaigns.now()  # the early refusals only; the order is priced by the reading under the locks
     _gate(cp, at)
     member = _require_eligible(site, token)
     _bundles(cp, lines, at)
     buyer = quote.Buyer(member, True)
-    name, mobile, email = placement.clean_receiver(buyer, receiver or {})
+    who = placement.clean_receiver(buyer, receiver or {})
     delivery = placement.clean_address(buyer, C.GUEST, address)
     if not payments.api_key_for(site):
         raise ApiError("method_unavailable", C.MSG_PAYMENT_UNAVAILABLE, status=409)
-    raw = secrets.token_urlsafe(C.VIEW_TOKEN_BYTES)
+    return at, member, who, delivery
+
+
+def _place_new(cp, site, key, *, lines, token, address, receiver, fingerprint):
+    """The page's first order; None when another request placed one meanwhile."""
+    _, _, who, delivery = _check_request(cp, site, lines=lines, token=token, address=address, receiver=receiver)
     with transaction.atomic():
         locked = Site.objects.select_for_update().get(pk=site.pk)
-        again = placement._replay(locked, key)
-        if again is not None:
-            return placement.Placed(again, "", True)
-        if locked.deleted_at or locked.operator_hold or not billing.position(locked).storefront_served:
-            raise ApiError("not_found", "Not found.", status=404)
-        rows = sale_stock.lock_rows(locked, campaign=cp)
-        at = campaigns.now()  # read after every lock: this one reading decides gate, prices, gifts and fingerprint
-        _gate(cp, at)  # asked again under the locks
-        member = _require_eligible(locked, token)
-        wanted = _bundles(cp, lines, at)
-        need = _check_stock(cp, {code: row.units_left for code, row in rows.items()}, wanted)
-        retail, total = _totals(wanted)
-        offer = _fingerprint(cp, wanted, total)
-        if not hmac.compare_digest(str(fingerprint or ""), offer):
-            raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
-        sale_stock.deduct(rows, need)
-        order = ShopOrder.objects.create(
-            site=locked, order_number=placement._next_number(locked), buyer_kind=C.MEMBER, member=member,
-            ship_mode=C.GUEST, receiver_name=name, receiver_mobile=mobile, contact_email=email,
-            delivery_address=delivery, payment_status=C.AWAITING_XENDIT, payment_method=C.XENDIT,
-            xendit_external_id=xendit.new_external_id(locked), subtotal_centavos=total,
-            shipping_charged_centavos=0, shipping_computed_centavos=None, shipping_policy=C.ZERO,
-            total_centavos=total, quote_fingerprint=offer, idempotency_key=key,
-            view_token_hash=placement.token_hash(raw), campaign=cp.key,
+        if placement._replay(locked, key) is not None:
+            return None
+        return _create(cp, locked, key, lines=lines, token=token, who=who, delivery=delivery, fingerprint=fingerprint)
+
+
+def _create(cp, locked, key, *, lines, token, who, delivery, fingerprint):
+    """Under the Site row lock, inside the caller's transaction: every check, the stock and the order."""
+    if locked.deleted_at or locked.operator_hold or not billing.position(locked).storefront_served:
+        raise ApiError("not_found", "Not found.", status=404)
+    name, mobile, email = who
+    rows = sale_stock.lock_rows(locked, campaign=cp)
+    at = campaigns.now()  # read after every lock: this one reading decides gate, prices, gifts and fingerprint
+    _gate(cp, at)  # asked again under the locks
+    member = _require_eligible(locked, token)
+    wanted = _bundles(cp, lines, at)
+    need = _check_stock(cp, {code: row.units_left for code, row in rows.items()}, wanted)
+    retail, total = _totals(wanted)
+    offer = _fingerprint(cp, wanted, total)
+    if not hmac.compare_digest(str(fingerprint or ""), offer):
+        raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
+    raw = secrets.token_urlsafe(C.VIEW_TOKEN_BYTES)
+    sale_stock.deduct(rows, need)
+    order = ShopOrder.objects.create(
+        site=locked, order_number=placement._next_number(locked), buyer_kind=C.MEMBER, member=member,
+        ship_mode=C.GUEST, receiver_name=name, receiver_mobile=mobile, contact_email=email,
+        delivery_address=delivery, payment_status=C.AWAITING_XENDIT, payment_method=C.XENDIT,
+        xendit_external_id=xendit.new_external_id(locked), subtotal_centavos=total,
+        shipping_charged_centavos=0, shipping_computed_centavos=None, shipping_policy=C.ZERO,
+        total_centavos=total, quote_fingerprint=offer, idempotency_key=key,
+        view_token_hash=placement.token_hash(raw), campaign=cp.key,
+    )
+    position = 0
+    for bundle, qty in wanted:
+        position += 1
+        ShopOrderLine.objects.create(
+            order=order, position=position, product_id=bundle.id, code=bundle.order_line_code,
+            name=bundle.order_line_name,
+            revision=1, srp_centavos=bundle.retail_centavos, earnings_rate=Decimal("0"), quantity=qty,
+            line_srp_total_centavos=bundle.retail_centavos * qty, line_earnings_centavos=0,
+            line_members_total_centavos=bundle.price_centavos * qty,
+            line_charged_centavos=bundle.price_centavos * qty,
         )
-        position = 0
-        for bundle, qty in wanted:
+        for gift in _gifts(cp, bundle):  # the free gifts follow their bundle, written at 0
             position += 1
             ShopOrderLine.objects.create(
-                order=order, position=position, product_id=bundle.id, code=bundle.order_line_code,
-                name=bundle.order_line_name,
-                revision=1, srp_centavos=bundle.retail_centavos, earnings_rate=Decimal("0"), quantity=qty,
-                line_srp_total_centavos=bundle.retail_centavos * qty, line_earnings_centavos=0,
-                line_members_total_centavos=bundle.price_centavos * qty,
-                line_charged_centavos=bundle.price_centavos * qty,
+                order=order, position=position, product_id=gift["code"], code=gift["code"],
+                name=f"FREE {gift['name']}", revision=1, srp_centavos=0, earnings_rate=Decimal("0"),
+                quantity=gift["qty"] * qty, line_srp_total_centavos=0, line_earnings_centavos=0,
+                line_members_total_centavos=0, line_charged_centavos=0,
             )
-            for gift in _gifts(cp, bundle):  # the free gifts follow their bundle, written at 0
-                position += 1
-                ShopOrderLine.objects.create(
-                    order=order, position=position, product_id=gift["code"], code=gift["code"],
-                    name=f"FREE {gift['name']}", revision=1, srp_centavos=0, earnings_rate=Decimal("0"),
-                    quantity=gift["qty"] * qty, line_srp_total_centavos=0, line_earnings_centavos=0,
-                    line_members_total_centavos=0, line_charged_centavos=0,
-                )
-        order.add_event(C.EVENT_PLACED, actor_type="buyer", actor_ref=member.pk)
-    try:  # the hosted invoice, after the commit; a failure leaves the order awaiting (Try again)
-        order = xendit.ensure_invoice(order.pk)
-    except ApiError:
-        order.refresh_from_db()
+    order.add_event(C.EVENT_PLACED, actor_type="buyer", actor_ref=member.pk)
     return placement.Placed(order, raw, False)
+
+
+# -- the same page places again (FIX-A-CONTRACT) --------------------------------------------------
+
+PAID = (C.VERIFIED, C.XENDIT_MISMATCH)  # money has arrived
+
+
+def _earlier(order, word):
+    return placement.Placed(order, "", True, word)
+
+
+def _exact(first, address, receiver, fingerprint):
+    """The posted request is the one that made `first`."""
+    if not hmac.compare_digest(str(fingerprint or "").encode(), first.quote_fingerprint.encode()):
+        return False
+    buyer = quote.Buyer(first.member, True)
+    try:
+        name, mobile, _ = placement.clean_receiver(buyer, receiver or {})
+        delivery = placement.clean_address(buyer, C.GUEST, address)
+    except ApiError:
+        return False
+    return (name, mobile, delivery) == (first.receiver_name, first.receiver_mobile, first.delivery_address)
+
+
+def _retry(cp, site, key, first, *, lines, token, address, receiver, fingerprint):
+    """The page's key already names an order. The exact request again: that order. A changed one: close the
+    unpaid order and place the new one. None when the key moved meanwhile (look again)."""
+    if _exact(first, address, receiver, fingerprint):
+        return placement.Placed(first, "", True)
+    if first.payment_status in PAID:
+        return _earlier(first, "paid")
+    # The new request must be good before the first order is touched.
+    at, member, who, delivery = _check_request(
+        cp, site, lines=lines, token=token, address=address, receiver=receiver)
+    if first.member_id != member.pk:
+        return _earlier(first, "open")
+    wanted = _bundles(cp, lines, at)
+    left = sale_stock.units_left(site, cp)
+    if sale_stock.holds_stock(first):  # the first order's units come back when it closes
+        for code, units in sale_stock.order_need(first, cp).items():
+            left[code] = left.get(code, 0) + units
+    _check_stock(cp, left, wanted)
+    if not hmac.compare_digest(str(fingerprint or "").encode(), _fingerprint(cp, wanted, _totals(wanted)[1]).encode()):
+        raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
+    new = {"lines": lines, "token": token, "who": who, "delivery": delivery, "fingerprint": fingerprint}
+    if first.payment_status != C.AWAITING_XENDIT:  # already expired: nothing to close at Xendit
+        return _replace(cp, site, key, first.pk, claim=None, **new)
+    claim, mine = xendit.claim_key(first.pk), secrets.token_hex(16)
+    if not cache.add(claim, mine, xendit.CLOSE_CLAIM_SECONDS):
+        return _earlier(first, "open")
+    try:
+        first = ShopOrder.objects.select_related("site").get(pk=first.pk)
+        if first.idempotency_key != key:
+            return None
+        if first.payment_status == C.AWAITING_XENDIT:
+            outcome = xendit.close_invoices(first)
+            if outcome != "closed":
+                return _earlier(first, outcome)
+        return _replace(cp, site, key, first.pk, claim=(claim, mine), **new)
+    finally:
+        if cache.get(claim) == mine:
+            cache.delete(claim)
+
+
+def _replace(cp, site, key, first_pk, *, claim, **new):
+    """One transaction: the first order closed (its invoices already are) with its key moved aside, and the new
+    order under that key. A refusal of the new order leaves the first closed."""
+    refused = None
+    with transaction.atomic():
+        locked = Site.objects.select_for_update().get(pk=site.pk)
+        first = ShopOrder.objects.select_for_update().select_related("site").get(pk=first_pk)
+        if first.idempotency_key != key:
+            return None
+        if first.payment_status in PAID:
+            return _earlier(first, "paid")
+        if first.payment_status == C.AWAITING_XENDIT and (claim is None or cache.get(claim[0]) != claim[1]):
+            return _earlier(first, "open")  # not confirmed closed, or our claim ran out
+        xendit.expire_replaced(first)
+        xendit.move_key(first, hashlib.sha256(f"shop-replaced:{first.pk}:{key}".encode()).hexdigest())
+        try:
+            with transaction.atomic():
+                placed = _create(cp, locked, key, **new)
+        except ApiError as exc:
+            refused = exc
+    if refused:
+        raise refused
+    return placed

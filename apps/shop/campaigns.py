@@ -77,6 +77,9 @@ class Campaign:
     steps: tuple = ()
     # The J&T remarks list each free gift once with its total, so they fit the template's 200 characters.
     sum_free_lines: bool = False
+    # A changed second Place Order with the same submit_key closes the unpaid first order and places a new one
+    # (sale_order._retry); without it the first order is answered again, whatever was posted.
+    replaces_changed_retry: bool = False
 
     @property
     def by_id(self):
@@ -198,7 +201,7 @@ JANUARY_2027 = Campaign(  # JANUARY-PROMO-2027, JANUARY-PROMO-BUNDLES-SHAKER (Co
     invoice_seconds=2 * 3600, return_path=C.JANUARY_RETURN_PATH,
     msg_not_started="The January Stock-Up Sale starts on January 1.",
     msg_ended="The January Stock-Up Sale has ended.",
-    sum_free_lines=True,
+    sum_free_lines=True, replaces_changed_retry=True,
     gift_names=((SHAKER, "Shaker"),),
     bundles=(
         Bundle("JAN-A", "Bundle A", "Barley 10's Stock-Up Pack", "6 Boxes of SB 10's",
