@@ -5,7 +5,8 @@ conversation's last message. The reply rule waits for INQUIRIES_ENABLED; the mes
 deletes, so it runs whatever that switch says (stored text must not outlive its period), and
 both wait for RETENTION_ENABLED and for the tables to exist. Account and site disposal and site erasure blank the connection token, the customer names
 and everything personal a stored channel holds. A disconnected Messenger row keeps the connecting person's id
-(for Meta's deletion request) only until nothing of that row is left."""
+(for Meta's deletion request) only until nothing of that row is left, and a person another has since replaced
+(InquiryPastConnector) is remembered only until nothing of their time is left."""
 from datetime import timedelta
 
 from django.db.models import Exists, OuterRef, Q
@@ -15,12 +16,13 @@ from apps.common import retention
 from apps.inquiries import comment_media, pictures, profile
 from apps.inquiries.models import (
     InquiryBroadcast, InquiryChannelSettings, InquiryComment, InquiryCommentSettings, InquiryConnection,
-    InquiryConversation, InquiryMessage, InquiryMessageImage, InquiryPost, InquiryReply, InquirySmsOptOut, InquirySmsSettings,
+    InquiryConversation, InquiryMessage, InquiryMessageImage, InquiryPastConnector, InquiryPost, InquiryReply,
+    InquirySmsOptOut, InquirySmsSettings,
 )
 from apps.notifications.models import EmailMessage, StoreBulkBatch
 from apps.inquiries.switch import (
-    broadcast_schema_exists, comment_tables_exist, inquiries_on, picture_schema_exists, sms_tables_exist,
-    store_bulk_tables_exist, stored_tables_exist, tables_exist,
+    broadcast_schema_exists, comment_tables_exist, inquiries_on, past_connector_table_exists, picture_schema_exists,
+    sms_tables_exist, store_bulk_tables_exist, stored_tables_exist, tables_exist,
 )
 from apps.sites.models import Site
 
@@ -106,7 +108,8 @@ def old_comments(now, dry_run):
 def old_connection_ids(now, dry_run):
     """Blank the Facebook user id kept on a Messenger row without a token (a disconnect or deauthorize keeps it
     so that Meta's deletion request still works) once the row has no message, customer detail, comment, post or
-    broadcast left. The rules above empty those on their own clocks."""
+    broadcast left. The rules above empty those on their own clocks. The row of a person another has replaced goes
+    too, once nothing from before it was ended is left on the connection (old_past_connectors)."""
     if not stored_tables_exist():
         return 0
     customers = InquiryConversation.objects.filter(connection=OuterRef("pk")).filter(
@@ -121,7 +124,32 @@ def old_connection_ids(now, dry_run):
         )
     if broadcast_schema_exists():
         rows = rows.filter(~Exists(InquiryBroadcast.objects.filter(connection=OuterRef("pk"))))
-    return rows.count() if dry_run else rows.update(meta_user_id="")
+    past = old_past_connectors(dry_run)
+    return past + (rows.count() if dry_run else rows.update(meta_user_id=""))
+
+
+def old_past_connectors(dry_run):
+    """Delete the InquiryPastConnector rows with no message, customer detail, comment, post or finished broadcast
+    from before their `ended_at` left on the connection. An unfinished broadcast is the current person's."""
+    if not past_connector_table_exists():
+        return 0
+    there, before = OuterRef("connection_id"), OuterRef("ended_at")
+    rows = InquiryPastConnector.objects.filter(
+        ~Exists(InquiryMessage.objects.filter(conversation__connection=there, created_at__lt=before)),
+        ~Exists(InquiryConversation.objects.filter(
+            _personal_left(), connection=there, messages__isnull=True, created_at__lt=before)),
+    )
+    if comment_tables_exist():
+        rows = rows.filter(
+            ~Exists(InquiryComment.objects.filter(connection=there, received_at__lt=before)),
+            ~Exists(InquiryPost.objects.filter(connection=there, created_at__lt=before)),
+        )
+    if broadcast_schema_exists():
+        rows = rows.filter(~Exists(InquiryBroadcast.objects.annotate(
+            clock=Coalesce("progress_at", "created_at"),
+        ).filter(connection=there, clock__lt=before).exclude(
+            state__in=(*InquiryBroadcast.ACTIVE, InquiryBroadcast.SCHEDULED))))
+    return retention.remove(rows, dry_run)
 
 
 EMAIL_CATEGORY = "inquiry_reply"  # the category of an email reply (stored.EMAIL_CATEGORY)
@@ -199,6 +227,7 @@ COMMENTS = "inquiry_comments"
 SMS_OPTOUTS = "inquiry_sms_optouts"
 STORE_BULK = "store_bulk_batches"
 BROADCASTS = "inquiry_broadcasts"
+PAST_CONNECTORS = "inquiry_past_connectors"
 
 
 def blanked():
@@ -214,6 +243,7 @@ def blanked():
         SMS_OPTOUTS: ["all rows deleted; the store's text switch turned off"],
         STORE_BULK: ["all batches and their recipients deleted"],
         BROADCASTS: ["all broadcasts and their recipients deleted"],
+        PAST_CONNECTORS: ["all rows deleted"],
     }
 
 
@@ -271,6 +301,11 @@ def blank_inquiries(sites, dry_run=False):
         found = broadcasts.count()
         if found:  # a site with no broadcasts keeps the report's shape as it was
             counts[BROADCASTS] = found
+    past = InquiryPastConnector.objects.filter(connection__site__in=sites) if past_connector_table_exists() else None
+    if past is not None:
+        found = past.count()
+        if found:  # a site whose Page never changed hands keeps the report's shape as it was
+            counts[PAST_CONNECTORS] = found
     if not any(counts.values()):
         return {}
     if not dry_run:
@@ -286,6 +321,8 @@ def blank_inquiries(sites, dry_run=False):
             comment_rows.delete()
             InquiryPost.objects.filter(site__in=sites).delete()
             InquiryCommentSettings.objects.filter(site__in=sites).update(feed_subscribed=False, page_id="")
+        if past is not None:
+            past.delete()
         connections.update(token_encrypted="", status=InquiryConnection.UNSET)
         if stored:
             # A Messenger Page leaves the site with its token (D5 frees it for another site).

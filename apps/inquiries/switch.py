@@ -77,6 +77,21 @@ def tables_exist():
     return CONNECTION_TABLE in connection.introspection.table_names()
 
 
+PAST_TABLE = "inquiries_inquirypastconnector"
+_PAST_SEEN = False
+
+
+def past_connector_table_exists():
+    """True once inquiries.0016 (the people a connection had before) is applied. The code is released
+    before its migration, so everything that touches the table, even to delete, asks this first. A positive
+    answer is remembered for the life of the process."""
+    global _PAST_SEEN
+    if _PAST_SEEN:
+        return True
+    _PAST_SEEN = PAST_TABLE in connection.introspection.table_names()
+    return _PAST_SEEN
+
+
 _COLUMNS_SEEN = False
 
 

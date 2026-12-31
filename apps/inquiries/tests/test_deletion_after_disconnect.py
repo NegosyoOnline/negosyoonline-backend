@@ -1,6 +1,7 @@
 """Meta's deletion request still works after a Page was disconnected or the app removed
 (task z8uq9n2dvx): the connecting person's app-scoped id stays on the unset row until there is nothing
 of theirs left. Recorded fake Meta payloads only."""
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -144,17 +145,14 @@ class DeletionRequestTests(AfterDisconnectCase):
         self.erase()
         self.assert_erased()
 
-    def test_known_limit_another_person_takes_over_the_same_store(self):
-        """KNOWN LIMIT, not the wanted behaviour: the row holds one user id, so a takeover on the same store
-        replaces the first person's. Their request then matches nothing, and the second person's erases
-        everything on the row, the first person's time included. Fix 2 (a table of takeovers) changes this."""
+    def test_another_person_takes_over_the_same_store_and_each_request_erases_its_own(self):
         self.fill()
         self.disconnect()
         self.connect(self.site, PAGE_A, "fbuser-2")
+        time.sleep(0.003)  # a webhook's time is cut to milliseconds: keep it after the change
         self.fill(n=2)
-        before = self.held()
         self.erase("fbuser-1")
-        self.assertEqual(self.held(), before)
+        self.assertEqual(self.held(), (1, 1, 1, 1, 1))
         self.erase("fbuser-2")
         self.assert_erased()
 

@@ -35,7 +35,9 @@ import secrets
 from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse, HttpResponseRedirect
+from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from ninja import Router, Schema
 from pydantic import ConfigDict
@@ -49,9 +51,10 @@ from apps.inquiries import (
     api_owner, comments as comment_logic, crypto, latest_post, messenger, messenger_inbox, messenger_store,
     outcomes,
 )
-from apps.inquiries.models import InquiryConnection
+from apps.inquiries.models import InquiryConnection, InquiryPastConnector
 from apps.inquiries.switch import (
-    comment_tables_exist, comments_on, messenger_on, messenger_tab_open_for, stored_tables_exist,
+    comment_tables_exist, comments_on, messenger_on, messenger_tab_open_for, past_connector_table_exists,
+    stored_tables_exist,
 )
 from apps.sites import templates
 from apps.sites.models import Site
@@ -197,14 +200,18 @@ def connect_out(site, account, page_id, comments_allowed):
     old_row = existing if existing and existing.external_page_id and existing.external_page_id != page["id"] \
         and existing.status == InquiryConnection.ACTIVE else None
     try:
-        row, _ = InquiryConnection.objects.get_or_create(site=site, provider=messenger_inbox.PROVIDER)
-        row.status, row.token_encrypted = InquiryConnection.ACTIVE, encrypted
-        row.external_page_id, row.label, row.meta_user_id = page["id"], page["name"][:60], pick.get("user_id", "")
-        row.save()
-    except Exception as error:  # noqa: BLE001 - the unique constraint on the Page decides a race
-        from django.db import IntegrityError
-        if not isinstance(error, IntegrityError):
-            raise
+        # One transaction, the row locked: the person being replaced is read and remembered with the overwrite,
+        # and a lost race leaves neither.
+        with transaction.atomic():
+            row, _ = InquiryConnection.objects.select_for_update(no_key=True).get_or_create(
+                site=site, provider=messenger_inbox.PROVIDER)
+            previous = row.meta_user_id
+            row.status, row.token_encrypted = InquiryConnection.ACTIVE, encrypted
+            row.external_page_id, row.label, row.meta_user_id = page["id"], page["name"][:60], pick.get("user_id", "")
+            row.save()
+            if previous and previous != row.meta_user_id and past_connector_table_exists():
+                InquiryPastConnector.objects.create(connection=row, meta_user_id=previous, ended_at=timezone.now())
+    except IntegrityError:  # the unique constraint on the Page decides a race
         # no unsubscribe: the Page's subscription now belongs to the site that won the race
         raise ApiError("page_taken", "That Page is already connected to another site.", status=409) from None
     if comment_tables_exist():

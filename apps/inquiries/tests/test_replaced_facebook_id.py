@@ -237,6 +237,7 @@ class TakeoverTests(ReplacedCase):
         files = use_memory_store(self)
 
         def with_picture(key):
+            InquiryMessage.objects.filter(external_id=key).update(attachment_types="image")
             message = InquiryMessage.objects.get(external_id=key)
             files.files[f"pictures/{key}"] = b"x"
             InquiryMessageImage.objects.create(

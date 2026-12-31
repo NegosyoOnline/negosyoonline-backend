@@ -11,13 +11,17 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.inquiries import comment_media, comments, crypto, limiter, live, messenger, outcomes, profile
 from apps.inquiries.models import (
-    InquiryBroadcast, InquiryConnection, InquiryConversation, InquiryMessage, InquiryMessageImage, InquiryReply,
+    InquiryBroadcast, InquiryComment, InquiryConnection, InquiryConversation, InquiryMessage, InquiryMessageImage,
+    InquiryPastConnector, InquiryPost, InquiryReply,
 )
-from apps.inquiries.switch import broadcast_schema_exists, comment_tables_exist, comments_on
+from apps.inquiries.switch import (
+    broadcast_schema_exists, comment_tables_exist, comments_on, past_connector_table_exists,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +149,12 @@ def _conversation(connection, psid, now, page_id=""):
         return InquiryConversation.objects.get(connection=connection, psid=psid)
 
 
+def _still_connected(connection, page_id):
+    """Read now: the store still has this Page connected."""
+    return InquiryConnection.objects.filter(
+        pk=connection.pk, external_page_id=page_id, status=InquiryConnection.ACTIVE).exists()
+
+
 def _new_ref():
     from apps.inquiries import stored
     return stored.new_ref(PROVIDER)
@@ -200,6 +210,13 @@ def _store_event(connection, page_id, event, now):
     try:
         with transaction.atomic():
             conversation = _conversation(connection, psid, now, page_id)
+            # Hold the conversation while writing into it, so that a deletion request cannot remove it under us.
+            # One that was removed or blanked while we waited is not this customer's any more: start again.
+            if not InquiryConversation.objects.select_for_update(no_key=True).filter(
+                    pk=conversation.pk, psid=psid).first():
+                if not _still_connected(connection, page_id):  # the request disconnected the Page
+                    return NOT_ADDRESSED
+                conversation = _conversation(connection, psid, now, page_id)
             InquiryMessage.objects.create(
                 site=connection.site, conversation=conversation, external_id=mid, body=text,
                 attachment_types=attachments, created_at=at,
@@ -516,39 +533,112 @@ def deauthorize(meta_user_id):
 
 
 def erase_user(meta_user_id):
-    """Meta's data deletion request for one Facebook user: their connections lose the token and the
-    Page, and the Messenger messages and customer fields of those connections are deleted. Reply
-    audit rows hold no personal data and stay for their own retention. Only conversations of those
-    connections are erased: a customer id is page-scoped and never equals a Meta user id."""
+    """Meta's data deletion request for one Facebook user. What is theirs: the Messenger messages, customer
+    fields, comments, posts and broadcasts stored on a connection while they were its connecting person. On the
+    connections they hold now the token and the Page go too; on one another person has since replaced them on
+    (InquiryPastConnector), only their own time's data goes and the connection is untouched. Reply audit rows
+    hold no personal data and stay for their own retention. A customer id is page-scoped and never equals a Meta
+    user id. Returns how many conversations were erased."""
+    current = list(InquiryConnection.objects.filter(provider=PROVIDER, meta_user_id=meta_user_id))
+    pks = {c.pk for c in current}
+    remembered = past_connector_table_exists()
+    if remembered:
+        pks |= set(InquiryPastConnector.objects.filter(
+            meta_user_id=meta_user_id, connection__provider=PROVIDER).values_list("connection_id", flat=True))
+    for row in current:
+        unsubscribe_row(row)
+    gone = []
+    with transaction.atomic():
+        # Locked in the order a broadcast takes them: its own row first, then the connection.
+        if broadcast_schema_exists():
+            list(InquiryBroadcast.objects.select_for_update(of=("self",)).filter(connection__in=pks)
+                 .order_by("pk").values_list("pk", flat=True))
+        # Read again under the lock: another person may have connected since, and none can until we commit.
+        rows = list(InquiryConnection.objects.select_for_update(no_key=True).filter(pk__in=pks).order_by("pk"))
+        for row in rows:
+            if remembered:
+                spans = _spans(row, meta_user_id)
+                is_current = row.meta_user_id == meta_user_id
+            else:  # before inquiries.0016: everything on a connection that was theirs when the request came
+                spans, is_current = [(None, None)], True
+            gone += _erase_row(row, spans, is_current)
+        for row in rows:
+            if row.meta_user_id == meta_user_id:
+                clear_connection(row, InquiryConnection.UNSET)
+        if remembered:
+            InquiryPastConnector.objects.filter(connection__in=pks, meta_user_id=meta_user_id).delete()
+    profile.forget(gone)  # the cached photos go with the rest
+    return len(gone)
+
+
+def _spans(row, meta_user_id):
+    """The [start, end) times on the connection that are this user's; None is unbounded. A past person's time
+    ends at their row's `ended_at` and starts where the row before it ended."""
+    spans, start = [], None
+    for user, ended in InquiryPastConnector.objects.filter(connection=row).order_by(
+            "ended_at", "pk").values_list("meta_user_id", "ended_at"):
+        if user == meta_user_id:
+            spans.append((start, ended))
+        start = ended
+    if row.meta_user_id == meta_user_id:
+        spans.append((start, None))
+    return spans
+
+
+def _within(field, spans):
+    any_of = Q(pk__in=[])
+    for start, end in spans:
+        part = Q(pk__isnull=False)
+        if start is not None:
+            part &= Q(**{f"{field}__gte": start})
+        if end is not None:
+            part &= Q(**{f"{field}__lt": end})
+        any_of |= part
+    return any_of
+
+
+def _erase_row(row, spans, is_current):
+    """Delete what one connection holds from the given times. `is_current`: the user is the connection's person
+    now, so the broadcasts not finished yet are theirs, whenever they were made. Returns the ids of the
+    conversations left with no message (deleted, or blanked when a reply audit row points at them)."""
     from apps.inquiries.retention import PERSONAL
 
-    connections = list(InquiryConnection.objects.filter(provider=PROVIDER, meta_user_id=meta_user_id))
-    for row in connections:
-        unsubscribe_row(row)
-    conversations = InquiryConversation.objects.filter(
-        provider=PROVIDER, connection__in=[c.pk for c in connections],
-    )
-    ids = list(conversations.values_list("pk", flat=True))
-    with transaction.atomic():
-        if comment_tables_exist():  # the comments on the user's Pages go with their messages
-            from apps.inquiries.models import InquiryComment, InquiryPost
-            doomed = InquiryComment.objects.filter(connection__in=[c.pk for c in connections])
-            comment_media.forget(list(doomed.values_list("pk", flat=True)))  # the cached photos go too
-            doomed.delete()
-            InquiryPost.objects.filter(connection__in=[c.pk for c in connections]).delete()
-        if broadcast_schema_exists():  # the broadcasts from these Pages go too, with their recipients
-            InquiryBroadcast.objects.filter(connection__in=[c.pk for c in connections]).delete()
-        InquiryMessage.objects.filter(conversation_id__in=ids).delete()
-        InquiryConversation.objects.filter(pk__in=ids, replies__isnull=True).delete()
-        InquiryConversation.objects.filter(pk__in=ids).update(
-            status=InquiryConversation.CLOSED, unread=False, **{f: "" for f in PERSONAL},
-        )
-        # Read again under a lock, so a Page connected by another person since the first read is not cleared.
-        # Locked here, not at the start: a broadcast also takes its own row before the connection's.
-        for row in InquiryConnection.objects.select_for_update(no_key=True).filter(
-            pk__in=[c.pk for c in connections], meta_user_id=meta_user_id,
-        ):
-            clear_connection(row, InquiryConnection.UNSET)
-    profile.forget(ids)  # the cached photos go with the rest
-    return len(ids)
+    mine = InquiryConversation.objects.filter(provider=PROVIDER, connection=row)
+    messages = InquiryMessage.objects.filter(_within("created_at", spans), conversation__in=mine)
+    touched = set(messages.values_list("conversation_id", flat=True))
+    touched |= set(mine.filter(_within("created_at", spans), messages__isnull=True).values_list("pk", flat=True))
+    messages = messages.filter(conversation_id__in=touched)
+    # Held until we commit: a message arriving for one of these conversations waits (_store_event). The messages
+    # are locked first, the order a picture reply's result takes them in.
+    list(messages.select_for_update().order_by("pk").values_list("pk", flat=True))
+    list(InquiryConversation.objects.select_for_update().filter(pk__in=touched).order_by("pk")
+         .values_list("pk", flat=True))
 
+    if comment_tables_exist():
+        comments_gone = InquiryComment.objects.filter(_within("received_at", spans), connection=row)
+        post_ids = set(comments_gone.values_list("post_id", flat=True))
+        post_ids |= set(InquiryPost.objects.filter(_within("created_at", spans), connection=row)
+                        .values_list("pk", flat=True))
+        # Held like the conversations, so that a comment arriving now keeps its post.
+        list(InquiryPost.objects.select_for_update().filter(pk__in=post_ids).order_by("pk")
+             .values_list("pk", flat=True))
+        comment_media.forget(list(comments_gone.values_list("pk", flat=True)))  # the cached photos go too
+        comments_gone.delete()
+        InquiryPost.objects.filter(pk__in=post_ids, comments__isnull=True).delete()
+
+    if broadcast_schema_exists():  # with their recipients
+        unfinished = Q(state__in=(*InquiryBroadcast.ACTIVE, InquiryBroadcast.SCHEDULED))
+        theirs = _within("clock", spans) & ~unfinished
+        if is_current:
+            theirs |= unfinished
+        ids = InquiryBroadcast.objects.annotate(clock=Coalesce("progress_at", "created_at")).filter(
+            theirs, connection=row).values_list("pk", flat=True)
+        InquiryBroadcast.objects.filter(pk__in=list(ids)).delete()
+
+    messages.delete()
+    empty = list(mine.filter(pk__in=touched, messages__isnull=True).values_list("pk", flat=True))
+    InquiryConversation.objects.filter(pk__in=empty, replies__isnull=True).delete()
+    InquiryConversation.objects.filter(pk__in=empty).update(
+        status=InquiryConversation.CLOSED, unread=False, **{f: "" for f in PERSONAL},
+    )
+    return empty

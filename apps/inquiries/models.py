@@ -52,6 +52,22 @@ class InquiryConnection(models.Model):
     __str__ = __repr__
 
 
+class InquiryPastConnector(models.Model):
+    """A Facebook user who connected a store's Messenger Page before another person replaced them
+    (z8uq9n2hhf), so that Meta's deletion request can still find what was stored in their time: what is
+    older than `ended_at` and newer than the row before it. A table of its own so that code released
+    before its migration still reads the others."""
+
+    connection = models.ForeignKey(InquiryConnection, on_delete=models.CASCADE, related_name="past_connectors")
+    meta_user_id = models.CharField(max_length=64, db_index=True)
+    ended_at = models.DateTimeField()
+
+    def __repr__(self):
+        return f"<InquiryPastConnector connection={self.connection_id} pk={self.pk}>"
+
+    __str__ = __repr__
+
+
 def route_token():
     """A random, unguessable token that is not the site id (used by the email channel, PR2)."""
     return secrets.token_urlsafe(14)[:18]
