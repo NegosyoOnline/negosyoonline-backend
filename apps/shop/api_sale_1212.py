@@ -1,7 +1,8 @@
 """The sale campaign routes (apps/shop/campaigns.py), one router per campaign: 12.12 under
 /storefront/v1/sale-1212/ (Coach Ed, 2026-12-08, SALE-1212-BUILD), Christmas Gift under /storefront/v1/sale-xmas/
 (Coach Ed, 2026-12-15, XMAS-GIFT), Year-End Clearance under /storefront/v1/sale-year-end/
-(Coach Ed, 2026-12-26, YEAR-END-CLEARANCE-BUILD). The routes below are the same for each.
+(Coach Ed, 2026-12-26, YEAR-END-CLEARANCE-BUILD), January 2027 under /storefront/v1/sale-january/
+(Coach Ed, 2026-12-31, z8uq9mywgt). The routes below are the same for each.
 
     POST state/           {host, token?, visitor_ip}                  -> the campaign, buyer eligibility, bundles
     POST quote/           {host, token, visitor_ip, lines}            -> the priced cart
@@ -124,7 +125,7 @@ def make_router(cp):
             "returned": order.returned_at is not None,
             "cancel_note": order.cancel_note,
             "lines": [
-                {"code": l.code, "name": l.name, "quantity": l.quantity, "srp_centavos": l.srp_centavos,
+                {"code": cp.public_code(l.code), "name": l.name, "quantity": l.quantity, "srp_centavos": l.srp_centavos,
                  "line_srp_total_centavos": l.line_srp_total_centavos,
                  "line_charged_centavos": l.line_charged_centavos}
                 for l in order.lines.all()
@@ -137,3 +138,4 @@ def make_router(cp):
 router = make_router(campaigns.SALE_1212)
 xmas_router = make_router(campaigns.XMAS_GIFT_2026)
 year_end_router = make_router(campaigns.YEAR_END_2026)
+january_router = make_router(campaigns.JANUARY_2027)

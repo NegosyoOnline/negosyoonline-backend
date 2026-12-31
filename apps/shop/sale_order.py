@@ -1,9 +1,12 @@
-"""The sale campaigns (12.12, Christmas Gift, Year-End; apps/shop/campaigns.py): eligibility, state, quote and placement (adapted from apps/shop/quote.py and placement.py).
+"""The sale campaigns (12.12, Christmas Gift, Year-End, January 2027; apps/shop/campaigns.py): eligibility, state, quote and placement (adapted from apps/shop/quote.py and placement.py).
 
 The server alone prices: the browser sends bundle ids and quantities. Quote and placement both check the
 campaign state, the buyer, the bundle ids and the aggregate component stock across the whole cart.
 Placement is one transaction: lock the stock rows, check, deduct, create the order and its lines; a refusal
-writes nothing. Shipping is free, payment is Xendit, the commission is 0 (earnings_rate 0)."""
+writes nothing. Shipping is free, payment is Xendit, the commission is 0 (earnings_rate 0).
+
+One clock reading (`at`) decides the state, the price and the gifts of a request; placement reads it again once
+it holds its locks."""
 import hashlib
 import hmac
 import json
@@ -56,9 +59,9 @@ def eligibility(site, token):
     return member, (None if benefits else "no_benefits")
 
 
-def _gate(cp):
-    """The campaign state must be `during`; else 409."""
-    state = cp.state()
+def _gate(cp, at):
+    """The campaign state at `at` must be `during`; else 409."""
+    state = cp.state(at)
     if state == campaigns.BEFORE:
         raise ApiError("sale_not_started", cp.msg_not_started, status=409)
     if state == campaigns.AFTER:
@@ -72,17 +75,18 @@ def _require_eligible(site, token):
     return member
 
 
-def _bundles(cp, raw_lines):
-    """[(Bundle, qty)] for the posted lines; only the ids of bundles on sale are accepted. A retired id (an
+def _bundles(cp, raw_lines, at):
+    """[(Bundle, qty)] for the posted lines, priced at `at`; only the ids of bundles on sale are accepted. A retired id (an
     open page or cart from before the change) is refused, never swapped."""
     wanted = quote.clean_lines(raw_lines)
     gone = {b.id for b in cp.retired}
     if any(bundle_id in gone for bundle_id, _ in wanted):
         # No `fields`: the old page script would treat them as shown (and mark the bundle sold out), hiding the message.
         raise ApiError("bundle_updated", MSG_BUNDLE_UPDATED, status=409)
+    on_sale = {b.id: b for b in cp.bundles_at(at)}
     out = []
     for bundle_id, qty in wanted:
-        bundle = cp.by_id.get(bundle_id)
+        bundle = on_sale.get(bundle_id)
         if bundle is None:
             raise ApiError("invalid_line", C.MSG_BAD_LINE, status=422)
         out.append((bundle, qty))
@@ -98,8 +102,10 @@ def _check_stock(cp, left, lines):
     return need
 
 
-def _fingerprint(lines, total):
-    payload = [[[b.id, b.price_centavos, qty] for b, qty in lines], total]
+def _fingerprint(cp, lines, total):
+    # A campaign with steps also prints the gifts, so a change of gifts alone is a changed offer.
+    rows = [[b.id, b.price_centavos, qty, *([b.gifts] if cp.steps else [])] for b, qty in lines]
+    payload = [rows, total]
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -125,6 +131,7 @@ def _gifts(cp, bundle):
 
 
 def state_view(cp, site, token):
+    at = campaigns.now()
     member, reason = eligibility(site, token)
     left = sale_stock.units_left(site, cp)
     products = _components_info(cp, site)
@@ -136,7 +143,6 @@ def state_view(cp, site, token):
             "image_url": media.url_for(product.image_key) if product else "",
         }
 
-    at = campaigns.now()
     return {
         "campaign": cp.key, "title": cp.title,
         "state": cp.state(at), "starts_at": cp.starts_at.isoformat(), "ends_at": cp.ends_at.isoformat(),
@@ -148,15 +154,16 @@ def state_view(cp, site, token):
             "retail_centavos": b.retail_centavos, "price_centavos": b.price_centavos,
             "savings_centavos": b.savings_centavos,
             "sold_out": bool(sale_stock.short_codes(left, cp.required_components([(b, 1)]))),
-        } for b in cp.bundles],
+        } for b in cp.bundles_at(at)],
         "payment_methods": ["xendit"],
     }
 
 
 def quote_cart(cp, site, raw_lines, token):
-    _gate(cp)
+    at = campaigns.now()
+    _gate(cp, at)
     _require_eligible(site, token)
-    lines = _bundles(cp, raw_lines)
+    lines = _bundles(cp, raw_lines, at)
     need = _check_stock(cp, sale_stock.units_left(site, cp), lines)
     retail, total = _totals(lines)
     return {
@@ -167,7 +174,7 @@ def quote_cart(cp, site, raw_lines, token):
         } for b, q in lines],
         "retail_total_centavos": retail, "discount_centavos": retail - total, "subtotal_centavos": total,
         "shipping_centavos": 0, "total_centavos": total, "components_required": need,
-        "fingerprint": _fingerprint(lines, total),
+        "fingerprint": _fingerprint(cp, lines, total),
     }
 
 
@@ -177,9 +184,10 @@ def place(cp, site, *, lines, token, address, receiver, fingerprint, submit_key,
     first = placement._replay(site, key)
     if first is not None:
         return placement.Placed(first, "", True)
-    _gate(cp)
+    at = campaigns.now()  # the early refusals only; the order is priced by the reading under the locks
+    _gate(cp, at)
     member = _require_eligible(site, token)
-    wanted = _bundles(cp, lines)
+    _bundles(cp, lines, at)
     buyer = quote.Buyer(member, True)
     name, mobile, email = placement.clean_receiver(buyer, receiver or {})
     delivery = placement.clean_address(buyer, C.GUEST, address)
@@ -193,12 +201,15 @@ def place(cp, site, *, lines, token, address, receiver, fingerprint, submit_key,
             return placement.Placed(again, "", True)
         if locked.deleted_at or locked.operator_hold or not billing.position(locked).storefront_served:
             raise ApiError("not_found", "Not found.", status=404)
-        _gate(cp)  # asked again under the lock
-        member = _require_eligible(locked, token)
         rows = sale_stock.lock_rows(locked, campaign=cp)
+        at = campaigns.now()  # read after every lock: this one reading decides gate, prices, gifts and fingerprint
+        _gate(cp, at)  # asked again under the locks
+        member = _require_eligible(locked, token)
+        wanted = _bundles(cp, lines, at)
         need = _check_stock(cp, {code: row.units_left for code, row in rows.items()}, wanted)
         retail, total = _totals(wanted)
-        if not hmac.compare_digest(str(fingerprint or ""), _fingerprint(wanted, total)):
+        offer = _fingerprint(cp, wanted, total)
+        if not hmac.compare_digest(str(fingerprint or ""), offer):
             raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
         sale_stock.deduct(rows, need)
         order = ShopOrder.objects.create(
@@ -207,14 +218,15 @@ def place(cp, site, *, lines, token, address, receiver, fingerprint, submit_key,
             delivery_address=delivery, payment_status=C.AWAITING_XENDIT, payment_method=C.XENDIT,
             xendit_external_id=xendit.new_external_id(locked), subtotal_centavos=total,
             shipping_charged_centavos=0, shipping_computed_centavos=None, shipping_policy=C.ZERO,
-            total_centavos=total, quote_fingerprint=_fingerprint(wanted, total), idempotency_key=key,
+            total_centavos=total, quote_fingerprint=offer, idempotency_key=key,
             view_token_hash=placement.token_hash(raw), campaign=cp.key,
         )
         position = 0
         for bundle, qty in wanted:
             position += 1
             ShopOrderLine.objects.create(
-                order=order, position=position, product_id=bundle.id, code=bundle.id, name=bundle.order_line_name,
+                order=order, position=position, product_id=bundle.id, code=bundle.order_line_code,
+                name=bundle.order_line_name,
                 revision=1, srp_centavos=bundle.retail_centavos, earnings_rate=Decimal("0"), quantity=qty,
                 line_srp_total_centavos=bundle.retail_centavos * qty, line_earnings_centavos=0,
                 line_members_total_centavos=bundle.price_centavos * qty,
