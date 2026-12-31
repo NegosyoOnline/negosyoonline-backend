@@ -5,10 +5,12 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.common.errors import ApiError
 from apps.pack.tests.xendit_base import FERNET_KEY
-from apps.payments import fake_xendit, xendit_client
+from apps.payments import fake_xendit, services as payments, xendit_client
+from apps.payments.models import SiteXenditCredential
 from apps.shop import campaigns, placement, sale_order, sale_stock, xendit
 from apps.shop.models import ShopOrder
 from apps.shop.tests.base import MANILA_ADDRESS
@@ -513,6 +515,68 @@ class SaleJanuaryRetryTests(JanuaryCase):
         order.refresh_from_db()
         self.assertEqual((order.payment_status, ShopOrder.objects.count(), self.left()), ("xendit_expired", 1, FULL))
         self.assertEqual(order.events.filter(kind="stock_released").count(), 1)
+
+    # -- a refused close
+    def watched_owner(self):
+        """The mail the site's owner would get when the key is marked as failed."""
+        account = self.site.account
+        account.email_verified_at = timezone.now()
+        account.save(update_fields=["email_verified_at"])
+        patch = mock.patch("apps.notifications.services.send_email")
+        send = patch.start()
+        self.addCleanup(patch.stop)
+        return send
+
+    def key_failed_at(self):
+        return SiteXenditCredential.objects.get(site=self.site).key_failed_at
+
+    def test_a_refused_expire_call_does_not_mark_the_key(self):
+        send = self.watched_owner()
+        first, order = self.first()
+        for status in (403, 401):
+            refused = xendit_client.XenditError("unauthorized", status=status)
+            with mock.patch.object(xendit_client, "expire_invoice", side_effect=refused) as expire:
+                self.assert_earlier(self.send(lines(c=1)), order, "open")
+            expire.assert_called_once()
+            self.assertIsNone(self.key_failed_at(), status)
+            self.assertTrue(payments.xendit_working(self.site), status)  # other checkouts still offer Xendit
+            self.assert_untouched(order)
+        send.assert_not_called()
+        self.assertEqual((self.statuses(), self.send(lines(a=1))), (["PENDING"], {**first, "replay": True}))
+
+    def test_a_lookup_answering_unauthorized_still_marks_the_key(self):
+        send = self.watched_owner()
+        _, order = self.first()
+        refused = xendit_client.XenditError("unauthorized", status=401)
+        with mock.patch.object(xendit_client, "find_invoices", side_effect=refused):
+            self.assert_earlier(self.send(lines(c=1)), order, "open")
+        self.assertIsNotNone(self.key_failed_at())
+        self.assertFalse(payments.xendit_working(self.site))
+        send.assert_called_once()
+        self.assert_untouched(order)
+
+    def test_the_lookup_after_a_refused_expire_call_decides(self):
+        _, order = self.first()
+        refused = xendit_client.XenditError("unauthorized", status=403)
+        with mock.patch.object(xendit_client, "find_invoices",
+                               side_effect=[[fake_xendit.get(order.xendit_invoice_id)], refused]), \
+                mock.patch.object(xendit_client, "expire_invoice", side_effect=refused):
+            self.assert_earlier(self.send(lines(c=1)), order, "open")
+        self.assertIsNotNone(self.key_failed_at())
+        self.assert_untouched(order)
+
+    def test_the_lookup_of_a_half_closed_order_answering_unauthorized_marks_the_key(self):
+        _, order = self.half_close()
+        refused = xendit_client.XenditError("unauthorized", status=401)
+        with mock.patch.object(xendit_client, "find_invoices", side_effect=refused):
+            self.assert_earlier(self.send(lines(a=1)), order, "open")
+        self.assertIsNotNone(self.key_failed_at())
+
+    def test_an_unauthorized_invoice_create_still_marks_the_key(self):
+        refused = xendit_client.XenditError("unauthorized", status=401)
+        with mock.patch.object(xendit_client, "create_invoice", side_effect=refused):
+            self.first()
+        self.assertIsNotNone(self.key_failed_at())
 
     # -- the other campaigns
     def test_only_january_replaces(self):

@@ -208,10 +208,10 @@ def close_invoices(order):
             for doc in live:
                 try:
                     xendit_client.expire_invoice(api_key, doc.get("id"))
-                except xendit_client.XenditError as exc:
-                    if exc.kind == "unauthorized":
-                        raise
-                    # it may have been paid this moment: the lookup below is what decides
+                except xendit_client.XenditError:
+                    # It may have been paid this moment, or this key may not be allowed to expire: the lookup below
+                    # decides, and only a lookup answering unauthorized marks the key as failed.
+                    pass
             docs = _our_invoices(api_key, order)
     except xendit_client.XenditError as exc:
         _mark_unauthorized(order, exc)
