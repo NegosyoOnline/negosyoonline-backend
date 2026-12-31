@@ -6,9 +6,10 @@ from unittest import mock
 from django.core.cache import cache
 from django.test import override_settings
 
+from apps.common.errors import ApiError
 from apps.pack.tests.xendit_base import FERNET_KEY
 from apps.payments import fake_xendit, xendit_client
-from apps.shop import campaigns, sale_order, sale_stock, xendit
+from apps.shop import campaigns, placement, sale_order, sale_stock, xendit
 from apps.shop.models import ShopOrder
 from apps.shop.tests.base import MANILA_ADDRESS
 from apps.shop.tests.test_sale_january import (
@@ -158,13 +159,6 @@ class SaleJanuaryRetryTests(JanuaryCase):
             self.assertEqual(self.error(self.place_as(self.buyer, lines(c=1), fingerprint="x")), (409, "sale_ended"))
         self.assert_untouched(order)
 
-    def test_another_member_with_the_same_key_closes_nothing(self):
-        _, order = self.first()
-        other = self.member(email="other@example.test", mobile="09190000002", benefits=True)
-        body = self.place_as(other, lines(c=1)).json()
-        self.assert_earlier(body, order, "open")
-        self.assert_untouched(order)
-
     def test_the_first_fails_to_be_replaced_when_stock_goes_away_but_stays_closed(self):
         _, old = self.first()
         real = xendit.close_invoices
@@ -186,9 +180,8 @@ class SaleJanuaryRetryTests(JanuaryCase):
         self.webhook(order, "PAID")
         calls = len(fake_xendit.calls)
         self.assert_earlier(self.send(lines(c=1)), order, "paid")
+        self.assert_earlier(self.send(lines(a=1)), order, "paid")  # the exact retry too
         self.assertEqual((len(fake_xendit.calls), self.left()), (calls, ONE_A))
-        exact = self.send(lines(a=1))
-        self.assertEqual((exact["replay"], "earlier" in exact), (True, False))
 
     def test_first_paid_at_xendit_but_not_known_here(self):
         _, order = self.first()
@@ -317,6 +310,209 @@ class SaleJanuaryRetryTests(JanuaryCase):
         with mock.patch.object(xendit, "close_invoices", close_then_callback):
             _, new = self.first(lines(c=1))
         self.assert_replaced(old, new, ONE_C)
+
+    # -- the key is the member's own
+    def other_member(self):
+        return self.member(email="other@example.test", mobile="09190000002", benefits=True)
+
+    def test_the_same_key_from_another_member_places_their_own_order(self):
+        first, order = self.first()
+        for n, cart in enumerate((lines(a=1), lines(c=1)), start=1):
+            member = self.other_member() if n == 1 else self.member(
+                email="third@example.test", mobile="09190000003", benefits=True)
+            body = self.place_as(member, cart).json()
+            new = self.order(body)
+            self.assertEqual((body["replay"], "earlier" in body, new.member_id), (False, False, member.pk))
+            self.assertNotIn(order.public_id, json.dumps(body))
+            self.assertNotEqual(body["invoice_url"], first["invoice_url"])
+            self.assertEqual(self.place_as(member, cart).json()["order_id"], body["order_id"])
+        self.assertEqual((ShopOrder.objects.count(), self.expires()), (3, []))
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, "awaiting_xendit")
+        self.assertEqual(self.send(lines(a=1)), {**first, "replay": True})
+
+    def test_no_signed_in_member_is_refused_also_for_the_exact_retry(self):
+        _, order = self.first()
+        for _ in range(2):
+            response = self.place_as(None, lines(a=1), fingerprint=order.quote_fingerprint)
+            self.assertEqual(self.error(response), (409, "not_eligible"))
+            self.assertNotIn(order.public_id, response.content.decode())
+            self.webhook(order, "PAID")
+        with at(AFTER):
+            response = self.place_as(None, lines(a=1), fingerprint=order.quote_fingerprint)
+        self.assertEqual(self.error(response), (409, "sale_ended"))
+        self.assertEqual(ShopOrder.objects.count(), 1)
+
+    def test_a_member_whose_benefits_ended_still_gets_the_exact_retry(self):
+        first, order = self.first()
+        with mock.patch("apps.pack.interfaces.benefits_active", return_value=False):
+            self.assertEqual(self.send(lines(a=1), fingerprint=order.quote_fingerprint), {**first, "replay": True})
+
+    def test_the_other_campaigns_derive_the_key_and_replay_as_before(self):
+        sentinel = ShopOrder()
+        for cp in campaigns.ALL:
+            if cp is JAN:
+                continue
+            with mock.patch.object(placement, "_replay", return_value=sentinel) as seen:
+                placed = sale_order.place(
+                    cp, self.site, lines=[], token="", address={}, receiver={}, fingerprint="", submit_key="k1")
+            self.assertEqual((placed.order, placed.replay, placed.earlier), (sentinel, True, ""), cp.key)
+            seen.assert_called_once_with(self.site, placement.idempotency_key("k1"))
+
+    def test_a_missing_submit_key_is_still_refused(self):
+        response = self.place_as(self.buyer, lines(a=1), key=" ")
+        self.assertEqual(self.error(response), (409, "no_submit_key"))
+
+    # -- the exact retry of an order that can no longer be paid
+    def expired_first(self, cart=None):
+        first, order = self.first(cart)
+        self.webhook(order, "EXPIRED")
+        return first, order
+
+    def test_the_exact_retry_of_an_expired_order_places_one_new_order(self):
+        _, old = self.expired_first()
+        key = old.idempotency_key
+        body = self.send(lines(a=1))
+        new = self.order(body)
+        self.assertEqual((body["replay"], "earlier" in body, new.idempotency_key), (False, False, key))
+        self.assertEqual(body["invoice_url"], new.xendit_invoice_url)
+        self.assert_replaced(old, new, ONE_A)
+        self.assertEqual(self.send(lines(a=1)), {**body, "replay": True})
+        self.assertEqual((ShopOrder.objects.count(), self.left()), (2, ONE_A))
+
+    def assert_expired_and_unchanged(self, order, response, code, left=FULL):
+        before = (order.idempotency_key, order.state_version, order.payment_status)
+        self.assertEqual(self.error(response), (409, code))
+        order.refresh_from_db()
+        self.assertEqual((order.idempotency_key, order.state_version, order.payment_status), before)
+        self.assertEqual((ShopOrder.objects.count(), self.left()), (1, left))
+
+    def test_a_refused_exact_retry_of_an_expired_order_changes_nothing(self):
+        _, order = self.expired_first()
+        order.refresh_from_db()
+        fingerprint = order.quote_fingerprint
+        with at(AFTER):
+            response = self.place_as(self.buyer, lines(a=1), fingerprint=fingerprint)
+        self.assert_expired_and_unchanged(order, response, "sale_ended")
+        with at(SWITCH):
+            response = self.place_as(self.buyer, lines(a=1), fingerprint=fingerprint)
+        self.assert_expired_and_unchanged(order, response, "prices_changed")
+        with mock.patch("apps.pack.interfaces.benefits_active", return_value=False):
+            response = self.place_as(self.buyer, lines(a=1), fingerprint=fingerprint)
+        self.assert_expired_and_unchanged(order, response, "not_eligible")
+        self.set_stock({BOX: 5})
+        response = self.place_as(self.buyer, lines(a=1), fingerprint=fingerprint)
+        self.assert_expired_and_unchanged(order, response, "sold_out", {**FULL, BOX: 5})
+
+    def test_a_refusal_under_the_locks_leaves_the_expired_order_and_its_key(self):
+        _, order = self.expired_first()
+        order.refresh_from_db()
+        with mock.patch.object(sale_order, "_create", side_effect=ApiError("sold_out", "x", status=409)):
+            response = self.place_as(self.buyer, lines(a=1), fingerprint=order.quote_fingerprint)
+        self.assert_expired_and_unchanged(order, response, "sold_out")
+
+    def test_a_twin_taking_the_last_stock_first_still_answers_its_order(self):
+        self.set_stock({BOX: 6})
+        _, old = self.expired_first()
+        real = sale_stock.units_left
+        twin = []
+
+        def twin_first(*args, **kwargs):
+            if not twin:
+                twin.append(None)
+                twin[0] = self.send(lines(a=1), fingerprint=old.quote_fingerprint)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(sale_stock, "units_left", twin_first):
+            body = self.send(lines(a=1), fingerprint=old.quote_fingerprint)
+        self.assertEqual(body, {**twin[0], "replay": True})
+        self.assertEqual((ShopOrder.objects.count(), self.left()[BOX]), (2, 0))
+
+    def test_an_exact_retry_of_an_unpaid_order_makes_no_xendit_call(self):
+        first, order = self.first()
+        calls = len(fake_xendit.calls)
+        self.assertEqual(self.send(lines(a=1)), {**first, "replay": True})
+        self.assertEqual(len(fake_xendit.calls), calls)
+        self.assert_untouched(order)
+
+    def test_the_exact_retry_of_a_paid_order_with_another_amount_says_paid(self):
+        _, order = self.first()
+        ShopOrder.objects.filter(pk=order.pk).update(payment_status="xendit_mismatch")
+        self.assert_earlier(self.send(lines(a=1)), order, "paid")
+
+    def test_a_paid_buyer_orders_again_with_a_new_submit_key(self):
+        _, order = self.first()
+        self.webhook(order, "PAID")
+        body = self.send(lines(a=1), key="k2")
+        self.assertEqual((body["replay"], "earlier" in body, ShopOrder.objects.count()), (False, False, 2))
+
+    # -- half closed: a close was started and never confirmed
+    def half_close(self, *, expire=None):
+        """A changed cart whose second lookup fails (and, with `expire`, its expire call too)."""
+        first, order = self.first()
+        real = xendit_client.find_invoices
+        lookups = []
+
+        def second_fails(*args, **kwargs):
+            lookups.append(True)
+            if len(lookups) == 2:
+                raise xendit_client.XenditError("unavailable")
+            return real(*args, **kwargs)
+
+        patches = [mock.patch.object(xendit_client, "find_invoices", second_fails)]
+        if expire:
+            patches.append(mock.patch.object(xendit_client, "expire_invoice", side_effect=expire))
+        for patch in patches:
+            patch.start()
+        try:
+            self.assert_earlier(self.send(lines(c=1)), order, "open")
+        finally:
+            for patch in patches:
+                patch.stop()
+        return first, order
+
+    def test_half_closed_then_the_original_cart_never_gets_the_dead_link(self):
+        first, old = self.half_close()
+        self.assertEqual((self.statuses(), self.left()), (["EXPIRED"], ONE_A))
+        with mock.patch.object(xendit_client, "find_invoices", side_effect=xendit_client.XenditError("unavailable")):
+            self.assert_earlier(self.send(lines(a=1)), old, "open")
+        body = self.send(lines(a=1))
+        new = self.order(body)
+        self.assertEqual((body["replay"], "earlier" in body), (False, False))
+        self.assertNotEqual(body["invoice_url"], first["invoice_url"])
+        self.assertEqual(body["invoice_url"], new.xendit_invoice_url)
+        self.assert_replaced(old, new, ONE_A)
+        self.assertEqual((ShopOrder.objects.count(), self.statuses()), (2, ["EXPIRED", "PENDING"]))
+
+    def test_half_closed_but_still_payable_is_the_same_order_with_its_link(self):
+        first, order = self.half_close(expire=xendit_client.XenditError("unavailable"))
+        self.assertEqual(self.send(lines(a=1)), {**first, "replay": True})
+        calls = len(fake_xendit.calls)
+        self.assertEqual(self.send(lines(a=1)), {**first, "replay": True})  # the note is gone
+        self.assertEqual((len(fake_xendit.calls), self.statuses(), self.left()), (calls, ["PENDING"], ONE_A))
+
+    def test_half_closed_and_paid_meanwhile_says_paid(self):
+        _, order = self.half_close(expire=xendit_client.XenditError("unavailable"))
+        fake_xendit.pay(order.xendit_invoice_id)
+        self.assert_earlier(self.send(lines(a=1)), order, "paid")
+        order.refresh_from_db()
+        self.assertEqual((order.payment_status, self.left()), ("verified", ONE_A))
+
+    def test_half_closed_with_the_claim_busy_is_open(self):
+        _, order = self.half_close()
+        cache.add(xendit.claim_key(order.pk), 1, 60)
+        calls = len(fake_xendit.calls)
+        self.assert_earlier(self.send(lines(a=1)), order, "open")
+        self.assertEqual(len(fake_xendit.calls), calls)
+
+    def test_half_closed_after_the_sale_ended_closes_it_and_refuses(self):
+        _, order = self.half_close()
+        with at(AFTER):
+            response = self.place_as(self.buyer, lines(a=1), fingerprint=order.quote_fingerprint)
+        self.assertEqual(self.error(response), (409, "sale_ended"))
+        order.refresh_from_db()
+        self.assertEqual((order.payment_status, ShopOrder.objects.count(), self.left()), ("xendit_expired", 1, FULL))
+        self.assertEqual(order.events.filter(kind="stock_released").count(), 1)
 
     # -- the other campaigns
     def test_only_january_replaces(self):

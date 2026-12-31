@@ -77,8 +77,9 @@ class Campaign:
     steps: tuple = ()
     # The J&T remarks list each free gift once with its total, so they fit the template's 200 characters.
     sum_free_lines: bool = False
-    # A changed second Place Order with the same submit_key closes the unpaid first order and places a new one
-    # (sale_order._retry); without it the first order is answered again, whatever was posted.
+    # The submit_key is the member's own, and it names the current order (sale_order._retry): a changed second Place
+    # Order closes the unpaid first one and places a new one. Without it the first order is answered again, whatever
+    # was posted.
     replaces_changed_retry: bool = False
 
     @property

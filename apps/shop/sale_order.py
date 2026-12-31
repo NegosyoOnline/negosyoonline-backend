@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from contextlib import contextmanager
 from decimal import Decimal
 
 from django.conf import settings
@@ -179,17 +180,30 @@ def quote_cart(cp, site, raw_lines, token):
     }
 
 
+def _member_key(cp, site, token, submit_key):
+    """The key of one member's order, so another member on the same browser never meets it. Without a signed-in
+    member there is the normal refusal; one whose benefits or sale have ended still has a key."""
+    member = session_member(site, token)
+    if member is None:
+        _gate(cp, campaigns.now())
+        _require_eligible(site, token)  # always refuses here
+    return hashlib.sha256(f"shop-submit-member:{cp.key}:{member.pk}:{submit_key.strip()}".encode()).hexdigest()
+
+
 def place(cp, site, *, lines, token, address, receiver, fingerprint, submit_key, ip=None):
     """Place one sale order. Returns placement.Placed. Raises ApiError. A repeat of `submit_key` answers the
-    first order, unless the campaign `replaces_changed_retry` (see `_retry`)."""
+    first order, unless the campaign `replaces_changed_retry`: there the key is the member's own (`_member_key`)
+    and `_retry` decides."""
     key = placement.idempotency_key(submit_key)
+    if cp.replaces_changed_retry:
+        key = _member_key(cp, site, token, submit_key)
     posted = {"lines": lines, "token": token, "address": address, "receiver": receiver, "fingerprint": fingerprint}
     # More than one pass only when another request takes or moves the key while this one is working.
     for _ in range(3):
         first = placement._replay(site, key)
         if first is None:
             placed = _place_new(cp, site, key, **posted)
-        elif cp.replaces_changed_retry and first.campaign == cp.key:
+        elif cp.replaces_changed_retry:
             placed = _retry(cp, site, key, first, **posted)
         else:
             return placement.Placed(first, "", True)
@@ -305,18 +319,43 @@ def _exact(first, address, receiver, fingerprint):
     return (name, mobile, delivery) == (first.receiver_name, first.receiver_mobile, first.delivery_address)
 
 
-def _retry(cp, site, key, first, *, lines, token, address, receiver, fingerprint):
-    """The page's key already names an order. The exact request again: that order. A changed one: close the
-    unpaid order and place the new one. None when the key moved meanwhile (look again)."""
-    if _exact(first, address, receiver, fingerprint):
-        return placement.Placed(first, "", True)
+def _retry(cp, site, key, first, **posted):
+    """The member's key already names an order. The exact request again answers by that order's state: awaiting
+    payment, the same order; paid, "paid"; anything else is a new request. A changed request closes the unpaid order
+    and places the new one. None when the key or the order moved meanwhile (look again)."""
+    exact = _exact(first, posted["address"], posted["receiver"], posted["fingerprint"])
     if first.payment_status in PAID:
         return _earlier(first, "paid")
-    # The new request must be good before the first order is touched.
-    at, member, who, delivery = _check_request(
+    if exact and first.payment_status == C.AWAITING_XENDIT:
+        if cache.get(xendit.close_note_key(first.pk)) is None:
+            return placement.Placed(first, "", True)
+        return _half_closed(key, first)
+    try:  # the new request must be good before the first order is touched
+        new = _checked(cp, site, first, **posted)
+    except ApiError:
+        if ShopOrder.objects.filter(pk=first.pk, idempotency_key=key).exists():
+            raise
+        return None  # a twin request placed the new order meanwhile
+    if first.payment_status != C.AWAITING_XENDIT:  # already expired: nothing to close at Xendit
+        return _replace(cp, site, key, first.pk, claim=None, **new)
+    with _claimed(first.pk) as claim:
+        if claim is None:
+            return _earlier(first, "open")
+        first = ShopOrder.objects.select_related("site").get(pk=first.pk)
+        if first.idempotency_key != key:
+            return None
+        if first.payment_status == C.AWAITING_XENDIT:
+            outcome = xendit.close_invoices(first)
+            if outcome != "closed":
+                return _earlier(first, outcome)
+        return _replace(cp, site, key, first.pk, claim=claim, **new)
+
+
+def _checked(cp, site, first, *, lines, token, address, receiver, fingerprint):
+    """Every check of a new request that needs no lock, the first order's held units counted as available.
+    Returns what `_create` takes."""
+    at, _, who, delivery = _check_request(
         cp, site, lines=lines, token=token, address=address, receiver=receiver)
-    if first.member_id != member.pk:
-        return _earlier(first, "open")
     wanted = _bundles(cp, lines, at)
     left = sale_stock.units_left(site, cp)
     if sale_stock.holds_stock(first):  # the first order's units come back when it closes
@@ -325,29 +364,51 @@ def _retry(cp, site, key, first, *, lines, token, address, receiver, fingerprint
     _check_stock(cp, left, wanted)
     if not hmac.compare_digest(str(fingerprint or "").encode(), _fingerprint(cp, wanted, _totals(wanted)[1]).encode()):
         raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
-    new = {"lines": lines, "token": token, "who": who, "delivery": delivery, "fingerprint": fingerprint}
-    if first.payment_status != C.AWAITING_XENDIT:  # already expired: nothing to close at Xendit
-        return _replace(cp, site, key, first.pk, claim=None, **new)
-    claim, mine = xendit.claim_key(first.pk), secrets.token_hex(16)
+    return {"lines": lines, "token": token, "who": who, "delivery": delivery, "fingerprint": fingerprint}
+
+
+@contextmanager
+def _claimed(order_pk):
+    """The order's invoice claim, as (key, ours); None when another request holds it."""
+    claim, mine = xendit.claim_key(order_pk), secrets.token_hex(16)
     if not cache.add(claim, mine, xendit.CLOSE_CLAIM_SECONDS):
-        return _earlier(first, "open")
+        yield None
+        return
     try:
-        first = ShopOrder.objects.select_related("site").get(pk=first.pk)
-        if first.idempotency_key != key:
-            return None
-        if first.payment_status == C.AWAITING_XENDIT:
-            outcome = xendit.close_invoices(first)
-            if outcome != "closed":
-                return _earlier(first, outcome)
-        return _replace(cp, site, key, first.pk, claim=(claim, mine), **new)
+        yield claim, mine
     finally:
         if cache.get(claim) == mine:
             cache.delete(claim)
 
 
+def _half_closed(key, first):
+    """A close was started and never confirmed, so the stored link may be dead: ask Xendit before handing it out.
+    Still payable: the same order. No longer payable: closed here, and the next look places the new one."""
+    with _claimed(first.pk) as claim:
+        if claim is None:
+            return _earlier(first, "open")
+        first = ShopOrder.objects.select_related("site").get(pk=first.pk)
+        if first.idempotency_key != key or first.payment_status != C.AWAITING_XENDIT:
+            return None
+        outcome = xendit.invoice_outcome(first)
+        if outcome == "payable":
+            cache.delete(xendit.close_note_key(first.pk))
+            return placement.Placed(first, "", True)
+        if outcome != "closed":
+            return _earlier(first, outcome)
+        with transaction.atomic():
+            Site.objects.select_for_update().get(pk=first.site_id)
+            first = ShopOrder.objects.select_for_update().select_related("site").get(pk=first.pk)
+            if cache.get(claim[0]) != claim[1]:
+                return _earlier(first, "open")  # our claim ran out
+            xendit.expire_replaced(first)
+        return None
+
+
 def _replace(cp, site, key, first_pk, *, claim, **new):
     """One transaction: the first order closed (its invoices already are) with its key moved aside, and the new
-    order under that key. A refusal of the new order leaves the first closed."""
+    order under that key. A refusal of the new order leaves an order closed here closed; one that was closed before
+    this request (no claim) is left as it was, key and all."""
     refused = None
     with transaction.atomic():
         locked = Site.objects.select_for_update().get(pk=site.pk)
@@ -364,6 +425,8 @@ def _replace(cp, site, key, first_pk, *, claim, **new):
             with transaction.atomic():
                 placed = _create(cp, locked, key, **new)
         except ApiError as exc:
+            if claim is None:
+                raise  # rolls the whole transaction back
             refused = exc
     if refused:
         raise refused

@@ -498,7 +498,7 @@ class SaleJanuaryConcurrencyTests(TransactionTestCase):
         self.addCleanup(cache.clear)
         fake_xendit.reset()
         self.site = make_live_subscription().site
-        give_key(self.site)
+        self.cred = give_key(self.site)
         override = override_settings(SALE_1212_SITE_PUBLIC_IDS=self.site.public_id)
         override.enable()
         self.addCleanup(override.disable)
@@ -528,6 +528,33 @@ class SaleJanuaryConcurrencyTests(TransactionTestCase):
         self.assertEqual(sum(isinstance(r, placement.Placed) for r in results), 1, results)
         self.assertEqual([getattr(r, "code", None) for r in results if not isinstance(r, placement.Placed)],
                          ["sold_out"])
+        self.assertEqual(sale_stock.units_left(self.site, JAN), {BOX: 94, CAN: 100, SHAKER: 0})
+
+    def test_two_exact_retries_of_an_expired_order_at_once_place_one_new_order(self):
+        ShopCampaignStock.objects.filter(component_code=SHAKER).update(units_left=1)  # stock for one order only
+        token = self.buyer("a@example.test", "09171234567")
+        url = mock.patch.object(xendit, "return_url", lambda order: "https://shop.example.test/return/")
+        url.start()
+        self.addCleanup(url.stop)
+        fingerprint = sale_order.quote_cart(JAN, self.site, lines(a=1), token)["fingerprint"]
+
+        def place():
+            return sale_order.place(
+                JAN, Site.objects.get(pk=self.site.pk), lines=lines(a=1), token=token, address=MANILA_ADDRESS,
+                receiver={"receiver_name": "Maria Santos", "receiver_mobile": "09171234567",
+                          "contact_email": "maria@example.test"},
+                fingerprint=fingerprint, submit_key="same")
+
+        first = place().order
+        fake_xendit.expire(first.xendit_invoice_id)
+        post_webhook(self.client, self.cred, fake_xendit.webhook_body(first.xendit_invoice_id))
+        first.refresh_from_db()
+        self.assertEqual(first.payment_status, "xendit_expired")
+        results = run_together(place, place)
+        self.assertTrue(all(isinstance(r, placement.Placed) for r in results), results)
+        live = ShopOrder.objects.get(payment_status="awaiting_xendit")
+        self.assertEqual({r.order.pk for r in results}, {live.pk})
+        self.assertEqual(ShopOrder.objects.count(), 2)
         self.assertEqual(sale_stock.units_left(self.site, JAN), {BOX: 94, CAN: 100, SHAKER: 0})
 
     def test_two_changed_requests_at_once_place_one_new_order(self):
