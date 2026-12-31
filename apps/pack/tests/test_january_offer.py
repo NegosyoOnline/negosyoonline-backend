@@ -1,6 +1,8 @@
 """The January canister offer (ClickUp z8uq9mywgt, APPROVED DESIGN 2026-12-31): one canister and a free
 shaker at P1,488 while the site's stocked count lasts, then the 2-box pack again. The offer clock is patched
 (apps.pack.constants.sale_clock); no sleeps, no network."""
+import threading
+import time
 from datetime import datetime, timedelta
 from io import StringIO
 from unittest import mock, skipUnless
@@ -8,13 +10,15 @@ from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
-from django.db import connection
+from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
+from apps.members import api_member_sales, overview
+from apps.members.models import Member
 from apps.members.tests.test_concurrency import run_together
-from apps.pack import constants as C, jnt_export, offer, placement, prospects, resolution, review, xendit
+from apps.pack import api_owner, constants as C, dashboard, jnt_export, offer, panels, placement, prospects, resolution, review, xendit
 from apps.pack.models import PackOrder, PackOrderEvent, PackVisit
 from apps.pack.tests.base import PackTestCase
 from apps.pack.tests.owner_base import make_order
@@ -176,6 +180,65 @@ class OfferPlaceTests(OfferMixin, XenditPackCase):
         state = self.onboarding("onboarding/state/", token).json()
         self.assertEqual((state["item"], state["contents"]), (CANISTER_ITEM, CANISTER))
 
+    def owner_source(self, order):
+        order.refresh_from_db()
+        return api_owner.order_source(order, order.member, self.site.owner_member)
+
+    def test_an_order_with_a_funnel_and_no_visit_shows_it(self):
+        self.buy(contents=None, funnel="upgrade_sale")
+        order = PackOrder.objects.get()
+        self.assertFalse(order.visits.exists())
+        source = self.owner_source(order)
+        self.assertEqual((source["kind"], source["funnel"], source["label"]),
+                         ("funnel", "Upgrade Sale", "Funnel, Upgrade Sale"))
+        order.add_event(C.EVENT_AFFILIATE_UPGRADED, actor_type="member")
+        source = self.owner_source(order)
+        self.assertEqual((source["kind"], source["funnel"], source["label"]),
+                         ("logged_in", "Upgrade Sale", "Logged-in member, Upgrade Sale"))
+        PackOrder.objects.update(funnel="")  # neither a visit nor a funnel: as before
+        order.events.filter(kind=C.EVENT_AFFILIATE_UPGRADED)._raw_delete(order._state.db)
+        source = self.owner_source(order)
+        self.assertEqual((source["kind"], source["funnel"], source["label"]),
+                         ("not_recorded", "", "Source not recorded"))
+
+    def test_a_funnel_without_a_visit_keeps_the_store_owner_fallback(self):
+        self.buy(contents=None, funnel="pack_page")
+        order = PackOrder.objects.get()
+        owner = order.member
+        order.member.referred_by = owner
+        source = api_owner.order_source(order, order.member, owner)
+        self.assertEqual((source["kind"], source["funnel"], source["sponsor"]),
+                         ("store_owner", "Membership Pack page", owner))
+
+    def test_the_owner_source_follows_the_designed_funnel_order(self):
+        self.buy(contents=None)
+        order = PackOrder.objects.get()
+        PackVisit.objects.create(site=self.site, visitor_ref="v" * 20, order=order, funnel="pack_page")
+        self.assertEqual(self.owner_source(order)["funnel"], "Membership Pack page")
+        PackOrder.objects.update(package="sale_a", price_centavos=138800)
+        self.assertEqual(self.owner_source(order)["funnel"], "Upgrade Sale")
+        PackOrder.objects.update(funnel="pack_page")
+        self.assertEqual(self.owner_source(order)["funnel"], "Membership Pack page")
+
+    def test_every_reader_names_the_orders_own_contents(self):
+        with at(LAST_SECOND):
+            self.buy(contents=None)
+        self.stock(1)
+        with at(FIRST_SECOND):
+            self.buy(**SECOND)
+        boxes, canister = PackOrder.objects.order_by("pk")
+        for order, item, word in ((boxes, BOXES_ITEM, "boxes"), (canister, CANISTER_ITEM, CANISTER)):
+            row = api_owner.row(order)
+            self.assertEqual((row["item"], row["contents"]), (item, word))
+            panel = panels.pack_panel(order.member)
+            self.assertEqual((panel["item"], panel["contents"]), (item, word))
+            (card,) = dashboard.my_orders(order.member)["cards"]
+            self.assertEqual((card["item_lines"], card["contents"]), ([{"qty": 1, "name": item}], word))
+            self.assertEqual(api_member_sales._row(order)["contents"], word)
+        PackOrder.objects.update(payment_status=C.VERIFIED, verified_at=timezone.now())
+        top = overview.overview_kpis(self.site)["top_products"]["items"]
+        self.assertEqual(sorted((i["name"], i["units"]) for i in top), [(CANISTER_ITEM, 1), (BOXES_ITEM, 1)])
+
     # -- giving back --------------------------------------------------------------------------------
 
     def xendit_buy(self, units=1):
@@ -251,6 +314,41 @@ class OfferPlaceTests(OfferMixin, XenditPackCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.webhook(order, "PAID")  # money after the close changes nothing on the order
         self.assertEqual(self.left(), 1)
+
+    def held_late_payment(self, **webhook):
+        """An expired order paid after the last one was gone, held for the Subscriber; then one is stocked."""
+        order = self.xendit_buy()
+        self.send(order, "EXPIRED")
+        self.stock(0)
+        if not webhook:  # someone else took the buyer's mobile meanwhile
+            Member.objects.create(
+                site=self.site, full_name="Other", mobile=order.buyer_mobile, email="other@buyer.test",
+                mobile_state="verified", email_state="verified")
+        with self.assertLogs("apps.pack.offer", "WARNING"), self.captureOnCommitCallbacks(execute=True):
+            self.webhook(order, "PAID", **webhook)
+        order.refresh_from_db()
+        self.assertEqual((order.payment_status, offer.holds(order)), (C.XENDIT_MISMATCH, False))
+        self.stock(1)
+        return order
+
+    def assert_taken_again(self, order):
+        order.refresh_from_db()
+        self.assertEqual((order.payment_status, order.contents, self.left()), (C.VERIFIED, CANISTER, 0))
+        self.assertEqual(self.kinds(order), [offer.EVENT_RETURNED, offer.EVENT_RETAKEN])
+
+    def test_the_owners_accept_takes_one_again(self):
+        order = self.held_late_payment(amount=1000, paid_amount=1000)
+        with self.captureOnCommitCallbacks(execute=True):
+            resolution.accept(self.site.account, self.site, order.public_id, state_version=order.state_version,
+                              reason="Kept the payment.")
+        self.assert_taken_again(order)
+
+    def test_a_contact_fix_takes_one_again(self):
+        order = self.held_late_payment()
+        with self.captureOnCommitCallbacks(execute=True):
+            resolution.fix_contact(self.site.account, self.site, order.public_id, state_version=order.state_version,
+                                   reason="New number from the buyer.", new_mobile="09170000009")
+        self.assert_taken_again(order)
 
     def test_a_rejected_proof_keeps_it(self):
         self.stock(1)
@@ -334,6 +432,50 @@ class OfferReaderTests(OfferMixin, PackTestCase):
                 run(*flags)
 
 
+    def stock_command(self, *flags):
+        out = StringIO()
+        call_command("pack_canister_stock", "--site", self.site.public_id, *flags, stdout=out)
+        return out.getvalue()
+
+    def test_the_command_counts_paid_orders_under_review(self):
+        for package, contents in (("regular", CANISTER), ("sale_b", ""), ("regular", "")):
+            order = make_order(self.site, status=C.XENDIT_MISMATCH)[0]
+            PackOrder.objects.filter(pk=order.pk).update(
+                package=package, contents=contents, price_centavos=C.price_of(package))
+        out = self.stock_command()
+        self.assertIn("with a canister: 2 (canister + shaker 1, Package B 1)", out)
+        self.assertIn("not registered yet, other: 1", out)
+        self.assertIn("holding no canister: 0", out)
+
+    def test_the_command_names_paid_canister_orders_that_hold_none(self):
+        numbers = []
+        for status, form in ((C.VERIFIED, False), (C.XENDIT_MISMATCH, False), (C.VERIFIED, True), (C.XENDIT_EXPIRED, False)):
+            order = make_order(self.site, status=status, form=form)[0]
+            PackOrder.objects.filter(pk=order.pk).update(contents=CANISTER)
+            order.add_event(offer.EVENT_RETURNED)
+            numbers.append(order.order_number)
+        returned = make_order(self.site, status=C.VERIFIED, shipped=True)[0]
+        PackOrder.objects.filter(pk=returned.pk).update(contents=CANISTER, returned_at=timezone.now())
+        returned.add_event(offer.EVENT_RETURNED)
+        holding = make_order(self.site, status=C.VERIFIED)[0]
+        PackOrder.objects.filter(pk=holding.pk).update(contents=CANISTER)
+        out = self.stock_command()
+        self.assertIn(f"holding no canister: 3 ({', '.join(numbers[:3])})", out)
+
+    def test_expect_refuses_a_changed_count_and_writes_nothing(self):
+        with self.assertRaises(CommandError):
+            self.stock_command("--set", "40", "--apply", "--expect", "5")
+        self.assertFalse(ShopCampaignStock.objects.exists())
+        self.stock_command("--set", "40", "--apply", "--expect", "0")
+        self.assertEqual(self.left(), 40)
+        for flags in (("--set", "10"), ("--set", "10", "--apply"), ()):
+            with self.assertRaises(CommandError):
+                self.stock_command(*flags, "--expect", "41")
+        self.assertEqual(self.left(), 40)
+        self.stock_command("--set", "10", "--apply", "--expect", "40")
+        self.assertEqual(self.left(), 10)
+
+
 @skipUnless(connection.vendor == "postgresql", "row locks need PostgreSQL")
 @override_settings(
     PACK_ENABLED=True, MEMBERS_ENABLED=True, SANTE_AGREEMENT_ENABLED=True, PAYMENT_METHODS_ENABLED=True,
@@ -364,6 +506,29 @@ class OfferConcurrencyTests(TransactionTestCase):
                          ["offer_changed"])
         self.assertEqual((PackOrder.objects.count(), offer.packs_left(self.site)), (1, 0))
         cache.clear()
+
+    def test_expect_is_compared_under_the_row_lock(self):
+        offer.set_packs(self.site, 5)
+        taken, errors = threading.Event(), []
+
+        def sell():  # takes one and keeps its transaction open while the command starts
+            with transaction.atomic():
+                offer.take(self.site)
+                taken.set()
+                time.sleep(1)
+            connection.close()
+
+        seller = threading.Thread(target=sell)
+        seller.start()
+        self.assertTrue(taken.wait(10))
+        try:
+            call_command("pack_canister_stock", "--site", self.site.public_id, "--set", "40", "--apply",
+                         "--expect", "5", stdout=StringIO())
+        except CommandError as exc:
+            errors.append(str(exc))
+        seller.join()
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(offer.packs_left(self.site), 4)
 
 
 class OfferMigrationTests(TransactionTestCase):
