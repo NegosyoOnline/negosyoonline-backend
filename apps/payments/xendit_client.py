@@ -137,6 +137,11 @@ def get_invoice(api_key, invoice_id):
     return _call(api_key, "GET", f"/v2/invoices/{urllib.parse.quote(str(invoice_id), safe='')}")
 
 
+def expire_invoice(api_key, invoice_id):
+    """Close an unpaid invoice now, so it can no longer be paid (Xendit's `expire!` route, which has no /v2)."""
+    return _call(api_key, "POST", f"/invoices/{urllib.parse.quote(str(invoice_id), safe='')}/expire!")
+
+
 def find_invoices(api_key, external_id, *, strict=False):
     """Every invoice whose external_id equals ours (never a blind docs[0]), newest first. `strict`: an
     answer that is not a list is no answer, never "none"."""

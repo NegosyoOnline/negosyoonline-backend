@@ -1,13 +1,15 @@
 """The sale campaign routes (apps/shop/campaigns.py), one router per campaign: 12.12 under
 /storefront/v1/sale-1212/ (Coach Ed, 2026-12-08, SALE-1212-BUILD), Christmas Gift under /storefront/v1/sale-xmas/
 (Coach Ed, 2026-12-15, XMAS-GIFT), Year-End Clearance under /storefront/v1/sale-year-end/
-(Coach Ed, 2026-12-26, YEAR-END-CLEARANCE-BUILD). The routes below are the same for each.
+(Coach Ed, 2026-12-26, YEAR-END-CLEARANCE-BUILD), January 2027 under /storefront/v1/sale-january/
+(Coach Ed, 2026-12-31, z8uq9mywgt). The routes below are the same for each.
 
     POST state/           {host, token?, visitor_ip}                  -> the campaign, buyer eligibility, bundles
     POST quote/           {host, token, visitor_ip, lines}            -> the priced cart
     POST orders/place/    multipart: host, token, visitor_ip, lines (JSON), address (JSON), receiver_name,
                           receiver_mobile, contact_email, fingerprint, submit_key
                                                                       -> {order_id, order_number, replay, invoice_url}
+                          January only: "earlier": "paid" | "open" when the page's first order stands (sale_order._retry)
     POST orders/{order}/pay/  {host, token, visitor_ip}               -> {invoice_url}
     POST orders/          {host, token, visitor_ip}                   -> {orders}  (the member's own sale orders)
     POST orders/{order}/  {host, token, visitor_ip}                   -> the order (also after the sale has ended)
@@ -67,7 +69,8 @@ def make_router(cp):
         )
         return {
             "order_id": placed.order.public_id, "order_number": placed.order.order_number,
-            "replay": placed.replay, "invoice_url": xendit.continue_url(placed.order),
+            "replay": placed.replay, "invoice_url": None if placed.earlier else xendit.continue_url(placed.order),
+            **({"earlier": placed.earlier} if placed.earlier else {}),
         }
 
     @router.post("/orders/{order_id}/pay/", operation_id=f"{cp.slug}_order_pay")
@@ -124,7 +127,7 @@ def make_router(cp):
             "returned": order.returned_at is not None,
             "cancel_note": order.cancel_note,
             "lines": [
-                {"code": l.code, "name": l.name, "quantity": l.quantity, "srp_centavos": l.srp_centavos,
+                {"code": cp.public_code(l.code), "name": l.name, "quantity": l.quantity, "srp_centavos": l.srp_centavos,
                  "line_srp_total_centavos": l.line_srp_total_centavos,
                  "line_charged_centavos": l.line_charged_centavos}
                 for l in order.lines.all()
@@ -137,3 +140,4 @@ def make_router(cp):
 router = make_router(campaigns.SALE_1212)
 xmas_router = make_router(campaigns.XMAS_GIFT_2026)
 year_end_router = make_router(campaigns.YEAR_END_2026)
+january_router = make_router(campaigns.JANUARY_2027)

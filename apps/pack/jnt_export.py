@@ -28,7 +28,7 @@ from xlutils.filter import XLRDReader, XLWTWriter, process
 from apps.pack import constants as P, jnt_areas, order_state
 from apps.pack.models import PackOrder
 from apps.pack.owner_visible import owner_visible as pack_visible
-from apps.shop import constants as S
+from apps.shop import campaigns, constants as S
 from apps.shop.models import ShopOrder
 from apps.shop.owner_visible import owner_visible as shop_visible
 
@@ -123,11 +123,25 @@ def pack_rows(site):
     return rows
 
 
+def _item_names(order):
+    """The order's lines as "<name> x<n>". A campaign with `sum_free_lines` names each free gift once, last, with
+    its total."""
+    campaign = campaigns.get(order.campaign)
+    free = campaign.gift_name if campaign and campaign.sum_free_lines else {}
+    paid, gifts = [], {}
+    for line in order.lines.all():
+        if line.code in free:
+            gifts[line.name] = gifts.get(line.name, 0) + line.quantity
+        else:
+            paid.append((line.name, line.quantity))
+    return ", ".join(name if n == 1 else f"{name} x{n}" for name, n in [*paid, *gifts.items()])
+
+
 def shop_rows(site):
     rows = []
     for o in _shop_orders(site):
-        names = ", ".join(l.name if l.quantity == 1 else f"{l.name} x{l.quantity}" for l in o.lines.all())
-        rows.append(_row(o.receiver_name, o.receiver_mobile, _dict(o.delivery_address), _remarks(o.order_number, names)))
+        remarks = _remarks(o.order_number, _item_names(o))
+        rows.append(_row(o.receiver_name, o.receiver_mobile, _dict(o.delivery_address), remarks))
     return rows
 
 
