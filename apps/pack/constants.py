@@ -2,7 +2,7 @@
 
 Money is integer centavos. The wording is TWCinc's, character for character, except the
 support contact, which is each Subscriber's own (Subscribers are separate businesses)."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 PRICE_CENTAVOS = 148800  # PHP 1,488.00, the regular price, frozen on every order row
@@ -259,6 +259,9 @@ VISIT_CONTACT_LIMIT = ("pack-visit-contact", 60, 3600)
 
 # The checkout token slides: every use pushes its expiry two hours on (TWCinc checkout.TTL).
 TOKEN_TTL_SECONDS = 2 * 3600
+# And it ends this long after it was made, however often it is used (z8uq9n2jxd). It must end before
+# retention deletes a used onboarding link's row (retention.CREDENTIAL_GRACE), the lock on the mobile.
+TOKEN_MAX_AGE = timedelta(days=7)
 
 # The proof file. TWCinc allows 10 MB. Here the proof travels browser -> storefronts route
 # handler on Vercel -> Django, and a Vercel Function request body is capped at 4.5 MB (Vercel

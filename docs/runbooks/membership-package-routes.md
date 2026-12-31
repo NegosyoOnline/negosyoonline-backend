@@ -1,6 +1,6 @@
 # Membership Package: storefront route shapes
 
-Contract between the backend task (z8uq9me9qv) and the frontend task (z8uq9me9qw). Every route is `POST`, JSON unless noted, under `/storefront/v1/` of the storefront surface, and carries the storefronts server's credential. Django sets no cookie: the storefronts server keeps the checkout token (`__Host-no_checkout`, 2 h sliding) and the member session token (`__Host-no_member`, 30 d) and passes them as data. Every body carries `host` (the site host being served) and `visitor_ip`. While `PACK_ENABLED` is off, and for an unknown, foreign or non-Santé host, every route answers `404 not_found`.
+Contract between the backend task (z8uq9me9qv) and the frontend task (z8uq9me9qw). Every route is `POST`, JSON unless noted, under `/storefront/v1/` of the storefront surface, and carries the storefronts server's credential. Django sets no cookie: the storefronts server keeps the checkout token (`__Host-no_checkout`, 2 h sliding; the token itself ends 7 days after it was made, however often it is used) and the member session token (`__Host-no_member`, 30 d) and passes them as data. Every body carries `host` (the site host being served) and `visitor_ip`. While `PACK_ENABLED` is off, and for an unknown, foreign or non-Santé host, every route answers `404 not_found`.
 
 Errors have the repository shape `{"error": {"code", "message", "fields"?}}`; `fields` maps a field name to a list of messages. A 429 is `rate_limited`. Strings are TWCinc's, character for character.
 
@@ -23,7 +23,7 @@ Codes: `invalid_contact` 422 (with `fields`), `contact_in_use`, `checkout_expire
 
 Amended 2026-12-12 (z8uq9mt8kh): address, then the Santé form, then done. `onboarding/completed/` answers `{result: "done"|"open", session_token: ""}` and never issues a session. The buyer signs in on the dashboard: a first SMS sign-in on a still-pending mobile also needs `birth_date` (YYYY-MM-DD, the Santé form's date) on `signin/verify/` (optional field for everyone; wrong or missing counts as a wrong code); a pending member with no date on record is not texted. The dashboard confirms the email with `member/email/` (state), `member/email/send/` and `member/email/verify/` `{host, token, code?}` -> `{email (masked), verified, code_sent, resend_in, attempts_left}`; `member/account/` also carries `email_verified`.
 
-The page is bound to the checkout token that placed the order. A token with no placed order answers `409 checkout_closed` (send the buyer to sign-in). A token that began before a recovery or a contact change answers `409 checkout_stale` (`checkout_closed` page). Every call slides the token two hours; the answer carries `expires_at` so the storefronts server re-sets the cookie.
+The page is bound to the checkout token that placed the order. A token with no placed order answers `409 checkout_closed` (send the buyer to sign-in). A token that began before a recovery or a contact change answers `409 checkout_stale` (`checkout_closed` page). Every call slides the token two hours (never past its 7 days); the answer carries `expires_at` so the storefronts server re-sets the cookie.
 
 `onboarding/state/` `{token}` -> state:
 
