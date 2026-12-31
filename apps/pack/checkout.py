@@ -4,7 +4,8 @@ negosyoonline_orders/checkout.py and negosyoonline_sante_pack/onboarding.py, ste
 The token is created only by the first valid contact call, after the per-IP limit, validation and
 the duplicate check; never by a read. Only its SHA-256 is stored. The raw token is answered once,
 to the storefronts server, which keeps it in the buyer's cookie. Every use pushes the expiry two
-hours on (TWCinc's sliding cookie). The IP is advisory and comes from the server credential's call.
+hours on (TWCinc's sliding cookie), never past TOKEN_MAX_AGE after the token was made. The IP is
+advisory and comes from the server credential's call.
 
 The mobile code send/verify of TWCinc's checkout is not here (PK2b/PK7); a returning buyer
 still has to hold a used onboarding challenge for the number (see placement)."""
@@ -41,14 +42,17 @@ def begin(site, *, now=None):
 
 
 def current(site, raw, *, lock=False, now=None, slide=True):
-    """The live token this raw value names on this site, or None. A use slides its expiry."""
+    """The live token this raw value names on this site, or None. A use slides its expiry, up to
+    TOKEN_MAX_AGE after it was made; a token that old is not live whatever its expires_at says."""
     if not raw or not isinstance(raw, str):
         return None
     now = now or timezone.now()
-    rows = CheckoutToken.objects.filter(site=site, token_hash=token_hash(raw), expires_at__gt=now)
+    rows = CheckoutToken.objects.filter(
+        site=site, token_hash=token_hash(raw), expires_at__gt=now, created_at__gt=now - C.TOKEN_MAX_AGE
+    )
     row = (rows.select_for_update() if lock else rows).first()
     if row is not None and slide:
-        row.expires_at = now + timedelta(seconds=C.TOKEN_TTL_SECONDS)
+        row.expires_at = min(now + timedelta(seconds=C.TOKEN_TTL_SECONDS), row.created_at + C.TOKEN_MAX_AGE)
         CheckoutToken.objects.filter(pk=row.pk).update(expires_at=row.expires_at)
     return row
 
