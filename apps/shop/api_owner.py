@@ -13,7 +13,7 @@ from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
 from apps.members.contacts import mask
-from apps.shop import constants as C, review
+from apps.shop import campaigns, constants as C, review
 from apps.shop.models import ShopOrder
 from apps.shop.owner_visible import owner_visible
 
@@ -106,6 +106,7 @@ def courier_code(stored):
 
 def detail(order):
     code, other_name = courier_code(order.courier)
+    sale = campaigns.get(order.campaign)
     proof = getattr(order, "proof", None) if hasattr(order, "proof") else None
     return {
         **row(order),
@@ -123,7 +124,7 @@ def detail(order):
         "cancel_note": order.cancel_note,
         "lines": [
             {
-                "code": l.code, "name": l.name, "quantity": l.quantity,
+                "code": sale.public_code(l.code) if sale else l.code, "name": l.name, "quantity": l.quantity,
                 "srp_centavos": l.srp_centavos, "line_srp_total_centavos": l.line_srp_total_centavos,
                 "line_members_total_centavos": l.line_members_total_centavos,
                 "line_charged_centavos": l.line_charged_centavos,

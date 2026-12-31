@@ -168,7 +168,7 @@ class Sale1212Tests(ShopTestCase):
     @override_settings(SALE_1212_ALLOW_TEST_NOW=False)
     def test_test_clock_ignored_without_permission(self):
         with override_settings(SALE_1212_TEST_NOW="2020-01-01T00:00:00+08:00", DEBUG=False):
-            self.assertEqual(sale_1212.now().year, timezone.now().year)
+            self.assertEqual(sale_1212.now().year, timezone.now().astimezone(sale_1212.TZ).year)
 
     # -- test 8: eligibility
     def test_eligibility(self):
