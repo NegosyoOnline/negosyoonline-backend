@@ -201,10 +201,11 @@ def _store(connection, page_id, value, now):
             post = _post(connection, post_id, value.get("post"))
             # Hold the post while writing under it, so that a deletion request cannot remove it under us.
             if not InquiryPost.objects.select_for_update(no_key=True).filter(pk=post.pk).first():
-                if not InquiryConnection.objects.filter(
-                        pk=connection.pk, external_page_id=page_id, status=InquiryConnection.ACTIVE).exists():
-                    return DROPPED  # the request that removed the post also disconnected the Page
                 post = _post(connection, post_id, value.get("post"))
+            # A request that disconnected the Page while we waited: keep nothing, a new post neither.
+            if not InquiryConnection.objects.filter(pk=connection.pk, external_page_id=page_id).exists():
+                transaction.set_rollback(True)
+                return DROPPED
             created = InquiryComment.objects.create(
                 site=site, connection=connection, post=post, external_id=comment_id, parent_external_id=parent,
                 author_psid="" if is_page else author_id, author_name=name, is_page=is_page, text=text,

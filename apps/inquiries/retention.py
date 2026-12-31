@@ -98,6 +98,10 @@ def old_comments(now, dry_run):
     count = comments.count() + posts.count()
     if dry_run:
         return count
+    # The posts are locked before their comments go, the order a new comment and a deletion request take them in.
+    list(InquiryPost.objects.select_for_update().filter(
+        Q(pk__in=comments.values("post_id")) | Q(pk__in=posts.values("pk")),
+    ).order_by("pk").values_list("pk", flat=True))
     comment_media.forget(list(comments.values_list("pk", flat=True)))  # the cached photos go with the rows
     comments.delete()
     posts.delete()
@@ -129,8 +133,8 @@ def old_connection_ids(now, dry_run):
 
 
 def old_past_connectors(dry_run):
-    """Delete the InquiryPastConnector rows with no message, customer detail, comment, post or finished broadcast
-    from before their `ended_at` left on the connection. An unfinished broadcast is the current person's."""
+    """Delete the InquiryPastConnector rows with no message, customer detail, comment, post without a comment or
+    finished broadcast from before their `ended_at` left on the connection. An unfinished broadcast is the current person's."""
     if not past_connector_table_exists():
         return 0
     there, before = OuterRef("connection_id"), OuterRef("ended_at")
@@ -142,7 +146,8 @@ def old_past_connectors(dry_run):
     if comment_tables_exist():
         rows = rows.filter(
             ~Exists(InquiryComment.objects.filter(connection=there, received_at__lt=before)),
-            ~Exists(InquiryPost.objects.filter(connection=there, created_at__lt=before)),
+            # a post still under comments is held by those of that time, if any (above)
+            ~Exists(InquiryPost.objects.filter(connection=there, created_at__lt=before, comments__isnull=True)),
         )
     if broadcast_schema_exists():
         rows = rows.filter(~Exists(InquiryBroadcast.objects.annotate(
@@ -313,10 +318,17 @@ def blank_inquiries(sites, dry_run=False):
             bulk.delete()  # the recipients go with them
         if broadcasts is not None:
             broadcasts.delete()  # the recipients go with them
+        # The rows of the sites' Pages, held from here: a deletion request (it takes a broadcast, then the
+        # connection) and a takeover wait, so neither deadlocks with us nor leaves a past row behind.
+        list(InquiryConnection.objects.select_for_update(no_key=True).filter(site__in=sites).order_by("pk")
+             .values_list("pk", flat=True))
         if optouts is not None:
             optouts.delete()
             InquirySmsSettings.objects.filter(site__in=sites).update(enabled=False)
         if comment_rows is not None:
+            # Posts before comments, as a new comment takes them (comments._store).
+            list(InquiryPost.objects.select_for_update().filter(site__in=sites).order_by("pk")
+                 .values_list("pk", flat=True))
             comment_media.forget(list(comment_rows.values_list("pk", flat=True)))
             comment_rows.delete()
             InquiryPost.objects.filter(site__in=sites).delete()

@@ -150,9 +150,8 @@ def _conversation(connection, psid, now, page_id=""):
 
 
 def _still_connected(connection, page_id):
-    """Read now: the store still has this Page connected."""
-    return InquiryConnection.objects.filter(
-        pk=connection.pk, external_page_id=page_id, status=InquiryConnection.ACTIVE).exists()
+    """Read now: the store still has this Page. A disconnect, a deauthorize and a deletion request clear it."""
+    return InquiryConnection.objects.filter(pk=connection.pk, external_page_id=page_id).exists()
 
 
 def _new_ref():
@@ -214,9 +213,11 @@ def _store_event(connection, page_id, event, now):
             # One that was removed or blanked while we waited is not this customer's any more: start again.
             if not InquiryConversation.objects.select_for_update(no_key=True).filter(
                     pk=conversation.pk, psid=psid).first():
-                if not _still_connected(connection, page_id):  # the request disconnected the Page
-                    return NOT_ADDRESSED
                 conversation = _conversation(connection, psid, now, page_id)
+            # A request that disconnected the Page while we waited: keep nothing, a new conversation neither.
+            if not _still_connected(connection, page_id):
+                transaction.set_rollback(True)
+                return NOT_ADDRESSED
             InquiryMessage.objects.create(
                 site=connection.site, conversation=conversation, external_id=mid, body=text,
                 attachment_types=attachments, created_at=at,
@@ -546,7 +547,10 @@ def erase_user(meta_user_id):
         pks |= set(InquiryPastConnector.objects.filter(
             meta_user_id=meta_user_id, connection__provider=PROVIDER).values_list("connection_id", flat=True))
     for row in current:
-        unsubscribe_row(row)
+        # Read again just before the call: not the Page of a person who has connected since.
+        fresh = InquiryConnection.objects.filter(pk=row.pk, meta_user_id=meta_user_id).first()
+        if fresh is not None:
+            unsubscribe_row(fresh)
     gone = []
     with transaction.atomic():
         # Locked in the order a broadcast takes them: its own row first, then the connection.
@@ -608,8 +612,10 @@ def _erase_row(row, spans, is_current):
     touched = set(messages.values_list("conversation_id", flat=True))
     touched |= set(mine.filter(_within("created_at", spans), messages__isnull=True).values_list("pk", flat=True))
     messages = messages.filter(conversation_id__in=touched)
-    # Held until we commit: a message arriving for one of these conversations waits (_store_event). The messages
-    # are locked first, the order a picture reply's result takes them in.
+    # Held until we commit: a message arriving for one of these conversations waits (_store_event). Locked in the
+    # order a picture reply's result takes them (pictures.finish_reply): reply row, message, conversation.
+    list(InquiryReply.objects.select_for_update().filter(message__in=messages).order_by("pk")
+         .values_list("pk", flat=True))
     list(messages.select_for_update().order_by("pk").values_list("pk", flat=True))
     list(InquiryConversation.objects.select_for_update().filter(pk__in=touched).order_by("pk")
          .values_list("pk", flat=True))
