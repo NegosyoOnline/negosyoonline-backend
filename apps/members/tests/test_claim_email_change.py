@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.test import override_settings
 
 from apps.members import hooks, signin
+from apps.members.tests import test_owner_routes
 from apps.members.models import DistributorInvite, Member, MemberOtpChallenge, MemberSession
 from apps.members.tests.base import BINDING
 from apps.members.tests.test_owner_contacts import HOST, OwnerContactsCase
@@ -24,6 +25,10 @@ THIRD = "third.address@example.test"
 @override_settings(DISTRIBUTOR_CLAIM_ENABLED=True)
 class ClaimEmailChangeCase(OwnerContactsCase):
     def setUp(self):
+        # new_member numbers mobiles from one run-wide counter, and later tests type numbers in its range: count apart.
+        counter = mock.patch.object(test_owner_routes, "_n", [0])
+        counter.start()
+        self.addCleanup(counter.stop)
         super().setUp()
         cache.clear()
         sleeper = mock.patch.object(signin, "_sleep")
