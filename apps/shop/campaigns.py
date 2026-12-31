@@ -1,8 +1,9 @@
 """The sale campaign registry (Coach Ed, 2026-12-15, XMAS-GIFT): one description per campaign, read by
 sale_order, sale_stock, xendit, the API routers and `shop_sale_stock`. 12.12 (SALE-1212-BUILD), the
-Christmas Wellness Gift Sale and the Year-End Mega Clearance Sale (YEAR-END-CLEARANCE-BUILD) are entries; all share the site list and the test clock settings
+Christmas Wellness Gift Sale, the Year-End Mega Clearance Sale (YEAR-END-CLEARANCE-BUILD) and the January 2027
+Stock-Up Sale (z8uq9mywgt) are entries; all share the site list and the test clock settings
 (SALE_1212_SITE_PUBLIC_IDS, SALE_1212_TEST_NOW, SALE_1212_ALLOW_TEST_NOW). Code, not catalog rows."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -28,14 +29,32 @@ class Bundle:
     price_centavos: int
     gifts: tuple = ()  # of (gift code, qty): free, stock-counted, written to the order at 0
     line_name: str = ""  # the order line's name when it must say more than `name`
+    line_code: str = ""  # the code stored on the order line when it must say more than `id` (which gifts it had)
 
     @property
     def order_line_name(self):
         return self.line_name or self.name
 
     @property
+    def order_line_code(self):
+        return self.line_code or self.id
+
+    @property
     def savings_centavos(self):
         return self.retail_centavos - self.price_centavos
+
+
+@dataclass(frozen=True)
+class OfferStep:
+    """From `starts_at` on, the same bundles at another price and with other gifts. Never shown before then."""
+
+    starts_at: datetime  # inclusive
+    prices: tuple  # of (bundle id, centavos), one for every bundle on sale
+    gifts: tuple = ()  # of (gift code, qty): what every bundle comes with from then on
+
+    def apply(self, bundles):
+        prices = dict(self.prices)
+        return tuple(replace(b, price_centavos=prices[b.id], gifts=self.gifts, line_code="") for b in bundles)
 
 
 @dataclass(frozen=True)
@@ -54,16 +73,38 @@ class Campaign:
     # Bundles no longer sold, kept as they were: existing orders store only the line code, so their stock is
     # counted from here. Never listed, quoted or placed.
     retired: tuple = ()
+    # Later offers, oldest first; `bundles` is the offer until the first one. Read through `bundles_at`.
+    steps: tuple = ()
+    # The J&T remarks list each free gift once with its total, so they fit the template's 200 characters.
+    sum_free_lines: bool = False
+    # The submit_key is the member's own, and it names the current order (sale_order._retry): a changed second Place
+    # Order closes the unpaid first one and places a new one. Without it the first order is answered again, whatever
+    # was posted.
+    replaces_changed_retry: bool = False
 
     @property
     def by_id(self):
-        """The bundles on sale."""
+        """The bundles on sale (their ids; price and gifts come from `bundles_at`)."""
         return {b.id: b for b in self.bundles}
 
+    def bundles_at(self, at):
+        """The bundles on sale at `at`, with the price and gifts of that instant."""
+        bundles = self.bundles
+        for step in self.steps:
+            if at >= step.starts_at:
+                bundles = step.apply(self.bundles)
+        return bundles
+
     @property
-    def held_by_id(self):
-        """Every bundle an order may hold: on sale or retired."""
-        return {b.id: b for b in (*self.bundles, *self.retired)}
+    def held_by_line_code(self):
+        """{stored line code: bundle} of everything an order may hold: every offer, on sale or retired."""
+        later = (b for step in self.steps for b in step.apply(self.bundles))
+        return {b.order_line_code: b for b in (*self.bundles, *later, *self.retired)}
+
+    def public_code(self, code):
+        """The id the API shows for a stored line code (a gift or an unknown code is itself)."""
+        bundle = self.held_by_line_code.get(code)
+        return bundle.id if bundle else code
 
     @property
     def gift_name(self):
@@ -72,12 +113,12 @@ class Campaign:
     @property
     def component_codes(self):
         """The catalog products the bundles are made of, retired ones included."""
-        return tuple(dict.fromkeys(code for b in self.held_by_id.values() for code, _ in b.components))
+        return tuple(dict.fromkeys(code for b in self.held_by_line_code.values() for code, _ in b.components))
 
     @property
     def stock_codes(self):
         """Every code this campaign holds stock for: components, then gifts."""
-        gifts = (code for b in self.held_by_id.values() for code, _ in b.gifts)
+        gifts = (code for b in self.held_by_line_code.values() for code, _ in b.gifts)
         return tuple(dict.fromkeys((*self.component_codes, *gifts)))
 
     def state(self, at=None):
@@ -154,7 +195,33 @@ YEAR_END_2026 = Campaign(
     ),
 )
 
-ALL = (SALE_1212, XMAS_GIFT_2026, YEAR_END_2026)
+JANUARY_2027 = Campaign(  # JANUARY-PROMO-2027, JANUARY-PROMO-BUNDLES-SHAKER (Coach Ed, 2026-12-31)
+    key="january_2027", slug="sale-january", title="January Stock-Up Sale",
+    starts_at=datetime(2027, 1, 1, 0, 0, 0, tzinfo=TZ),
+    ends_at=datetime(2027, 2, 1, 0, 0, 0, tzinfo=TZ),  # shown as Jan 31, 11:59 PM
+    invoice_seconds=2 * 3600, return_path=C.JANUARY_RETURN_PATH,
+    msg_not_started="The January Stock-Up Sale starts on January 1.",
+    msg_ended="The January Stock-Up Sale has ended.",
+    sum_free_lines=True, replaces_changed_retry=True,
+    gift_names=((SHAKER, "Shaker"),),
+    bundles=(
+        Bundle("JAN-A", "Bundle A", "Barley 10's Stock-Up Pack", "6 Boxes of SB 10's",
+               ((BOX, 6),), 444000, 177600, gifts=((SHAKER, 1),), line_code="JAN-A-S",
+               line_name="Barley 10's Stock-Up Pack (6 Boxes of SB 10's)"),
+        Bundle("JAN-B", "Bundle B", "Barley Combo Pack", "1 SB Canister + 3 Boxes of SB 10's",
+               ((CANISTER, 1), (BOX, 3)), 502000, 200800, gifts=((SHAKER, 1),), line_code="JAN-B-S",
+               line_name="Barley Combo Pack (1 SB Canister + 3 Boxes of SB 10's)"),
+        Bundle("JAN-C", "Bundle C", "Canister Duo Pack", "2 SB Canisters",
+               ((CANISTER, 2),), 560000, 224000, gifts=((SHAKER, 1),), line_code="JAN-C-S",
+               line_name="Canister Duo Pack (2 SB Canisters)"),
+    ),
+    steps=(
+        OfferStep(datetime(2027, 1, 14, 0, 0, 0, tzinfo=TZ),
+                  prices=(("JAN-A", 133200), ("JAN-B", 150600), ("JAN-C", 168000))),
+    ),
+)
+
+ALL = (SALE_1212, XMAS_GIFT_2026, YEAR_END_2026, JANUARY_2027)
 BY_KEY = {c.key: c for c in ALL}
 BY_SLUG = {c.slug: c for c in ALL}
 

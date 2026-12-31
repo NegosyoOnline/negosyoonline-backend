@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 CLAIM_SECONDS = 2 * (xendit_client.CONNECT_TIMEOUT + xendit_client.READ_TIMEOUT) + 30
 WAIT_SECONDS, WAIT_STEP = 10, 0.5
+# Closing an order's invoices makes a lookup, an expire per live invoice and a lookup again.
+CLOSE_CLAIM_SECONDS = 4 * (xendit_client.CONNECT_TIMEOUT + xendit_client.READ_TIMEOUT) + 30
 INVOICELESS_EXPIRY = timedelta(hours=2)
 READ_GRACE = timedelta(hours=1)
 
@@ -78,6 +80,16 @@ def return_url(order):
     return f"{base}{path}?order={order.public_id}" if base else ""
 
 
+def claim_key(order_pk):
+    """Held by whoever is creating or closing an order's invoice at Xendit."""
+    return f"shop-invoice-claim:{order_pk}"
+
+
+def close_note_key(order_pk):
+    """Set while a close of this order was started: its stored invoice link may already be dead."""
+    return f"shop-invoice-closing:{order_pk}"
+
+
 def ensure_invoice(order_pk):
     """Create or adopt the site's Xendit invoice for this order, outside any order lock (read, call, then
     lock to store). A cache claim and a lookup by our reference before every create keep a retry from
@@ -91,10 +103,14 @@ def ensure_invoice(order_pk):
     sale = campaigns.get(order.campaign)
     if not api_key or not back:
         raise ApiError("xendit_unavailable", C.MSG_PAYMENT_UNAVAILABLE_XENDIT, status=503)
-    claim = f"shop-invoice-claim:{order.pk}"
+    claim = claim_key(order.pk)
     if not cache.add(claim, 1, CLAIM_SECONDS):
         return wait_for_invoice(order.pk)
     try:
+        # Read again now that the claim is ours: the order may have been closed since the read above.
+        order = ShopOrder.objects.select_related("site").get(pk=order_pk)
+        if order.xendit_invoice_url or order.payment_status != C.AWAITING_XENDIT:
+            return order
         try:
             found = xendit_client.find_invoices(api_key, order.xendit_external_id)
             if len(found) > 1:
@@ -119,6 +135,105 @@ def ensure_invoice(order_pk):
     finally:
         cache.delete(claim)
     return order
+
+
+# ---- closing an order that a changed one replaces ----
+
+def _our_invoices(api_key, order):
+    docs = xendit_client.find_invoices(api_key, order.xendit_external_id, strict=True)
+    if order.xendit_invoice_id and all(str(d.get("id") or "") != order.xendit_invoice_id for d in docs):
+        raise xendit_client.XenditError("unavailable")  # the invoice we stored is missing: no answer
+    return docs
+
+
+def _status(doc):
+    return str(doc.get("status") or "").upper()
+
+
+def _mark_unauthorized(order, exc):
+    if exc.kind == "unauthorized":
+        try:
+            payments.mark_key_failed(order.site)
+        except Exception:  # noqa: BLE001
+            logger.exception("shop xendit mark_key_failed failed site=%s", order.site_id)
+
+
+def _record_paid(order, docs):
+    """True when one of them is paid, and that is now recorded."""
+    paid = next((d for d in docs if _status(d) in ("PAID", "SETTLED")), None)
+    if paid is None:
+        return False
+    from apps.payments import reconcile
+
+    reconcile.apply_invoice(order.site, order.xendit_external_id, paid)
+    return True
+
+
+def invoice_outcome(order):
+    """One lookup, nothing expired. Call with the order's invoice claim held and no lock. "payable": the invoice we
+    link to can be paid. "closed": Xendit confirms none can. "paid": one is, and that is now recorded. "open": no
+    clear answer."""
+    api_key = payments.api_key_for(order.site)
+    if not api_key:
+        return "open"
+    try:
+        docs = _our_invoices(api_key, order)
+    except xendit_client.XenditError as exc:
+        _mark_unauthorized(order, exc)
+        return "open"
+    if _record_paid(order, docs):
+        return "paid"
+    if all(_status(d) == "EXPIRED" for d in docs):
+        return "closed"
+    stored = order.xendit_invoice_id
+    if any(_status(d) == "PENDING" and (not stored or str(d.get("id")) == stored) for d in docs):
+        return "payable"
+    return "open"
+
+
+def close_invoices(order):
+    """Make sure no invoice of this order can be paid. Call with the order's invoice claim held and no lock.
+    "closed": Xendit confirms none is payable. "paid": one is paid, and that is now recorded. "open": no clear
+    answer, so nothing may be released."""
+    api_key = payments.api_key_for(order.site)
+    if not api_key:
+        return "open"
+    try:
+        docs = _our_invoices(api_key, order)
+        live = [d for d in docs if _status(d) != "EXPIRED"]
+        if live and not any(_status(d) in ("PAID", "SETTLED") for d in live):
+            sale = campaigns.get(order.campaign)  # noted before the first expire, for as long as an invoice lives
+            life = sale.invoice_seconds if sale else C.INVOICE_SECONDS
+            cache.set(close_note_key(order.pk), 1, life + int(READ_GRACE.total_seconds()))
+            for doc in live:
+                try:
+                    xendit_client.expire_invoice(api_key, doc.get("id"))
+                except xendit_client.XenditError:
+                    # It may have been paid this moment, or this key may not be allowed to expire: the lookup below
+                    # decides, and only a lookup answering unauthorized marks the key as failed.
+                    pass
+            docs = _our_invoices(api_key, order)
+    except xendit_client.XenditError as exc:
+        _mark_unauthorized(order, exc)
+        return "open"
+    if _record_paid(order, docs):
+        return "paid"
+    return "closed" if all(_status(d) == "EXPIRED" for d in docs) else "open"
+
+
+def expire_replaced(order):
+    """After `close_invoices` answered "closed", under the Site and order row locks: expired, stock back once."""
+    if order.payment_status != C.AWAITING_XENDIT:
+        return
+    order.payment_status = C.XENDIT_EXPIRED
+    _save(order, ["payment_status"])
+    order.add_event(C.EVENT_XENDIT_EXPIRED, note="replaced by a changed order")
+    sale_stock.release(order)
+
+
+def move_key(order, key):
+    order.idempotency_key = key
+    _save(order, ["idempotency_key"])
 
 
 def _sleep(seconds):

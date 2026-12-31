@@ -1,4 +1,4 @@
-"""Sale campaign component and gift stock (12.12, Christmas Gift, Year-End): lock, deduct at placement, give back once for an unpaid order.
+"""Sale campaign component and gift stock (12.12, Christmas Gift, Year-End, January 2027): lock, deduct at placement, give back once for an unpaid order.
 
 Callers hold the order row lock (`select_for_update`) when they release or reclaim, so the event guard
 cannot race. The guard is the order's own events: the latest of `stock_released` / `stock_reclaimed`
@@ -49,9 +49,9 @@ def deduct(rows, need):
 def order_need(order, campaign):
     """Units an order holds: counted from its bundle lines only; its 0-price gift lines are not counted again."""
     need = {}
-    by_id = campaign.held_by_id  # an order placed before a bundle was retired keeps its old contents
+    held = campaign.held_by_line_code  # an order keeps the contents and gifts it was placed with
     for line in order.lines.all():
-        bundle = by_id.get(line.code)
+        bundle = held.get(line.code)
         if bundle is None:
             continue
         for code, units in campaign.required_components([(bundle, line.quantity)]).items():

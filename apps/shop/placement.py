@@ -40,6 +40,7 @@ class Placed:
     order: ShopOrder
     view_token: str  # the raw token, answered once; "" on a replay
     replay: bool
+    earlier: str = ""  # "paid" | "open": the first order stands and no new one was placed (January sale)
 
 
 def idempotency_key(submit_key):
