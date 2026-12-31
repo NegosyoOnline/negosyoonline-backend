@@ -69,9 +69,9 @@ class ReplacedIdRaceTests(TransactionTestCase):
             "timestamp": int(time.time() * 1000), "message": {"mid": mid, "text": mid},
         }, timezone.now())
 
-    def comment(self, number, author="999", **extra):
+    def comment(self, number, author="999", verb="add", **extra):
         return comments._store(self.row, PAGE_A, {
-            "item": "comment", "verb": "add", "comment_id": f"{PAGE_A}_{number}", "post_id": f"{PAGE_A}_200",
+            "item": "comment", "verb": verb, "comment_id": f"{PAGE_A}_{number}", "post_id": f"{PAGE_A}_200",
             "from": {"id": author, "name": "Maria"}, "message": "hi", **extra,
         }, timezone.now())
 
@@ -257,3 +257,45 @@ class ReplacedIdRaceTests(TransactionTestCase):
         self.comment(302)
         self.late(lambda: self.comment(303))
         self.assertEqual((InquiryComment.objects.count(), InquiryPost.objects.count()), (0, 0))
+
+    def test_a_first_message_under_the_second_person_waits_in_an_earlier_conversation(self):
+        self.message("a_old")
+        self.second_person()
+        self.late(lambda: self.message("b_first"))
+        self.assertEqual(list(InquiryMessage.objects.values_list("body", flat=True)), ["a_old"])
+
+    def test_a_first_comment_under_the_second_person_waits_on_an_earlier_post(self):
+        self.comment(301)
+        self.second_person()
+        self.late(lambda: self.comment(302))
+        self.assertEqual(list(InquiryComment.objects.values_list("external_id", flat=True)), [f"{PAGE_A}_301"])
+
+    # -- a removal of a comment never stored ----------------------------------------------------
+
+    def remove(self, number):
+        return self.comment(number, verb="remove")
+
+    def test_a_removal_during_the_erase_leaves_no_placeholder_on_a_surviving_post(self):
+        self.comment(301)
+        self.second_person()
+        self.comment(302)
+        self.late(lambda: self.remove(303))
+        self.assertEqual(list(InquiryComment.objects.values_list("external_id", flat=True)), [f"{PAGE_A}_301"])
+
+    def test_a_removal_written_after_the_erase_leaves_no_placeholder_and_no_post(self):
+        self.second_person()
+        self.comment(302)
+        messenger_inbox.erase_user(B)
+        self.assertEqual(self.remove(303), comments.DROPPED)  # self.row was read before the erase
+        self.assertEqual((InquiryComment.objects.count(), InquiryPost.objects.count()), (0, 0))
+
+    def test_a_removal_on_a_connected_page_works_as_before(self):
+        self.assertEqual(self.remove(303), comments.REMOVED)  # never stored: a blank placeholder
+        self.assertEqual(self.remove(303), comments.REMOVED)
+        self.assertEqual(self.comment(303), comments.DUPLICATE)  # a late retry is not stored
+        self.comment(301)
+        self.assertEqual(self.remove(301), comments.REMOVED)
+        self.assertEqual(
+            list(InquiryComment.objects.order_by("pk").values_list("removed", "text", "author_name")),
+            [(True, "", ""), (True, "", "")])
+        self.assertEqual(InquiryPost.objects.count(), 1)
