@@ -300,6 +300,19 @@ class ConnectStepTests(ReplacedCase):
         self.assertEqual(self.state(), ("active", PAGE_A, A, True))
         self.assertEqual(past_model().objects.count(), 0)
 
+    def test_no_unsubscribe_when_another_person_connected_since_the_first_read(self):
+        real = messenger_inbox.past_connector_table_exists
+
+        def takeover():  # between erase_user's first read and its call to Meta
+            self.connect(self.site, PAGE_A, B)
+            self.meta.calls.clear()
+            return real()
+
+        with mock.patch.object(messenger_inbox, "past_connector_table_exists", takeover):
+            messenger_inbox.erase_user(A)
+        self.assertEqual([c for c in self.meta.calls if c[0] == "DELETE"], [])
+        self.assertEqual(self.state(), ("active", PAGE_A, B, True))
+
     def test_the_overwrite_and_the_row_are_one_transaction(self):
         with mock.patch.object(past_model().objects, "create", side_effect=RuntimeError("no")):
             with self.assertRaises(RuntimeError):
@@ -338,6 +351,18 @@ class PastRowRetentionTests(ReplacedCase):
         self.assertEqual(self.run_rule(), 0)
         InquiryComment.objects.all().delete()
         self.assert_held_until(InquiryPost.objects.all())
+
+    def test_an_old_post_that_keeps_getting_comments_does_not_hold_the_row(self):
+        self.feed_in(comment_id=f"{PAGE_A}_301", post_id=f"{PAGE_A}_200")
+        row = self.change()
+        years = timezone.now() - timedelta(days=900)
+        past_model().objects.filter(pk=row.pk).update(ended_at=years + timedelta(days=1))
+        InquiryComment.objects.update(created_at=years, received_at=years)
+        InquiryPost.objects.update(created_at=years)
+        self.feed_in(comment_id=f"{PAGE_A}_302", post_id=f"{PAGE_A}_200")
+        InquiryComment.objects.filter(external_id=f"{PAGE_A}_301").delete()
+        self.assertEqual(self.run_rule(), 1)
+        self.assertEqual(self.past(), [])
 
     def test_it_stays_while_a_finished_broadcast_of_that_time_remains(self):
         self.broadcast("old")
