@@ -235,7 +235,6 @@ class PaymentStatusOut(Schema):
     order_number: str
     pay_url: str | None = None
     package: str = ""  # "" only when the token has no order
-    contents: str = ""  # the order's own, "boxes" or "canister_shaker"; "" only when the token has no order
     via: str = "token"  # "token" | "ref"
     retry_ok: bool = False
     paid: PaidOut | None = None
@@ -311,7 +310,6 @@ def checkout_payment_status(request, body: PaymentStatusIn):
     return {
         "payment_status": status_name(order), "order_number": order.order_number,
         "pay_url": xendit.continue_url(order), "package": order.package, "retry_ok": retry_ok,
-        "contents": C.contents_word(order.contents),
         "paid": paid_box(order),
     }
 
@@ -333,7 +331,7 @@ def _status_by_reference(body, order):
         order = xendit.read_once(order)
     return {
         "payment_status": status_name(order), "order_number": "", "pay_url": None,
-        "package": order.package, "contents": C.contents_word(order.contents), "via": "ref", "retry_ok": retry_ok, "paid": paid_box(order),
+        "package": order.package, "via": "ref", "retry_ok": retry_ok, "paid": paid_box(order),
     }
 
 
