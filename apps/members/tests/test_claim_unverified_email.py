@@ -2,8 +2,6 @@
 counts only at that member's current email AND only when that email is verified or store staff typed it in the order
 popup. A referring member can set a pending email, so a pending email alone opens nothing. Everything goes through the
 real routes. Every name, number and address is made up."""
-from datetime import timedelta
-
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
@@ -62,7 +60,7 @@ class UnverifiedEmailCase(PopupSigninCase):
                 list(DistributorInvite.objects.values().order_by("pk")))
 
     def assert_refused_as_expired(self, response):
-        self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "code_expired"),
+        self.assertEqual((response.status_code, response.json().get("error", {}).get("code")), (400, "code_expired"),
                          response.content)
 
 
@@ -75,6 +73,8 @@ class WholePathTests(UnverifiedEmailCase):
         self.assertEqual(saved.status_code, 200, saved.content)
         before = self.snapshot()
 
+        # The username answer and the empty mailbox are the proof: with no code mailed, verify and finish below run
+        # with a dummy code.
         answer = self.ask()
         ticket = self.member_post("claim/verify/", code=self.mailed_code()).json().get("ticket", "")
         done = self.finish(ticket)
@@ -118,36 +118,77 @@ class WholePathTests(UnverifiedEmailCase):
 class StopsQualifyingAfterTheSendTests(UnverifiedEmailCase):
     """The code went out while the email qualified; the same address then stops qualifying."""
 
+    STATES = ("unverified", "pending")  # pending here has no staff mark
+
     def sent_code(self):
+        cache.clear()
+        MemberOtpChallenge.objects.all().delete()
+        DistributorInvite.objects.filter(site=self.site).delete()
         self.holder("verified")
         self.invite()
         self.assertEqual(self.ask().json()["next"], "code_sent")
         return self.code()
 
     def test_resend(self):
-        self.sent_code()
-        self.holder("unverified")
-        for row in MemberOtpChallenge.objects.all():
-            MemberOtpChallenge.objects.filter(pk=row.pk).update(created_at=row.created_at - timedelta(seconds=61))
-        mail.outbox.clear()
-        response = self.member_post("claim/resend/")
-        self.assertEqual((response.status_code, response.json()["message"]), (200, claim.GENERIC), response.content)
-        self.assertEqual(mail.outbox, [])
-        self.assertTrue(MemberOtpChallenge.objects.filter(purpose="claim").latest("pk").code_hash.startswith("decoy:"))
+        for state in self.STATES:
+            with self.subTest(state=state):
+                self.sent_code()
+                self.holder(state)
+                self.age()
+                mail.outbox.clear()
+                response = self.member_post("claim/resend/")
+                self.assertEqual((response.status_code, response.json()["message"]), (200, claim.GENERIC),
+                                 response.content)
+                self.assertEqual(mail.outbox, [])
+                latest = MemberOtpChallenge.objects.filter(purpose="claim").latest("pk")
+                self.assertTrue(latest.code_hash.startswith("decoy:"))
 
     def test_verify(self):
-        code = self.sent_code()
-        self.holder("unverified")
-        before = self.snapshot()
-        response = self.member_post("claim/verify/", code=code)
-        self.assert_refused_as_expired(response)
-        self.assertNotIn("ticket", response.json())
-        self.assertEqual(self.snapshot(), before)
+        for state in self.STATES:
+            with self.subTest(state=state):
+                code = self.sent_code()
+                self.holder(state)
+                before = self.snapshot()
+                response = self.member_post("claim/verify/", code=code)
+                self.assert_refused_as_expired(response)
+                self.assertNotIn("ticket", response.json())
+                self.assertEqual(self.snapshot(), before)
 
     def test_finish(self):
         verified = self.member_post("claim/verify/", code=self.sent_code())
         self.assertEqual(verified.status_code, 200, verified.content)
         self.holder("pending")
+        before = self.snapshot()
+        self.assert_refused_as_expired(self.finish(verified.json()["ticket"]))
+        self.assertEqual(self.snapshot(), before)
+
+
+class ReferrerChangesAStaffTypedEmailTests(UnverifiedEmailCase):
+    """Store staff typed the email (it qualifies); the crediting referrer then changes it through My Sales, which
+    leaves the address pending with no staff mark of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.credit(self.buyer)
+        self.save(new_mobile=OVERSEAS, new_email=EMAIL)
+
+    def test_the_referrers_new_address_is_a_wrong_username(self):
+        changed = "moved@buyer.test"
+        self.save("sales", new_email=changed)
+        self.invite(email=changed)  # the address matches, so only the missing staff mark refuses
+        answer = self.ask()
+        self.assertEqual((answer.status_code, answer.json()["next"]), (200, "username_mismatch"), answer.content)
+        self.assertEqual(mail.outbox, [])
+
+    def test_changing_away_and_back_after_verify_refuses_finish(self):
+        self.invite()
+        self.assertEqual(self.ask().json()["next"], "code_sent")
+        verified = self.member_post("claim/verify/", code=self.code())
+        self.assertEqual(verified.status_code, 200, verified.content)
+        self.save("sales", new_email="moved@buyer.test")
+        self.save("sales", new_email=EMAIL)
+        self.member.refresh_from_db()
+        self.assertEqual((self.member.email, self.member.email_state), (EMAIL, "pending"))
         before = self.snapshot()
         self.assert_refused_as_expired(self.finish(verified.json()["ticket"]))
         self.assertEqual(self.snapshot(), before)
