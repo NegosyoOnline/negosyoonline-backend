@@ -395,6 +395,20 @@ class SaleJanuaryTests(ShopTestCase):
                    if str(cell).startswith(order.order_number)]
         self.assertEqual(remarks, [f"{order.order_number} - {A_NAME}, FREE Shaker"])
 
+    def test_two_of_each_bundle_fits_the_jnt_remarks_with_one_shaker_line(self):
+        for key, moment, shakers in (("jnt1", LAST_FIRST, ", FREE Shaker x6"), ("jnt2", SWITCH, "")):
+            with at(moment):
+                _, order = self.placed(lines(2, 2, 2), key=key)
+                self.webhook(order, "PAID")
+            (remarks,) = [row[-1] for row in jnt_export.shop_rows(self.site)
+                          if row[-1].startswith(order.order_number)]
+            self.assertEqual(remarks,
+                             f"{order.order_number} - {A_NAME} x2, {B_NAME} x2, {C_NAME} x2{shakers}")
+            self.assertLess(len(remarks), 200)
+
+    def test_only_january_sums_the_free_lines(self):
+        self.assertEqual([c.key for c in campaigns.ALL if c.sum_free_lines], ["january_2027"])
+
     def test_invoice_return_url_is_the_january_page(self):
         _, order = self.placed(lines(a=1))
         invoice = fake_xendit.get(order.xendit_invoice_id)

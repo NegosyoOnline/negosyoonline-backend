@@ -75,6 +75,8 @@ class Campaign:
     retired: tuple = ()
     # Later offers, oldest first; `bundles` is the offer until the first one. Read through `bundles_at`.
     steps: tuple = ()
+    # The J&T remarks list each free gift once with its total, so they fit the template's 200 characters.
+    sum_free_lines: bool = False
 
     @property
     def by_id(self):
@@ -196,6 +198,7 @@ JANUARY_2027 = Campaign(  # JANUARY-PROMO-2027, JANUARY-PROMO-BUNDLES-SHAKER (Co
     invoice_seconds=2 * 3600, return_path=C.JANUARY_RETURN_PATH,
     msg_not_started="The January Stock-Up Sale starts on January 1.",
     msg_ended="The January Stock-Up Sale has ended.",
+    sum_free_lines=True,
     gift_names=((SHAKER, "Shaker"),),
     bundles=(
         Bundle("JAN-A", "Bundle A", "Barley 10's Stock-Up Pack", "6 Boxes of SB 10's",
