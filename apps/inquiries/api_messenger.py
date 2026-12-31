@@ -514,6 +514,12 @@ DONE_DELETED = (
     "the Facebook Page connection and deleted the Messenger messages, customer details, Page comments and broadcasts "
     "we held for it, together with the Page access and your Facebook user ID stored with it."
 )
+# Coach Ed's words (FACEBOOK-ID-WORDING-OK), for a store whose Page changed hands (z8uq9n2hhf).
+DONE_ONE_PERSON = (
+    "If more than one person connected a Page to the same store, we deleted only what was stored while you were the "
+    "connected person. What was stored in another person’s time stays, including the details of a customer who also "
+    "wrote then and a post that still has comments. If another person is connected now, their Page connection stays."
+)
 DONE_KEPT = (
     "We keep a record that replies were sent, without their text or the customer’s details. If a picture file could "
     "not be deleted at once, a copy may stay in our file storage until it is removed. If you signed in with Facebook "
@@ -559,7 +565,7 @@ def _deletion_page(status, code=None):
     else:
         title = DONE_TITLE
         body = "".join(f"<p>{_words(text)}</p>" for text in (
-            DONE_ASKED, DONE_DELETED, DONE_KEPT, DONE_OLDER, DONE_BACKUPS, DONE_ACCOUNT))
+            DONE_ASKED, DONE_DELETED, DONE_ONE_PERSON, DONE_KEPT, DONE_OLDER, DONE_BACKUPS, DONE_ACCOUNT))
         body += f'<p><a href="{DONE_LINK}">{DONE_LINK_TEXT}</a></p>'
         body += f"<p>{DONE_CODE_LABEL}{html.escape(code)}</p>"
     response = HttpResponse(

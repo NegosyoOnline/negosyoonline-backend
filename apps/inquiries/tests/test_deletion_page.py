@@ -16,6 +16,12 @@ from apps.inquiries.tests.test_messenger import MessengerTestCase, signed_reques
 
 PATH = "/v1/webhooks/messenger/data-deletion/"
 CODE_RE = re.compile(r"^[0-9a-f]{48}$")
+# Coach Ed's approved words (FACEBOOK-ID-WORDING-OK), typed here so the test does not read them from the code.
+ONE_PERSON = (
+    "If more than one person connected a Page to the same store, we deleted only what was stored while you were the "
+    "connected person. What was stored in another person’s time stays, including the details of a customer who also "
+    "wrote then and a post that still has comments. If another person is connected now, their Page connection stays."
+)
 
 
 def text_of(response):
@@ -72,6 +78,7 @@ class DeletionPageTests(MessengerTestCase):
             "removed the Facebook Page connection and deleted the Messenger messages, customer details, Page "
             "comments and broadcasts we held for it, together with the Page access and your Facebook user ID stored "
             "with it.",
+            ONE_PERSON,
             "We keep a record that replies were sent, without their text or the customer’s details. If a picture "
             "file could not be deleted at once, a copy may stay in our file storage until it is removed. If you "
             "signed in with Facebook but did not finish choosing a Page, that list of Pages expires by itself within "
@@ -88,6 +95,13 @@ class DeletionPageTests(MessengerTestCase):
         source = response.content.decode()
         self.assertEqual(source.count('<a href="mailto:support@negosyoonline.com">support@negosyoonline.com</a>'), 2)
         self.assertIn('<a href="https://www.negosyoonline.com/data-deletion">Data Deletion</a>', source)
+
+    def test_the_one_person_paragraph_follows_what_was_deleted_and_only_on_a_known_code(self):
+        source = self.page(self.new_code()).content.decode()
+        # its own paragraph, the apostrophe as the character itself, right after what was deleted
+        self.assertIn(f"stored with it.</p><p>{ONE_PERSON}</p><p>We keep", source)
+        self.assertEqual(source.count(ONE_PERSON), 1)
+        self.assertNotIn("more than one person", self.page("forged").content.decode())
 
     def test_the_page_needs_no_session_and_no_switch_or_app_secret(self):
         code = self.new_code()
