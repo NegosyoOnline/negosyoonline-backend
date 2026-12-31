@@ -129,7 +129,7 @@ def verify(site, *, binding_raw, code, ip=None):
         raise otp.error("expired")  # claimed, or its email changed, since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=mobile).first()
-    if _past_member(existing, ch.channel, ch.target):  # before the inactive answer: the caller has not proved the member's address
+    if _past_member(existing, ch.channel, ch.target):  # first: "inactive" is only for their address
         raise otp.error("expired")
     if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
         raise activation.refused()  # set inactive by the store owner: she proved the code, so say so plainly
