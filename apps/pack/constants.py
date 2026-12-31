@@ -24,12 +24,27 @@ FUNNEL_PAGE, FUNNEL_SALE = "pack_page", "upgrade_sale"
 FUNNEL_CHOICES = [(FUNNEL_PAGE, "Membership Pack page"), (FUNNEL_SALE, "Upgrade Sale")]
 
 
+def funnel_named(value):
+    """A funnel key stored on an order: a known one, else blank (not said)."""
+    return value if value in (FUNNEL_PAGE, FUNNEL_SALE) else ""
+
+
 def funnel_of(value):
     """A funnel key from a client: a known one, else the Pack page (an old client never fails)."""
     return value if value in (FUNNEL_PAGE, FUNNEL_SALE) else FUNNEL_PAGE
 PACKAGE_CHOICES = [(REGULAR, "Regular"), (SALE_A, "Upgrade Sale, Package A"), (SALE_B, "Upgrade Sale, Package B")]
 MSG_SALE_ENDED = "The Upgrade Sale ended on December 31. The Membership Pack is ₱1,488."
 MSG_UNKNOWN_PACKAGE = "Choose a package."
+
+# The January canister offer (z8uq9mywgt, 2026-12-31): from JANUARY_STARTS, while the site's count lasts
+# (apps/pack/offer.py), the `regular` package is one canister and a free shaker at the same price. An order
+# keeps what it was sold as in `PackOrder.contents`; blank is the package's own line, as before.
+JANUARY_STARTS = datetime(2027, 1, 1, 0, 0, tzinfo=ZoneInfo("Asia/Manila"))
+CONTENTS_CANISTER = "canister_shaker"  # the stored value, and the public word for it
+CONTENTS_BOXES = "boxes"  # the public word for a blank one
+CANISTER_ITEM = "Santé Membership Package · 1 Canister with Stevia (200g) + FREE Shaker"
+CANISTER_RETAIL_CENTAVOS = 280000  # the canister; the shaker has no value
+MSG_OFFER_CHANGED = "The offer has changed. Please review your order before you place it."
 SANTE_MEMBER_ID_LABEL = "Your Santé member ID (if you have one)"
 
 
@@ -48,8 +63,16 @@ def price_of(package):
     return PACKAGES[package][0]
 
 
-def item_of(package):
+def item_of(package, contents=""):
+    """The item line of an order (its own `package` and `contents`)."""
+    if contents == CONTENTS_CANISTER:
+        return CANISTER_ITEM
     return PACKAGES.get(package, PACKAGES[REGULAR])[1]
+
+
+def contents_word(contents):
+    """An order's `contents` as the public answers say it."""
+    return CONTENTS_CANISTER if contents == CONTENTS_CANISTER else CONTENTS_BOXES
 
 
 def peso_text(centavos):

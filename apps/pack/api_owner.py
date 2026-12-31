@@ -175,7 +175,8 @@ def row(order):
         "payment_status": order.payment_status, "created_at": order.created_at.isoformat(),
         "state_version": order.state_version, "price_centavos": order.price_centavos,
         "package": order.package, "package_label": dict(C.PACKAGE_CHOICES).get(order.package, ""),
-        "item": C.item_of(order.package), "sante_member_id": order.sante_member_id,
+        "item": C.item_of(order.package, order.contents), "contents": C.contents_word(order.contents),
+        "sante_member_id": order.sante_member_id,
         "shipment_status": order.shipment_status,
         # The Needs attention card: verified, not returned, and registration pending or (not shipped, no address).
         "needs_attention": order_state.needs_attention(order),
@@ -827,7 +828,7 @@ def _source_of(order, member, site=None):
     if visits:
         first = visits[0]
         sponsor = ours(order.referred_by) or next((ours(v.referrer) for v in visits if v.referrer_id), None)
-        funnel = dict(C.FUNNEL_CHOICES).get(first.funnel, "")
+        funnel = dict(C.FUNNEL_CHOICES).get(order.funnel or first.funnel, "")
         if sponsor is None:
             return {"kind": "funnel_store", "funnel": funnel, "sponsor": None, "label": "Funnel (store link)" + (f", {funnel}" if funnel else "")}
         return {"kind": "funnel_link", "funnel": funnel, "sponsor": sponsor, "label": None}  # the label names the sponsor as the card shows it

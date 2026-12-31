@@ -58,7 +58,9 @@ def _is_own(visit, own):
 
 
 def _source(visit, order):
-    """An order of Upgrade Sale package A or B says upgrade_sale; otherwise the visit's own funnel."""
+    """The order's own funnel; else upgrade_sale for package A or B; else the visit's own funnel."""
+    if order is not None and order.funnel:
+        return order.funnel
     if order is not None and order.package in SALE_PACKAGES:
         return UPGRADE_SALE
     return visit.funnel if visit.funnel in (PAGE, UPGRADE_SALE) else PAGE

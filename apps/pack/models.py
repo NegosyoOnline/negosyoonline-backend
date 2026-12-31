@@ -64,6 +64,10 @@ class PackOrder(models.Model):
     order_number = models.CharField(max_length=8)  # SMP00001
     price_centavos = models.PositiveIntegerField()
     package = models.CharField(max_length=8, choices=C.PACKAGE_CHOICES, default=C.REGULAR)
+    # What was sold, when it is not the package's own line: "canister_shaker" (apps/pack/offer.py), else "".
+    contents = models.CharField(max_length=16, blank=True, default="", db_default="")
+    # The page the checkout was opened from ("pack_page" / "upgrade_sale"); "" when the storefront did not say.
+    funnel = models.CharField(max_length=16, blank=True, default="", db_default="")
     # An affiliate who already has a Santé account may give its member ID (optional, same shape as the
     # registration's `sante_member_id`); the store sees it on the order.
     sante_member_id = models.CharField(

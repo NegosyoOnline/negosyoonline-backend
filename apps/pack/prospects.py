@@ -50,7 +50,7 @@ def _latest(*values, default=None):
 def order_rows(site):
     orders = list(PackOrder.objects.filter(site=site).values(
         "pk", "public_id", "order_number", "buyer_name", "member_id", "created_at", "verified_at",
-        "payment_status", "payment_method", "paid_at", "package", "price_centavos", "currency", "member__mobile", "member__email", "buyer_mobile", "buyer_email"))
+        "payment_status", "payment_method", "paid_at", "package", "funnel", "price_centavos", "currency", "member__mobile", "member__email", "buyer_mobile", "buyer_email"))
     pks = [o["pk"] for o in orders]
     proofs = dict(
         PackProofSubmission.objects.filter(site=site, order_id__in=pks).values_list("order_id")
@@ -90,7 +90,7 @@ def order_rows(site):
             stage = "activated"
         rows.append({
             "kind": "order", "name": o["buyer_name"], "order_number": o["order_number"], "order_id": o["public_id"],
-            "source": UPGRADE_SALE if o["package"] in SALE_PACKAGES or o["pk"] in sale_visits else PAGE_SOURCE,
+            "source": o["funnel"] or (UPGRADE_SALE if o["package"] in SALE_PACKAGES or o["pk"] in sale_visits else PAGE_SOURCE),
             "stage": stage, "registration_status": status, "last_activity": last,
             "video_percent": video.get(o["pk"]),  # None: no linked visit, unknown
             "mobile": o["member__mobile"] or o["buyer_mobile"], "email": o["member__email"] or o["buyer_email"], "placed_at": o["created_at"].isoformat(),
