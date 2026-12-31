@@ -70,11 +70,9 @@ class OnboardingCase(PackTestCase):
         for row in MemberOtpChallenge.objects.all():
             MemberOtpChallenge.objects.filter(pk=row.pk).update(created_at=row.created_at - timedelta(seconds=seconds))
 
-    def verify_both(self, token):
+    def verify_mobile(self, token):
         self.assertEqual(self.call("onboarding/mobile/send/", token=token).status_code, 200)
-        self.assertEqual(self.call("onboarding/mobile/verify/", token=token, code=self.codes[-1][1]).status_code, 200)
-        self.assertEqual(self.call("onboarding/email/send/", token=token).status_code, 200)
-        response = self.call("onboarding/email/verify/", token=token, code=self.email_code())
+        response = self.call("onboarding/mobile/verify/", token=token, code=self.codes[-1][1])
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
@@ -82,7 +80,7 @@ class OnboardingCase(PackTestCase):
         self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).status_code, 200)
         response = self.call("onboarding/details/", token=token, **DETAILS)
         self.assertEqual(response.status_code, 200, response.content)
-        return self.verify_both(token)
+        return self.verify_mobile(token)
 
 
 class RegistrationEdgeTests(OnboardingCase):
@@ -155,7 +153,7 @@ class RegistrationEdgeTests(OnboardingCase):
 class DetailsGateTests(OnboardingCase):
     def ready(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         self.call("onboarding/address/", token=token, **ADDRESS)
         return token
 
@@ -248,7 +246,7 @@ class TermsAtDetailsTests(OnboardingCase):
         token = response.json()["token"]
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.place(token).status_code, 200)
-        self.verify_both(token)
+        self.verify_mobile(token)
         self.call("onboarding/address/", token=token, **ADDRESS)
         self.assertEqual(PackAgreementAcceptance.objects.count(), 0)
         return token
@@ -309,7 +307,7 @@ class TermsAtDetailsTests(OnboardingCase):
     def test_an_order_already_accepted_at_checkout_writes_no_second_row(self):
         token = self.placed_token()  # an older storefront posted the agreement at checkout
         before = PackAgreementAcceptance.objects.get()
-        self.verify_both(token)
+        self.verify_mobile(token)
         self.call("onboarding/address/", token=token, **ADDRESS)
         response = self.call("onboarding/details/", token=token, **{**DETAILS, "agreement_version_id": "999999"})
         self.assertEqual(response.status_code, 200, response.content)
@@ -359,21 +357,6 @@ class FunnelCodeTests(OnboardingCase):
         self.call("onboarding/mobile/verify/", token=token, code=self.codes[-1][1])
         self.assertEqual(Member.objects.get().mobile, "+639181234567")
 
-    def test_the_email_code_confirms_the_email(self):
-        token = self.placed_token()
-        self.call("onboarding/email/send/", token=token)
-        state = self.call("onboarding/email/verify/", token=token, code=self.email_code()).json()
-        self.assertTrue(state["email"]["verified"])
-        self.assertTrue(MemberContactAudit.objects.filter(kind="first_verification", field="email").exists())
-
-    def test_sends_are_throttled_per_token(self):
-        token = self.placed_token()
-        for _ in range(10):
-            response = self.call("onboarding/email/send/", token=token)
-            if response.status_code == 429:
-                break
-        self.assertEqual(response.status_code, 429)
-
     def test_the_step_advances_address_details_done_with_no_code_step(self):
         token = self.placed_token()
         self.assertEqual(self.state(token)["step"], "address")
@@ -383,7 +366,7 @@ class FunnelCodeTests(OnboardingCase):
 
     def test_the_address_is_kept_on_the_order_with_the_server_derived_zip_never_on_the_member(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         self.call("onboarding/address/", token=token, **ADDRESS)
         order = PackOrder.objects.get()
         self.assertEqual(order.delivery_address["zip"], "4400")
@@ -392,7 +375,7 @@ class FunnelCodeTests(OnboardingCase):
 
     def test_the_funnel_prefills_the_address_step_from_the_account_but_the_step_stays_on_the_order(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         member = Member.objects.get()
         member.delivery_address = {"line": "9 Mabini St", "barangay": "Triangulo", "city": "Naga City",
                                    "province": "Camarines Sur", "zip": "4400"}
@@ -406,7 +389,7 @@ class FunnelCodeTests(OnboardingCase):
 
     def test_an_order_with_a_receiver_but_no_landmark_stays_on_the_address_step(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         PackOrder.objects.update(delivery_address={
             "receiver_name": "Maria Santos", "line": "12 Rizal St", "city": "Naga City", "province": "Camarines Sur"})
         self.assertEqual(self.state(token)["step"], "address")
@@ -414,14 +397,14 @@ class FunnelCodeTests(OnboardingCase):
 
     def test_the_funnel_details_step_without_an_order_address_is_refused(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         response = self.call("onboarding/details/", token=token, **DETAILS)
         self.assertEqual(response.status_code, 422)
         self.assertIn("receiver_name", response.json()["error"]["fields"])
 
     def test_an_address_missing_its_fields_gets_the_twcinc_messages(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         response = self.call("onboarding/address/", token=token, receiver_name="", receiver_mobile="x")
         fields = response.json()["error"]["fields"]
         self.assertEqual(fields["line"], ["Enter the address."])
@@ -430,7 +413,7 @@ class FunnelCodeTests(OnboardingCase):
 
     def test_an_unknown_province_is_refused(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         response = self.call("onboarding/address/", token=token, **{**ADDRESS, "province": "Nowhere"})
         self.assertEqual(response.json()["error"]["fields"]["province"], ["Select a province from the list."])
 
@@ -564,7 +547,7 @@ class CheckoutCodeTests(OnboardingCase):
 
 
 class DashboardEmailCardTests(OnboardingCase):
-    """/member/email/* (ClickUp z8uq9mt8kh): the dashboard confirms the email by a code, as onboarding used to."""
+    """/member/email/* (ClickUp z8uq9mt8kh): the dashboard confirms the email by a code."""
 
     def member_call(self, path, **fields):
         return self.client.post(
@@ -591,6 +574,7 @@ class DashboardEmailCardTests(OnboardingCase):
         done = self.member_call("verify/", token=raw, code=self.email_code()).json()
         self.assertTrue(done["verified"])
         self.assertEqual(Member.objects.get().email_state, "verified")
+        self.assertTrue(MemberContactAudit.objects.filter(kind="first_verification", field="email").exists())
         account = self.client.post(
             "/storefront/v1/member/account/", {"host": HOST, "token": raw}, content_type="application/json",
             secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}")
@@ -699,6 +683,15 @@ class DashboardEmailCardTests(OnboardingCase):
         # the new request superseded the old code: it can no longer set anything
         self.assertEqual(self.member_call("verify/", token=raw, code=old_code).status_code, 400)
         self.assertEqual(Member.objects.get().email, old)
+
+    def test_sends_are_throttled_per_member(self):
+        self.placed_token()
+        raw = self.session()
+        for _ in range(10):
+            response = self.member_call("send/", token=raw)
+            if response.status_code == 429:
+                break
+        self.assertEqual(response.status_code, 429)
 
     def test_a_bad_session_is_401(self):
         self.assertEqual(self.member_call("send/", token="nope").status_code, 401)

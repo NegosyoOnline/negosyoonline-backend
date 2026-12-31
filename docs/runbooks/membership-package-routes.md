@@ -28,7 +28,7 @@ The page is bound to the checkout token that placed the order. A token with no p
 `onboarding/state/` `{token}` -> state:
 
 ```
-{step: "address"|"details"|"done", order_number (two steps and no code step, ClickUp z8uq9mt8kh amended; `onboarding/mobile/*` and `onboarding/email/*` remain but are no longer a step), buyer_first_name, mobile_masked,
+{step: "address"|"details"|"done", order_number (two steps and no code step, ClickUp z8uq9mt8kh amended; `onboarding/mobile/*` remain but are no longer a step; `onboarding/email/*` were removed, ClickUp z8uq9n2jbu), buyer_first_name, mobile_masked,
  mobile: {pending, mobile?, locked?, code_sent_to, resend_in, attempts_left},
  email: {verified, email, masked, code_sent, resend_in, attempts_left},
  address: {country, receiver_name, receiver_mobile, line?, barangay?, city?, province?, zip?, landmark?},
@@ -41,8 +41,6 @@ Each of these answers the same state, so the page re-renders from it:
 |---|---|
 | `onboarding/mobile/send/` | `{token, mobile?}` (a typo fix; ignored once the emailed link was used) |
 | `onboarding/mobile/verify/` | `{token, code}` |
-| `onboarding/email/send/` | `{token}` |
-| `onboarding/email/verify/` | `{token, code}` |
 | `onboarding/address/` | `{token, receiver_name, receiver_mobile, line, province, city, barangay, landmark, postal_code?}` |
 | `onboarding/details/` | `{token, dob_year, dob_month, dob_day (strings), desired_username, alternate_username, terms}` |
 
