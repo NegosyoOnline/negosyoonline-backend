@@ -21,7 +21,7 @@ from apps.common.masking import mask_email
 from apps.common.phones import is_ph_mobile
 from apps.common.errors import ApiError
 from apps.members import contacts, hooks, messaging, otp, recovery, sessions
-from apps.members.models import DistributorInvite, Member, MemberContactAudit
+from apps.members.models import DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge
 
 GENERIC = "If this matches a member of this store, we sent a code."
 OFFER_EMAIL = "We can email your code instead."
@@ -325,8 +325,16 @@ def verify(site, *, binding_raw, code, ip=None, member_flow=False):
     now = timezone.now()
     with transaction.atomic():
         m = Member.objects.select_for_update().filter(pk=ch.member_id, site=site).first()
-        if m is None or getattr(m, field) != ch.target:
-            raise otp.error("expired")  # the contact changed after the code was sent
+        if m is None:
+            raise otp.error("expired")
+        # A resend or channel switch keeps the code (one series: same binding, typed contact, member and expiry), so
+        # every contact it went to must still be the member's, not only the newest row's (this row is in the series).
+        series = MemberOtpChallenge.objects.filter(
+            site=site, purpose="signin", binding_hash=ch.binding_hash, requested_contact=ch.requested_contact,
+            member=m, expires_at=ch.expires_at).exclude(code_hash__startswith=otp.DECOY_PREFIX)
+        if any(target != (m.email if channel == "email" else m.mobile)
+               for channel, target in series.values_list("channel", "target")):
+            raise otp.error("expired")  # a contact changed after the code was sent
         if m.deactivated_at is not None:  # set inactive by the store owner: she proved the code, so say so plainly
             from apps.members import activation
             raise activation.refused()
