@@ -470,6 +470,45 @@ class SignInTests(PortalBase):
         self.assertEqual(sent, [(self.member.mobile, "otp_email_fallback")])
         self.assertEqual(mail.outbox, [])
 
+    def text_then_email(self):
+        """A code texted to the buyer's mobile, then the same one emailed (z8uq9n2fx8)."""
+        from datetime import timedelta
+
+        from apps.members import hooks
+        from apps.members.models import MemberOtpChallenge
+
+        sent = []
+        hooks.register_sms_transport(
+            available=lambda: True, deliver_code=lambda ch, code, category: sent.append(code) or "queued",
+        )
+        self.addCleanup(hooks._sms_transport.clear)
+        self.portal("signin/request/", binding=self.BINDING, contact=self.member.mobile)
+        for row in MemberOtpChallenge.objects.all():
+            MemberOtpChallenge.objects.filter(pk=row.pk).update(created_at=row.created_at - timedelta(seconds=61))
+        mail.outbox.clear()
+        self.assertEqual(self.portal("signin/accept-email/", binding=self.BINDING).status_code, 200)
+        self.assertEqual(re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1), sent[-1])
+        return sent[-1]
+
+    def test_a_code_texted_then_emailed_signs_an_unchanged_buyer_in(self):
+        code = self.text_then_email()
+
+        verified = self.portal("signin/verify/", binding=self.BINDING, code=code)
+
+        self.assertEqual(verified.status_code, 200, verified.content)
+
+    def test_a_code_texted_then_emailed_ends_when_the_mobile_changes(self):
+        from apps.members.models import Member, MemberSession
+
+        code = self.text_then_email()
+        Member.objects.filter(pk=self.member.pk).update(mobile="+639181113333", mobile_state="pending")
+        before = MemberSession.objects.count()
+
+        refused = self.portal("signin/verify/", binding=self.BINDING, code=code)
+
+        self.assertEqual((refused.status_code, refused.json().get("error", {}).get("code")), (400, "code_expired"))
+        self.assertEqual(MemberSession.objects.count(), before)
+
     def test_an_unknown_contact_gets_the_same_answer_shape_as_a_member(self):
         known = self.portal("signin/request/", binding=self.BINDING, contact=self.member.email)
         unknown = self.portal(

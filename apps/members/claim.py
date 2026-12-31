@@ -54,6 +54,24 @@ def _invite(site, mobile, username=None):
     return rows.first()
 
 
+def _email_moved(proof, invite):
+    """An emailed code proves only the address it went to: once that is no longer the invite's email (corrected or
+    removed), the claim it opened is dead. An SMS claim does not depend on the invite's email."""
+    return proof.channel == "email" and proof.target != invite.email
+
+
+def _past_member(member, channel, target):
+    """A member holds this number: an emailed code proves only its address, so it counts only at that member's own
+    email. A texted code proves the number itself."""
+    return member is not None and channel == "email" and target != member.email
+
+
+def _send_past_member(site, invite):
+    """Would this invite's code be emailed past the member who holds its number?"""
+    member = Member.objects.filter(site=site, mobile=invite.mobile).first()
+    return _past_member(member, "sms" if is_ph_mobile(invite.mobile) else "email", invite.email)
+
+
 def _send_decoy(site, mobile, channel, *, binding_raw):
     if channel == "sms":
         signin._mobile_prechecks(site, mobile)
@@ -95,7 +113,7 @@ def resend(site, *, binding_raw, ip=None):
     # A decoy stays a decoy: the username is not kept, so a wrong username never turns real on a resend.
     real = not ch.code_hash.startswith(otp.DECOY_PREFIX)
     invite = _invite(site, mobile) if real else None
-    if invite is None or _send_invite(site, invite, binding_raw=binding_raw) == "":
+    if invite is None or _send_past_member(site, invite) or _send_invite(site, invite, binding_raw=binding_raw) == "":
         _send_decoy(site, mobile, "sms" if ch.channel == "sms" else "email", binding_raw=binding_raw)
     return GENERIC
 
@@ -107,10 +125,12 @@ def verify(site, *, binding_raw, code, ip=None):
     ch = otp.verify_challenge(site, purpose="claim", binding_raw=binding_raw, code=code)
     mobile = _proof_mobile(ch)
     invite = _invite(site, mobile)
-    if invite is None:
-        raise otp.error("expired")  # claimed since the code was sent
+    if invite is None or _email_moved(ch, invite):
+        raise otp.error("expired")  # claimed, or its email changed, since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=mobile).first()
+    if _past_member(existing, ch.channel, ch.target):  # first: "inactive" is only for their address
+        raise otp.error("expired")
     if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
         raise activation.refused()  # set inactive by the store owner: she proved the code, so say so plainly
     affiliate = invite.membership_type == AFFILIATE  # an affiliate has no Santé username to give (AFF-MORNING-ROUND1-FEEDBACK)
@@ -199,7 +219,11 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
                       .filter(site=site, mobile=mobile, claimed_at__isnull=True).first())
             if invite is None:
                 raise _refused()  # claimed already (a row is claimed once), or gone
+            if _email_moved(proof, invite):  # before any typed email: the old holder proving another one is refused too
+                raise otp.error("expired")
             existing = Member.objects.select_for_update().filter(site=site, mobile=mobile).first()
+            if _past_member(existing, proof.channel, proof.target):  # whatever address is typed or proved below
+                raise otp.error("expired")
             if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
                 raise activation.refused()
             email_proof = None
@@ -312,6 +336,8 @@ def request_from_signin(site, username, *, binding_raw, ip=None, defer=None):
         return UsernameAnswer("username_mismatch", messaging.CLAIM_MISMATCH)
     if not is_ph_mobile(invite.mobile) and not invite.email:
         return UsernameAnswer("no_email", messaging.CLAIM_NO_EMAIL)
+    if _send_past_member(site, invite):  # the wrong-username answer, before the send limit: it names no member
+        return UsernameAnswer("username_mismatch", messaging.CLAIM_MISMATCH)
     otp.check_send_allowed(site, purpose="claim", requested=_requested(invite.mobile), binding_raw=binding_raw)
     channel = _send_invite(site, invite, binding_raw=binding_raw, defer=defer)
     if channel == "email":

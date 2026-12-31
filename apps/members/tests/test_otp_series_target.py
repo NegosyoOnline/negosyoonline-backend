@@ -1,12 +1,18 @@
 """A live code series never follows the member to another contact (z8uq9n2e0a). The one crossing kept is between the
-member's own mobile and verified email. Real member sign-in routes; made-up contacts only."""
+member's own mobile and verified email. A code sent to two contacts signs nobody in once either is no longer the
+member's (z8uq9n2fx8). Real member sign-in routes; made-up contacts only."""
 from django.core import mail
+from django.utils import timezone
 
-from apps.members import hooks, signin
-from apps.members.models import Member, MemberOtpChallenge, MemberSession
-from apps.members.tests.test_popup_email_signin import BINDING, EMAIL, OVERSEAS, PH, PopupSigninCase
+from apps.members import hooks, sessions, signin
+from apps.members.models import DistributorInvite, Member, MemberOtpChallenge, MemberSession
+from apps.members.tests.test_popup_email_signin import (
+    BINDING, EMAIL, HOST, OVERSEAS, PH, SECRET, PopupSigninCase,
+)
 
 B = "second@buyer.test"
+PH_NEW, PH_INVITE = "+639181113333", "+639181115555"
+ACCOUNT = "/storefront/v1/member/account/contact/"
 OTHER = "second-browser-binding-0123456789abcdef"
 
 
@@ -123,6 +129,128 @@ class SeriesTargetTests(PopupSigninCase):
         self.step("resend/")
         self.assertEqual(self.sms[-1], (PH, code))
         self.assertEqual(MemberOtpChallenge.objects.order_by("-pk").first().attempts, 1)
+
+    def ph_member(self):
+        self.set_member(mobile=PH, mobile_state="verified", email=EMAIL, email_state="verified")
+
+    def claimed_invite(self):
+        DistributorInvite.objects.create(site=self.site, username="dina", mobile=PH_INVITE, full_name="Dina",
+                                         claimed_at=timezone.now(), claimed_member=self.member)
+
+    def text_then_email(self, contact=PH):
+        """A code texted, then the same one emailed."""
+        self.ask(contact)
+        code = self.sms[-1][1]
+        self.assertEqual(self.step("accept-email/"), code)
+        return code
+
+    def assert_signs_nobody_in(self, code):
+        before = MemberSession.objects.filter(member=self.member).count()
+        response = self.signin_post("verify/", code=code)
+        self.assertEqual((response.status_code, response.json().get("error", {}).get("code")), (400, "code_expired"),
+                         response.content)
+        self.assertEqual(MemberSession.objects.filter(member=self.member).count(), before)
+
+    def assert_verifies(self, code):
+        response = self.signin_post("verify/", code=code)
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_a_mobile_changed_by_staff_ends_a_code_also_emailed(self):
+        self.ph_member()
+        code = self.text_then_email()  # the newest row is the email one, which did not change
+        self.save(new_mobile=PH_NEW)
+        self.assert_signs_nobody_in(code)
+
+    def test_an_email_changed_by_staff_ends_a_code_also_texted(self):
+        self.ph_member()
+        code = self.text_then_email()
+        self.step("resend/")  # texted again: the newest row's target does not change
+        self.assertEqual(self.sms[-1], (PH, code))
+        self.save(new_email=B)
+        self.assert_signs_nobody_in(code)
+
+    def test_nothing_changed_text_then_email_signs_in(self):
+        self.ph_member()
+        self.assert_verifies(self.text_then_email())
+
+    def test_nothing_changed_a_claimed_invite_mobile_signs_in_after_text_then_email(self):
+        self.ph_member()
+        self.claimed_invite()
+        code = self.text_then_email(PH_INVITE)
+        self.assertEqual(self.sms[-1][0], PH)  # the account mobile, never the invite's
+        self.assert_verifies(code)
+
+    def own_change(self, kind, value):
+        """The member's confirmed change from another signed-in device, through the Account settings routes."""
+        _, token = sessions.create_session(self.site, self.member)
+
+        def call(step, **fields):
+            mail.outbox.clear()
+            response = self.client.post(
+                f"/storefront/v1/member/account/contact/{kind}/{step}/",
+                {"host": HOST, "token": token, "visitor_ip": "203.0.113.51", **fields},
+                content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}",
+                HTTP_X_REAL_IP="198.51.100.200")
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()
+
+        gate = call("gate/send")
+        call("gate/verify", code=self.code() if gate["channel"] == "email" else self.sms[-1][1])
+        self.age()
+        call("new/send", value=value)
+        call("new/verify", code=self.code() if kind == "email" else self.sms[-1][1])
+
+    def test_an_own_email_change_mid_sign_in_leaves_the_next_code_working(self):
+        self.ph_member()
+        code = self.text_then_email()
+        self.step("resend/")
+        for _ in range(10):  # past the 10-minute send window (the gate code is texted to the same number)
+            self.age()
+        self.own_change("email", B)
+        self.assert_signs_nobody_in(code)
+        self.age()
+        self.step("resend/")
+        new = self.sms[-1][1]
+        self.assertNotEqual(new, code)
+        self.assert_verifies(new)
+
+    def test_an_own_mobile_change_mid_sign_in_leaves_the_next_code_working(self):
+        self.ph_member()
+        code = self.text_then_email()
+        self.own_change("mobile", PH_NEW)
+        self.assert_signs_nobody_in(code)
+        self.age()
+        self.ask(PH_NEW)
+        self.assertEqual(self.sms[-1][0], PH_NEW)
+        self.assert_verifies(self.sms[-1][1])
+
+    # otp._may_follow and _reusable_series: each test below fails when its one condition is removed.
+    def test_a_code_emailed_to_an_old_address_is_not_texted(self):
+        self.ph_member()
+        code = self.text_then_email()
+        self.set_member(email=B)
+        self.age()
+        self.assertEqual(self.signin_post("resend/").status_code, 200)
+        self.assertEqual(self.sms[-1][0], PH)
+        self.assertNotEqual(self.sms[-1][1], code)
+
+    def test_a_code_texted_to_an_old_mobile_is_not_emailed(self):
+        self.ph_member()
+        self.claimed_invite()  # the typed number still finds the member after the account mobile changes
+        self.ask(PH_INVITE)
+        code = self.sms[-1][1]
+        self.set_member(mobile=PH_NEW)
+        self.assertNotEqual(self.step("accept-email/"), code)
+
+    def test_an_older_send_of_the_series_is_checked_not_only_the_newest(self):
+        self.ph_member()
+        self.claimed_invite()
+        code = self.text_then_email(PH_INVITE)  # the newest row (email) may be followed to the new mobile
+        self.set_member(mobile=PH_NEW)
+        self.age()
+        self.assertEqual(self.signin_post("resend/").status_code, 200)
+        self.assertEqual(self.sms[-1][0], PH_NEW)
+        self.assertNotEqual(self.sms[-1][1], code)
 
     # The portal send is signin.request_code with no member_flow (its routes serve only a site that is off).
     def test_a_texted_code_is_never_sent_to_the_popup_email(self):
