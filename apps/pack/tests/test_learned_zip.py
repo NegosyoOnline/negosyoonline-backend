@@ -114,7 +114,7 @@ class OnboardingLearnTests(OnboardingCase):
 
     def test_a_saved_delivery_address_teaches_the_zip_and_the_next_buyer_is_not_asked(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         self.assertEqual(self._address(token, postal_code="4999").status_code, 200)
         row = LearnedZipCode.objects.get()
         self.assertEqual((row.zip_code, row.source), ("4999", "onboarding"))
@@ -123,21 +123,21 @@ class OnboardingLearnTests(OnboardingCase):
 
     def test_a_failed_save_learns_nothing(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         response = self._address(token, postal_code="4999", receiver_name="")
         self.assertEqual(response.status_code, 422)
         self.assertEqual(LearnedZipCode.objects.count(), 0)
 
     def test_the_save_stands_when_learning_fails(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         with mock.patch.object(address_zip, "record_learned_zip", side_effect=RuntimeError("boom")):
             self.assertEqual(self._address(token, postal_code="4999").status_code, 200)
         self.assertEqual(LearnedZipCode.objects.count(), 0)
 
     def test_a_dataset_answer_learns_nothing(self):
         token = self.placed_token()
-        self.verify_both(token)
+        self.verify_mobile(token)
         self.assertEqual(self.call("onboarding/address/", token=token, postal_code="4999", **ADDRESS).status_code, 200)
         self.assertEqual(LearnedZipCode.objects.count(), 0)
 
