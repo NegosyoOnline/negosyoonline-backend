@@ -106,6 +106,14 @@ class WholePathTests(UnverifiedEmailCase):
         self.assertEqual(self.ask().json()["next"], "username_mismatch")
         self.assertEqual(mail.outbox, [])
 
+    def test_a_deactivated_member_at_a_staff_typed_pending_email_is_a_wrong_username(self):
+        self.save(new_mobile=OVERSEAS, new_email=EMAIL)
+        self.invite()
+        Member.objects.filter(pk=self.member.pk).update(deactivated_at=timezone.now())
+        answer = self.ask()
+        self.assertEqual((answer.status_code, answer.json()["next"]), (200, "username_mismatch"))
+        self.assertEqual(mail.outbox, [])
+
 
 class StopsQualifyingAfterTheSendTests(UnverifiedEmailCase):
     """The code went out while the email qualified; the same address then stops qualifying."""
