@@ -15,7 +15,7 @@ class XenditStageTests(XenditPackCase, OnboardingCase):
         self.assertEqual(self.stage()[0], "checked_out")
         self.webhook(order)
         self.assertEqual(self.stage()[0], "purchased")
-        self.verify_both(token)  # codes verified, delivery and Sante form still open
+        self.verify_mobile(token)  # mobile verified, delivery and Sante form still open
         self.assertEqual(self.stage()[0], "purchased")
         self.assertEqual(self.call("onboarding/address/", token=token, **ADDRESS).status_code, 200)
         self.assertEqual(self.call("onboarding/details/", token=token, **DETAILS).status_code, 200)

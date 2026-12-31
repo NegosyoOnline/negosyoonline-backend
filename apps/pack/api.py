@@ -520,18 +520,6 @@ def onboarding_mobile_verify(request, body: CodeIn):
         site, member, body.code, ip=_ip(body.visitor_ip), token=token))
 
 
-@router.post("/onboarding/email/send/", response=StateOut)
-def onboarding_email_send(request, body: CodeIn):
-    return _after(body, lambda site, token, order, member: onboarding.send_member_email_code(
-        site, member, ip=_ip(body.visitor_ip)))
-
-
-@router.post("/onboarding/email/verify/", response=StateOut)
-def onboarding_email_verify(request, body: CodeIn):
-    return _after(body, lambda site, token, order, member: onboarding.verify_member_email_code(
-        site, member, body.code, ip=_ip(body.visitor_ip)))
-
-
 class AddressIn(FunnelIn):
     receiver_name: str = ""
     receiver_mobile: str = ""
@@ -935,7 +923,7 @@ def member_email(request, body: MemberEmailIn):
 
 @router.post("/member/email/send/", response=MemberEmailOut)
 def member_email_send(request, body: MemberEmailIn):
-    """Mails a code to the email on file (the same code, limits and wording as the onboarding email step), or to
+    """Mails a code to the email on file or to
     `new_email` when the mobile is verified and the email is not (the verified code then replaces the email)."""
     site, member = _member(body.host, body.token)
     onboarding.send_member_email_code(site, member, ip=_ip(body.visitor_ip), new_email=body.new_email)

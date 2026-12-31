@@ -1,6 +1,8 @@
 """ORDERS-LOCAL-FEEDBACK-5 (Coach Ed, 2026-12-06): the store side sets the order member's email and mobile so the
 new member can sign in. Owner (dash and owner-app routes), and the distributor or referring member the order is
 credited to (sales route)."""
+import re
+
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
@@ -10,9 +12,12 @@ from apps.members import contacts, hooks, recovery, sessions
 from apps.members.models import Member, MemberContactAudit, MemberSecurityHold
 from apps.members.tests.test_owner_orders import HOST, SECRET, OwnerOrdersCase
 from apps.members.tests.test_owner_routes import new_member
-from apps.pack import constants as PC
+from apps.pack import access, constants as PC
 from apps.pack.models import PackOrder
 from apps.pack.tests.owner_base import make_order
+from apps.pack.tests.test_onboarding import ADDRESS, DETAILS
+from apps.pack.tests.test_onboarding_link import unfinished_order
+from apps.sante.tests.agreement_helpers import make_master, make_operator, published
 
 SALES = "/storefront/v1/member/sales/"
 OVERSEAS, OVERSEAS_2 = "+14155550123", "+14155550124"  # made-up (555-01xx)
@@ -99,6 +104,50 @@ class OrderContactUpdateTests(OwnerOrdersCase):
                 audit = MemberContactAudit.objects.get(member=m)
                 self.assertEqual((audit.actor_type, audit.actor_ref, audit.actor_label),
                                  ("member", who.pk, contacts.mask("mobile", who.mobile)))
+
+    def test_a_referrer_set_email_is_never_confirmed_through_the_emailed_link(self):
+        """z8uq9n2jbu: the link opens the address and details steps, and proves nothing about the email."""
+        operator = make_operator()
+        make_master(operator)
+        version = published(operator)
+        referrer = new_member(self.site, name="Rey Referrer")
+        order = unfinished_order(self.site)
+        self.credit(referrer, order)
+        buyer = order.member
+        cache.clear()
+        typed = "rey.other@buyer.test"
+        set_email = self.sales(order, sessions.create_session(self.site, referrer)[1], new_email=typed)
+        self.assertEqual(set_email.status_code, 200, set_email.content)
+        sent = self.post(f"/v1/sites/{self.site_id}/pack/orders/{order.public_id}/onboarding-link/", {})
+        self.assertEqual((sent.status_code, sent.json()["sent_to"]), (200, typed), sent.content)
+
+        def funnel(path, **fields):
+            return self.client.post(
+                "/storefront/v1/" + path, {"host": HOST, "visitor_ip": "203.0.113.50", **fields},
+                content_type="application/json", secure=True, HTTP_AUTHORIZATION=f"Bearer {SECRET}",
+                HTTP_X_REAL_IP="198.51.100.200")
+
+        redeemed = funnel("access/redeem/", link=access.signed_id(access.open_link(buyer))).json()
+        self.assertTrue(redeemed["redeemed"])
+        token = redeemed["token"]
+
+        mails = len(mail.outbox)
+        send = funnel("onboarding/email/send/", token=token)
+        code = re.search(r"code is (\d{6})", mail.outbox[-1].body) if len(mail.outbox) > mails else None
+        verify = funnel("onboarding/email/verify/", token=token, code=code[1] if code else "123456")
+        buyer.refresh_from_db()
+        self.assertEqual((buyer.email, buyer.email_state), (typed, "pending"))
+        self.assertIsNone(buyer.email_verified_at)
+        self.assertEqual((send.status_code, verify.status_code), (404, 404))
+        self.assertEqual(len(mail.outbox), mails)
+
+        # the link still does its job after the referrer's correction
+        self.assertEqual(funnel("onboarding/state/", token=token).json()["step"], "address")
+        self.assertEqual(funnel("onboarding/address/", token=token, **ADDRESS).json()["step"], "details")
+        done = funnel("onboarding/details/", token=token, agreement_version_id=str(version.pk), **DETAILS)
+        self.assertEqual((done.status_code, done.json()["step"]), (200, "done"), done.content)
+        buyer.refresh_from_db()
+        self.assertEqual(buyer.email_state, "pending")
 
     def test_not_credited_or_not_theirs_is_the_plain_404(self):
         res = self.sales()  # the order is credited to nobody

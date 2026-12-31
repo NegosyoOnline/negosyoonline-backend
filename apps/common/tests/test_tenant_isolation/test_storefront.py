@@ -146,8 +146,7 @@ class StorefrontIsolationTests(PackTestCase):
             ("checkout/state/", {}), ("checkout/code/send/", {}),
             ("checkout/code/verify/", {"code": "123456"}),
             ("onboarding/state/", {}), ("onboarding/mobile/send/", {}),
-            ("onboarding/mobile/verify/", {"code": "123456"}), ("onboarding/email/send/", {}),
-            ("onboarding/email/verify/", {"code": "123456"}), ("onboarding/completed/", {}),
+            ("onboarding/mobile/verify/", {"code": "123456"}), ("onboarding/completed/", {}),
         ):
             with self.subTest(path=path):
                 cache.clear()

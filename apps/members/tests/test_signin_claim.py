@@ -388,8 +388,10 @@ class ClaimContinuationTests(SigninClaimCase):
         self.assertEqual(response.status_code, 200)
 
     def test_an_existing_member_claiming_by_email_proof_keeps_an_unverified_mobile(self):
+        # The email is verified: for a number a member holds, an emailed code counts only at a verified or staff-set
+        # email (z8uq9n2hy9); a bare pending one can be set by a referring member.
         existing = Member.objects.create(site=self.site, full_name="Ex", mobile=OVERSEAS, email=INVITE_EMAIL,
-                                         mobile_state="pending", email_state="pending", source="onboarding")
+                                         mobile_state="pending", email_state="verified", source="onboarding")
         self.invite(mobile=OVERSEAS)
         self.assertEqual(self.sent, [])
         self.client.cookies.clear()

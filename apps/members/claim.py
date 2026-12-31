@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.common import throttle
 from apps.common.phones import is_ph_mobile
-from apps.members import activation, contacts, messaging, otp, referral, services, sessions, signin, sns
+from apps.members import activation, contacts, messaging, otp, recovery, referral, services, sessions, signin, sns
 from apps.members.models import (
     DISTRIBUTOR_TYPE, PENDING, VERIFIED, DistributorInvite, Member, MemberContactAudit, MemberOtpChallenge,
 )
@@ -60,16 +60,18 @@ def _email_moved(proof, invite):
     return proof.channel == "email" and proof.target != invite.email
 
 
-def _past_member(member, channel, target):
+def _past_member(site, member, channel, target):
     """A member holds this number: an emailed code proves only its address, so it counts only at that member's own
-    email. A texted code proves the number itself."""
-    return member is not None and channel == "email" and target != member.email
+    email, and only when that email is verified or store staff typed it in the order popup (a referring member can
+    set a pending one). A texted code proves the number itself."""
+    return member is not None and channel == "email" and not (
+        target == member.email and (member.email_state == VERIFIED or recovery.popup_email_signin(site, member)))
 
 
 def _send_past_member(site, invite):
     """Would this invite's code be emailed past the member who holds its number?"""
     member = Member.objects.filter(site=site, mobile=invite.mobile).first()
-    return _past_member(member, "sms" if is_ph_mobile(invite.mobile) else "email", invite.email)
+    return _past_member(site, member, "sms" if is_ph_mobile(invite.mobile) else "email", invite.email)
 
 
 def _send_decoy(site, mobile, channel, *, binding_raw):
@@ -129,7 +131,7 @@ def verify(site, *, binding_raw, code, ip=None):
         raise otp.error("expired")  # claimed, or its email changed, since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=mobile).first()
-    if _past_member(existing, ch.channel, ch.target):  # first: "inactive" is only for their address
+    if _past_member(site, existing, ch.channel, ch.target):  # first: "inactive" is only for their address
         raise otp.error("expired")
     if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
         raise activation.refused()  # set inactive by the store owner: she proved the code, so say so plainly
@@ -222,7 +224,7 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
             if _email_moved(proof, invite):  # before any typed email: the old holder proving another one is refused too
                 raise otp.error("expired")
             existing = Member.objects.select_for_update().filter(site=site, mobile=mobile).first()
-            if _past_member(existing, proof.channel, proof.target):  # whatever address is typed or proved below
+            if _past_member(site, existing, proof.channel, proof.target):  # whatever address is typed or proved below
                 raise otp.error("expired")
             if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
                 raise activation.refused()

@@ -111,7 +111,8 @@ def _latest_email_audit(member):
 def popup_email_signin(site, member):
     """True when the member sign-in may email a code to this member's PENDING email: the account mobile is overseas
     and store staff's order "Update contact" popup made the member's latest email change (its operator audit row names
-    that contact audit row). Every other pending or unverified email is False. Only the member sign-in asks."""
+    that contact audit row). Every other pending or unverified email is False. The member sign-in and the
+    distributor claim (claim.py) ask."""
     if (member.site_id != site.pk or member.email_state != "pending" or is_ph_mobile(member.mobile)
             or member.deactivated_at is not None or is_closed(member)):
         return False
