@@ -139,6 +139,18 @@ def _post(connection, post_id, info):
     return post
 
 
+def _held_post(connection, page_id, post_id, info):
+    """The post a new comment row goes under, locked so that a deletion request cannot remove it under us. None
+    when the store no longer has the Page: the caller rolls its transaction back. Call it inside one."""
+    post = _post(connection, post_id, info)
+    if not InquiryPost.objects.select_for_update(no_key=True).filter(pk=post.pk).first():
+        post = _post(connection, post_id, info)  # removed while we waited
+    # A request that disconnected the Page while we waited: keep nothing, a new post neither.
+    if not InquiryConnection.objects.filter(pk=connection.pk, external_page_id=page_id).exists():
+        return None
+    return post
+
+
 def cancel_queued(comment):
     """A removed comment cancels the replies still waiting for it."""
     return InquiryCommentAction.objects.filter(
@@ -166,11 +178,18 @@ def _store(connection, page_id, value, now):
     existing = InquiryComment.objects.filter(site=site, external_id=comment_id).first()
     if verb in REMOVE_VERBS:
         if existing is None:  # a tombstone, so a late retry of the same comment is not stored
-            post = _post(connection, post_id, value.get("post"))
-            InquiryComment.objects.create(
-                site=site, connection=connection, post=post, external_id=comment_id, removed=True, unread=False,
-                parent_external_id=post_id, created_at=_when(value.get("created_time"), now),
-            )
+            try:
+                with transaction.atomic():
+                    post = _held_post(connection, page_id, post_id, value.get("post"))
+                    if post is None:
+                        transaction.set_rollback(True)
+                        return DROPPED
+                    InquiryComment.objects.create(
+                        site=site, connection=connection, post=post, external_id=comment_id, removed=True,
+                        unread=False, parent_external_id=post_id, created_at=_when(value.get("created_time"), now),
+                    )
+            except IntegrityError:  # the same removal arrived twice at once
+                return DUPLICATE
             return REMOVED
         if not existing.removed:
             _remove(existing)
@@ -198,12 +217,8 @@ def _store(connection, page_id, value, now):
     at = _when(value.get("created_time"), now)
     try:
         with transaction.atomic():
-            post = _post(connection, post_id, value.get("post"))
-            # Hold the post while writing under it, so that a deletion request cannot remove it under us.
-            if not InquiryPost.objects.select_for_update(no_key=True).filter(pk=post.pk).first():
-                post = _post(connection, post_id, value.get("post"))
-            # A request that disconnected the Page while we waited: keep nothing, a new post neither.
-            if not InquiryConnection.objects.filter(pk=connection.pk, external_page_id=page_id).exists():
+            post = _held_post(connection, page_id, post_id, value.get("post"))
+            if post is None:
                 transaction.set_rollback(True)
                 return DROPPED
             created = InquiryComment.objects.create(

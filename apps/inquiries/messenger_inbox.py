@@ -612,22 +612,24 @@ def _erase_row(row, spans, is_current):
     touched = set(messages.values_list("conversation_id", flat=True))
     touched |= set(mine.filter(_within("created_at", spans), messages__isnull=True).values_list("pk", flat=True))
     messages = messages.filter(conversation_id__in=touched)
-    # Held until we commit: a message arriving for one of these conversations waits (_store_event). Locked in the
-    # order a picture reply's result takes them (pictures.finish_reply): reply row, message, conversation.
+    # Held until we commit: a message arriving for one of these conversations waits (_store_event). When the
+    # connection is being cleared that is every conversation on it, or a first message in an earlier person's
+    # one would be stored on the cleared row. Locked in the order a picture reply's result takes them (pictures.finish_reply): reply row, message, conversation.
     list(InquiryReply.objects.select_for_update().filter(message__in=messages).order_by("pk")
          .values_list("pk", flat=True))
     list(messages.select_for_update().order_by("pk").values_list("pk", flat=True))
-    list(InquiryConversation.objects.select_for_update().filter(pk__in=touched).order_by("pk")
-         .values_list("pk", flat=True))
+    held = mine if is_current else InquiryConversation.objects.filter(pk__in=touched)
+    list(held.select_for_update().order_by("pk").values_list("pk", flat=True))
 
     if comment_tables_exist():
         comments_gone = InquiryComment.objects.filter(_within("received_at", spans), connection=row)
         post_ids = set(comments_gone.values_list("post_id", flat=True))
         post_ids |= set(InquiryPost.objects.filter(_within("created_at", spans), connection=row)
                         .values_list("pk", flat=True))
-        # Held like the conversations, so that a comment arriving now keeps its post.
-        list(InquiryPost.objects.select_for_update().filter(pk__in=post_ids).order_by("pk")
-             .values_list("pk", flat=True))
+        # Held like the conversations (every post when the connection is being cleared), so that a comment
+        # arriving now waits.
+        held = InquiryPost.objects.filter(connection=row) if is_current else InquiryPost.objects.filter(pk__in=post_ids)
+        list(held.select_for_update().order_by("pk").values_list("pk", flat=True))
         comment_media.forget(list(comments_gone.values_list("pk", flat=True)))  # the cached photos go too
         comments_gone.delete()
         InquiryPost.objects.filter(pk__in=post_ids, comments__isnull=True).delete()
