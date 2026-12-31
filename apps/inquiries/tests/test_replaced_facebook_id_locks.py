@@ -77,7 +77,7 @@ class ReplacedIdRaceTests(TransactionTestCase):
 
     def during_erase(self, other):
         """Run `other` in a second connection while erase_user(A) holds its locks, before it commits."""
-        errors, started = [], threading.Event()
+        errors, reached = [], threading.Event()
 
         def run():
             try:
@@ -94,13 +94,13 @@ class ReplacedIdRaceTests(TransactionTestCase):
             gone = real(*args, **kwargs)
             thread.start()
             thread.join(timeout=1.5)  # it either finished, or waits for our locks
-            started.set()
+            reached.set()
             return gone
 
         with mock.patch.object(messenger_inbox, "_erase_row", paused):
             messenger_inbox.erase_user(A)
         thread.join(timeout=30)
-        self.assertTrue(started.is_set())
+        self.assertTrue(reached.is_set())
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [])
 
