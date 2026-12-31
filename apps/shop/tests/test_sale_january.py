@@ -155,6 +155,14 @@ class SaleJanuaryTests(ShopTestCase):
                          ["JAN-A-S", "JAN-B-S", "JAN-C-S"])
         self.assertEqual([b.order_line_code for b in JAN.bundles_at(instant(SWITCH))], [A, B, CC])
 
+    def test_year_end_is_the_sale_on_until_january_starts(self):
+        year_end = campaigns.YEAR_END_2026
+        for moment, states in ((EARLY, ("during", "before")), ("2027-01-01T00:00:00+08:00", ("after", "during"))):
+            self.assertEqual((year_end.state(instant(moment)), JAN.state(instant(moment))), states, moment)
+            with at(moment):
+                answers = [self.call("state/", self.buyer, route=r).json() for r in ("sale-year-end", "sale-january")]
+            self.assertEqual(tuple(a["state"] for a in answers), states, moment)
+
     def test_other_campaigns_are_unchanged(self):
         for cp in (campaigns.SALE_1212, campaigns.XMAS_GIFT_2026, campaigns.YEAR_END_2026):
             self.assertEqual(cp.steps, ())
