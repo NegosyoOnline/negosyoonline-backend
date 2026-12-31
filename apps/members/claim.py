@@ -54,6 +54,12 @@ def _invite(site, mobile, username=None):
     return rows.first()
 
 
+def _email_moved(proof, invite):
+    """An emailed code proves only the address it went to: once that is no longer the invite's email (corrected or
+    removed), the claim it opened is dead. An SMS claim does not depend on the invite's email."""
+    return proof.channel == "email" and proof.target != invite.email
+
+
 def _send_decoy(site, mobile, channel, *, binding_raw):
     if channel == "sms":
         signin._mobile_prechecks(site, mobile)
@@ -107,8 +113,8 @@ def verify(site, *, binding_raw, code, ip=None):
     ch = otp.verify_challenge(site, purpose="claim", binding_raw=binding_raw, code=code)
     mobile = _proof_mobile(ch)
     invite = _invite(site, mobile)
-    if invite is None:
-        raise otp.error("expired")  # claimed since the code was sent
+    if invite is None or _email_moved(ch, invite):
+        raise otp.error("expired")  # claimed, or its email changed, since the code was sent
     ticket = signing.dumps({"c": ch.pk, "b": otp.binding_hash(binding_raw)}, salt=TICKET_SALT)
     existing = Member.objects.filter(site=site, mobile=mobile).first()
     if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
@@ -199,6 +205,8 @@ def finish(site, *, ticket, full_name, email, username, binding_raw, ip=None):
                       .filter(site=site, mobile=mobile, claimed_at__isnull=True).first())
             if invite is None:
                 raise _refused()  # claimed already (a row is claimed once), or gone
+            if _email_moved(proof, invite):  # before any typed email: the old holder proving another one is refused too
+                raise otp.error("expired")
             existing = Member.objects.select_for_update().filter(site=site, mobile=mobile).first()
             if invite.deactivated_at is not None or (existing is not None and existing.deactivated_at is not None):
                 raise activation.refused()
