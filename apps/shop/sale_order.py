@@ -1,7 +1,8 @@
 """The sale campaigns (12.12, Christmas Gift, Year-End, January 2027; apps/shop/campaigns.py): eligibility, state, quote and placement (adapted from apps/shop/quote.py and placement.py).
 
 The server alone prices: the browser sends bundle ids and quantities. Quote and placement both check the
-campaign state, the buyer, the bundle ids and the aggregate component stock across the whole cart.
+campaign state, the buyer, the bundle ids and the aggregate component stock across the whole cart. With
+`gifts_optional`, short free gifts are not a refusal: the cart is offered without any (quote field `gifts_out`).
 Placement is one transaction: lock the stock rows, check, deduct, create the order and its lines; a refusal
 writes nothing. Shipping is free, payment is Xendit, the commission is 0 (earnings_rate 0).
 
@@ -104,6 +105,37 @@ def _check_stock(cp, left, lines):
     return need
 
 
+def _offered(cp, left, lines):
+    """`lines` as `left` can serve them: with `gifts_optional`, a cart that cannot have all its free gifts gets
+    none, at the same price. Returns `lines` itself when nothing is dropped."""
+    if cp.gifts_optional:
+        short = sale_stock.short_codes(left, cp.required_components(lines))
+        if any(code in cp.gift_name for code in short):
+            return [(b.without_gifts(), q) for b, q in lines]
+    return lines
+
+
+def _same(posted, offer):
+    return hmac.compare_digest(str(posted or "").encode(), offer.encode())
+
+
+def _check_offer(cp, left, lines, posted):
+    """(lines to place, stock they take, fingerprint) of the offer the buyer was shown, against `left`. With
+    `gifts_optional` the posted fingerprint may name the offer without gifts, which is then placed as it is even if
+    gifts came back: the buyer's own unpaid order can hold the last one, so refusing would repeat for ever."""
+    total = _totals(lines)[1]
+    if cp.gifts_optional:
+        bare = [(b.without_gifts(), q) for b, q in lines]
+        if _same(posted, _fingerprint(cp, bare, total)):
+            lines = bare
+    offered = _offered(cp, left, lines)
+    need = _check_stock(cp, left, offered)  # short components are sold out
+    offer = _fingerprint(cp, lines, total)
+    if offered is not lines or not _same(posted, offer):  # gifts shown but no longer there, or another offer
+        raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
+    return lines, need, offer
+
+
 def _fingerprint(cp, lines, total):
     # A campaign with steps also prints the gifts, so a change of gifts alone is a changed offer.
     rows = [[b.id, b.price_centavos, qty, *([b.gifts] if cp.steps else [])] for b, qty in lines]
@@ -145,18 +177,22 @@ def state_view(cp, site, token):
             "image_url": media.url_for(product.image_key) if product else "",
         }
 
+    def bundle_view(b):
+        [(shown, _)] = offered = _offered(cp, left, [(b, 1)])
+        return {
+            "id": b.id, "label": b.label, "name": b.name, "description": b.description,
+            "components": [component(code, qty) for code, qty in b.components],
+            "gifts": _gifts(cp, shown),
+            "retail_centavos": b.retail_centavos, "price_centavos": b.price_centavos,
+            "savings_centavos": b.savings_centavos,
+            "sold_out": bool(sale_stock.short_codes(left, cp.required_components(offered))),
+        }
+
     return {
         "campaign": cp.key, "title": cp.title,
         "state": cp.state(at), "starts_at": cp.starts_at.isoformat(), "ends_at": cp.ends_at.isoformat(),
         "server_now": at.isoformat(), "eligible": reason is None, "reason": reason,
-        "bundles": [{
-            "id": b.id, "label": b.label, "name": b.name, "description": b.description,
-            "components": [component(code, qty) for code, qty in b.components],
-            "gifts": _gifts(cp, b),
-            "retail_centavos": b.retail_centavos, "price_centavos": b.price_centavos,
-            "savings_centavos": b.savings_centavos,
-            "sold_out": bool(sale_stock.short_codes(left, cp.required_components([(b, 1)]))),
-        } for b in cp.bundles_at(at)],
+        "bundles": [bundle_view(b) for b in cp.bundles_at(at)],
         "payment_methods": ["xendit"],
     }
 
@@ -165,10 +201,14 @@ def quote_cart(cp, site, raw_lines, token):
     at = campaigns.now()
     _gate(cp, at)
     _require_eligible(site, token)
-    lines = _bundles(cp, raw_lines, at)
-    need = _check_stock(cp, sale_stock.units_left(site, cp), lines)
+    wanted = _bundles(cp, raw_lines, at)
+    left = sale_stock.units_left(site, cp)
+    lines = _offered(cp, left, wanted)
+    need = _check_stock(cp, left, lines)
     retail, total = _totals(lines)
+    out = dict.fromkeys(code for b, _ in wanted for code, _ in b.gifts) if lines is not wanted else ()
     return {
+        **({"gifts_out": [{"code": code, "name": cp.gift_name[code]} for code in out]} if out else {}),
         "lines": [{
             "id": b.id, "name": b.name, "description": b.description, "qty": q, "gifts": _gifts(cp, b),
             "unit_price_centavos": b.price_centavos, "line_retail_centavos": b.retail_centavos * q,
@@ -257,12 +297,9 @@ def _create(cp, locked, key, *, lines, token, who, delivery, fingerprint):
     at = campaigns.now()  # read after every lock: this one reading decides gate, prices, gifts and fingerprint
     _gate(cp, at)  # asked again under the locks
     member = _require_eligible(locked, token)
-    wanted = _bundles(cp, lines, at)
-    need = _check_stock(cp, {code: row.units_left for code, row in rows.items()}, wanted)
-    retail, total = _totals(wanted)
-    offer = _fingerprint(cp, wanted, total)
-    if not hmac.compare_digest(str(fingerprint or ""), offer):
-        raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
+    wanted, need, offer = _check_offer(
+        cp, {code: row.units_left for code, row in rows.items()}, _bundles(cp, lines, at), fingerprint)
+    total = _totals(wanted)[1]
     raw = secrets.token_urlsafe(C.VIEW_TOKEN_BYTES)
     sale_stock.deduct(rows, need)
     order = ShopOrder.objects.create(
@@ -308,7 +345,7 @@ def _earlier(order, word):
 
 def _exact(first, address, receiver, fingerprint):
     """The posted request is the one that made `first`."""
-    if not hmac.compare_digest(str(fingerprint or "").encode(), first.quote_fingerprint.encode()):
+    if not _same(fingerprint, first.quote_fingerprint):
         return False
     buyer = quote.Buyer(first.member, True)
     try:
@@ -361,9 +398,7 @@ def _checked(cp, site, first, *, lines, token, address, receiver, fingerprint):
     if sale_stock.holds_stock(first):  # the first order's units come back when it closes
         for code, units in sale_stock.order_need(first, cp).items():
             left[code] = left.get(code, 0) + units
-    _check_stock(cp, left, wanted)
-    if not hmac.compare_digest(str(fingerprint or "").encode(), _fingerprint(cp, wanted, _totals(wanted)[1]).encode()):
-        raise ApiError("prices_changed", C.MSG_PRICES_CHANGED, status=409)
+    _check_offer(cp, left, wanted, fingerprint)
     return {"lines": lines, "token": token, "who": who, "delivery": delivery, "fingerprint": fingerprint}
 
 
