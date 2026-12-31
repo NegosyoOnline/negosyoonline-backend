@@ -27,6 +27,16 @@ def at(moment):
     return mock.patch("apps.pack.constants.sale_clock", return_value=moment)
 
 
+class InsideTheSale:
+    """Pins the sale clock inside the offer, so these tests do not depend on today's date."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = at(INSIDE)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
 class ConstantsTests(PackTestCase):
     def test_the_table_and_the_window(self):
         self.assertEqual(C.PRICE_CENTAVOS, 148800)
@@ -81,7 +91,7 @@ class ConstraintTests(PackTestCase):
         self.assertEqual((self.order.package, self.order.sante_member_id), ("regular", ""))
 
 
-class PlaceTransferTests(PackTestCase):
+class PlaceTransferTests(InsideTheSale, PackTestCase):
     def go(self, **fields):
         token = self.start()
         with self.captureOnCommitCallbacks(execute=True):
@@ -194,7 +204,7 @@ class PlaceTransferTests(PackTestCase):
         self.assertEqual(events.pack_data(order)["value"], 1488.0)
 
 
-class FunnelStateTests(PackTestCase):
+class FunnelStateTests(InsideTheSale, PackTestCase):
     """The onboarding state carries the order's own package, item and price."""
 
     def ask(self, path, token):
@@ -222,7 +232,7 @@ class FunnelStateTests(PackTestCase):
         )
 
 
-class XenditSaleTests(XenditPackCase):
+class XenditSaleTests(InsideTheSale, XenditPackCase):
     def place_package(self, package):
         token = self.start()
         with self.captureOnCommitCallbacks(execute=True):
