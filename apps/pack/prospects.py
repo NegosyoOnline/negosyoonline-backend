@@ -20,7 +20,7 @@ from django.db.models import Max
 
 from apps.inquiries.models import InquiryConversation
 from apps.members.models import MemberSession
-from apps.pack.constants import SALE_PACKAGES
+from apps.pack.constants import funnel_key
 from apps.pack.models import CheckoutToken, PackOrder, PackProofSubmission, PackVisit, SanteRegistration
 
 PAGE_SIZE = 10
@@ -90,7 +90,7 @@ def order_rows(site):
             stage = "activated"
         rows.append({
             "kind": "order", "name": o["buyer_name"], "order_number": o["order_number"], "order_id": o["public_id"],
-            "source": o["funnel"] or (UPGRADE_SALE if o["package"] in SALE_PACKAGES or o["pk"] in sale_visits else PAGE_SOURCE),
+            "source": funnel_key(o["funnel"], o["package"], UPGRADE_SALE if o["pk"] in sale_visits else ""),
             "stage": stage, "registration_status": status, "last_activity": last,
             "video_percent": video.get(o["pk"]),  # None: no linked visit, unknown
             "mobile": o["member__mobile"] or o["buyer_mobile"], "email": o["member__email"] or o["buyer_email"], "placed_at": o["created_at"].isoformat(),

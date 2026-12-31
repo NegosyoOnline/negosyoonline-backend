@@ -29,6 +29,16 @@ def funnel_named(value):
     return value if value in (FUNNEL_PAGE, FUNNEL_SALE) else ""
 
 
+def funnel_key(order_funnel, package, visit_funnel):
+    """The funnel the reports show: the order's own, else Upgrade Sale for package A or B, else the visit's,
+    else the Pack page. Blank or None means not said."""
+    if order_funnel:
+        return order_funnel
+    if package in SALE_PACKAGES:
+        return FUNNEL_SALE
+    return funnel_of(visit_funnel)
+
+
 def funnel_of(value):
     """A funnel key from a client: a known one, else the Pack page (an old client never fails)."""
     return value if value in (FUNNEL_PAGE, FUNNEL_SALE) else FUNNEL_PAGE

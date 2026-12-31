@@ -795,6 +795,9 @@ def source_of(reg, owner=None, legacy=None):
       no sponsor = the store's own link. The funnel sponsor drives the Distributor username and the Diamond.
     - else an upgrade event on the order (apps/pack/upgrade.py) records that a signed-in affiliate placed it:
       "Logged-in member"; the buyer's own referred_by sponsors it.
+      The funnel named is the order's own, else Upgrade Sale for package A or B, else the visit's (C.funnel_key).
+    - with no linked visit, an order that carries its funnel names it ("Funnel, <name>", or after "Logged-in
+      member"); the sponsor is the buyer's referred_by.
     - else "Source not recorded"; the buyer's referred_by stays the sponsor.
     - the buyer's own legacy subscriber row (`legacy`, ClickUp z8uq9mrbmj) wins over all of these: "Legacy subscriber list".
     - with no such row, a sponsor that is only the store-owner fallback (`owner`: the sponsor is the site's owner,
@@ -810,7 +813,7 @@ def order_source(order, member, owner=None, legacy=None, site=None):
     if legacy is not None:
         return {"kind": "legacy_list", "funnel": "", "sponsor": None, "label": "Legacy subscriber list"}
     src = _source_of(order, member, site)
-    if owner is not None and src["sponsor"] is not None and src["sponsor"].pk == owner.pk and src["kind"] in ("not_recorded", "funnel_link"):
+    if owner is not None and src["sponsor"] is not None and src["sponsor"].pk == owner.pk and src["kind"] in ("not_recorded", "funnel", "funnel_link"):
         visits = getattr(order, "source_visits", None)
         if visits is None:
             visits = list(order.visits.all())
@@ -823,12 +826,13 @@ def _source_of(order, member, site=None):
     def ours(sponsor):
         return sponsor if sponsor is None or site is None or sponsor.site_id == site.pk else None
 
+    names = dict(C.FUNNEL_CHOICES)
     visits = getattr(order, "source_visits", None)
     visits = list(order.visits.order_by("pk").select_related("referrer")) if visits is None else visits
     if visits:
         first = visits[0]
         sponsor = ours(order.referred_by) or next((ours(v.referrer) for v in visits if v.referrer_id), None)
-        funnel = dict(C.FUNNEL_CHOICES).get(order.funnel or first.funnel, "")
+        funnel = names[C.funnel_key(order.funnel, order.package, first.funnel)]
         if sponsor is None:
             return {"kind": "funnel_store", "funnel": funnel, "sponsor": None, "label": "Funnel (store link)" + (f", {funnel}" if funnel else "")}
         return {"kind": "funnel_link", "funnel": funnel, "sponsor": sponsor, "label": None}  # the label names the sponsor as the card shows it
@@ -836,8 +840,12 @@ def _source_of(order, member, site=None):
     switches = getattr(order, "source_switches", None)
     if switches is None:
         switches = list(order.events.filter(kind__in=_SWITCH_KINDS))
+    funnel = names.get(order.funnel, "")  # the funnel the order itself carries, with no visit linked to it
     if switches:
-        return {"kind": "logged_in", "funnel": "", "sponsor": own, "label": "Logged-in member"}
+        label = "Logged-in member" + (f", {funnel}" if funnel else "")
+        return {"kind": "logged_in", "funnel": funnel, "sponsor": own, "label": label}
+    if funnel:
+        return {"kind": "funnel", "funnel": funnel, "sponsor": own, "label": f"Funnel, {funnel}"}
     return {"kind": "not_recorded", "funnel": "", "sponsor": own, "label": "Source not recorded"}
 
 

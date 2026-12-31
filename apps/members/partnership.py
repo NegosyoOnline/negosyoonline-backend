@@ -16,7 +16,7 @@ from django.db.models.functions import Coalesce
 
 from apps.members import owner_link, referral, types
 from apps.members.models import Member
-from apps.pack.constants import SALE_PACKAGES
+from apps.pack.constants import funnel_key
 
 MAX_ROWS = 200
 PAGE, UPGRADE_SALE = "pack_page", "upgrade_sale"  # the funnel a prospect came through (a key, not a label)
@@ -58,12 +58,8 @@ def _is_own(visit, own):
 
 
 def _source(visit, order):
-    """The order's own funnel; else upgrade_sale for package A or B; else the visit's own funnel."""
-    if order is not None and order.funnel:
-        return order.funnel
-    if order is not None and order.package in SALE_PACKAGES:
-        return UPGRADE_SALE
-    return visit.funnel if visit.funnel in (PAGE, UPGRADE_SALE) else PAGE
+    """The funnel the prospect came through (apps.pack.constants.funnel_key)."""
+    return funnel_key(order.funnel if order else "", order.package if order else "", visit.funnel)
 
 
 def prospects(member):
