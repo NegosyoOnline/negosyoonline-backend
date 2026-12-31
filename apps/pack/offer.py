@@ -31,6 +31,12 @@ def packs_left(site):
     return _rows(site.pk).values_list("units_left", flat=True).first() or 0
 
 
+def locked_packs_left(site):
+    """packs_left with the count row locked until the caller's transaction ends."""
+    row = _rows(site.pk).select_for_update().first()
+    return row.units_left if row else 0
+
+
 def set_packs(site, units):
     """The operator's number (manage.py pack_canister_stock). Under the Site row lock."""
     ShopCampaignStock.objects.update_or_create(
