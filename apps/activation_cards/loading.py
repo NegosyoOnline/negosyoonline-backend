@@ -3,6 +3,7 @@ never a value. Only ID, PIN, Package and Status are read; nothing is kept betwee
 the load, and the file itself is never stored."""
 import csv
 import io
+import re
 
 from django.db import transaction
 from django.db.models import Max
@@ -17,6 +18,8 @@ MAX_ROWS = 5000
 MAX_CHARS = 1_500_000  # under Django's 2.5 MB request body limit; 5,000 rows fit with room
 MAX_VALUE = 64
 COLUMNS = ("id", "pin", "package", "status")
+# How Excel writes a long number it has damaged: 1.23E+11, 1.23e11, 1E+05. The whole value only.
+SCIENTIFIC = re.compile(r"[+-]?\d+(?:[.,]\d+)?[eE][+-]?\d+")
 STATUS_WORDS = {"used": USED, "free": FREE, "unused": FREE, "available": FREE, "not used": FREE}
 
 
@@ -60,6 +63,8 @@ def parse(text):
             problem = "A value is too long or has characters that are not allowed"
         elif not card_id:
             problem = "The ID is empty"
+        elif SCIENTIFIC.fullmatch(card_id) or SCIENTIFIC.fullmatch(pin):
+            problem = "Excel changed an ID or PIN into scientific notation; make those columns Text and save the file again"
         elif card_id in seen:
             problem = "The ID is repeated in the file"
         elif status is None:

@@ -360,6 +360,9 @@ PACK_SHIPPING_ENABLED = os.environ.get("PACK_SHIPPING_ENABLED", "").strip() == "
 # and Mark registered. Off, those routes answer 404 and registration is as before. Needs PACK_ENABLED,
 # the credential encryption key below and migration activation_cards.0001.
 ACTIVATION_CARDS_ENABLED = os.environ.get("ACTIVATION_CARDS_ENABLED", "").strip() == "1"
+# G, the moment the canister pack went live: an ISO date-time with its zone. Orders paid before it need a
+# card (apps/activation_cards/services.py). Set it together with the switch.
+ACTIVATION_CARDS_PACK_LIVE_AT = os.environ.get("ACTIVATION_CARDS_PACK_LIVE_AT", "").strip()
 # The day-90 purge of Membership Pack buyer data (ClickUp z8uq9mep8p). "1" lets the hourly task
 # clear a buyer's personal details once the site's deletion point has passed. Off, the task reads
 # nothing and changes nothing. Needs PACK_ENABLED. Needs Coach Ed's word, per environment.

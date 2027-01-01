@@ -12,7 +12,9 @@ from apps.pack.tests.owner_base import make_order
 
 KEY = Fernet.generate_key().decode()
 ACTOR = ("subscriber", 1, "staff@example.test")
-SWITCHES = {"ACTIVATION_CARDS_ENABLED": True, "PAYMENT_CREDENTIALS_KEY": KEY}
+# G far in the future: every test order is paid before it, so needs a card, unless a test says otherwise.
+SWITCHES = {"ACTIVATION_CARDS_ENABLED": True, "PAYMENT_CREDENTIALS_KEY": KEY,
+            "ACTIVATION_CARDS_PACK_LIVE_AT": "2099-01-01T00:00:00+08:00"}
 
 
 def pin_of(n):

@@ -44,16 +44,17 @@ route answers 404, signed in or not. A write with an old `state_version` answers
 
 Activation cards (ClickUp z8uq9n2uth, apps/activation_cards; 404 while ACTIVATION_CARDS_ENABLED is off):
 
-    POST .../pack/registrations/{member_id}/card/              (hold a card; only in_registration with none held)
+    POST .../pack/registrations/{member_id}/card/              (hold a card; only in_registration with none held,
+                                                                409 card_not_needed when the buyer needs none)
     POST .../pack/registrations/{member_id}/card/not-working/  {card_id, confirm: true}
     POST .../pack/registrations/{member_id}/card/put-back/     {card_id, confirm: true}
     GET  .../pack/activation-cards/                            -> {counts, held, not_working}; never a PIN
     POST .../pack/activation-cards/load/                       {csv, confirm, packages?}
     POST .../pack/activation-cards/{card_id}/restore/          {confirm: true}
 
-With the switch on a registration row carries `activation_card`; its `pin` is only in an answer about one
-registration, for a held card of a row in registration. Mark registered takes `without_card: true` when no
-card is held.
+With the switch on a registration row carries `activation_card`; `needed` says whether the buyer needs a card
+(apps/activation_cards/services.py) and its `pin` is only in an answer about one registration, for a held card
+of a row in registration. Mark registered takes `without_card: true` when a card is needed and none is held.
 """
 from django.conf import settings
 from django.db.models import Q

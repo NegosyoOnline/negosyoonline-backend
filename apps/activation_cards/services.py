@@ -1,5 +1,7 @@
 """The life of a card: free > held > used (or not working). Every function takes the site and reads
 no other site's rows. Lock order everywhere: the registration, then the card."""
+from datetime import datetime
+
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -8,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 from apps.activation_cards.models import FREE, HELD, NOT_WORKING, STATUSES, USED, ActivationCard, ActivationCardEvent
 from apps.common.errors import ApiError
 from apps.pack import constants as C, registration
-from apps.pack.models import SanteRegistration
+from apps.pack.models import PackOrderEvent, SanteRegistration
 from apps.payments import crypto
 
 STALE_MESSAGE = "This card has changed. Reload and try again."
@@ -19,11 +21,53 @@ def enabled():
     return settings.ACTIVATION_CARDS_ENABLED
 
 
+def pack_live_at():
+    """G, when the canister pack went live (ACTIVATION_CARDS_PACK_LIVE_AT). None when the setting is
+    missing, unreadable or has no zone."""
+    try:
+        moment = datetime.fromisoformat(str(settings.ACTIVATION_CARDS_PACK_LIVE_AT or "").strip())
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
+def _paid_at(order):
+    """Xendit: when it was paid. A bank transfer: when the order was placed (the proof comes with it)."""
+    if order.payment_method == C.XENDIT:
+        return order.paid_at or order.verified_at
+    return order.created_at
+
+
+def _needed(regs):
+    """{registration pk: whether its buyer needs a card} for one site's registrations, with their
+    orders loaded; one query for any number of rows. Rulings CARD-NOT-FOR-2-BOX-AFTER-256 and
+    PACK-COUNT-PAID-UNREGISTERED-YES: a canister order always; any other order only when paid before G,
+    money held for review before G (xendit_mismatch) counting as paid then. No usable G: everyone."""
+    live = pack_live_at()
+    out, later = {}, []
+    for reg in regs:
+        order = reg.pack_order
+        paid = _paid_at(order) if live else None
+        out[reg.pk] = (
+            live is None or order.contents == C.CONTENTS_CANISTER or (paid is not None and paid < live)
+        )
+        if not out[reg.pk]:
+            later.append(reg)
+    if later:
+        held = set(
+            PackOrderEvent.objects.filter(
+                site_id=later[0].site_id, order_id__in=[r.pack_order_id for r in later],
+                kind=C.EVENT_XENDIT_MISMATCH, created_at__lt=live,
+            ).values_list("order_id", flat=True)
+        )
+        out.update({r.pk: r.pack_order_id in held for r in later})
+    return out
+
+
 def needs_card(reg):
-    """Whether Start holds a card by itself. Always yes for now (the design's assumption). Two
-    questions are open with Coach Ed: whether 2-box buyers need a card once the 256 are gone (Q2),
-    and whether buyers who paid earlier and are not registered yet use these same cards (Q3)."""
-    return True
+    """Whether this buyer needs a card: Start holds one, "Get a card" gives one and Mark registered
+    asks about it. A card already held or used is shown and used whatever this answers."""
+    return _needed([reg])[reg.pk]
 
 
 def free_count(site):
@@ -67,7 +111,7 @@ def on_registered(reg, *, actor, without_card):
     """Inside Mark registered's transaction, after the registration lock."""
     card = _held(reg)
     if card is None:
-        if without_card:
+        if without_card or not needs_card(reg):
             return
         _refuse_without_card("No card is held for this buyer. Confirm that you registered without a card from the list.")
     if without_card:
@@ -121,6 +165,8 @@ def get_card(actor, site, member_id):
         _require_in_registration(reg)
         if _held(reg) is not None:
             raise ApiError("card_held", "A card is already held for this buyer.", status=409)
+        if not needs_card(reg):
+            raise ApiError("card_not_needed", "No activation card is needed for this buyer.", status=409)
         _hold_next(reg, actor, "get_a_card")
     return reg
 
@@ -176,6 +222,7 @@ def blocks(site, regs, *, with_pin=False):
     """{registration pk: the `activation_card` block of its row}. `with_pin` only for an answer about
     ONE registration; the PIN is then sent only for a held card of a row in registration."""
     free = free_count(site)
+    needed = _needed(regs)
     cards = {}
     rows = ActivationCard.objects.filter(site=site, registration__in=[r.pk for r in regs], status__in=(HELD, USED))
     for card in rows.order_by("status"):  # "held" sorts before "used", so a held card wins
@@ -186,7 +233,7 @@ def blocks(site, regs, *, with_pin=False):
         state = card.status if card else "none"
         block = {
             "state": state, "card_id": card.public_id if state == HELD else None,
-            "id_number": card.id_number if card else None, "free_left": free,
+            "id_number": card.id_number if card else None, "free_left": free, "needed": needed[reg.pk],
         }
         if with_pin and state == HELD and reg.status == IN_REGISTRATION:
             block["pin"] = _pin(card)

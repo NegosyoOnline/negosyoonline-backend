@@ -71,6 +71,21 @@ class LoadTests(CardCase):
         self.refused("")
         self.refused("ID,PIN,Package,Status\n")
 
+    def test_a_number_excel_turned_into_scientific_notation_refuses_the_file(self):
+        for value in ("1.23E+11", "1.23e11", "1E+05", "9E11", '"1,23E+11"'):
+            with self.subTest(value=value):
+                self.refused(csv_text(row(1), (value, "TESTPIN-2", "P", "Unused")), 3)
+                self.refused(csv_text(row(1), ("TEST-0002", value, "P", "Unused")), 3)
+                self.refused(csv_text(row(1), row(2), (value, "", "P", "Used")), 4)
+        body = self.error(self.load(csv_text(("1.23E+11", "TESTPIN-1", "P", "Unused"))), 422, "invalid_file")
+        self.assertIn("scientific", str(body))
+        self.assertNotIn("1.23", str(body))
+
+    def test_an_id_that_only_holds_the_letter_e_is_kept(self):
+        text = csv_text(("TEST-E12", "E12", "P", "Unused"), ("12E", "1.23E+1A", "P", "Unused"),
+                        ("TEST-1E+05", "TESTPIN-3", "P", "Unused"))
+        self.assertEqual(self.ok(self.load(text, True))["added"], 3)
+
     def test_the_row_and_size_limits(self):
         many = [row(n) for n in range(1, loading.MAX_ROWS + 2)]
         self.refused(csv_text(*many))

@@ -22,7 +22,7 @@ from apps.pack import retention as pack_retention
 from apps.pack.models import ImmutableRecordError, PackOrder, SanteRegistration
 from apps.sites.models import Site
 
-NONE_BLOCK = {"state": "none", "card_id": None, "id_number": None}
+NONE_BLOCK = {"state": "none", "card_id": None, "id_number": None, "needed": True}
 
 
 class HoldTests(CardCase):
@@ -32,7 +32,7 @@ class HoldTests(CardCase):
         response = self.start(first)
         block = self.block(response)
         self.assertEqual(block, {"state": "held", "card_id": self.card(1).public_id, "id_number": "TEST-0001",
-                                 "pin": pin_of(1), "free_left": 2})
+                                 "pin": pin_of(1), "free_left": 2, "needed": True})
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(self.block(self.start(second))["id_number"], "TEST-0002")
         self.assertTrue(self.card(1).held_by)
@@ -115,7 +115,7 @@ class RegisteredTests(CardCase):
         reg = make_registration(self.site)
         self.start(reg)
         self.assertEqual(self.block(self.registered(reg)),
-                         {"state": "used", "card_id": None, "id_number": "TEST-0001", "free_left": 1})
+                         {"state": "used", "card_id": None, "id_number": "TEST-0001", "free_left": 1, "needed": True})
         card = self.card(1)
         self.assertEqual((card.status, card.registration_id), ("used", reg.pk))
         self.assertIsNotNone(card.used_at)

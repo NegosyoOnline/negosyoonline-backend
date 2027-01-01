@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ('pack', '0017_payment_resolution'),
+        ('pack', '0018_packorder_contents_packorder_funnel'),
         ('sites', '0006_alter_site_template'),
     ]
 
