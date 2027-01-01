@@ -81,7 +81,7 @@ class Case(XenditPackCase):
         """The whole answer by reference. A paid one needs its `order`, to say what the box must hold."""
         self.assertEqual(payment_status == "paid", order is not None)
         return {"payment_status": payment_status, "package": package, "order_number": "", "pay_url": None,
-                "via": "ref", "retry_ok": retry_ok, "paid": None if order is None else self.box(order)}
+                "via": "ref", "retry_ok": retry_ok, "paid": None if order is None else self.box(order), "funnel": ""}
 
     def box(self, order):
         order.refresh_from_db()
@@ -289,14 +289,14 @@ class TokenAndReferenceTests(Case):
         order.refresh_from_db()
         self.assert_answer(self.ask(token=token), {
             "payment_status": "waiting", "order_number": order.order_number, "pay_url": order.xendit_invoice_url,
-            "package": "sale_b", "via": "token", "retry_ok": False, "paid": None,
+            "package": "sale_b", "via": "token", "retry_ok": False, "paid": None, "funnel": "",
         })
 
     def test_a_token_with_no_order_answers_none(self):
         token = self.start()
         self.assert_answer(self.ask(token=token), {
             "payment_status": "none", "order_number": "", "pay_url": None, "package": "", "via": "token",
-            "retry_ok": False, "paid": None,
+            "retry_ok": False, "paid": None, "funnel": "",
         })
 
     def test_the_same_order_is_answered_by_token_and_slides_it(self):
@@ -324,6 +324,20 @@ class TokenAndReferenceTests(Case):
         token, order = self.order_of()
         body = self.ask("nonsense", token=token).json()
         self.assertEqual((body["via"], body["order_number"]), ("token", order.order_number))
+
+
+class FunnelTests(Case):
+    """`funnel`: the order's own stored funnel, so "Try again" goes back to the right page."""
+
+    def test_token_and_reference_carry_the_orders_stored_funnel_and_nothing_derived(self):
+        token, order = self.order_of("sale_a")  # no funnel was said: package A does not make one up
+        ref = self.ref_of(order)
+        for stored in ("", "pack_page", "upgrade_sale"):
+            PackOrder.objects.filter(pk=order.pk).update(funnel=stored)
+            with self.subTest(stored=stored):
+                by_token, by_reference = self.ask(token=token).json(), self.ask(ref).json()
+                self.assertEqual((by_token["via"], by_reference["via"]), ("token", "ref"))
+                self.assertEqual((by_token["funnel"], by_reference["funnel"]), (stored, stored))
 
 
 class PaidBoxTests(Case):

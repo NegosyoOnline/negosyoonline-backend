@@ -124,7 +124,7 @@ def _row(order):
     return {
         "id": order.public_id, "number": order.order_number, "placed_at": order.created_at.isoformat(),
         "member_name": (member.full_name if member else "") or order.buyer_name,
-        "package": order.package or None, "total": order.price_centavos, "status": _status(order),
+        "package": order.package or None, "contents": C.contents_word(order.contents), "total": order.price_centavos, "status": _status(order),
         "needs_attention": order_state.needs_attention(order), "state_version": order.state_version,
         "missing_address": not shipping_details.on_file(order),
     }
