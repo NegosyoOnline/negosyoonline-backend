@@ -52,7 +52,11 @@ class CardCase(OwnerOrdersCase):
         return self.act(reg, "start/", {"state_version": reg.state_version})
 
     def registered(self, reg, **extra):
+        """Mark registered as the screen sends it: with the card it shows, when one is held."""
         reg.refresh_from_db()
+        held = ActivationCard.objects.filter(registration=reg, status="held").first()
+        if held:
+            extra.setdefault("card_id", held.public_id)
         return self.act(reg, "registered/", {"state_version": reg.state_version, **extra})
 
     def block(self, response):

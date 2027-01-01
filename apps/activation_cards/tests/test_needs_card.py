@@ -122,6 +122,31 @@ class RuleTests(CardCase):
         with override_settings(PACK_ENABLED=True):
             self.assertEqual(check_activation_cards(None), [])
 
+    def test_a_returned_order_needs_none(self):
+        shipped = {"courier": "lbc", "tracking_number": "LBC1", "shipped_on": LIVE.date(),
+                   "shipment_recorded_at": LIVE, "returned_at": LIVE}
+        boxes, canister = self.reg(), self.reg()
+        bank(boxes, LIVE - HOUR, **shipped)
+        bank(canister, LIVE - HOUR, contents=C.CONTENTS_CANISTER, **shipped)
+        mismatch(boxes, LIVE - HOUR)
+        self.assertFalse(needs(boxes))
+        self.assertFalse(needs(canister))
+        with override_settings(ACTIVATION_CARDS_PACK_LIVE_AT=""):
+            self.assertFalse(needs(boxes))
+
+    def test_a_returned_order_gets_no_card_but_keeps_the_one_it_holds(self):
+        load_cards(self.site, 2)
+        held, none = self.reg(), self.reg("in_registration")
+        bank(held, LIVE - HOUR)
+        self.start(held)
+        PackOrder.objects.filter(pk__in=[held.pack_order_id, none.pack_order_id]).update(
+            courier="lbc", tracking_number="LBC1", shipped_on=LIVE.date(), shipment_recorded_at=LIVE,
+            returned_at=LIVE)
+        self.error(self.act(none, "card/"), 409, "card_not_needed")
+        detail = self.dash_get(f"pack/orders/{held.pack_order.public_id}/").json()["registration"]["activation_card"]
+        self.assertEqual((detail["state"], detail["pin"], detail["needed"]), ("held", pin_of(1), False))
+        self.assertTrue(self.summary()["held"][0]["needs_decision"])
+
     def test_switch_off_and_no_g_changes_nothing(self):
         reg = self.reg()
         with override_settings(ACTIVATION_CARDS_ENABLED=False, ACTIVATION_CARDS_PACK_LIVE_AT=""):
@@ -133,7 +158,8 @@ class RuleTests(CardCase):
 
 @override_settings(ACTIVATION_CARDS_PACK_LIVE_AT=G)
 class NotNeededTests(CardCase):
-    NOT_NEEDED = {"state": "none", "card_id": None, "id_number": None, "needed": False}
+    NOT_NEEDED = {"state": "none", "card_id": None, "id_number": None, "needed": False,
+                  "pin_unreadable": False}
 
     def boxes(self, status="ready_to_register"):
         reg = make_registration(self.site, status)

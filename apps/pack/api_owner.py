@@ -54,7 +54,9 @@ Activation cards (ClickUp z8uq9n2uth, apps/activation_cards; 404 while ACTIVATIO
 
 With the switch on a registration row carries `activation_card`; `needed` says whether the buyer needs a card
 (apps/activation_cards/services.py) and its `pin` is only in an answer about one registration, for a held card
-of a row in registration. Mark registered takes `without_card: true` when a card is needed and none is held.
+of a row in registration; `pin_unreadable` is true there when it cannot be read. Mark registered takes the held
+card's `card_id` (missing or different: 409 `stale`) and `without_card: true` when a card is needed and none
+is held. 409 `card_unreadable`: Get a card, Mark registered with that card held, and load.
 """
 from django.conf import settings
 from django.db.models import Q
@@ -654,6 +656,7 @@ class RegisteredIn(VersionIn):
     assigned_username: object = "desired"  # "desired" | "alternate" | "other": the Santé username the Subscriber assigned
     other_username: object = ""  # the name typed for "other" only
     without_card: bool = False  # "Registered without a card from the list" (activation cards)
+    card_id: str | None = None  # the activation card the screen shows, when one is held
 
 
 def email_status(reg):
@@ -987,7 +990,7 @@ def finish_registration(account, site, member_id, payload, actor_label=None):
         review.subscriber_actor(account, actor_label), site, member_id,
         state_version=payload.state_version, sante_member_id=payload.sante_member_id,
         assigned_username=payload.assigned_username, other_username=payload.other_username,
-        without_card=payload.without_card,
+        without_card=payload.without_card, card_id=payload.card_id or "",
     )
     return _one_row(_registration(site, member_id))
 

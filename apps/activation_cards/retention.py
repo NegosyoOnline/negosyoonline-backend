@@ -22,4 +22,10 @@ def disposed_pins(account, dry_run):
     return {"activation_card_pins": count} if count else {}
 
 
+def site_cards(sites):
+    """The cards the HQ site erasure removes (through the Pack purge), for its counts."""
+    count = ActivationCard.objects.filter(site__in=sites).count()
+    return {"activation_cards": count} if count else {}
+
+
 retention.register("activation_card_pins", used_pins)

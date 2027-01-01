@@ -10,12 +10,15 @@ from django.db.models import Max
 from django.views.decorators.debug import sensitive_variables
 
 from apps.activation_cards.models import FREE, USED, ActivationCard, ActivationCardEvent
+from apps.activation_cards.services import UNREADABLE_MESSAGE
 from apps.common.errors import ApiError
 from apps.payments import crypto
 from apps.sites.models import Site
 
 MAX_ROWS = 5000
-MAX_CHARS = 1_500_000  # under Django's 2.5 MB request body limit; 5,000 rows fit with room
+# Characters, not bytes. 5,000 plain rows fit well within it and within Django's 2.5 MB body limit; text
+# outside ASCII can reach that body limit first, which answers 500.
+MAX_CHARS = 1_500_000
 MAX_VALUE = 64
 COLUMNS = ("id", "pin", "package", "status")
 # How Excel writes a long number it has damaged: 1.23E+11, 1.23e11, 1E+05. The whole value only.
@@ -63,6 +66,8 @@ def parse(text):
             problem = "A value is too long or has characters that are not allowed"
         elif not card_id:
             problem = "The ID is empty"
+        elif "\ufffd" in card_id or "\ufffd" in pin:
+            problem = "An ID or PIN has characters that could not be read; save the file as CSV UTF-8"
         elif SCIENTIFIC.fullmatch(card_id) or SCIENTIFIC.fullmatch(pin):
             problem = "Excel changed an ID or PIN into scientific notation; make those columns Text and save the file again"
         elif card_id in seen:
@@ -86,6 +91,19 @@ def parse(text):
 
 
 @sensitive_variables()
+def _require_readable(mine):
+    """No load beside PINs the present key cannot read: the list would end up under two keys."""
+    for token in mine.exclude(pin_encrypted="").values_list("pin_encrypted", flat=True).iterator():
+        try:
+            crypto.decrypt(token)
+        except crypto.SecretKeyError:
+            break
+    else:
+        return
+    raise ApiError("card_unreadable", UNREADABLE_MESSAGE, status=409)
+
+
+@sensitive_variables()
 def load(site, text, *, confirm, packages, actor):
     """Preview (`confirm` false, writes nothing) or load. An ID already loaded is skipped and counted,
     never changed. `added`, `free` and `used` count the rows of this file that are (or would be) new."""
@@ -104,6 +122,7 @@ def load(site, text, *, confirm, packages, actor):
             Site.objects.select_for_update(no_key=True).get(pk=site.pk)
         ids = [row[0] for row in rows]
         mine = ActivationCard.objects.filter(site=site)
+        _require_readable(mine)
         loaded = set(mine.filter(id_number__in=ids).values_list("id_number", flat=True))
         new = [row for row in rows if row[0] not in loaded]
         if confirm:

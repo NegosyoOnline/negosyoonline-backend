@@ -1,6 +1,7 @@
 """Loading the card list (ClickUp z8uq9n2uth). Made-up cards only."""
 from unittest import mock
 
+from cryptography.fernet import Fernet
 from django.core.cache import cache
 from django.test import override_settings
 
@@ -85,6 +86,22 @@ class LoadTests(CardCase):
         text = csv_text(("TEST-E12", "E12", "P", "Unused"), ("12E", "1.23E+1A", "P", "Unused"),
                         ("TEST-1E+05", "TESTPIN-3", "P", "Unused"))
         self.assertEqual(self.ok(self.load(text, True))["added"], 3)
+
+    def test_a_character_that_could_not_be_read_refuses_the_file(self):
+        self.refused(csv_text(row(1), ("TEST-\ufffd2", "TESTPIN-2", "P", "Unused")), 3)
+        self.refused(csv_text(row(1), ("TEST-0002", "TESTPIN\ufffd", "P", "Unused")), 3)
+        self.refused(csv_text(row(1), row(2), ("TEST-0003\ufffd", "", "P", "Used")), 4)
+
+    def test_nothing_is_loaded_beside_pins_the_present_key_cannot_read(self):
+        self.ok(self.load(csv_text(row(1)), True))
+        with override_settings(PAYMENT_CREDENTIALS_KEY=Fernet.generate_key().decode()):
+            for confirm in (False, True):
+                body = self.error(self.load(csv_text(row(2)), confirm), 409, "card_unreadable")
+                self.assertEqual(body["message"], "The card PINs cannot be read right now. Tell support.")
+        self.assertEqual(ActivationCard.objects.count(), 1)
+        load_cards(self.other_site()[1], 1)  # another store's unreadable cards do not matter
+        ActivationCard.objects.exclude(site=self.site).update(pin_encrypted="not-a-token")
+        self.assertEqual(self.ok(self.load(csv_text(row(2)), True))["added"], 1)
 
     def test_the_row_and_size_limits(self):
         many = [row(n) for n in range(1, loading.MAX_ROWS + 2)]

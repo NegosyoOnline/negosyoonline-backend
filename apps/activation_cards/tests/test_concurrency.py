@@ -97,3 +97,68 @@ class CardConcurrencyTests(TransactionTestCase):
         results = run_together(call, call)
         self.assertEqual(sorted(r["added"] for r in results), [0, 50], results)
         self.assertEqual(ActivationCard.objects.count(), 50)
+
+    def held_registration(self):
+        load_cards(self.site, 2)
+        reg = make_registration(self.site)
+        self.start(reg)()
+        reg.refresh_from_db()
+        return reg, ActivationCard.objects.get(status="held")
+
+    def reset(self):
+        ActivationCard.objects.update(
+            status="free", registration=None, held_at=None, used_at=None, set_aside_at=None)
+
+    def race_with_mark_registered(self, change):
+        load_cards(self.site, 2)
+        for _ in range(8):
+            reg = make_registration(self.site)
+            self.start(reg)()
+            reg.refresh_from_db()
+            shown = ActivationCard.objects.get(registration=reg, status="held")
+            member = reg.member.public_id
+            marked, changed = run_together(
+                lambda: registration.mark_registered(
+                    ACTOR, self.site, member, state_version=reg.state_version, card_id=shown.public_id),
+                lambda: change(ACTOR, self.site, member, shown.public_id, True),
+            )
+            used = list(ActivationCard.objects.filter(status="used").values_list("public_id", flat=True))
+            if isinstance(marked, Exception):  # the change came first: nothing is used
+                self.assertEqual((marked.code, used), ("stale", []), marked)
+            else:  # Mark registered came first: the named card is used and the change is refused
+                self.assertEqual(used, [shown.public_id])
+                self.assertEqual(changed.code, "stale", changed)
+            self.reset()
+
+    def test_not_working_against_mark_registered_never_uses_an_unnamed_card(self):
+        self.race_with_mark_registered(services.not_working)
+
+    def test_put_back_against_mark_registered(self):
+        self.race_with_mark_registered(services.put_back)
+
+    def test_two_restores_at_once_restore_once(self):
+        _, card = self.held_registration()
+        ActivationCard.objects.filter(pk=card.pk).update(status="not_working")
+
+        def call():
+            return services.restore(ACTOR, self.site, card.public_id, True)
+
+        results = run_together(call, call)
+        self.assertEqual([r.code for r in results if isinstance(r, ApiError)], ["stale"], results)
+        card.refresh_from_db()
+        self.assertEqual((card.status, card.events.filter(change="restored").count()), ("free", 1))
+
+    def test_a_load_during_start_keeps_one_card_per_buyer(self):
+        load_cards(self.site, 1)
+        text = csv_text(*[(f"TEST-{n:04d}", pin_of(n), "P", "Unused") for n in range(2, 52)])
+        regs = [make_registration(self.site) for _ in range(2)]
+        for number, reg in enumerate(regs):
+            results = run_together(
+                self.start(reg),
+                lambda: loading.load(self.site, text, confirm=True, packages=None, actor=ACTOR),
+            )
+            self.assertEqual([isinstance(r, Exception) for r in results], [False, False], (number, results))
+        self.assertEqual(ActivationCard.objects.count(), 51)
+        self.assertEqual(
+            sorted(ActivationCard.objects.filter(status="held").values_list("id_number", flat=True)),
+            ["TEST-0001", "TEST-0002"])

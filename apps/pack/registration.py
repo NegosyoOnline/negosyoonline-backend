@@ -554,7 +554,7 @@ def start(actor, site, member_public_id, *, state_version):
 
 
 def mark_registered(actor, site, member_public_id, *, state_version, sante_member_id="", assigned_username="desired",
-                    other_username="", without_card=False):
+                    other_username="", without_card=False, card_id=""):
     """T11+ (port of TWCinc registration.record_success, without the screenshot): the Subscriber
     marks the member registered; the Santé ID is optional (an old client may still send one). Only from in_registration; any other status, a second "Mark
     registered" included, is 409 wrong_status. The once-only notice row is written in the same
@@ -590,7 +590,7 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
                 fields={"assigned_username": ["This registration has no alternate username."]},
             )
         if cards.enabled():  # the held activation card is used in this same transaction
-            cards.on_registered(reg, actor=actor, without_card=without_card)
+            cards.on_registered(reg, actor=actor, without_card=without_card, card_id=card_id)
         now = timezone.now()
         reg.registered_at = now
         if sid:  # optional: the new Santé dashboard needs only the username; a stored ID is never blanked

@@ -15,6 +15,8 @@ from apps.payments import crypto
 
 STALE_MESSAGE = "This card has changed. Reload and try again."
 IN_REGISTRATION = "in_registration"
+UNREADABLE_MESSAGE = "The card PINs cannot be read right now. Tell support."
+HELD_UNNAMED_MESSAGE = "A card is held for this buyer. Mark this buyer as registered in the Santé Dashboard."
 
 
 def enabled():
@@ -42,11 +44,15 @@ def _needed(regs):
     """{registration pk: whether its buyer needs a card} for one site's registrations, with their
     orders loaded; one query for any number of rows. Rulings CARD-NOT-FOR-2-BOX-AFTER-256 and
     PACK-COUNT-PAID-UNREGISTERED-YES: a canister order always; any other order only when paid before G,
-    money held for review before G (xendit_mismatch) counting as paid then. No usable G: everyone."""
+    money held for review before G (xendit_mismatch) counting as paid then. No usable G: everyone. A
+    returned order: never."""
     live = pack_live_at()
     out, later = {}, []
     for reg in regs:
         order = reg.pack_order
+        if order.returned_at is not None:
+            out[reg.pk] = False
+            continue
         paid = _paid_at(order) if live else None
         out[reg.pk] = (
             live is None or order.contents == C.CONTENTS_CANISTER or (paid is not None and paid < live)
@@ -86,19 +92,27 @@ def _held(reg):
     return ActivationCard.objects.select_for_update().filter(site_id=reg.site_id, registration=reg, status=HELD).first()
 
 
+@sensitive_variables()
 def _hold_next(reg, actor, reason):
-    """The next free card in list order, under its row lock. A second caller waits for the first and
-    then reads past the card it took. None when no card is free."""
+    """Hold the next free card in list order, under its row lock: a second caller waits for the first
+    and then reads past the card it took. False when that card's PIN cannot be read, so it was not
+    held; True otherwise, no free card included."""
     card = (
         ActivationCard.objects.select_for_update()
         .filter(site_id=reg.site_id, status=FREE).order_by("list_order", "pk").first()
     )
     if card is None:
-        return None
+        return True
+    if _pin(card) is None:
+        return False
     card.status, card.registration, card.held_at, card.held_by = HELD, reg, timezone.now(), actor[2]
     card.save(update_fields=["status", "registration", "held_at", "held_by"])
     _event(card, "held", actor, reason)
-    return card
+    return True
+
+
+def _unreadable(message=UNREADABLE_MESSAGE):
+    raise ApiError("card_unreadable", message, status=409)
 
 
 def on_start(reg, *, actor):
@@ -107,22 +121,31 @@ def on_start(reg, *, actor):
         _hold_next(reg, actor, "start")
 
 
-def on_registered(reg, *, actor, without_card):
-    """Inside Mark registered's transaction, after the registration lock."""
+@sensitive_variables()
+def on_registered(reg, *, actor, without_card, card_id=""):
+    """Inside Mark registered's transaction, after the registration lock. `card_id` is the card the
+    staff member's screen showed: only that card is ever used."""
     card = _held(reg)
     if card is None:
+        if card_id:
+            raise ApiError("stale", STALE_MESSAGE, status=409)
         if without_card or not needs_card(reg):
             return
         _refuse_without_card("No card is held for this buyer. Confirm that you registered without a card from the list.")
+    if card_id != card.public_id:
+        raise ApiError("stale", STALE_MESSAGE if card_id else HELD_UNNAMED_MESSAGE, status=409)
     if without_card:
         _refuse_without_card("A card is held for this buyer. Put it back first.")
+    if _pin(card) is None:
+        _unreadable("The PIN of this card cannot be read. Put this card back first.")
     card.status, card.used_at, card.used_by = USED, timezone.now(), actor[2]
     card.save(update_fields=["status", "used_at", "used_by"])
     _event(card, "used", actor, "registered")
 
 
 def _refuse_without_card(message):
-    raise ApiError("invalid_success", C.MSG_CHECK_FIELDS, status=422, fields={"without_card": [message]})
+    # The words are the main message too: apps/dash shows only that.
+    raise ApiError("invalid_success", message, status=422, fields={"without_card": [message]})
 
 
 def _lock_registration(site, member_id):
@@ -167,7 +190,8 @@ def get_card(actor, site, member_id):
             raise ApiError("card_held", "A card is already held for this buyer.", status=409)
         if not needs_card(reg):
             raise ApiError("card_not_needed", "No activation card is needed for this buyer.", status=409)
-        _hold_next(reg, actor, "get_a_card")
+        if not _hold_next(reg, actor, "get_a_card"):
+            _unreadable()
     return reg
 
 
@@ -234,9 +258,11 @@ def blocks(site, regs, *, with_pin=False):
         block = {
             "state": state, "card_id": card.public_id if state == HELD else None,
             "id_number": card.id_number if card else None, "free_left": free, "needed": needed[reg.pk],
+            "pin_unreadable": False,
         }
         if with_pin and state == HELD and reg.status == IN_REGISTRATION:
             block["pin"] = _pin(card)
+            block["pin_unreadable"] = block["pin"] is None
         out[reg.pk] = block
     return out
 

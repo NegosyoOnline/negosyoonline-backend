@@ -22,7 +22,8 @@ from apps.pack import retention as pack_retention
 from apps.pack.models import ImmutableRecordError, PackOrder, SanteRegistration
 from apps.sites.models import Site
 
-NONE_BLOCK = {"state": "none", "card_id": None, "id_number": None, "needed": True}
+NONE_BLOCK = {"state": "none", "card_id": None, "id_number": None, "needed": True,
+              "pin_unreadable": False}
 
 
 class HoldTests(CardCase):
@@ -32,7 +33,8 @@ class HoldTests(CardCase):
         response = self.start(first)
         block = self.block(response)
         self.assertEqual(block, {"state": "held", "card_id": self.card(1).public_id, "id_number": "TEST-0001",
-                                 "pin": pin_of(1), "free_left": 2, "needed": True})
+                                 "pin": pin_of(1), "free_left": 2, "needed": True,
+                                 "pin_unreadable": False})
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(self.block(self.start(second))["id_number"], "TEST-0002")
         self.assertTrue(self.card(1).held_by)
@@ -103,19 +105,14 @@ class HoldTests(CardCase):
         self.assertNotIn(pin_of(1), str(card.__dict__))
         self.assertNotIn("TESTPIN", f"{card!r} {card}")
 
-    def test_a_pin_that_cannot_be_read_does_not_break_the_registration(self):
-        load_cards(self.site, 1)
-        with override_settings(PAYMENT_CREDENTIALS_KEY=""):
-            self.assertIsNone(self.block(self.start(make_registration(self.site)))["pin"])
-
-
 class RegisteredTests(CardCase):
     def test_the_held_card_is_used_and_the_pin_is_hidden(self):
         load_cards(self.site, 2)
         reg = make_registration(self.site)
         self.start(reg)
         self.assertEqual(self.block(self.registered(reg)),
-                         {"state": "used", "card_id": None, "id_number": "TEST-0001", "free_left": 1, "needed": True})
+                         {"state": "used", "card_id": None, "id_number": "TEST-0001", "free_left": 1, "needed": True,
+                          "pin_unreadable": False})
         card = self.card(1)
         self.assertEqual((card.status, card.registration_id), ("used", reg.pk))
         self.assertIsNotNone(card.used_at)
