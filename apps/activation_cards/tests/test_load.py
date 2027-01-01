@@ -73,7 +73,7 @@ class LoadTests(CardCase):
         self.refused("ID,PIN,Package,Status\n")
 
     def test_a_number_excel_turned_into_scientific_notation_refuses_the_file(self):
-        for value in ("1.23E+11", "1.23e11", "1E+05", "9E11", '"1,23E+11"'):
+        for value in ("1.23E+11", "1.23e11", "1E+05", "1e-5", "1.23E-4", '"1,23E11"', '"1,23E+11"'):
             with self.subTest(value=value):
                 self.refused(csv_text(row(1), (value, "TESTPIN-2", "P", "Unused")), 3)
                 self.refused(csv_text(row(1), ("TEST-0002", value, "P", "Unused")), 3)
@@ -82,10 +82,12 @@ class LoadTests(CardCase):
         self.assertIn("scientific", str(body))
         self.assertNotIn("1.23", str(body))
 
-    def test_an_id_that_only_holds_the_letter_e_is_kept(self):
-        text = csv_text(("TEST-E12", "E12", "P", "Unused"), ("12E", "1.23E+1A", "P", "Unused"),
-                        ("TEST-1E+05", "TESTPIN-3", "P", "Unused"))
-        self.assertEqual(self.ok(self.load(text, True))["added"], 3)
+    def test_an_id_or_pin_that_only_holds_the_letter_e_is_kept(self):
+        values = ("12E45", "4E7", "9e11", "TEST-E12", "E12", "12E", "1.23E+1A", "TEST-1E+05")
+        text = csv_text(*[(value, "TESTPIN-1", "P", "Unused") for value in values],
+                        *[(f"TEST-{n:04d}", value, "P", "Unused") for n, value in enumerate(values, 1)])
+        self.assertEqual(self.ok(self.load(text, True))["added"], 2 * len(values))
+        self.assertEqual(crypto.decrypt(ActivationCard.objects.get(id_number="TEST-0001").pin_encrypted), "12E45")
 
     def test_a_character_that_could_not_be_read_refuses_the_file(self):
         self.refused(csv_text(row(1), ("TEST-\ufffd2", "TESTPIN-2", "P", "Unused")), 3)

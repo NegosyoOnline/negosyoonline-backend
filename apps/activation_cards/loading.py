@@ -21,8 +21,9 @@ MAX_ROWS = 5000
 MAX_CHARS = 1_500_000
 MAX_VALUE = 64
 COLUMNS = ("id", "pin", "package", "status")
-# How Excel writes a long number it has damaged: 1.23E+11, 1.23e11, 1E+05. The whole value only.
-SCIENTIFIC = re.compile(r"[+-]?\d+(?:[.,]\d+)?[eE][+-]?\d+")
+# What Excel writes for a number it has damaged, as the whole value: a sign after the E (1E+05, 1.23E-4) or a
+# decimal part before it (1.23e11, 1,23E11). A real ID or PIN such as 12E45 or 4E7 has neither.
+SCIENTIFIC = re.compile(r"[+-]?\d+(?:(?:[.,]\d+)?[eE][+-]|[.,]\d+[eE])\d+")
 STATUS_WORDS = {"used": USED, "free": FREE, "unused": FREE, "available": FREE, "not used": FREE}
 
 

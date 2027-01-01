@@ -71,8 +71,8 @@ def _needed(regs):
 
 
 def needs_card(reg):
-    """Whether this buyer needs a card: Start holds one, "Get a card" gives one and Mark registered
-    asks about it. A card already held or used is shown and used whatever this answers."""
+    """Whether this buyer needs a card: Start holds one, "Get a card" and "does not work" give one and
+    Mark registered asks about it. A card already held or used is shown and used whatever this answers."""
     return _needed([reg])[reg.pk]
 
 
@@ -196,7 +196,7 @@ def get_card(actor, site, member_id):
 
 
 def not_working(actor, site, member_id, card_id, confirm):
-    """Set the held card aside and hold the next free one for the same buyer."""
+    """Set the held card aside, and hold the next free one for the same buyer only if they need a card."""
     _require_confirm(confirm)
     with transaction.atomic():
         reg = _lock_registration(site, member_id)
@@ -205,7 +205,8 @@ def not_working(actor, site, member_id, card_id, confirm):
         card.status, card.set_aside_at, card.set_aside_by = NOT_WORKING, timezone.now(), actor[2]
         card.save(update_fields=["status", "set_aside_at", "set_aside_by"])
         _event(card, "not_working", actor)
-        _hold_next(reg, actor, "replacement")
+        if needs_card(reg):
+            _hold_next(reg, actor, "replacement")
     return reg
 
 

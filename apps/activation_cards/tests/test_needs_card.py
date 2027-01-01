@@ -211,13 +211,33 @@ class NotNeededTests(CardCase):
         block = self.block(self.registered(reg))
         self.assertEqual((block["state"], block["id_number"]), ("used", "TEST-0001"))
 
-    def test_a_replacement_for_a_held_card_is_held_as_usual(self):
+    def set_aside(self, reg):
+        """Both routes' "does not work" on the held card: set aside, no replacement and no PIN."""
+        shown = {"card_id": self.card(1).public_id, "confirm": True}
+        for send in (lambda: self.act(reg, "card/not-working/", shown),
+                     lambda: self.o(f"pack/registrations/{reg.member.public_id}/card/not-working/", **shown)):
+            ActivationCard.objects.filter(pk=self.card(1).pk).update(status="held", registration=reg)
+            cache.clear()
+            response = send()
+            self.assertEqual(self.block(response), {**self.NOT_NEEDED, "free_left": 1})
+            self.assertNotIn("TESTPIN", response.content.decode())
+            self.assertEqual((self.card(1).status, self.card(2).status), ("not_working", "free"))
+
+    def test_no_replacement_when_the_rule_no_longer_calls_for_a_card(self):
         load_cards(self.site, 2)
         reg = self.canister()
         self.start(reg)
         bank(reg, LIVE + HOUR, contents="")
-        changed = self.act(reg, "card/not-working/", {"card_id": self.card(1).public_id, "confirm": True})
-        self.assertEqual(self.block(changed)["id_number"], "TEST-0002")
+        self.set_aside(reg)
+
+    def test_no_replacement_for_a_returned_order(self):
+        load_cards(self.site, 2)
+        reg = self.canister()
+        self.start(reg)
+        PackOrder.objects.filter(pk=reg.pack_order_id).update(
+            courier="lbc", tracking_number="LBC1", shipped_on=LIVE.date(), shipment_recorded_at=LIVE,
+            returned_at=LIVE)
+        self.set_aside(reg)
 
     def test_the_list_costs_the_same_queries_for_any_number_of_rows(self):
         def count():
