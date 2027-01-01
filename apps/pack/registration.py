@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
+from apps.activation_cards import services as cards
 from apps.billing import services as billing
 from apps.common.errors import ApiError
 from apps.common.phones import is_ph_mobile, normalise_mobile
@@ -547,11 +548,13 @@ def start(actor, site, member_public_id, *, state_version):
     with transaction.atomic():
         reg = _lock_for_owner(site, member_public_id, state_version)
         _transition(reg, "T9", actor=actor)
+        if cards.enabled():
+            cards.on_start(reg, actor=actor)
     return reg
 
 
 def mark_registered(actor, site, member_public_id, *, state_version, sante_member_id="", assigned_username="desired",
-                    other_username=""):
+                    other_username="", without_card=False):
     """T11+ (port of TWCinc registration.record_success, without the screenshot): the Subscriber
     marks the member registered; the Santé ID is optional (an old client may still send one). Only from in_registration; any other status, a second "Mark
     registered" included, is 409 wrong_status. The once-only notice row is written in the same
@@ -586,6 +589,8 @@ def mark_registered(actor, site, member_public_id, *, state_version, sante_membe
                 "invalid_success", C.MSG_CHECK_FIELDS, status=422,
                 fields={"assigned_username": ["This registration has no alternate username."]},
             )
+        if cards.enabled():  # the held activation card is used in this same transaction
+            cards.on_registered(reg, actor=actor, without_card=without_card)
         now = timezone.now()
         reg.registered_at = now
         if sid:  # optional: the new Santé dashboard needs only the username; a stored ID is never blanked

@@ -355,6 +355,11 @@ PACK_ENABLED = os.environ.get("PACK_ENABLED", "").strip() == "1"
 # Off, its three owner routes answer 404, no shipment email is sent and the dash shows no shipment
 # control. Needs PACK_ENABLED and migration pack.0004 (see apps/pack/checks.py).
 PACK_SHIPPING_ENABLED = os.environ.get("PACK_SHIPPING_ENABLED", "").strip() == "1"
+# Santé activation cards in the registration pop-up (apps/activation_cards, ClickUp z8uq9n2uth). "1"
+# turns on the card routes, the card block on registration rows, and holding and using a card at Start
+# and Mark registered. Off, those routes answer 404 and registration is as before. Needs PACK_ENABLED,
+# the credential encryption key below and migration activation_cards.0001.
+ACTIVATION_CARDS_ENABLED = os.environ.get("ACTIVATION_CARDS_ENABLED", "").strip() == "1"
 # The day-90 purge of Membership Pack buyer data (ClickUp z8uq9mep8p). "1" lets the hourly task
 # clear a buyer's personal details once the site's deletion point has passed. Off, the task reads
 # nothing and changes nothing. Needs PACK_ENABLED. Needs Coach Ed's word, per environment.
@@ -517,6 +522,7 @@ INSTALLED_APPS = [
     'apps.education',
     'apps.media_library',
     'apps.pack',
+    'apps.activation_cards',
     'apps.shop',
     'apps.meta_ads',
     'apps.inquiries',

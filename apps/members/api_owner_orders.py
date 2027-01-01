@@ -15,6 +15,8 @@ code or a JSON shape never differs from the dash route.
     pack/payment-problems/{order}/recheck|accept|contact|close/   the dash's JSON fields (apps/pack/resolution.py)
     pack/registrations/                                {filter?}            -> {registrations}
     pack/registrations/{member}/start|registered/                           the dash's JSON fields
+    pack/registrations/{member}/card/, card/not-working/, card/put-back/    the dash's JSON fields
+    pack/activation-cards/, load/, {card}/restore/                          the dash's JSON fields
     shop/orders/ ... proofs/{proof}/ ... confirm-receipt|cancel|ship|shipment/correct|deliver|return/
     jnt-export/                                        {}                   -> the J&T bulk .xls of every Ready-to-ship order (apps/pack/jnt_export.py)
     jnt-tracking/                                      multipart {host, token, visitor_ip, file} -> {updated, skipped} (apps/pack/jnt_import.py)
@@ -29,9 +31,12 @@ proof file included).
 """
 from django.conf import settings
 from django.http import HttpResponse
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from ninja import File, Form, Router, Schema
 from ninja.files import UploadedFile
 
+from apps.activation_cards import services as cards
+from apps.activation_cards.api_schemas import CardIn, ConfirmIn, LoadIn
 from apps.billing import services as billing
 from apps.common.errors import ApiError
 from apps.pack import api_owner as pack, jnt_export, jnt_import, jnt_status
@@ -79,6 +84,10 @@ def _members_on():  # kept: apps/members/api_owner_contacts.py gates on it
 
 def _shop_on():
     return settings.SHOP_ENABLED
+
+
+def _cards_on():
+    return settings.PACK_ENABLED and cards.enabled()
 
 
 # --- Package orders ---------------------------------------------------------------------------
@@ -276,6 +285,57 @@ def pack_registration_registered(request, member_id: str, body: PackRegisteredIn
     g = Gate(body, _pack_on)
     need(state_version=body.state_version)
     return pack.finish_registration(g.account, g.site, member_id, body, g.label)
+
+
+# --- Activation cards (ClickUp z8uq9n2uth): the dash's routes, same bodies and answers --------
+
+class PackCardIn(OwnerIn, CardIn):
+    pass
+
+
+class PackConfirmIn(OwnerIn, ConfirmIn):
+    pass
+
+
+class PackLoadIn(OwnerIn, LoadIn):
+    pass
+
+
+@router.post("/pack/registrations/{member_id}/card/")
+def pack_registration_card(request, member_id: str, body: OwnerIn):
+    g = Gate(body, _cards_on)
+    return pack.get_card(g.account, g.site, member_id, g.label)
+
+
+@router.post("/pack/registrations/{member_id}/card/not-working/")
+def pack_registration_card_not_working(request, member_id: str, body: PackCardIn):
+    g = Gate(body, _cards_on)
+    return pack.card_not_working(g.account, g.site, member_id, body, g.label)
+
+
+@router.post("/pack/registrations/{member_id}/card/put-back/")
+def pack_registration_card_put_back(request, member_id: str, body: PackCardIn):
+    g = Gate(body, _cards_on)
+    return pack.card_put_back(g.account, g.site, member_id, body, g.label)
+
+
+@router.post("/pack/activation-cards/")
+def pack_activation_cards(request, body: OwnerIn):
+    return cards.summary(Gate(body, _cards_on).site)
+
+
+@router.post("/pack/activation-cards/load/")
+@sensitive_post_parameters()
+@sensitive_variables()
+def pack_activation_cards_load(request, body: PackLoadIn):
+    g = Gate(body, _cards_on)
+    return pack.load_cards(g.account, g.site, body, g.label)
+
+
+@router.post("/pack/activation-cards/{card_id}/restore/")
+def pack_activation_cards_restore(request, card_id: str, body: PackConfirmIn):
+    g = Gate(body, _cards_on)
+    return pack.restore_card(g.account, g.site, card_id, body, g.label)
 
 
 # --- Product orders ---------------------------------------------------------------------------

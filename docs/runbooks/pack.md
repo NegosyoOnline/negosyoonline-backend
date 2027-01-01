@@ -81,3 +81,12 @@ A paid Membership Pack buyer of a Santé site that is suspended, or cancelled pa
 With the switches on, the local private store and a published agreement, `curl` `checkout/contact/` (JSON) then `checkout/place/` (`-F proof=@file.png;type=image/png`): the file lands under `sante/proofs/site-<pk>/` in the local private folder, the order row exists, and both emails print in the service log.
 
 - **Export of the Pack files** (ClickUp z8uq9mbu0p): support runs `export_pack_files` for an ended site; see `docs/runbooks/retention.md`, "The Pack files of an ended site", and `docs/runbooks/support-and-exit.md`, section 4.
+
+## Activation cards (ClickUp z8uq9n2uth, `apps/activation_cards`)
+
+Switch `ACTIVATION_CARDS_ENABLED=1` (default off). Needs `PACK_ENABLED`, `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` (the PINs are encrypted with it) and migration `activation_cards.0001`; `check --deploy` reports `activation_cards.E001/E002`. Local only so far: staging, production and loading real cards each need Coach Ed's word (ACTIVATION-CARD-TABLES-OK). Off, the card routes answer 404, no answer has a card block and registration is as before.
+
+- Start holds the next free card; Mark registered uses it (`without_card: true` when none is held). Routes: see `apps/pack/api_owner.py`.
+- Load: `POST .../pack/activation-cards/load/` with `{csv, confirm}` (and `packages` when the file has more than one). Columns ID, PIN, Package, Status (Used or Unused); others are ignored. At most 5,000 rows. Preview first (`confirm: false`), then send the same text with `confirm: true`. The file is not stored.
+- PINs: used cards' PINs are erased 90 days after use by the retention rule `activation_card_pins` (switch `DOB_ERASE_ENABLED`). Account disposal erases all of a site's PINs; the day-90 site purge deletes its cards. Exports carry no card.
+- `pack_delete_test_order` refuses an order whose registration has a card: put a held card back, or restore a not-working one. A used card cannot be put back, so its test order stays.

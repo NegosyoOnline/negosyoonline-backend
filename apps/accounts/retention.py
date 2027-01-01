@@ -24,6 +24,7 @@ from apps.fraternity import retention as fraternity_retention
 from apps.members import retention as member_retention
 from apps.inquiries import retention as inquiries_retention
 from apps.meta_ads import retention as meta_retention
+from apps.activation_cards import retention as card_retention
 from apps.pack import retention as pack_retention
 from apps.notifications import retention as email_records
 from apps.operators import audit
@@ -179,6 +180,7 @@ def _dispose(account, now, rule, actor, request_ref, dry_run, keep_pack_files=Fa
             **payment_retention.blank_payments_of(account, now, dry_run),
             **member_retention.blank_members_of(account, dry_run),
             **pack_retention.blank_packs_of(account, dry_run, keep_files=keep_pack_files),
+            **card_retention.disposed_pins(account, dry_run),
             **shop_retention.blank_shop_of(account, dry_run),
             **meta_retention.blank_meta_of(account, dry_run),
             **inquiries_retention.blank_inquiries_of(account, dry_run),

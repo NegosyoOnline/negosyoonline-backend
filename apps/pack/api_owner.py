@@ -41,15 +41,31 @@ Order ids are public ids; money is integer centavos. Every route is signed-in on
 site through site_for(account, site_id, template=SANTE), so a missing, removed, foreign or non-Santé
 site answers 404; then the Billing-only rule (403 `billing_only`). While PACK_ENABLED is off every
 route answers 404, signed in or not. A write with an old `state_version` answers 409 `stale`.
+
+Activation cards (ClickUp z8uq9n2uth, apps/activation_cards; 404 while ACTIVATION_CARDS_ENABLED is off):
+
+    POST .../pack/registrations/{member_id}/card/              (hold a card; only in_registration with none held)
+    POST .../pack/registrations/{member_id}/card/not-working/  {card_id, confirm: true}
+    POST .../pack/registrations/{member_id}/card/put-back/     {card_id, confirm: true}
+    GET  .../pack/activation-cards/                            -> {counts, held, not_working}; never a PIN
+    POST .../pack/activation-cards/load/                       {csv, confirm, packages?}
+    POST .../pack/activation-cards/{card_id}/restore/          {confirm: true}
+
+With the switch on a registration row carries `activation_card`; its `pin` is only in an answer about one
+registration, for a held card of a row in registration. Mark registered takes `without_card: true` when no
+card is held.
 """
 from django.conf import settings
 from django.db.models import Q
 from django.http import HttpResponse
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from ninja import Router, Schema
 from pydantic import ConfigDict
 
 from apps.accounts.api import signed_in
 from apps.accounts.sessions import client_ip
+from apps.activation_cards import loading, services as cards
+from apps.activation_cards.api_schemas import CardIn, ConfirmIn, LoadIn
 from apps.common import private_files
 from apps.common.errors import ApiError
 from apps.common.throttle import hit
@@ -92,6 +108,13 @@ def pack_site(request):
         site_for(account, site_id, template=templates.SANTE)
         request.pack_site = _owner_site(request, site_id)
     return account
+
+
+def card_site(request):
+    """The activation card routes: 404 to everyone while the switch is off, then the Pack's own sign-in step."""
+    if not cards.enabled():
+        raise ApiError("not_found", "Not found.", status=404)
+    return pack_site(request)
 
 
 router = Router(tags=["pack-orders"], auth=pack_site)
@@ -628,6 +651,7 @@ class RegisteredIn(VersionIn):
     sante_member_id: str = ""
     assigned_username: object = "desired"  # "desired" | "alternate" | "other": the Santé username the Subscriber assigned
     other_username: object = ""  # the name typed for "other" only
+    without_card: bool = False  # "Registered without a card from the list" (activation cards)
 
 
 def email_status(reg):
@@ -856,7 +880,7 @@ def _source_out(source, info):
     return {"kind": source["kind"], "label": label, "funnel": source["funnel"]}
 
 
-def registration_row(reg, diamonds=None, source=None):
+def registration_row(reg, diamonds=None, source=None, card=None):
     """The registration as the Subscriber sees it. The data-minimisation rule is here: the
     encoding details are added only while the row is being worked on, never on a registered row."""
     legacy = None
@@ -887,7 +911,16 @@ def registration_row(reg, diamonds=None, source=None):
     if reg.status in ENCODING_STATUSES:
         out["details"] = _encoding_details(reg)
         out["buyer_email"] = reg.member.email or reg.pack_order.buyer_email or None  # personal data: only while the row is worked on, like the details
+    if card is not None:
+        out["activation_card"] = card
     return out
+
+
+@sensitive_variables()
+def _one_row(reg):
+    """registration_row for an answer about ONE registration: the only one that may carry a card's PIN."""
+    card = cards.blocks(reg.site, [reg], with_pin=True)[reg.pk] if cards.enabled() else None
+    return registration_row(reg, card=card)
 
 
 def _order_registration(site, order):
@@ -896,7 +929,7 @@ def _order_registration(site, order):
         registration_queryset()
         .filter(site=site, pack_order=order, status__in=REG_FILTERS["all"]).order_by("-pk").first()
     )
-    return registration_row(reg) if reg is not None else None
+    return _one_row(reg) if reg is not None else None
 
 
 def _registration(site, member_id):
@@ -924,7 +957,10 @@ def list_registrations(site, filter="to_register"):
     diamonds = sponsor_diamonds(
         site, [r.member for r in rows], {pk: src["sponsor"] for pk, src in sources.items()}, legacy=legacy,
         blank_diamond=[pk for pk, src in sources.items() if src["kind"] == "store_owner"])
-    return {"registrations": [registration_row(r, diamonds, sources[r.member_id]) for r in rows]}
+    blocks = cards.blocks(site, rows) if cards.enabled() else {}  # no PIN in a list
+    return {"registrations": [
+        registration_row(r, diamonds, sources[r.member_id], card=blocks.get(r.pk)) for r in rows
+    ]}
 
 
 def start_registration(account, site, member_id, state_version, actor_label=None):
@@ -932,7 +968,7 @@ def start_registration(account, site, member_id, state_version, actor_label=None
     registration.start(
         review.subscriber_actor(account, actor_label), site, member_id, state_version=state_version,
     )
-    return registration_row(_registration(site, member_id))
+    return _one_row(_registration(site, member_id))
 
 
 def finish_registration(account, site, member_id, payload, actor_label=None):
@@ -941,8 +977,48 @@ def finish_registration(account, site, member_id, payload, actor_label=None):
         review.subscriber_actor(account, actor_label), site, member_id,
         state_version=payload.state_version, sante_member_id=payload.sante_member_id,
         assigned_username=payload.assigned_username, other_username=payload.other_username,
+        without_card=payload.without_card,
     )
-    return registration_row(_registration(site, member_id))
+    return _one_row(_registration(site, member_id))
+
+
+# --- Activation cards (ClickUp z8uq9n2uth) ------------------------------------------------------
+
+def _card_row(reg):
+    """The answer of a card route: the registration's row, whatever its status."""
+    return _one_row(registration_queryset().get(pk=reg.pk))
+
+
+def get_card(account, site, member_id, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    return _card_row(cards.get_card(review.subscriber_actor(account, actor_label), site, member_id))
+
+
+def card_not_working(account, site, member_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    actor = review.subscriber_actor(account, actor_label)
+    return _card_row(cards.not_working(actor, site, member_id, payload.card_id, payload.confirm))
+
+
+def card_put_back(account, site, member_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    actor = review.subscriber_actor(account, actor_label)
+    return _card_row(cards.put_back(actor, site, member_id, payload.card_id, payload.confirm))
+
+
+@sensitive_variables()
+def load_cards(account, site, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    return loading.load(
+        site, payload.csv, confirm=payload.confirm, packages=payload.packages,
+        actor=review.subscriber_actor(account, actor_label),
+    )
+
+
+def restore_card(account, site, card_id, payload, actor_label=None):
+    _limit(account, WRITE_LIMIT)
+    cards.restore(review.subscriber_actor(account, actor_label), site, card_id, payload.confirm)
+    return cards.summary(site)
 
 
 @router.get("/sites/{site_id}/pack/registrations/")
@@ -958,3 +1034,35 @@ def registration_start(request, site_id: str, member_id: str, payload: StartIn):
 @router.post("/sites/{site_id}/pack/registrations/{member_id}/registered/")
 def registration_registered(request, site_id: str, member_id: str, payload: RegisteredIn):
     return finish_registration(request.account, request.pack_site, member_id, payload)
+
+
+@router.post("/sites/{site_id}/pack/registrations/{member_id}/card/", auth=card_site)
+def registration_card(request, site_id: str, member_id: str):
+    return get_card(request.account, request.pack_site, member_id)
+
+
+@router.post("/sites/{site_id}/pack/registrations/{member_id}/card/not-working/", auth=card_site)
+def registration_card_not_working(request, site_id: str, member_id: str, payload: CardIn):
+    return card_not_working(request.account, request.pack_site, member_id, payload)
+
+
+@router.post("/sites/{site_id}/pack/registrations/{member_id}/card/put-back/", auth=card_site)
+def registration_card_put_back(request, site_id: str, member_id: str, payload: CardIn):
+    return card_put_back(request.account, request.pack_site, member_id, payload)
+
+
+@router.get("/sites/{site_id}/pack/activation-cards/", auth=card_site)
+def activation_cards(request, site_id: str):
+    return cards.summary(request.pack_site)
+
+
+@router.post("/sites/{site_id}/pack/activation-cards/load/", auth=card_site)
+@sensitive_post_parameters()
+@sensitive_variables()
+def activation_cards_load(request, site_id: str, payload: LoadIn):
+    return load_cards(request.account, request.pack_site, payload)
+
+
+@router.post("/sites/{site_id}/pack/activation-cards/{card_id}/restore/", auth=card_site)
+def activation_cards_restore(request, site_id: str, card_id: str, payload: ConfirmIn):
+    return restore_card(request.account, request.pack_site, card_id, payload)

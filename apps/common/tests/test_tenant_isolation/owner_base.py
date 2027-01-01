@@ -27,7 +27,9 @@ from apps.inquiries.models import InquiryBroadcast, InquiryMessageImage, Inquiry
 from apps.inquiries.tests import base as inquiries_base
 from cryptography.fernet import Fernet
 from apps.meta_ads.tests.base import CODE, KEY, PIXEL, TOKEN, FakeMeta, configure
+from apps.activation_cards.models import ActivationCard
 from apps.pack import constants as PACK
+from apps.payments import crypto as payment_crypto
 from apps.pack.models import SanteRegistration
 from apps.pack.tests.owner_base import ADD_ADDRESS, make_order
 from apps.payments.models import SitePaymentAccount
@@ -55,6 +57,7 @@ MISSING_CHILD = {
     "account_id": "pay_00000000000000000000",
     "payment_id": "btp_00000000000000000000",
     "product_id": "prod_00000000000000000000",
+    "card_id": "acd_00000000000000000000",
     "broadcast_id": "ibc_00000000000000000000",
     "image_id": "imi_00000000000000000000",
     "member_id": "mem_00000000000000000000",
@@ -236,6 +239,13 @@ OWNER_ROUTES = {
     ("GET", "/sites/{site_id}/pack/registrations/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/start/"): 200,
     ("POST", "/sites/{site_id}/pack/registrations/{member_id}/registered/"): 200,
+    # activation cards (ClickUp z8uq9n2uth); made-up cards only
+    ("POST", "/sites/{site_id}/pack/registrations/{member_id}/card/"): 200,
+    ("POST", "/sites/{site_id}/pack/registrations/{member_id}/card/not-working/"): 200,
+    ("POST", "/sites/{site_id}/pack/registrations/{member_id}/card/put-back/"): 200,
+    ("GET", "/sites/{site_id}/pack/activation-cards/"): 200,
+    ("POST", "/sites/{site_id}/pack/activation-cards/load/"): 200,
+    ("POST", "/sites/{site_id}/pack/activation-cards/{card_id}/restore/"): 200,
     # shop owner (the Subscriber's product orders; each call gets a fresh order in the state it needs)
     # meta_ads
     ("GET", "/sites/{site_id}/meta/"): 200,
@@ -428,7 +438,7 @@ def child_variants(template, own, foreign):
     INQUIRY_MESSENGER_ENABLED=True, META_MESSENGER_APP_ID="123456", META_MESSENGER_APP_SECRET="test-secret",
     MESSENGER_VERIFY_TOKEN="test-verify", INQUIRY_COMMENTS_ENABLED=True, INQUIRY_COMMENT_AUTOMATION_ENABLED=True,
     INQUIRY_MESSENGER_BROADCAST_ENABLED=True,
-    XENDIT_ENABLED=True, XENDIT_FAKE=True, DOMAINS_ENABLED=True, DEBUG=True, PAYMENT_CREDENTIALS_KEY=Fernet.generate_key().decode(),
+    ACTIVATION_CARDS_ENABLED=True, XENDIT_ENABLED=True, XENDIT_FAKE=True, DOMAINS_ENABLED=True, DEBUG=True, PAYMENT_CREDENTIALS_KEY=Fernet.generate_key().decode(),
 )
 class TwoOwnersTestCase(SitesApiTestCase):
     """Ana (self.client, self.site) and Ben (self.ben, self.ben_site), each with a Santé site and
@@ -492,6 +502,11 @@ class TwoOwnersTestCase(SitesApiTestCase):
         self.ben_ids = self.make_children(self.ben_site, payment=True, reg_status="in_registration")
         self.ben_shop_ids = self.make_children(self.ben_site, shop=True)
         configure(self.ben_site)
+        # Ben's cards: one held for his buyer (the foreign id of the card routes) and one not working
+        ben_reg = SanteRegistration.objects.get(site=self.ben_site, member__public_id=self.ben_ids["member_id"])
+        self.make_card(self.ben_site, status="held", registration=ben_reg)
+        self.ben_ids["card_id"] = self.make_card(self.ben_site, status="not_working")
+        self.ben_shop_ids["card_id"] = self.ben_ids["card_id"]
         self.ana_chat = inquiries_base.make_stored(self.site)
         self.ben_chat = inquiries_base.make_stored(self.ben_site, ref=BEN_WC_REF, name="Ben's Visitor")
         self.ana_comment = self.make_comment(self.site, "100000000000001")
@@ -634,6 +649,14 @@ class TwoOwnersTestCase(SitesApiTestCase):
             ).public_id
         return ids
 
+    def make_card(self, site, **fields):
+        """A made-up activation card of this site; its public id."""
+        self.cards_made = getattr(self, "cards_made", 0) + 1
+        return ActivationCard.objects.create(
+            site=site, id_number=f"TEST-{self.cards_made:04d}", list_order=self.cards_made,
+            pin_encrypted=payment_crypto.encrypt("TESTPIN"), **fields,
+        ).public_id
+
     def make_article(self, site):
         return ProductArticle.objects.create(site=site, product=self.product, title="Fixture").public_id
 
@@ -672,6 +695,13 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 self.site, pack_status=PACK.VERIFIED,
                 reg_status="ready_to_register" if template.endswith("/start/") else "in_registration",
             ))
+            if "/card/" in template:  # a free card to get; a held one to set aside or put back
+                reg = SanteRegistration.objects.get(site=self.site, member__public_id=ids["member_id"])
+                self.make_card(self.site)
+                if not template.endswith("/card/"):
+                    ids["card_id"] = self.make_card(self.site, status="held", registration=reg)
+        elif template.endswith("/restore/") and "/activation-cards/" in template:
+            ids["card_id"] = self.make_card(self.site, status="not_working")
         elif "{member_id}" in template:
             ids.update(self.make_children(self.site))
         elif "{account_id}" in template:
@@ -768,6 +798,9 @@ class TwoOwnersTestCase(SitesApiTestCase):
             return self.send(method.lower(), path, None, client=client)
         if "/training/" in path and path.endswith("/reorder/"):
             return self.send("post", path, {"ids": self.reorder_ids(path)}, client=client)
+        if path.endswith(("/card/not-working/", "/card/put-back/")):
+            card_id = ids.get("card_id", MISSING_CHILD["card_id"])
+            return self.send("post", path, {"card_id": card_id, "confirm": True}, client=client)
         if "/media/" in path and path.endswith("/image/") and method == "POST":
             return client.post(path, data={"file": image_file()}, secure=True, HTTP_ORIGIN=ORIGIN)
         if "/media/" in path and path.endswith("/image/token/"):
@@ -810,6 +843,10 @@ class TwoOwnersTestCase(SitesApiTestCase):
         return list(rows.order_by("order", "pk").values_list("public_id", flat=True))
 
     def body_for(self, method, template):
+        if template.endswith("/activation-cards/load/"):
+            return {"csv": "ID,PIN,Package,Status\nTEST-LOAD,TESTPIN,TEST-PACK,Unused\n", "confirm": True}
+        if template.endswith("/restore/") and "/activation-cards/" in template:
+            return {"confirm": True}
         if template.endswith("/members/distributors/"):
             self.creates += 1
             return {"username": f"made{self.creates}", "mobile": f"+639179{self.creates:06d}", "first_name": "Made"}
@@ -924,6 +961,7 @@ class TwoOwnersTestCase(SitesApiTestCase):
                 return {"new_email": f"new-contact-{self.creates}@buyer.test"}  # no state_version; unique per call
             if template.endswith("/registered/"):
                 body["sante_member_id"] = "SA-1234567"
+                body["without_card"] = True  # no card is held for the fixture's registration
             return body
         if "/meta/" in template and method == "PUT":
             return {"pixel_id": PIXEL, "access_token": TOKEN, "test_event_code": CODE}

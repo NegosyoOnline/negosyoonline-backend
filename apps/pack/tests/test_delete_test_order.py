@@ -64,6 +64,9 @@ def run(site, *orders, flags=(), actor=None):
     return out.getvalue()
 
 RELEASED = {"members.DistributorInvite"} | {
+    # never deleted by the command: it refuses an order whose registration has an activation card, and a
+    # card put back points at no registration (its history points at the card only)
+    "activation_cards.ActivationCard", "activation_cards.ActivationCardEvent",
     # a broadcast's recipient points at a conversation and a message with SET_NULL, and is never a distributor's
     "inquiries.InquiryBroadcastRecipient",
     # a reply's picture points at its message with SET_NULL; a distributor's (SMS) conversations never have one
