@@ -24,7 +24,7 @@ from apps.members.models import MemberOtpChallenge
 from apps.members.otp import binding_hash
 from apps.meta_ads import services as meta_ads
 from apps.payments import services as payments
-from apps.pack import checkout, constants as C, notices, policies, portal, proofs, records, registration, upgrade, xendit
+from apps.pack import checkout, constants as C, notices, offer, policies, portal, proofs, records, registration, upgrade, xendit
 from apps.pack.models import CheckoutToken, PackOrder
 from apps.sites.models import Site
 
@@ -113,7 +113,7 @@ def _placed_new(pay_method, promo_sms_ok):
 
 
 def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip=None, meta=None, pay_method=C.PAYMENT_METHOD, promo_sms_ok=False,
-                     package=C.REGULAR, sante_member_id="", member_token=""):
+                     package=C.REGULAR, sante_member_id="", member_token="", contents="", funnel=""):
     key = idempotency_key(token, submit_key)
     first = _replay(site, key)
     if first is not None:
@@ -161,6 +161,12 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
             tok = CheckoutToken.objects.select_for_update().get(pk=token.pk, site=locked)
             if tok.order_ref:
                 raise ApiError("checkout_used", C.MSG_CHECKOUT_EXPIRED, status=409)
+            clock = C.sale_clock()  # the server's clock under the lock, for the sale window and the January offer
+            # `contents` is what the buyer was shown. Refused when the offer is no longer that; nothing is written.
+            # A page that says nothing shows the 2-box pack: it gets one and takes nothing from the count.
+            if contents and contents != offer.contents_now(locked, clock):
+                raise ApiError("offer_changed", C.MSG_OFFER_CHANGED, status=409)
+            sold = C.CONTENTS_CANISTER if contents == C.CONTENTS_CANISTER and package == C.REGULAR else ""
             version, accepted_at = records.require_current(tok, lock=True)  # the second check, under the locks
             enrolled_at = records.require_enrollment(tok)
             bound = checkout.bound_for_place(locked, tok, member_token)  # a signed-in affiliate's own account, or None
@@ -169,11 +175,12 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
             else:
                 member, challenge_id = (None, _hold_contact(locked, tok, raw)) if by_xendit else (_member(locked, tok, raw), None)
             now = timezone.now()
-            if package in C.SALE_PACKAGES and not C.sale_open(C.sale_clock()):  # decided under the lock, by the server's clock
+            if package in C.SALE_PACKAGES and not C.sale_open(clock):  # decided under the lock, by the server's clock
                 raise ApiError("sale_ended", C.MSG_SALE_ENDED, status=409)
             order = PackOrder.objects.create(
                 site=locked, member=member, order_number=_next_number(locked),
-                price_centavos=C.price_of(package), package=package, sante_member_id=sante_member_id, buyer_name=tok.pending_contact["full_name"],
+                price_centavos=C.price_of(package), package=package, contents=sold, funnel=C.funnel_named(funnel),
+                sante_member_id=sante_member_id, buyer_name=tok.pending_contact["full_name"],
                 delivery_address=tok.pending_contact["delivery_address"], payment_method=pay_method,
                 payment_status=C.AWAITING_XENDIT if by_xendit else C.PENDING_REVIEW,
                 benefits_active_at=None, idempotency_key=key,  # benefits come on only at verify (1100430000578068)
@@ -183,6 +190,8 @@ def place_pack_order(site, token, raw, *, submit_key, data=None, upload=None, ip
                 buyer_email=tok.pending_contact["email"] if by_xendit and member is None else "",
                 onboarding_challenge_id=challenge_id,
             )
+            if sold and not offer.take(locked):  # in the order's own transaction: a refusal takes nothing
+                raise ApiError("offer_changed", C.MSG_OFFER_CHANGED, status=409)
             order.add_event(
                 C.EVENT_PLACED, new=_placed_new(pay_method, promo_sms_ok), actor_type="member",
                 actor_ref=member.pk if member else None,

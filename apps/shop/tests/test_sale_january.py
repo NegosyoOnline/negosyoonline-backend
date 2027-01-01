@@ -323,14 +323,11 @@ class SaleJanuaryTests(JanuaryCase):
         self.assertEqual(self.left(), {BOX: 76, CAN: 96, SHAKER: 44})
         self.assertEqual(sale_stock.order_need(order, JAN), {BOX: 24, CAN: 4, SHAKER: 6})
 
-    def test_no_shakers_is_sold_out_before_the_switch_and_on_sale_after(self):
+    def test_no_shakers_is_still_on_sale_before_and_after_the_switch(self):
         self.set_stock({SHAKER: 0})
         with at(LAST_FIRST):
-            self.assertEqual([b["sold_out"] for b in self.call("state/", self.buyer).json()["bundles"]], [True] * 3)
-            quote = self.quote(lines(a=1))
-            self.assertEqual(self.error(quote), (409, "sold_out"))
-            self.assertEqual(quote.json()["error"]["fields"], {"bundles": [A]})
-            self.assertEqual(self.error(self.place_as(self.buyer, lines(a=1), fingerprint="x")), (409, "sold_out"))
+            self.assertEqual([b["sold_out"] for b in self.call("state/", self.buyer).json()["bundles"]], [False] * 3)
+            self.assertEqual(self.quote(lines(a=1)).json()["gifts_out"], [{"code": SHAKER, "name": "Shaker"}])
         with at(SWITCH):
             self.assertEqual([b["sold_out"] for b in self.call("state/", self.buyer).json()["bundles"]], [False] * 3)
             self.placed(lines(1, 1, 1))
@@ -527,7 +524,7 @@ class SaleJanuaryConcurrencyTests(TransactionTestCase):
         results = run_together(lambda: place(tokens[0], "a"), lambda: place(tokens[1], "b"))
         self.assertEqual(sum(isinstance(r, placement.Placed) for r in results), 1, results)
         self.assertEqual([getattr(r, "code", None) for r in results if not isinstance(r, placement.Placed)],
-                         ["sold_out"])
+                         ["prices_changed"])
         self.assertEqual(sale_stock.units_left(self.site, JAN), {BOX: 94, CAN: 100, SHAKER: 0})
 
     def test_two_exact_retries_of_an_expired_order_at_once_place_one_new_order(self):

@@ -45,6 +45,7 @@ PARCEL_VALUE = 500
 COD_PHP = 0
 
 # The Remarks label of each package (Coach Ed, JNT-BULK-ANSWERS, 2026-12-10); the order number goes in front.
+SMP_REMARKS_CANISTER = "Sante Membership Package 1 Canister + 1 Shaker"  # an order's `contents`, over its package
 SMP_REMARKS = {
     P.SALE_A: "Sante Membership Package Offer A",
     P.SALE_B: "Sante Membership Package Offer B",
@@ -116,7 +117,8 @@ def pack_rows(site):
     rows = []
     for o in _pack_orders(site):
         a = _dict(o.delivery_address)
-        remarks = _remarks(o.order_number, SMP_REMARKS.get(o.package, SMP_REMARKS[P.REGULAR]))
+        text = SMP_REMARKS_CANISTER if o.contents == P.CONTENTS_CANISTER else SMP_REMARKS.get(o.package, SMP_REMARKS[P.REGULAR])
+        remarks = _remarks(o.order_number, text)
         rows.append(_row(a.get("receiver_name") or o.buyer_name, a.get("receiver_mobile") or o.contact_mobile, a, remarks))
     return rows
 

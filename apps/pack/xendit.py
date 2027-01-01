@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.common import throttle
 from apps.common.errors import ApiError
 from apps.members import services as members
-from apps.pack import buyer, constants as C, notices, registration, return_ref, upgrade
+from apps.pack import buyer, constants as C, notices, offer, registration, return_ref, upgrade
 from apps.pack.models import PackOrder
 from apps.payments import services as payments, xendit_client
 from apps.sites.models import Site
@@ -249,6 +249,7 @@ def apply_state(site, state, *, now=None):
             order.payment_status = C.XENDIT_EXPIRED
             _save(order, ["payment_status"])
             order.add_event(C.EVENT_XENDIT_EXPIRED, new={"invoice_id": state.invoice_id})
+            offer.give_back(order)
             return "applied", order.pk
         return "ignored", order.pk
     if not paid_like:
@@ -288,6 +289,7 @@ def apply_state(site, state, *, now=None):
                 C.EVENT_XENDIT_MISMATCH, old={"payment_status": old},
                 new={"amount": str(state.amount), "currency": state.currency},
             )
+        offer.take_again(order)  # money arrived, perhaps after the order expired
         _problem(order, "amount_mismatch")
         return "amount_mismatch", order.pk
     return confirm_paid(order, state, now)
@@ -300,6 +302,7 @@ def confirm_paid(order, state, now):
     Shared with the Subscriber's payment-problem tool (apps.pack.resolution), which accepts a payment the
     Subscriber decided to keep. `state` needs invoice_id, paid_at, payment_method and payment_channel.
     Returns (outcome, order pk) like apply_state; "contact_conflict" leaves the order held."""
+    offer.take_again(order)  # money arrived, perhaps after the order expired; held or verified alike
     member = order.member
     if member is None:
         member, refusal = buyer.attach_member(order)
@@ -382,6 +385,7 @@ def handle_invoiceless(site, external_id, doc):
             order.payment_status = C.XENDIT_EXPIRED
             _save(order, ["payment_status"])
             order.add_event(C.EVENT_XENDIT_EXPIRED, new={"reason": "no_invoice"})
+            offer.give_back(order)
             _problem(order, "invoiceless_expired")
     return True
 
@@ -440,5 +444,6 @@ def expire_overdue(site, external_id, now):
         order.payment_status = C.XENDIT_EXPIRED
         _save(order, ["payment_status"])
         order.add_event(C.EVENT_XENDIT_EXPIRED, new={"reason": "window_passed"})
+        offer.give_back(order)
         _problem(order, "window_expired" if order.xendit_invoice_id else "invoiceless_expired")
     return True

@@ -24,6 +24,8 @@ commits, in one transaction, with one `pack_test_order_deleted` audit entry (ids
 environment; audit entries are never deleted). The dry run is the default everywhere, production
 included. Each member prints "will be deleted" (dry run), "is deleted" (apply) or "is kept".
 
+A canister a deleted order still holds (apps/pack/offer.py) returns to the site's count first.
+
 Deletion order is PROTECT-safe. For the named orders: proof decisions, proof submissions, order
 events, agreement acceptances, enrollment authorizations, Sante registration events, registered
 notices and registrations, checkout tokens, Pack visits, Meta order contexts, then the orders.
@@ -55,6 +57,7 @@ from apps.common.test_data_deletion import delete_member, environment_allows, go
 from apps.members.models import Member
 from apps.meta_ads.models import MetaDelivery, MetaOrderContext
 from apps.operators import audit
+from apps.pack import offer
 from apps.pack.models import (
     CheckoutToken, PackAgreementAcceptance, PackEnrollmentAuthorization, PackOrder,
     PackOrderEvent, PackPaymentResolution, PackProofDecision, PackProofSubmission, PackRegisteredNotice, PackVisit,
@@ -183,6 +186,10 @@ class Command(BaseCommand):
         order_ids = [o.pk for o in orders]
         by_order = {"order_id__in": order_ids}
         counts = {"pack_orders": len(order_ids)}
+        # Before the events go: a canister an order still holds returns to the count (apps/pack/offer.py).
+        returned = sum(offer.give_back(o) for o in orders)
+        if returned:
+            counts["pack_canisters_returned"] = returned
         proofs = PackProofSubmission._base_manager.filter(**by_order)
         files = list(proofs.exclude(file_key="").values_list("pk", "file_key"))
         counts["proof_files_to_delete"] = len(files)

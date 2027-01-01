@@ -14,10 +14,10 @@ apps/storefront/api.py):
         `pay_method` is "direct" (the default; the proof fields and file are required) or "xendit"
         (no proof; `pay_url` is the Xendit hosted invoice, null when it could not be created yet).
     POST /storefront/v1/checkout/payment-status/  {host, visitor_ip, token, retry?, order_ref?, recheck?}
-        -> {payment_status, order_number, pay_url, package, via, retry_ok, paid}: what the return page
+        -> {payment_status, order_number, pay_url, package, via, retry_ok, paid, funnel}: what the return page
         shows; the browser never marks an order paid. `order_ref` is the signed `o` of the return address:
-        with no live token, or one for another order, it answers `via` "ref" with payment_status, package
-        and `paid`, and with order_number "" and pay_url null.
+        with no live token, or one for another order, it answers `via` "ref" with payment_status, package,
+        `funnel` and `paid`, and with order_number "" and pay_url null. `funnel` is the order's own stored one.
         `paid` is null unless payment_status is "paid", and null for a paid order that is a bank transfer or
         that the Subscriber verified by hand from the payment-problem list; otherwise, by token and by reference alike,
         {package_name, amount_centavos, order_number, paid_at (ISO 8601 or null)} and no personal data.
@@ -163,6 +163,8 @@ class PlaceIn(Schema):
     package: str = ""  # "regular" (default), "sale_a" or "sale_b" (Upgrade Sale); an unknown one is 422
     sante_member_id: str = ""  # optional: the buyer's existing Santé member ID
     member_token: str = ""  # the signed-in affiliate's member session; required when the contact step bound this checkout to one
+    contents: str = ""  # what the buyer was shown, "boxes" or "canister_shaker"; not the offer now = 409 offer_changed
+    funnel: str = ""  # the page the checkout was opened from: "pack_page" or "upgrade_sale"; anything else is ignored
     promo_sms_ok: str = ""  # "1" opts in to promotional texts; read only while PROMO_SMS_CONSENT_ENABLED is on
 
 
@@ -183,7 +185,7 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         "consent": body.meta_consent == "1", "host": body.host, "url": body.source_url, "fbp": body.fbp,
         "fbc": body.fbc, "user_agent": body.user_agent, "visitor_ref": body.visitor_ref,
     }
-    for name in ("meta_consent", "fbp", "fbc", "user_agent", "source_url", "visitor_ref", "pay_method", "promo_sms_ok", "package", "sante_member_id", "member_token"):  # not proof fields
+    for name in ("meta_consent", "fbp", "fbc", "user_agent", "source_url", "visitor_ref", "pay_method", "promo_sms_ok", "package", "sante_member_id", "member_token", "contents", "funnel"):  # not proof fields
         data.pop(name)
     for name in ("sender_name", "sender_first_name", "sender_last_name"):
         if name not in request.POST:  # an absent field is not an empty one (the name rule reads presence)
@@ -193,6 +195,7 @@ def checkout_place(request, body: Form[PlaceIn], proof: File[UploadedFile] = Non
         ip=_ip(body.visitor_ip), meta=meta, pay_method=body.pay_method or C.PAYMENT_METHOD,
         promo_sms_ok=body.promo_sms_ok == "1" and promo.enabled(),
         package=body.package or C.REGULAR, sante_member_id=body.sante_member_id, member_token=body.member_token,
+        contents=body.contents, funnel=body.funnel,
     )
     visits.link_order(site, body.visitor_ref, placed.order)
     _attach_referrer(placed.order)
@@ -235,6 +238,7 @@ class PaymentStatusOut(Schema):
     via: str = "token"  # "token" | "ref"
     retry_ok: bool = False
     paid: PaidOut | None = None
+    funnel: str = ""  # the order's own stored funnel ("", "pack_page", "upgrade_sale"), for "Try again"
 
 
 STATUS_NAMES = {
@@ -307,12 +311,12 @@ def checkout_payment_status(request, body: PaymentStatusIn):
     return {
         "payment_status": status_name(order), "order_number": order.order_number,
         "pay_url": xendit.continue_url(order), "package": order.package, "retry_ok": retry_ok,
-        "paid": paid_box(order),
+        "paid": paid_box(order), "funnel": order.funnel,
     }
 
 
 def _status_by_reference(body, order):
-    """Payment status and package and, once paid, the `paid` box (package name, amount, order number, time
+    """Payment status, package and funnel and, once paid, the `paid` box (package name, amount, order number, time
     paid). Nothing else: the top-level order_number stays "", and there is no pay link, name, contact,
     session or retry; the checkout token is neither slid nor made. Every unusable reference answers alike."""
     ip = _ip(body.visitor_ip)
@@ -329,6 +333,7 @@ def _status_by_reference(body, order):
     return {
         "payment_status": status_name(order), "order_number": "", "pay_url": None,
         "package": order.package, "via": "ref", "retry_ok": retry_ok, "paid": paid_box(order),
+        "funnel": order.funnel,
     }
 
 
@@ -444,6 +449,7 @@ class StateOut(Schema):
     package: str = C.REGULAR
     item: str = ""
     price_centavos: int = 0
+    contents: str = "boxes"  # the order's own: "boxes" or "canister_shaker"
 
 
 def _state(site, token, order, member, *, with_held=False):
@@ -484,7 +490,8 @@ def _state(site, token, order, member, *, with_held=False):
         "details_erased": panels.details_erased(reg), "registration_held": held,
         "payment_method_label": panels.method_label(order),
         "payment_verified": order.payment_status == C.VERIFIED, "expires_at": token.expires_at.isoformat(),
-        "package": order.package, "item": C.item_of(order.package), "price_centavos": order.price_centavos,
+        "package": order.package, "item": C.item_of(order.package, order.contents), "price_centavos": order.price_centavos,
+        "contents": C.contents_word(order.contents),
     }
 
 

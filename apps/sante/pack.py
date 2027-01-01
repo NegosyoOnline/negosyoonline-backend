@@ -4,7 +4,7 @@ bought, the agreement and the accounts to pay. Reads only; checkout is a later s
 The price is a code constant, not a catalog product. Money is integer centavos.
 """
 from apps.common import private_files
-from apps.pack import constants as C
+from apps.pack import constants as C, offer
 from apps.payments import services as payments
 from apps.payments.models import SitePaymentAccount
 from apps.sante import agreement
@@ -26,14 +26,20 @@ def sale_out(now=None):
     return {"open": C.sale_open(now), "ends_at": C.SALE_ENDS.isoformat()}
 
 
-def packages_out(now=None):
-    """The packages on offer now: all three inside the sale window, only `regular` after it."""
+def packages_out(now=None, contents=C.CONTENTS_BOXES):
+    """The packages on offer now: all three inside the sale window, only `regular` after it. `contents` is
+    what `regular` is now (apps/pack/offer.py)."""
     now = now or C.sale_clock()
-    return [
+    out = [
         {"code": code, "item": C.PACKAGES[code][1], "price_centavos": C.PACKAGES[code][0],
          "retail_centavos": C.PACKAGES[code][2]}
         for code in C.packages_open(now)
     ]
+    if contents == C.CONTENTS_CANISTER:
+        for row in out:
+            if row["code"] == C.REGULAR:
+                row.update(item=C.CANISTER_ITEM, retail_centavos=C.CANISTER_RETAIL_CENTAVOS)
+    return out
 
 
 def pack_out(site):
@@ -42,10 +48,13 @@ def pack_out(site):
     pay_to = accounts(site)
     methods = payments.methods_available(site)  # what buyers may choose now; Xendit only when offered and working
     active = agreement.active_version()
+    now = C.sale_clock()
+    contents = offer.contents_now(site, now)
     return {
         "price_centavos": PRICE_CENTAVOS,
-        "packages": packages_out(),
-        "sale": sale_out(),
+        "contents": contents,
+        "packages": packages_out(now, contents),
+        "sale": sale_out(now),
         "currency": CURRENCY,
         "methods": {"direct": bool(pay_to), "xendit": methods["xendit"]},
         "available": (bool(pay_to) or methods["xendit"]) and active is not None,

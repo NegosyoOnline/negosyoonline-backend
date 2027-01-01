@@ -25,7 +25,7 @@ from django.utils import timezone
 from apps.common.errors import ApiError
 from apps.members import contacts, services as members
 from apps.members.models import MemberContactAudit
-from apps.pack import buyer, constants as C, xendit
+from apps.pack import buyer, constants as C, offer, xendit
 from apps.pack.models import PackOrder, PackOrderEvent, PackPaymentResolution
 from apps.pack.review import subscriber_actor
 from apps.payments import services as payments, xendit_client
@@ -374,4 +374,5 @@ def close(account, site, order_id, *, state_version, outcome, xendit_reference, 
         _save(order, ["payment_status"])
         _write(order, actor, case=case, action=C.CLOSE_OUTCOMES[outcome], event_kind=C.EVENT_PROBLEM_CLOSED,
                 reason=text, reference=reference, old_status=old, rep=rep)
+        offer.give_back(order)  # closed as not accepted: the order will not be filled
     return _outcome(order, C.CLOSE_OUTCOMES[outcome], case)
