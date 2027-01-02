@@ -57,6 +57,7 @@ class SaleOut(Schema):
 
 class PackOut(Schema):
     price_centavos: int  # the regular price
+    contents: str  # what `regular` is now: "boxes" or "canister_shaker" (no count is ever answered)
     packages: list[PackageOut]  # UPGRADE-SALE: all three inside the sale window, only `regular` after it
     sale: SaleOut
     currency: str

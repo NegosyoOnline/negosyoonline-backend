@@ -115,6 +115,7 @@ def _order_row(row, public_ids):
         "benefits_active_at": _iso(row.benefits_active_at), "verified_at": _iso(row.verified_at),
         "policy_version": row.policy_version, "created_at": _iso(row.created_at),
     }
+    item.update({k: v for k, v in (("contents", row.contents), ("funnel", row.funnel)) if v})  # only when set
     if row.payment_method == "xendit":
         item.update({
             "buyer_mobile": row.buyer_mobile, "buyer_email": row.buyer_email,  # kept until the payment makes the member

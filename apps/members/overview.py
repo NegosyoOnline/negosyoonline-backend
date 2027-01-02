@@ -157,9 +157,10 @@ def _top_products(site, pack, shop, m0, m1):
         entry[0] += row["units"]
         entry[1] += row["sales"]
     packs = (_in(pack.filter(payment_status=PC.VERIFIED), "created_at", m0, m1)
-             .values("package").annotate(units=Count("pk"), sales=Sum("price_centavos")))
+             .values("package", "contents").annotate(units=Count("pk"), sales=Sum("price_centavos")))
     for row in packs:
-        totals[("pack", row["package"], PC.item_of(row["package"]))] = [row["units"], row["sales"]]
+        name = PC.item_of(row["package"], row["contents"])
+        totals[("pack", row["package"], name)] = [row["units"], row["sales"]]
     items = [{"name": key[2], "units": u, "sales": pesos(c)} for key, (u, c) in totals.items()]
     items.sort(key=lambda i: (-i["units"], -i["sales"], i["name"]))
     return items[:TOP_MAX]

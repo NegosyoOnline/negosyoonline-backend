@@ -97,7 +97,7 @@ class PlaceTests(XenditPackCase):
         self.assertEqual(order.xendit_invoice_url, "")
         self.assertEqual(self.status(token).json(), {
             "payment_status": "no_invoice", "order_number": order.order_number, "pay_url": None,
-            "package": "regular", "via": "token", "retry_ok": False, "paid": None,
+            "package": "regular", "via": "token", "retry_ok": False, "paid": None, "funnel": "",
         })
         give_key(self.site)  # the key works again
         retry = self.status(token, retry=True)

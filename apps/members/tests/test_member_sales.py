@@ -90,7 +90,7 @@ class MemberSalesTests(OwnerOrdersCase):
         self.assertEqual(len(self.s(status="verified").json()["rows"]), 3)
         self.assertEqual(self.s(status="nope").status_code, 400)
         row = next(r for r in data["rows"] if r["id"] == review.public_id)
-        self.assertEqual(set(row), {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention", "state_version", "missing_address"})
+        self.assertEqual(set(row), {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention", "state_version", "missing_address", "contents"})
         self.assertEqual((row["number"], row["package"], row["total"]), (review.order_number, "regular", review.price_centavos))
 
     def test_six_cards_needs_attention_and_returned(self):
@@ -180,7 +180,7 @@ class MemberSalesTests(OwnerOrdersCase):
                                            "receiver_name": "Rey Receiver", "receiver_mobile": "09171234567"})
         self.assertEqual(data["member"]["mobile"], order.member.mobile)  # unmasked
         self.assertNotIn("*", data["member"]["mobile"])
-        self.assertEqual(set(data) - {"member", "address"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention", "state_version", "missing_address", "contact_update_allowed"})
+        self.assertEqual(set(data) - {"member", "address"}, {"id", "number", "placed_at", "member_name", "package", "total", "status", "needs_attention", "state_version", "missing_address", "contact_update_allowed", "contents"})
         self.assertFalse(FORBIDDEN & set(keys(data)))
         text = str(data)
         for secret in ("1990", "LBC123456", "REF123"):
