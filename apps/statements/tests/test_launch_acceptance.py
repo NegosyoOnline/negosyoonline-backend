@@ -1187,7 +1187,9 @@ class ConcurrencyTests(Fixture, TransactionTestCase):
             (lambda p=p: issue.issue_for_payment(p, now=AFTER_CYCLE_1 + 3 * HOUR))
             for p in payments for _ in range(2)
         ] + [issue.ensure_statements]
-        results = run_together(*calls)
+        # The safety net reads the clock for the number's year, so hold it inside 2026.
+        with mock.patch("django.utils.timezone.now", return_value=AFTER_CYCLE_1 + 3 * HOUR):
+            results = run_together(*calls)
         self.assertFalse(self.failures(results), results)
         self.assertEqual(
             sorted(Statement.objects.values_list("number", flat=True)),
