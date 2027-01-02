@@ -109,6 +109,13 @@ class RuleTests(CardCase):
         self.assertTrue(needs(before))
         self.assertFalse(needs(after))
 
+    def test_an_ordinary_event_before_g_is_not_money_held(self):
+        reg = self.reg()
+        xendit(reg, paid_at=LIVE + HOUR, verified_at=LIVE + HOUR)  # placed before G, paid after
+        event = reg.pack_order.add_event(C.EVENT_PLACED)
+        PackOrderEvent._base_manager.filter(pk=event.pk).update(created_at=LIVE - HOUR)
+        self.assertFalse(needs(reg))
+
     def test_without_a_usable_g_everyone_needs_one_and_the_check_fails(self):
         reg = self.reg()
         bank(reg, LIVE + HOUR)

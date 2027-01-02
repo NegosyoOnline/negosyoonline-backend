@@ -9,6 +9,7 @@ from apps.activation_cards import services
 from apps.activation_cards.models import ActivationCard
 from apps.activation_cards.tests.base import CardCase, load_cards, make_registration, pin_of
 from apps.lifecycle import dry_run
+from apps.pack.models import SanteRegistration
 
 HELD_MESSAGE = "A card is held for this buyer. Mark this buyer as registered in the Santé Dashboard."
 UNREADABLE = "The card PINs cannot be read right now. Tell support."
@@ -105,7 +106,11 @@ class UnreadablePinTests(CardCase):
             self.assertEqual((block["state"], block["pin"], block["pin_unreadable"]), ("held", None, True))
             row = self.dash_get("pack/registrations/").json()["registrations"][0]["activation_card"]
             self.assertEqual((row["pin_unreadable"], "pin" in row), (False, False))
-            self.error(self.registered(reg), 409, "card_unreadable")
+            refused = self.registered(reg)
+            self.error(refused, 409, "card_unreadable")
+            self.assertEqual(refused.json()["error"]["message"],
+                             "The PIN of this card cannot be read. If this card was already typed at Santé, "
+                             "press This card does not work. If not, press Put this card back.")
             self.assertEqual(self.card(1).status, "held")
             changed = self.act(reg, "card/not-working/", {"card_id": self.card(1).public_id, "confirm": True})
             self.assertEqual(self.block(changed)["state"], "none")
@@ -149,9 +154,46 @@ class StoreBoundaryTests(CardCase):
             self.assertEqual(self.post(self.url(f"registrations/{first.member.public_id}/card/"), {}).status_code, 200)
             self.assertEqual(self.post(self.url(f"registrations/{second.member.public_id}/card/"), {}).status_code, 429)
 
+    def test_not_working_put_back_and_restore_are_under_the_write_limit(self):
+        load_cards(self.site, 4)
+        regs = [make_registration(self.site) for _ in range(3)]
+        for reg in regs:
+            self.start(reg)
+            SanteRegistration.objects.filter(pk=reg.pk).update(status="in_registration")
+
+        def held(n):
+            card = self.card(n)
+            return (self.url(f"registrations/{card.registration.member.public_id}/card/"),
+                    {"card_id": card.public_id, "confirm": True})
+
+        def twice(first, second):
+            cache.clear()
+            with mock.patch("apps.pack.api_owner.WRITE_LIMIT", ("pack-write-acct", 1, 600)):
+                self.assertEqual(self.post(*first).status_code, 200)
+                self.assertEqual(self.post(*second).status_code, 429)
+
+        (url1, body1), (url2, body2) = held(1), held(2)
+        with self.subTest("not-working"):
+            twice((url1 + "not-working/", body1), (url2 + "not-working/", body2))
+        url3, body3 = held(3)
+        with self.subTest("put-back"):
+            twice((url2 + "put-back/", body2), (url3 + "put-back/", body3))
+        url3, body3 = held(3)
+        self.assertEqual(self.post(url3 + "not-working/", body3).status_code, 200)
+        restores = [(self.url(f"activation-cards/{self.card(n).public_id}/restore/"), {"confirm": True})
+                    for n in (1, 3)]
+        with self.subTest("restore"):
+            twice(*restores)
+
 
 class EraseCountTests(CardCase):
     def test_the_hq_erase_counts_include_the_cards(self):
+        self.assertNotIn("activation_cards", dry_run.planned_counts(self.site)[0])
+        load_cards(self.site, 2)
+        self.assertEqual(dry_run.planned_counts(self.site)[0]["activation_cards"], 2)
+
+    def test_the_hq_erase_counts_only_this_stores_cards(self):
+        load_cards(self.other_site()[1], 3, start=100)
         self.assertNotIn("activation_cards", dry_run.planned_counts(self.site)[0])
         load_cards(self.site, 2)
         self.assertEqual(dry_run.planned_counts(self.site)[0]["activation_cards"], 2)

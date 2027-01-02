@@ -137,7 +137,8 @@ def on_registered(reg, *, actor, without_card, card_id=""):
     if without_card:
         _refuse_without_card("A card is held for this buyer. Put it back first.")
     if _pin(card) is None:
-        _unreadable("The PIN of this card cannot be read. Put this card back first.")
+        _unreadable("The PIN of this card cannot be read. If this card was already typed at Santé, press "
+                    "This card does not work. If not, press Put this card back.")
     card.status, card.used_at, card.used_by = USED, timezone.now(), actor[2]
     card.save(update_fields=["status", "used_at", "used_by"])
     _event(card, "used", actor, "registered")
