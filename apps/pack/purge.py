@@ -24,6 +24,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.activation_cards import services as cards
 from apps.billing import services as billing
 from apps.common import private_files
 from apps.lifecycle.models import ErasureHold
@@ -83,6 +84,10 @@ def _clear_details(site_id, now, member_id=None):
         return queryset.filter(**{member_field: member_id}) if member_id else queryset
 
     counts = {}
+    if not member_id:  # the whole site: its activation cards go with the buyers' details
+        deleted_cards = cards.delete_site_cards(site_id)
+        if deleted_cards:
+            counts["activation_cards"] = deleted_cards
     registrations = scoped(SanteRegistration.objects)
     registrations.filter(
         Q(date_of_birth__isnull=False) | ~Q(desired_username="") | ~Q(alternate_username="")
