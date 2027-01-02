@@ -6,6 +6,7 @@
 
     POST state/           {host, token?, visitor_ip}                  -> the campaign, buyer eligibility, bundles
     POST quote/           {host, token, visitor_ip, lines}            -> the priced cart
+                          January only: "gifts_out": [{code, name}] when the free shakers cannot cover the cart
     POST orders/place/    multipart: host, token, visitor_ip, lines (JSON), address (JSON), receiver_name,
                           receiver_mobile, contact_email, fingerprint, submit_key
                                                                       -> {order_id, order_number, replay, invoice_url}
