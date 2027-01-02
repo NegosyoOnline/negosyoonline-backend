@@ -16,6 +16,7 @@ and it is open only for a site whose service ended on or after `PROOF_EXPORT_REA
 """
 from apps.accounts import retention as account_retention
 from apps.accounts.models import Account
+from apps.activation_cards import retention as card_retention
 from apps.billing import usage
 from apps.billing.models import Subscription
 from apps.common import retention
@@ -164,6 +165,7 @@ def erase_item(batch, item, now):
     # The Pack part first (plan section 3a): it clears Pack buyers through the purge's own
     # function, which keeps proof files while its gate is closed and honours holds.
     counts.update(pack_retention.blank_packs(sites, dry_run=True, ignore_switch=True, keep_files=True))
+    counts.update(card_retention.site_cards(sites))  # counted here, deleted by the purge below
     if not purge.purge_site(site.pk, now):
         return _skip(item, batch, PACK_PURGE_REFUSED, now)
     counts.update(site_retention.blank_sites(sites, now))

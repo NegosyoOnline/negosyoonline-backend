@@ -6,6 +6,7 @@ only: never a name, an email, a number, an address or a file key.
 """
 from django.conf import settings
 
+from apps.activation_cards import retention as card_retention
 from apps.common import retention
 from apps.fraternity import retention as fraternity_retention
 from apps.inbox import retention as inbox_retention
@@ -52,6 +53,7 @@ def planned_counts(site):
         inbox_retention.erase_site_inbox(sites, dry_run=True),
         inquiries_retention.blank_inquiries(sites, dry_run=True),
         fraternity_retention.blank_sites(sites, dry_run=True),
+        card_retention.site_cards(sites),
     ):
         counts.update(part)
     seals = SiteBusinessProfile.objects.filter(site__in=sites).exclude(seal_key="").count()

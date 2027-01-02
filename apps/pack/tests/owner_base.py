@@ -100,6 +100,7 @@ def pack_call(case, method, path, client=None):
         body = {"state_version": reg.state_version}
         if path.endswith("/registered/"):
             body["sante_member_id"] = "SA-1234567"
+            body["without_card"] = True  # no card is held here; ignored while ACTIVATION_CARDS_ENABLED is off
         return case.send("post", path, body, client=client)
     if site is not None:
         if "{order_id}" in path:

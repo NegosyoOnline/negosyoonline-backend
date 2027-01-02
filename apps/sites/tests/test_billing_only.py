@@ -57,6 +57,12 @@ TURNED_OFF = [
     ("GET", "/sites/{site_id}/shop-settings/"),
     ("PATCH", "/sites/{site_id}/shop-settings/"),
     ("GET", "/sites/{site_id}/pack/journey/"),
+    ("GET", "/sites/{site_id}/pack/activation-cards/"),
+    ("POST", "/sites/{site_id}/pack/activation-cards/load/"),
+    ("POST", "/sites/{site_id}/pack/activation-cards/{card_id}/restore/"),
+    ("POST", "/sites/{site_id}/pack/registrations/{member_id}/card/"),
+    ("POST", "/sites/{site_id}/pack/registrations/{member_id}/card/not-working/"),
+    ("POST", "/sites/{site_id}/pack/registrations/{member_id}/card/put-back/"),
     ("GET", "/sites/{site_id}/pack/journey/prospects/"),
     ("GET", "/sites/{site_id}/pack/orders/"),
     ("GET", "/sites/{site_id}/pack/orders/{order_id}/"),
@@ -195,6 +201,8 @@ GATE_ONLY_PREFIXES = (
     "/sites/{site_id}/training/", "/sites/{site_id}/media/", "/sites/{site_id}/members/",
     "/sites/{site_id}/member-notices/", "/sites/{site_id}/inquiries/",
     "/sites/{site_id}/pack/payment-problems/",  # z8uq9mbbkk: gated by the pack router's sign-in step
+    "/sites/{site_id}/pack/activation-cards/",  # z8uq9n2uth: the same step, behind the cards switch
+    "/sites/{site_id}/pack/registrations/{member_id}/card/",
 )
 STAYS_ON = [
     ("GET", "/sites/{site_id}/"),
@@ -229,7 +237,7 @@ SANTE_BODY = {"sponsor_id": "TAKEN-1"}
     BILLING_ENABLED=True, SANTE_SETTINGS_ENABLED=True, SANTE_CATALOG_ENABLED=True,
     PAYMENT_METHODS_ENABLED=True, PACK_ENABLED=True, PACK_SHIPPING_ENABLED=True,
     SHOP_ENABLED=True, META_EVENTS_ENABLED=True, META_CREDENTIALS_KEY=META_KEY,
-    MEMBERS_ENABLED=True, INQUIRIES_ENABLED=True, BILLING_STATEMENTS_ENABLED=True,
+    MEMBERS_ENABLED=True, INQUIRIES_ENABLED=True, BILLING_STATEMENTS_ENABLED=True, ACTIVATION_CARDS_ENABLED=True,
 )
 class BillingOnlyTestCase(SitesApiTestCase):
     def setUp(self):

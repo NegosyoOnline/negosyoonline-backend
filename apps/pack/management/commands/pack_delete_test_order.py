@@ -18,7 +18,7 @@ rejected, so the word can never be passed by habit. Every other command that use
 `environment_allows()` still refuses on production.
 
 It refuses all of the orders, writing nothing, when the site is not found, any named order is not
-found, or any is on another site. No bulk mode, no "all". Without --apply it runs the whole
+found, or any is on another site, or a named order's registration has an activation card. No bulk mode, no "all". Without --apply it runs the whole
 deletion inside a transaction, prints the counts per table and rolls back. With --apply it
 commits, in one transaction, with one `pack_test_order_deleted` audit entry (ids, counts and the
 environment; audit entries are never deleted). The dry run is the default everywhere, production
@@ -51,6 +51,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from apps.accounts.management.commands import _shared
+from apps.activation_cards import services as cards
 from apps.common import private_files
 from apps.common.test_data_deletion import delete_member, environment_allows, gone as _gone, member_in_use
 from apps.members.models import Member
@@ -124,6 +125,11 @@ class Command(BaseCommand):
             found = self._resolve(found_site, orders)
             if production:
                 self._require_test_names(found)
+            if cards.has_card([o.pk for o in found]):
+                raise CommandError(
+                    "An order's registration has an activation card. Put it back first (a used card cannot be "
+                    "put back). Nothing was written."
+                )
             counts, kept, deleted_members, files = self._delete(found_site, found)
             if apply:
                 audit.record(
